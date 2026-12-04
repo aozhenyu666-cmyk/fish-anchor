@@ -143,8 +143,10 @@ class AnchorA11yService : AccessibilityService() {
         val cfg = AnchorStore.config(app)
         if (!cfg.lockEnabled) return
         val rt = AnchorStore.runtime
+        // Only hard-pull instantaneously during SILENCE_3M / FOCUS_BLOCK / FALLBACK_TASK.
+        // Gemini windows rely on AnchorStateMachine's 1500ms transition debounce so Bard<->GSA<->Camera never false-lock.
         val strictImmediate = rt.state == AnchorState.SILENCE_3M ||
-            rt.state == AnchorState.FLIP_CHOICE ||
+            rt.state == AnchorState.FOCUS_BLOCK ||
             rt.state == AnchorState.FALLBACK_TASK
         if (!strictImmediate) return
 

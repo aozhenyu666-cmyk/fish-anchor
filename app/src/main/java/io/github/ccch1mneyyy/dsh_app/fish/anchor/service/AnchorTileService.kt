@@ -27,7 +27,7 @@ class AnchorTileService : TileService() {
             AnchorStore.updateConfig(this) { it.copy(lockEnabled = true) }
         }
         AnchorKeeperService.ensureRunning(this)
-        if (AnchorStore.runtime.state == AnchorState.DEFAULT_LOCK) {
+        if (AnchorStore.runtime.state == AnchorState.IDLE_STANDBY) {
             val nowElapsed = android.os.SystemClock.elapsedRealtime()
             AnchorStore.updateRuntime(this) { rt ->
                 AnchorStateMachine.enterSilence3m(rt, nowElapsed, cfg, "tile_trigger")

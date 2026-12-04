@@ -30,6 +30,8 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.AnchorStore
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.ClipboardCheckOutcome
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.ClipboardVerifier
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorKeeperService
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.KeepAliveWatchdog
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.ShizukuFreezeController
 
 class AnchorLockActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
@@ -42,10 +44,13 @@ class AnchorLockActivity : Activity() {
     private var quizFeedbackText: String = ""
     private var quizFeedbackOk: Boolean = true
     private var quizLockButtons: Boolean = false
+    private var silenceTransitionHandled: Boolean = false
+    private var focusVerifyTransitionHandled: Boolean = false
 
-    // Dynamic views refreshed on 1s ticker
+    // Dynamic views refreshed on ticker
     private var silenceCountdownView: TextView? = null
     private var silenceProgressBar: ProgressBar? = null
+    private var focusBlockCountdownView: TextView? = null
     private var statusBannerView: TextView? = null
     private var geminiTextBtn: Button? = null
     private var focusCountdownView: TextView? = null
@@ -66,10 +71,10 @@ class AnchorLockActivity : Activity() {
                 AnchorState.SILENCE_3M -> {
                     val remMs = (rt.stateEndsElapsedMs - nowElapsed).coerceAtLeast(0L)
                     if (remMs == 0L) {
-                        AnchorStore.updateRuntime(this@AnchorLockActivity) {
-                            it.copy(state = AnchorState.FLIP_CHOICE, stateEndsElapsedMs = 0L, lastReason = "silence_flipped")
+                        if (!silenceTransitionHandled) {
+                            silenceTransitionHandled = true
+                            handleSilenceComplete(nowElapsed)
                         }
-                        renderForState(animateFlip = true)
                     } else {
                         val remSec = (remMs / 1000L).toInt()
                         silenceCountdownView?.text = "%02d:%02d".format(remSec / 60, remSec % 60)
@@ -78,9 +83,24 @@ class AnchorLockActivity : Activity() {
                         silenceProgressBar?.progress = pct
                     }
                 }
-                AnchorState.FLIP_CHOICE,
-                AnchorState.DEFAULT_LOCK,
-                AnchorState.GEMINI_TEXT_PASS -> {
+                AnchorState.FOCUS_BLOCK -> {
+                    if (rt.stateEndsElapsedMs > 0L) {
+                        val remMs = (rt.stateEndsElapsedMs - nowElapsed).coerceAtLeast(0L)
+                        val remSec = (remMs / 1000L).toInt()
+                        focusBlockCountdownView?.text = "本块倒计时 %02d:%02d".format(remSec / 60, remSec % 60)
+                        if (remMs == 0L && !focusVerifyTransitionHandled && !AnchorStateMachine.isGeminiInCooldown(rt, nowElapsed)) {
+                            focusVerifyTransitionHandled = true
+                            GeminiLauncher.launchVerifyPass(this@AnchorLockActivity) { ok, _ ->
+                                if (ok) finish() else renderForState(animateFlip = false)
+                            }
+                        }
+                    }
+                    updateGeminiButtonCooldown(nowElapsed)
+                }
+                AnchorState.IDLE_STANDBY,
+                AnchorState.GEMINI_PLAN_PASS,
+                AnchorState.GEMINI_VERIFY_PASS,
+                AnchorState.GEMINI_LIVE_WATCH -> {
                     updateGeminiButtonCooldown(nowElapsed)
                 }
                 AnchorState.FALLBACK_TASK -> {
@@ -99,9 +119,43 @@ class AnchorLockActivity : Activity() {
                     finish()
                     return
                 }
-                AnchorState.GEMINI_LIVE_WATCH -> Unit
             }
             main.postDelayed(this, 500L)
+        }
+    }
+
+    private fun handleSilenceComplete(nowElapsed: Long) {
+        val queue = AnchorStore.queue(this)
+        val curBlock = queue.currentBlock()
+        if (curBlock != null) {
+            AnchorStore.updateRuntime(this) { rt ->
+                AnchorStateMachine.enterFocusBlock(rt, nowElapsed, curBlock.durationMin, "silence_to_focus")
+            }
+            ShizukuFreezeController.freezeAll(this, "silence_to_focus")
+            renderForState(animateFlip = true)
+            return
+        }
+        // No active plan: automatically inject target #1 brief and push into Gemini Plan window.
+        val rtNow = AnchorStore.runtime
+        if (AnchorStateMachine.isGeminiInCooldown(rtNow, nowElapsed)) {
+            AnchorStore.updateRuntime(this) { rt ->
+                rt.copy(state = AnchorState.IDLE_STANDBY, stateEndsElapsedMs = 0L, lastReason = "silence_end_cooldown")
+            }
+            renderForState(animateFlip = true)
+            return
+        }
+        GeminiLauncher.launchPlanPass(this) { ok ->
+            if (ok) {
+                finish()
+            } else {
+                AnchorStore.updateRuntime(this) { rt ->
+                    if (rt.state == AnchorState.SILENCE_3M) {
+                        rt.copy(state = AnchorState.IDLE_STANDBY, stateEndsElapsedMs = 0L, lastReason = "auto_plan_fallback")
+                    } else rt
+                }
+                renderForState(animateFlip = true)
+                showBanner("未能自动拉起 Gemini（请确认已安装或未冷却）", isError = true)
+            }
         }
     }
 
@@ -173,7 +227,6 @@ class AnchorLockActivity : Activity() {
         if (st == AnchorState.REWARD_PASS || st == AnchorState.EMERGENCY_3M) {
             super.onBackPressed()
         }
-        // Locked states disable Back navigation completely.
     }
 
     private fun renderForState(animateFlip: Boolean) {
@@ -183,9 +236,13 @@ class AnchorLockActivity : Activity() {
             return
         }
         if (rt.state == AnchorState.SILENCE_3M) {
+            silenceTransitionHandled = false
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         } else {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        if (rt.state == AnchorState.FOCUS_BLOCK) {
+            focusVerifyTransitionHandled = false
         }
         if (renderedState == rt.state && !animateFlip && rootFrame.childCount > 0) {
             updateGeminiButtonCooldown(SystemClock.elapsedRealtime())
@@ -195,6 +252,7 @@ class AnchorLockActivity : Activity() {
         rootFrame.removeAllViews()
         silenceCountdownView = null
         silenceProgressBar = null
+        focusBlockCountdownView = null
         statusBannerView = null
         geminiTextBtn = null
         focusCountdownView = null
@@ -222,6 +280,7 @@ class AnchorLockActivity : Activity() {
         ClaudeTheme.applyEdgeBars(window, dark = true)
         val dp = { v: Int -> ClaudeTheme.dp(this, v) }
         val cfg = AnchorStore.config(this)
+        val queue = AnchorStore.queue(this)
         val remSec = AnchorStateMachine.stateRemainingSec(AnchorStore.runtime, SystemClock.elapsedRealtime())
 
         val box = LinearLayout(this).apply {
@@ -232,7 +291,7 @@ class AnchorLockActivity : Activity() {
         }
 
         box.addView(
-            ClaudeTheme.makePillBadge(this, dark = true, label = "变砖静默清脑中", color = ClaudeTheme.terracotta()),
+            ClaudeTheme.makePillBadge(this, dark = true, label = "系统硬冻结 · 变砖静默清脑中", color = ClaudeTheme.terracotta()),
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = dp(24)
             },
@@ -266,11 +325,17 @@ class AnchorLockActivity : Activity() {
             },
         )
 
+        val curBlock = queue.currentBlock()
+        val msg = if (curBlock != null) {
+            "放下手机深呼吸，先切断冲动与幻想。\n**${cfg.silenceDurationSec / 60} 分钟** 结束后直接进入当前块：**${curBlock.title}**。"
+        } else {
+            "放下手机深呼吸，先切断冲动与幻想。\n**${cfg.silenceDurationSec / 60} 分钟** 结束后自动注入靶子并**直推 Gemini 定计划**，不停留菜单。"
+        }
         box.addView(
             ClaudeTheme.makeBodyText(
                 this,
                 dark = true,
-                content = "放下手机深呼吸，先切断冲动与幻想。\n**${cfg.silenceDurationSec / 60} 分钟** 结束后本页原地翻转，零退出路径。",
+                content = msg,
                 sizeSp = 15f,
             ).apply { gravity = Gravity.CENTER },
         )
@@ -284,7 +349,9 @@ class AnchorLockActivity : Activity() {
         val cfg = AnchorStore.config(this)
         val day = AnchorStore.todayKey()
         val ledger = AnchorStore.ledger(this)
+        val queue = AnchorStore.queue(this)
         val st = ledger.statsFor(day)
+        val rt = AnchorStore.runtime
         val nowElapsed = SystemClock.elapsedRealtime()
         val blockedPkg = intent?.getStringExtra("blockedPackage").orEmpty().ifBlank { AnchorStore.lastBlockedPackage }
 
@@ -299,36 +366,38 @@ class AnchorLockActivity : Activity() {
         }
 
         // Top badge row
-        val badgeText = when {
-            state == AnchorState.FLIP_CHOICE -> "清脑完成 · 选唯一出口"
-            state == AnchorState.GEMINI_TEXT_PASS -> "Gemini 10 分钟窗口进行中"
-            cfg.pureBrickMode -> "纯变砖模式 · 禁止旁路"
-            else -> "底网变砖锁 · 拦截中"
+        val badgeText = when (state) {
+            AnchorState.FOCUS_BLOCK -> "专注执行当前块 · 娱乐硬冻结"
+            AnchorState.GEMINI_PLAN_PASS -> "Gemini 定计划窗口进行中"
+            AnchorState.GEMINI_VERIFY_PASS -> "Gemini 交图验收窗口进行中"
+            AnchorState.GEMINI_LIVE_WATCH -> "Live 实时盯梢进行中"
+            else -> if (cfg.pureBrickMode) "纯变砖模式 · 禁止旁路" else "系统硬冻结 · 拦截中"
         }
-        val badgeColor = if (state == AnchorState.FLIP_CHOICE) ClaudeTheme.terracotta() else ClaudeTheme.inkPrimary(dark)
+        val badgeColor = if (state == AnchorState.IDLE_STANDBY) ClaudeTheme.inkPrimary(dark) else ClaudeTheme.terracotta()
         val topRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
         topRow.addView(ClaudeTheme.makePillBadge(this, dark, badgeText, badgeColor))
-        val activeNonce = AnchorStore.nonces(this).pruned(System.currentTimeMillis()).active.lastOrNull()?.code
-        if (!activeNonce.isNullOrBlank()) {
+        val codeText = rt.activeWindowCode.ifBlank {
+            AnchorStore.nonces(this).pruned(System.currentTimeMillis()).active.lastOrNull()?.code.orEmpty()
+        }
+        if (codeText.isNotBlank()) {
             topRow.addView(
-                ClaudeTheme.makePillBadge(this, dark, "CODE: $activeNonce", ClaudeTheme.okGreen()),
+                ClaudeTheme.makePillBadge(this, dark, "CODE: $codeText", ClaudeTheme.okGreen()),
                 LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                     marginStart = dp(8)
                 },
             )
         }
         wrap.addView(topRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-            bottomMargin = dp(14)
+            bottomMargin = dp(12)
         })
 
-        // Target editorial card (with controlled randomness)
-        val target = RandomPulsePolicy.pickFlipTarget(
+        // Single-task scheduler focus card
+        val target = RandomPulsePolicy.pickFocusTarget(
+            planQueue = queue,
             openFragments = AnchorStore.openFragmentsSorted(this),
-            currentNextTask = ledger.currentNextTask,
-            passedToday = st.passedCount,
             roll = AnchorStore.flipRollSeed + st.silenceFlipCount + st.lockInterceptCount,
         )
         val heroCard = ClaudeTheme.makeCard(this, dark)
@@ -338,23 +407,52 @@ class AnchorLockActivity : Activity() {
         heroCard.addView(ClaudeTheme.makeDisplayTitle(this, dark, target.title.replace("**", ""), 21f).apply {
             setPadding(0, 0, 0, dp(8))
         })
+        if (state == AnchorState.FOCUS_BLOCK && rt.stateEndsElapsedMs > 0L) {
+            val remSec = AnchorStateMachine.stateRemainingSec(rt, nowElapsed)
+            val countdownTv = TextView(this).apply {
+                text = "本块倒计时 %02d:%02d".format(remSec / 60, remSec % 60)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                typeface = ClaudeTheme.monoBoldTypeface()
+                setTextColor(ClaudeTheme.terracotta())
+                setPadding(0, 0, 0, dp(8))
+            }
+            focusBlockCountdownView = countdownTv
+            heroCard.addView(countdownTv)
+        }
         heroCard.addView(ClaudeTheme.makeBodyText(this, dark, target.prompt, 14f))
-        if (blockedPkg.isNotBlank() && state != AnchorState.FLIP_CHOICE) {
+        if (target.deliverable.isNotBlank()) {
             heroCard.addView(
-                ClaudeTheme.makeMutedText(this, dark, "刚拦截：$blockedPkg ｜ 今日过关 ${st.passedCount} 次（+${st.rewardGrantedMin}m）", 12.5f).apply {
-                    setPadding(0, dp(10), 0, 0)
-                },
-            )
-        } else {
-            heroCard.addView(
-                ClaudeTheme.makeMutedText(this, dark, "今日过关 ${st.passedCount} 次（+${st.rewardGrantedMin}m）｜ 空手 ${st.emptyHandedCount} 次 ｜ 救急 ${st.emergencyCount} 次", 12.5f).apply {
-                    setPadding(0, dp(10), 0, 0)
+                ClaudeTheme.makeBodyText(this, dark, "**到点交货：**${target.deliverable}", 13.5f).apply {
+                    setPadding(0, dp(8), 0, 0)
                 },
             )
         }
+        if (target.breakpointHint.isNotBlank()) {
+            heroCard.addView(
+                ClaudeTheme.makeBodyText(this, dark, "**上次断点：**${target.breakpointHint}", 13.5f).apply {
+                    setPadding(0, dp(6), 0, 0)
+                },
+            )
+        }
+        val freezeText = if (ShizukuFreezeController.isFrozen) {
+            "Shizuku 已硬冻结 ${ShizukuFreezeController.lastTargetCount} 个娱乐应用"
+        } else {
+            "Shizuku 状态：${ShizukuFreezeController.lastStatus}"
+        }
+        val interceptLine = if (blockedPkg.isNotBlank()) "刚拦截：$blockedPkg ｜ " else ""
+        heroCard.addView(
+            ClaudeTheme.makeMutedText(
+                this,
+                dark,
+                "${interceptLine}${freezeText}\n今日过关 ${st.passedCount} 次（+${st.rewardGrantedMin}m）｜ 空手 ${st.emptyHandedCount} 次 ｜ 保底 ${ledger.fallbackLedger.normalizedForDay(day).countToday}/${cfg.fallbackDailyCap} ｜ 救急 ${st.emergencyCount} 次",
+                12f,
+            ).apply {
+                setPadding(0, dp(10), 0, 0)
+            },
+        )
         wrap.addView(heroCard)
 
-        // Status banner for receipt errors / cooldown
+        // Status banner for receipt errors / cooldown / plan import
         val banner = ClaudeTheme.makeBodyText(this, dark, "", 13.5f).apply {
             visibility = View.GONE
             background = ClaudeTheme.softCardDrawable(context, dark, 14)
@@ -365,18 +463,27 @@ class AnchorLockActivity : Activity() {
             bottomMargin = dp(12)
         })
 
-        // Primary action 1: Gemini Text / Photo (10m)
+        // Primary action 1: Gemini Plan (when empty) or Gemini Verify (when active block exists)
+        val hasPlan = queue.hasActivePlan()
         val textBtn = ClaudeTheme.makeTerracottaButton(
             this,
-            if (state == AnchorState.GEMINI_TEXT_PASS) {
-                "回到 Gemini 继续交图 / 拿回执"
+            if (hasPlan || state == AnchorState.GEMINI_VERIFY_PASS) {
+                "进 Gemini · 交图验收当前块（${cfg.geminiPassDurationMin} 分钟）"
             } else {
-                "进 Gemini · 文字谋划 / 拍图验货（${cfg.geminiPassDurationMin} 分钟）"
+                "进 Gemini · 定 1–4 个执行块计划（${cfg.geminiPassDurationMin} 分钟）"
             },
         ).apply {
             setOnClickListener {
-                GeminiLauncher.launchTextPass(this@AnchorLockActivity) { ok, _ ->
-                    if (ok) finish()
+                val curHasPlan = AnchorStore.queue(this@AnchorLockActivity).hasActivePlan()
+                val curSt = AnchorStore.runtime.state
+                if (curSt == AnchorState.GEMINI_PLAN_PASS || (!curHasPlan && curSt != AnchorState.GEMINI_VERIFY_PASS)) {
+                    GeminiLauncher.launchPlanPass(this@AnchorLockActivity) { ok ->
+                        if (ok) finish() else showBanner("未能拉起 Gemini 定计划，请检查是否已安装或冷却中", isError = true)
+                    }
+                } else {
+                    GeminiLauncher.launchVerifyPass(this@AnchorLockActivity) { ok, _ ->
+                        if (ok) finish() else showBanner("未能拉起 Gemini 交图验收，请检查是否已安装或冷却中", isError = true)
+                    }
                 }
             }
         }
@@ -388,8 +495,8 @@ class AnchorLockActivity : Activity() {
         // Primary action 2: Gemini Live Watch (25m)
         val liveBtn = ClaudeTheme.makeInkButton(this, dark, "启动 Gemini Live · 实时盯梢（${cfg.liveWatchDurationMin} 分钟）").apply {
             setOnClickListener {
-                GeminiLauncher.launchLiveWatch(this@AnchorLockActivity) { ok, _ ->
-                    if (ok) finish()
+                GeminiLauncher.launchLiveWatch(this@AnchorLockActivity) { ok, msg ->
+                    if (ok) finish() else showBanner(msg.ifBlank { "未能启动 Gemini Live" }, isError = true)
                 }
             }
         }
@@ -397,15 +504,25 @@ class AnchorLockActivity : Activity() {
             bottomMargin = dp(10)
         })
 
-        // Primary action 3: Fixed fallback task (Offline 10 questions or 15m brick focus)
-        val fallbackBtn = ClaudeTheme.makeStoneButton(
-            this,
-            dark,
-            "固定保底任务（离线 ${cfg.fallbackQuizRequired} 题 / ${cfg.fallbackFocusMin} 分钟纯砖专注）",
-        ).apply {
+        // Primary action 3: Fixed fallback task (gated by dailyCap=2 & no consecutive fallback)
+        val (canFb, fbReason) = ledger.fallbackLedger.canStartFallback(day, cfg.fallbackDailyCap)
+        val fbLabel = if (canFb) {
+            "固定保底任务（离线 ${cfg.fallbackQuizRequired} 题 / ${cfg.fallbackFocusMin}m · 仅奖 ${cfg.fallbackRewardMin}m）"
+        } else {
+            "固定保底不可用：$fbReason"
+        }
+        val fallbackBtn = ClaudeTheme.makeStoneButton(this, dark, fbLabel).apply {
+            isEnabled = canFb
+            alpha = if (canFb) 1f else 0.55f
             setOnClickListener {
-                AnchorStore.updateRuntime(this@AnchorLockActivity) { rt ->
-                    AnchorStateMachine.enterFallbackTask(rt, SystemClock.elapsedRealtime(), cfg)
+                val check = AnchorStore.ledger(this@AnchorLockActivity)
+                    .fallbackLedger.canStartFallback(AnchorStore.todayKey(), cfg.fallbackDailyCap)
+                if (!check.first) {
+                    showBanner(check.second, isError = true)
+                    return@setOnClickListener
+                }
+                AnchorStore.updateRuntime(this@AnchorLockActivity) { curRt ->
+                    AnchorStateMachine.enterFallbackTask(curRt, SystemClock.elapsedRealtime(), cfg)
                 }
                 currentQuestion = null
                 seenQuestionIds.clear()
@@ -417,8 +534,8 @@ class AnchorLockActivity : Activity() {
             bottomMargin = dp(10)
         })
 
-        // Manual clipboard receipt verification
-        val pasteBtn = ClaudeTheme.makeStoneButton(this, dark, "📋 粘贴核验回执【DFY_PASS】").apply {
+        // Manual clipboard verification for 【DFY_PLAN】 / 【DFY_PASS】
+        val pasteBtn = ClaudeTheme.makeStoneButton(this, dark, "📋 粘贴识别【DFY_PLAN】或【DFY_PASS】").apply {
             setOnClickListener {
                 checkClipboardReceipt(manual = true)
             }
@@ -442,7 +559,7 @@ class AnchorLockActivity : Activity() {
         emWrap.addView(emBar, LinearLayout.LayoutParams(dp(180), dp(4)).apply { bottomMargin = dp(6) })
 
         val emBtn = TextView(this).apply {
-            text = "🆘 真遇急事？长按 15 秒不松手临时放行 ${cfg.emergencyDurationMin} 分钟（记入账本）"
+            text = "🆘 真遇急事？长按 15 秒不松手临时解冻 ${cfg.emergencyDurationMin} 分钟（记入账本）"
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             typeface = ClaudeTheme.thickBodyTypeface()
             setTextColor(ClaudeTheme.inkMuted(dark))
@@ -467,10 +584,10 @@ class AnchorLockActivity : Activity() {
         emWrap.addView(emBtn)
         wrap.addView(emWrap)
 
-        // Subtle settings entry ONLY when not in FLIP_CHOICE and not pureBrickMode
-        if (state == AnchorState.DEFAULT_LOCK && !cfg.pureBrickMode) {
+        // Subtle console entry ONLY in IDLE_STANDBY when not pureBrickMode
+        if (state == AnchorState.IDLE_STANDBY && !cfg.pureBrickMode) {
             wrap.addView(TextView(this).apply {
-                text = "打开「语锚·静默」规则台"
+                text = "打开「语锚·静默」控制台"
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
                 typeface = ClaudeTheme.thickTitleTypeface()
                 setTextColor(ClaudeTheme.inkMuted(dark))
@@ -495,6 +612,7 @@ class AnchorLockActivity : Activity() {
         val dp = { v: Int -> ClaudeTheme.dp(this, v) }
         val cfg = AnchorStore.config(this)
         val rt = AnchorStore.runtime
+        val hasPlan = AnchorStore.queue(this).hasActivePlan()
 
         val scroll = ScrollView(this).apply {
             setBackgroundColor(ClaudeTheme.bgColor(dark))
@@ -511,10 +629,15 @@ class AnchorLockActivity : Activity() {
         }
         headerRow.addView(ClaudeTheme.makePillBadge(this, dark, "固定保底任务", ClaudeTheme.terracotta()))
         headerRow.addView(
-            ClaudeTheme.makeStoneButton(this, dark, "返回选择页").apply {
+            ClaudeTheme.makeStoneButton(this, dark, "返回任务卡").apply {
                 setOnClickListener {
-                    AnchorStore.updateRuntime(this@AnchorLockActivity) {
-                        it.copy(state = AnchorState.FLIP_CHOICE, fallbackFocusEndsElapsedMs = 0L)
+                    val curBlock = AnchorStore.queue(this@AnchorLockActivity).currentBlock()
+                    AnchorStore.updateRuntime(this@AnchorLockActivity) { cur ->
+                        if (curBlock != null) {
+                            AnchorStateMachine.enterFocusBlock(cur, SystemClock.elapsedRealtime(), curBlock.durationMin, "back_from_fallback")
+                        } else {
+                            cur.copy(state = AnchorState.IDLE_STANDBY, fallbackFocusEndsElapsedMs = 0L, lastReason = "back_from_fallback")
+                        }
                     }
                     renderForState(animateFlip = false)
                 }
@@ -571,7 +694,13 @@ class AnchorLockActivity : Activity() {
             }
             focusCountdownView = tv
             card.addView(tv)
-            card.addView(ClaudeTheme.makeBodyText(this, dark, "倒计时满自动解冻 Gemini 冷却并奖励 **${cfg.fallbackRewardMin} 分钟** 合法放行。"))
+            card.addView(
+                ClaudeTheme.makeBodyText(
+                    this,
+                    dark,
+                    "倒计时满仅清除 Gemini 冷却并奖励 **${cfg.fallbackRewardMin} 分钟**，下一次不可连续使用保底${if (hasPlan) "，且不替代当前执行块交图验收。" else "。"}",
+                ),
+            )
             wrap.addView(card)
         } else {
             val q = currentQuestion ?: OfflineSeedBank.pickNext(seenQuestionIds, AnchorStore.flipRollSeed).also {
@@ -647,6 +776,11 @@ class AnchorLockActivity : Activity() {
         val nowElapsed = SystemClock.elapsedRealtime()
         AnchorStore.updateLedger(this) { it.recordFallbackCompleted(day, cfg.fallbackRewardMin) }
         AnchorStore.updateRuntime(this) { rt -> AnchorStateMachine.completeFallbackSuccess(rt, nowElapsed, cfg) }
+        if (cfg.fallbackRewardMin > 0) {
+            val nowWall = System.currentTimeMillis()
+            ShizukuFreezeController.unfreezeAll(this, "fallback_reward")
+            KeepAliveWatchdog.scheduleRefreezeAlarm(this, nowWall + cfg.fallbackRewardMin * 60_000L)
+        }
         Toast.makeText(this, "保底任务达标！Gemini 已解冻并奖励 ${cfg.fallbackRewardMin} 分钟", Toast.LENGTH_LONG).show()
         finish()
     }
@@ -655,6 +789,7 @@ class AnchorLockActivity : Activity() {
         val btn = geminiTextBtn ?: return
         val rt = AnchorStore.runtime
         val cfg = AnchorStore.config(this)
+        val hasPlan = AnchorStore.queue(this).hasActivePlan()
         if (AnchorStateMachine.isGeminiInCooldown(rt, nowElapsed)) {
             val remSec = AnchorStateMachine.geminiCooldownRemainingSec(rt, nowElapsed)
             btn.isEnabled = false
@@ -663,11 +798,17 @@ class AnchorLockActivity : Activity() {
         } else {
             btn.isEnabled = true
             btn.alpha = 1f
-            btn.text = if (rt.state == AnchorState.GEMINI_TEXT_PASS) {
-                val leftSec = AnchorStateMachine.stateRemainingSec(rt, nowElapsed)
-                "回到 Gemini 交图/拿回执（剩余 %02d:%02d）".format(leftSec / 60, leftSec % 60)
-            } else {
-                "进 Gemini · 文字谋划 / 拍图验货（${cfg.geminiPassDurationMin} 分钟）"
+            btn.text = when {
+                rt.state == AnchorState.GEMINI_PLAN_PASS -> {
+                    val leftSec = AnchorStateMachine.stateRemainingSec(rt, nowElapsed)
+                    "回到 Gemini 定计划【DFY_PLAN】（剩余 %02d:%02d）".format(leftSec / 60, leftSec % 60)
+                }
+                rt.state == AnchorState.GEMINI_VERIFY_PASS -> {
+                    val leftSec = AnchorStateMachine.stateRemainingSec(rt, nowElapsed)
+                    "回到 Gemini 交图验收【DFY_PASS】（剩余 %02d:%02d）".format(leftSec / 60, leftSec % 60)
+                }
+                hasPlan -> "进 Gemini · 交图验收当前块（${cfg.geminiPassDurationMin} 分钟）"
+                else -> "进 Gemini · 定 1–4 个执行块计划（${cfg.geminiPassDurationMin} 分钟）"
             }
         }
     }
@@ -686,7 +827,7 @@ class AnchorLockActivity : Activity() {
         main.removeCallbacks(emergencyHoldTick)
         emergencyBarView?.progress = 0
         val cfg = AnchorStore.config(this)
-        emergencyBtnView?.text = "🆘 真遇急事？长按 15 秒不松手临时放行 ${cfg.emergencyDurationMin} 分钟（记入账本）"
+        emergencyBtnView?.text = "🆘 真遇急事？长按 15 秒不松手临时解冻 ${cfg.emergencyDurationMin} 分钟（记入账本）"
     }
 
     private fun triggerEmergencyPass() {
@@ -700,7 +841,13 @@ class AnchorLockActivity : Activity() {
         AnchorStore.updateRuntime(this) { rt ->
             AnchorStateMachine.enterEmergency3m(rt, nowElapsed, cfg)
         }
-        Toast.makeText(this, "已临时放行 ${cfg.emergencyDurationMin} 分钟并记入账本", Toast.LENGTH_LONG).show()
+        ShizukuFreezeController.unfreezeAll(this, "emergency_15s")
+        KeepAliveWatchdog.scheduleRefreezeAlarm(
+            this,
+            nowWall + cfg.emergencyDurationMin * 60_000L,
+            isEmergency = true,
+        )
+        Toast.makeText(this, "已临时解冻并放行 ${cfg.emergencyDurationMin} 分钟（已记入账本）", Toast.LENGTH_LONG).show()
         finish()
     }
 
@@ -714,6 +861,7 @@ class AnchorLockActivity : Activity() {
                     finish()
                 } else {
                     showBanner(outcome.message, isError = false)
+                    renderedState = null
                     renderForState(animateFlip = false)
                 }
             }

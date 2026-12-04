@@ -14,6 +14,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.widget.Toast
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.R
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorState
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorStateMachine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiNodeMatcher
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LiveCheckMode
@@ -26,8 +27,22 @@ object GeminiLauncher {
     private const val NOTIF_ID = 7701
     private val main = Handler(Looper.getMainLooper())
 
-    fun launchTextPass(
+    /**
+     * Idempotent singleton launcher for Gemini Plan (定计划) or Verify (交图验收):
+     * - If an active window of `targetState` with `stateEndsElapsedMs > now` is already running,
+     *   never resets its 10m timer or regenerates CODE!
+     */
+    fun launchPlanPass(context: Context, onDone: ((ok: Boolean) -> Unit)? = null) {
+        launchTextSingleton(context, AnchorState.GEMINI_PLAN_PASS) { ok, _ -> onDone?.invoke(ok) }
+    }
+
+    fun launchVerifyPass(context: Context, onDone: ((ok: Boolean, code: String) -> Unit)? = null) {
+        launchTextSingleton(context, AnchorState.GEMINI_VERIFY_PASS, onDone)
+    }
+
+    private fun launchTextSingleton(
         context: Context,
+        targetState: AnchorState,
         onDone: ((ok: Boolean, code: String) -> Unit)? = null,
     ) {
         val app = context.applicationContext ?: context
@@ -37,26 +52,57 @@ object GeminiLauncher {
             val cfg = AnchorStore.config(app)
             val nowElapsed = SystemClock.elapsedRealtime()
             val nowWall = System.currentTimeMillis()
-            if (AnchorStateMachine.isGeminiInCooldown(AnchorStore.runtime, nowElapsed)) {
-                val remSec = AnchorStateMachine.geminiCooldownRemainingSec(AnchorStore.runtime, nowElapsed)
-                Toast.makeText(app, "连续空手而归冷却中，剩余 ${remSec / 60}m${remSec % 60}s，请做保底任务", Toast.LENGTH_LONG).show()
+            val prevRt = AnchorStore.runtime
+
+            if (AnchorStateMachine.isGeminiInCooldown(prevRt, nowElapsed)) {
+                val remSec = AnchorStateMachine.geminiCooldownRemainingSec(prevRt, nowElapsed)
+                Toast.makeText(app, "连续空手冷却中，剩余 ${remSec / 60}m${remSec % 60}s，请做保底任务", Toast.LENGTH_LONG).show()
                 onDone?.invoke(false, "")
                 return@Runnable
             }
-            val (code, brief) = AnchorStore.buildTextBrief(app, nowWall)
-            copyToClipboard(app, brief, label = "语锚·静默【DFY_BRIEF】")
+
+            val alreadyActive = prevRt.state == targetState && prevRt.stateEndsElapsedMs > nowElapsed
+            val code: String
+            val brief: String
+            if (targetState == AnchorState.GEMINI_PLAN_PASS) {
+                code = ""
+                brief = AnchorStore.buildPlanBrief(app, nowWall)
+            } else {
+                val pair = AnchorStore.buildVerifyBrief(app, nowWall)
+                code = pair.first
+                brief = pair.second
+            }
+
+            // Copy brief on fresh entry OR if user clipboard doesn't hold a valid receipt yet
+            if (!alreadyActive || AnchorStore.lastOwnWrittenClipboard.isBlank()) {
+                copyToClipboard(app, brief, label = if (targetState == AnchorState.GEMINI_PLAN_PASS) "语锚·定计划简报" else "语锚·验收简报")
+            }
 
             AnchorStore.updateRuntime(app) { rt ->
-                AnchorStateMachine.enterGeminiTextPass(rt, nowElapsed, cfg.geminiPassDurationMin)
+                AnchorStateMachine.enterOrResumeGeminiWindow(
+                    runtime = rt,
+                    nowElapsedMs = nowElapsed,
+                    targetState = targetState,
+                    durationMin = cfg.geminiPassDurationMin,
+                    code = code,
+                )
             }
             AnchorStore.lastGeminiForegroundWallMs = nowWall
 
             ProxyGate.ensureProxyThen(app) {
                 val opened = startGeminiActivityNoReset(app)
+                val leftMin = (AnchorStateMachine.stateRemainingSec(AnchorStore.runtime, SystemClock.elapsedRealtime()) / 60).coerceAtLeast(1)
                 if (opened) {
-                    Toast.makeText(app, "已复制【DFY_BRIEF】(CODE:$code)，限时 ${cfg.geminiPassDurationMin} 分钟", Toast.LENGTH_SHORT).show()
+                    val tip = if (alreadyActive) {
+                        "回到 Gemini（保留原倒计时剩 ${leftMin}m${if (code.isNotBlank()) " | CODE:$code" else ""}）"
+                    } else if (targetState == AnchorState.GEMINI_PLAN_PASS) {
+                        "已复制定计划简报，限时 ${cfg.geminiPassDurationMin} 分钟"
+                    } else {
+                        "已复制验收简报 (CODE:$code)，限时 ${cfg.geminiPassDurationMin} 分钟"
+                    }
+                    Toast.makeText(app, tip, Toast.LENGTH_SHORT).show()
                 } else {
-                    Toast.makeText(app, "未检测到官方 Gemini App，【DFY_BRIEF】已写入剪贴板", Toast.LENGTH_LONG).show()
+                    Toast.makeText(app, "未检测到官方 Gemini App，简报已写入剪贴板", Toast.LENGTH_LONG).show()
                 }
                 onDone?.invoke(opened, code)
             }

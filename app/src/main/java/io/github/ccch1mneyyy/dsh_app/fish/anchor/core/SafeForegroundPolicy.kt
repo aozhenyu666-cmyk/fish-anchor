@@ -4,8 +4,8 @@ package io.github.ccch1mneyyy.dsh_app.fish.anchor.core
  * Pure JVM-testable multi-window foreground policy.
  * - Permanently excludes floating-window / split-screen helpers (`com.vivo.smartmultiwindow`, `com.vivo.floatingwindow`)
  *   so entertainment floating windows cannot hide behind safe apps.
- * - Dynamically attaches camera/gallery/file-picker/proxy packages ONLY during `GEMINI_TEXT_PASS`.
- * - Enforces `pureBrickMode` (blocks dialer/SMS/launcher/custom whitelist except 15s emergency).
+ * - Gemini PLAN/VERIFY windows allow Gemini (`bard` + `googlequicksearchbox` + `gms`), camera, gallery, pickers,
+ *   IME, permission dialogs, systemui, and bound proxy.
  */
 object SafeForegroundPolicy {
     val OWN_PACKAGES = setOf(
@@ -138,7 +138,7 @@ object SafeForegroundPolicy {
         val p = pkg?.trim().orEmpty()
         if (p.isEmpty()) return false
         if (p in GeminiNodeMatcher.GEMINI_PACKAGES) return true
-        if (p == "com.google.android.gms") return true
+        if (p == "com.google.android.gms" || p == "com.android.systemui") return true
         if (p in PROXY_PACKAGES || (boundProxy.isNotBlank() && p == boundProxy.trim())) return true
         return isGeminiCompanionMediaPkg(p)
     }
@@ -174,10 +174,10 @@ object SafeForegroundPolicy {
 
             val allowedForState = when (state) {
                 AnchorState.SILENCE_3M,
-                AnchorState.FLIP_CHOICE,
+                AnchorState.FOCUS_BLOCK,
                 AnchorState.FALLBACK_TASK -> false
 
-                AnchorState.DEFAULT_LOCK -> {
+                AnchorState.IDLE_STANDBY -> {
                     if (config.pureBrickMode) {
                         false
                     } else {
@@ -187,7 +187,8 @@ object SafeForegroundPolicy {
                     }
                 }
 
-                AnchorState.GEMINI_TEXT_PASS -> {
+                AnchorState.GEMINI_PLAN_PASS,
+                AnchorState.GEMINI_VERIFY_PASS -> {
                     isGeminiPassCompanion(pkg, config.boundProxyPackage) ||
                         (!config.pureBrickMode && pkg == "com.android.settings")
                 }
@@ -195,6 +196,7 @@ object SafeForegroundPolicy {
                 AnchorState.GEMINI_LIVE_WATCH -> {
                     GeminiNodeMatcher.isGeminiPackage(pkg) ||
                         pkg == "com.google.android.gms" ||
+                        pkg == "com.android.systemui" ||
                         pkg in PROXY_PACKAGES ||
                         (config.boundProxyPackage.isNotBlank() && pkg == config.boundProxyPackage.trim()) ||
                         (!config.pureBrickMode && config.customWhitelistPackages.any { it == pkg })

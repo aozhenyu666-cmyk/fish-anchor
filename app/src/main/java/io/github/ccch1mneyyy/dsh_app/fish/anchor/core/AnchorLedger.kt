@@ -11,6 +11,9 @@ data class ReceiptRecord(
     val code: String,
     val result: String,
     val task: String,
+    val did: String = "",
+    val score: Int = 0,
+    val breakpoint: String = "",
     val rewardMin: Int,
     val nextTask: String = "",
 ) {
@@ -20,6 +23,9 @@ data class ReceiptRecord(
         "code" to code,
         "result" to result,
         "task" to task,
+        "did" to did,
+        "score" to score,
+        "breakpoint" to breakpoint,
         "rewardMin" to rewardMin,
         "nextTask" to nextTask,
     )
@@ -27,14 +33,19 @@ data class ReceiptRecord(
     companion object {
         fun fromMap(m: Map<*, *>): ReceiptRecord? {
             val task = (m["task"] as? String)?.trim().orEmpty()
+            val did = (m["did"] as? String)?.trim().orEmpty()
             val code = (m["code"] as? String)?.trim().orEmpty()
-            if (task.isEmpty() || code.isEmpty()) return null
+            val summary = did.ifBlank { task }
+            if (summary.isEmpty() || code.isEmpty()) return null
             return ReceiptRecord(
                 atWall = (m["atWall"] as? Number)?.toLong() ?: 0L,
                 day = (m["day"] as? String).orEmpty(),
                 code = code,
                 result = (m["result"] as? String)?.ifBlank { "PASS" } ?: "PASS",
-                task = task,
+                task = task.ifBlank { did },
+                did = did.ifBlank { task },
+                score = ((m["score"] as? Number)?.toInt() ?: 0).coerceIn(0, 100),
+                breakpoint = (m["breakpoint"] as? String).orEmpty(),
                 rewardMin = ((m["rewardMin"] as? Number)?.toInt() ?: 0).coerceAtLeast(0),
                 nextTask = (m["nextTask"] as? String).orEmpty(),
             )
@@ -64,6 +75,51 @@ data class EmergencyRecord(
                 day = (m["day"] as? String).orEmpty(),
                 durationMin = ((m["durationMin"] as? Number)?.toInt() ?: 3).coerceAtLeast(1),
                 reason = (m["reason"] as? String).orEmpty().ifBlank { "长按15秒紧急救急" },
+            )
+        }
+    }
+}
+
+data class FallbackLedger(
+    val day: String = "",
+    val countToday: Int = 0,
+    val lastActionWasFallback: Boolean = false,
+) {
+    fun normalizedForDay(today: String): FallbackLedger =
+        if (day == today) this else FallbackLedger(day = today, countToday = 0, lastActionWasFallback = lastActionWasFallback)
+
+    fun canStartFallback(today: String, dailyCap: Int = 2): Pair<Boolean, String> {
+        val norm = normalizedForDay(today)
+        if (norm.lastActionWasFallback) {
+            return false to "禁止连续触发保底任务！本轮请先回常规执行块或进 Gemini 定计划。"
+        }
+        if (norm.countToday >= dailyCap.coerceIn(1, 4)) {
+            return false to "今日固定保底任务已达上限（${norm.countToday}/$dailyCap 次），拒绝套利。"
+        }
+        return true to "ok"
+    }
+
+    fun recordCompleted(today: String): FallbackLedger {
+        val norm = normalizedForDay(today)
+        return FallbackLedger(day = today, countToday = norm.countToday + 1, lastActionWasFallback = true)
+    }
+
+    fun clearConsecutiveOnRealPass(today: String): FallbackLedger =
+        normalizedForDay(today).copy(lastActionWasFallback = false)
+
+    fun toMap(): Map<String, Any?> = linkedMapOf(
+        "day" to day,
+        "countToday" to countToday,
+        "lastActionWasFallback" to lastActionWasFallback,
+    )
+
+    companion object {
+        fun fromMap(m: Map<*, *>?): FallbackLedger {
+            if (m == null) return FallbackLedger()
+            return FallbackLedger(
+                day = (m["day"] as? String).orEmpty(),
+                countToday = ((m["countToday"] as? Number)?.toInt() ?: 0).coerceAtLeast(0),
+                lastActionWasFallback = m["lastActionWasFallback"] == true,
             )
         }
     }
@@ -108,26 +164,31 @@ data class DailyAnchorStats(
 }
 
 /**
- * Immutable-append local ledger for passed Gemini receipts, 15s emergencies, Live duration, and active target.
+ * Immutable-append local ledger for verified 【DFY_PASS】 receipts, breakpoints,
+ * 15s emergencies, and anti-arbitrage FallbackLedger.
  */
 data class AnchorLedger(
     val receipts: List<ReceiptRecord> = emptyList(),
     val emergencies: List<EmergencyRecord> = emptyList(),
     val dailyStats: Map<String, DailyAnchorStats> = emptyMap(),
+    val fallbackLedger: FallbackLedger = FallbackLedger(),
     val currentNextTask: String = "",
 ) {
     fun statsFor(day: String): DailyAnchorStats = dailyStats[day] ?: DailyAnchorStats(day = day)
 
     fun recordReceipt(record: ReceiptRecord, day: String): AnchorLedger {
         val cur = statsFor(day)
+        val isRealPass = record.result == "PASS"
         val updated = cur.copy(
-            passedCount = cur.passedCount + if (record.result == "PASS") 1 else 0,
+            passedCount = cur.passedCount + if (isRealPass) 1 else 0,
             rewardGrantedMin = cur.rewardGrantedMin + record.rewardMin.coerceAtLeast(0),
         )
-        val nextTask = record.nextTask.trim().ifBlank { currentNextTask }
+        val nextTask = record.nextTask.trim().ifBlank { record.breakpoint.trim() }.ifBlank { currentNextTask }
+        val nextFb = if (isRealPass) fallbackLedger.clearConsecutiveOnRealPass(day) else fallbackLedger
         return copy(
             receipts = (receipts + record).takeLast(200),
             dailyStats = pruneDays(dailyStats + (day to updated)),
+            fallbackLedger = nextFb,
             currentNextTask = nextTask,
         )
     }
@@ -163,7 +224,10 @@ data class AnchorLedger(
             fallbackCompletedCount = cur.fallbackCompletedCount + 1,
             rewardGrantedMin = cur.rewardGrantedMin + rewardMin.coerceAtLeast(0),
         )
-        return copy(dailyStats = pruneDays(dailyStats + (day to updated)))
+        return copy(
+            dailyStats = pruneDays(dailyStats + (day to updated)),
+            fallbackLedger = fallbackLedger.recordCompleted(day),
+        )
     }
 
     fun addLiveEffectiveSec(day: String, addSec: Int): AnchorLedger {
@@ -172,9 +236,7 @@ data class AnchorLedger(
         return copy(dailyStats = pruneDays(dailyStats + (day to cur.copy(liveEffectiveSec = cur.liveEffectiveSec + addSec))))
     }
 
-    fun setNextTask(next: String): AnchorLedger = copy(currentNextTask = next.trim().take(160))
-
-    fun toObsidianMarkdown(day: String, tz: TimeZone = TimeZone.getTimeZone("Asia/Shanghai")): String {
+    fun toObsidianMarkdown(day: String, lastBreakpoint: String = "", tz: TimeZone = TimeZone.getTimeZone("Asia/Shanghai")): String {
         val st = statsFor(day)
         val todayReceipts = receipts.filter { it.day == day }
         val todayEmergencies = emergencies.filter { it.day == day }
@@ -186,15 +248,16 @@ data class AnchorLedger(
             appendLine("- Live 盯梢有效时长：**${formatDuration(st.liveEffectiveSec)}**")
             appendLine("- 保底任务过关：**${st.fallbackCompletedCount} 次** ｜ 3 分钟静默翻转：**${st.silenceFlipCount} 次**")
             appendLine("- 空手而归：**${st.emptyHandedCount} 次** ｜ 15 秒应急救急：**${st.emergencyCount} 次** ｜ 撞锁拦截：**${st.lockInterceptCount} 次**")
-            if (currentNextTask.isNotBlank()) {
-                appendLine("- 当前锁定下一手：`「$currentNextTask」`")
+            if (lastBreakpoint.isNotBlank()) {
+                appendLine("- 最新断点：`「$lastBreakpoint」`")
             }
             if (todayReceipts.isNotEmpty()) {
                 appendLine()
                 appendLine("## 过关回执明细")
                 todayReceipts.forEach { r ->
                     val t = if (r.atWall > 0L) fmt.format(Date(r.atWall)) else "--:--"
-                    appendLine("- `$t` [${r.code}/${r.result}] ${r.task}（+${r.rewardMin}m）")
+                    val bp = if (r.breakpoint.isNotBlank()) " ｜ 断点: ${r.breakpoint}" else ""
+                    appendLine("- `$t` [${r.code} / ${r.score}分] ${r.did.ifBlank { r.task }}（+${r.rewardMin}m$bp）")
                 }
             }
             if (todayEmergencies.isNotEmpty()) {
@@ -213,6 +276,7 @@ data class AnchorLedger(
             "receipts" to receipts.map { it.toMap() },
             "emergencies" to emergencies.map { it.toMap() },
             "dailyStats" to dailyStats.mapValues { it.value.toMap() },
+            "fallbackLedger" to fallbackLedger.toMap(),
             "currentNextTask" to currentNextTask,
         ),
     )
@@ -250,11 +314,13 @@ data class AnchorLedger(
                     if (day.isNotEmpty()) stats[day] = DailyAnchorStats.fromMap(day, vm)
                 }
             }
+            val fb = FallbackLedger.fromMap(m["fallbackLedger"] as? Map<*, *>)
             val nextTask = (m["currentNextTask"] as? String).orEmpty()
             return AnchorLedger(
                 receipts = recs,
                 emergencies = ems,
                 dailyStats = stats,
+                fallbackLedger = fb,
                 currentNextTask = nextTask,
             )
         }

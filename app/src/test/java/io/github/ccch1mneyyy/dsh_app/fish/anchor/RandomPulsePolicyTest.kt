@@ -3,6 +3,8 @@ package io.github.ccch1mneyyy.dsh_app.fish.anchor
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorConfig
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorState
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.FragmentItem
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PlanBlock
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PlanQueueState
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RandomPulsePolicy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -27,10 +29,10 @@ class RandomPulsePolicyTest {
     }
 
     @Test
-    fun `random silence only fires in DEFAULT_LOCK and active window`() {
+    fun `random silence only fires in IDLE_STANDBY and active window`() {
         assertTrue(
             RandomPulsePolicy.shouldTriggerRandomSilence(
-                state = AnchorState.DEFAULT_LOCK,
+                state = AnchorState.IDLE_STANDBY,
                 minuteOfDay = 14 * 60,
                 nowElapsedMs = 5_000_000L,
                 nextRandomPulseElapsedMs = 4_900_000L,
@@ -40,7 +42,7 @@ class RandomPulsePolicyTest {
         )
         assertFalse(
             RandomPulsePolicy.shouldTriggerRandomSilence(
-                state = AnchorState.GEMINI_TEXT_PASS,
+                state = AnchorState.FOCUS_BLOCK,
                 minuteOfDay = 14 * 60,
                 nowElapsedMs = 5_000_000L,
                 nextRandomPulseElapsedMs = 4_900_000L,
@@ -50,7 +52,7 @@ class RandomPulsePolicyTest {
         )
         assertFalse(
             RandomPulsePolicy.shouldTriggerRandomSilence(
-                state = AnchorState.DEFAULT_LOCK,
+                state = AnchorState.IDLE_STANDBY,
                 minuteOfDay = 23 * 60 + 30,
                 nowElapsedMs = 5_000_000L,
                 nextRandomPulseElapsedMs = 4_900_000L,
@@ -61,13 +63,27 @@ class RandomPulsePolicyTest {
     }
 
     @Test
-    fun `pickFlipTarget selects breather only after at least 1 pass today`() {
+    fun `pickFocusTarget prioritizes unique active PlanBlock then Inbox #1 then scalpel`() {
         val frags = listOf(FragmentItem(id = "f1", text = "完成两期比重差练习", pinned = true))
-        val target = RandomPulsePolicy.pickFlipTarget(frags, "", passedToday = 0, roll = 95)
-        assertFalse(target.isBreather)
+        val queue = PlanQueueState(
+            blocks = listOf(
+                PlanBlock("b1", "行测第一块", 35, "交答题卡照片", 15, PlanBlock.STATUS_ACTIVE),
+                PlanBlock("b2", "隐藏第二块", 40, "交笔记截图", 20, PlanBlock.STATUS_PENDING),
+            ),
+            lastBreakpoint = "停在第12题",
+        )
+        val realTarget = RandomPulsePolicy.pickFocusTarget(queue, frags, roll = 5)
+        assertTrue(realTarget.isRealPlanBlock)
+        assertEquals("行测第一块", realTarget.title)
+        assertEquals("交答题卡照片", realTarget.deliverable)
+        assertEquals("停在第12题", realTarget.breakpointHint)
 
-        val breather = RandomPulsePolicy.pickFlipTarget(frags, "", passedToday = 1, roll = 95)
-        assertTrue(breather.isBreather)
-        assertEquals("随机彩蛋 · 合法喘息", breather.badge)
+        val inboxTarget = RandomPulsePolicy.pickFocusTarget(PlanQueueState(), frags, roll = 5)
+        assertFalse(inboxTarget.isRealPlanBlock)
+        assertTrue(inboxTarget.title.contains("完成两期比重差练习"))
+
+        val scalpelTarget = RandomPulsePolicy.pickFocusTarget(PlanQueueState(), emptyList(), roll = 5)
+        assertFalse(scalpelTarget.isRealPlanBlock)
+        assertTrue(scalpelTarget.badge.startsWith("兜底引子"))
     }
 }

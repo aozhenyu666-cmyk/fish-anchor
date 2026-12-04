@@ -15,7 +15,9 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DiagnosticBlackbox
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.FragmentItem
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.FragmentPacker
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LiveSignalsSnapshot
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MaintenanceWindowPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NoncePoolState
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PlanQueueState
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RandomPulsePolicy
 import java.io.File
 import java.text.SimpleDateFormat
@@ -35,6 +37,7 @@ object AnchorStore {
 
     @Volatile private var cachedConfig = AnchorConfig()
     @Volatile private var cachedLedger = AnchorLedger()
+    @Volatile private var cachedQueue = PlanQueueState()
     @Volatile private var cachedFragments = emptyList<FragmentItem>()
     @Volatile private var cachedTemplates = BriefTemplate.DEFAULTS
     @Volatile private var cachedNonces = NoncePoolState()
@@ -65,6 +68,7 @@ object AnchorStore {
             dir = File(appCtx.filesDir, "fish_anchor").apply { mkdirs() }
             cachedConfig = AnchorConfig.fromJson(readFile("config.json"))
             cachedLedger = AnchorLedger.fromJson(readFile("ledger.json"))
+            cachedQueue = PlanQueueState.fromJson(readFile("queue.json"))
             cachedFragments = FragmentItem.decodeList(readFile("fragments.json"))
             cachedTemplates = BriefTemplate.decodeList(readFile("templates.json"))
             cachedNonces = NoncePoolState.fromJson(readFile("nonces.json")).pruned(System.currentTimeMillis())
@@ -86,21 +90,28 @@ object AnchorStore {
                 AnchorRuntimeState()
             } else {
                 val stName = (m["state"] as? String).orEmpty()
-                val st = AnchorState.entries.firstOrNull { it.name == stName } ?: AnchorState.DEFAULT_LOCK
+                val st = AnchorState.entries.firstOrNull { it.name == stName } ?: AnchorState.IDLE_STANDBY
                 val savedUptimeCheck = (m["savedElapsedMs"] as? Number)?.toLong() ?: 0L
                 val rebooted = savedUptimeCheck > nowElapsed + 5_000L
                 val remMs = ((m["remainingMs"] as? Number)?.toLong() ?: 0L).coerceAtLeast(0L)
                 val cooldownRemMs = ((m["cooldownRemainingMs"] as? Number)?.toLong() ?: 0L).coerceAtLeast(0L)
                 val focusRemMs = ((m["fallbackFocusRemainingMs"] as? Number)?.toLong() ?: 0L).coerceAtLeast(0L)
-                val restoredState = if (rebooted && st == AnchorState.REWARD_PASS) AnchorState.DEFAULT_LOCK else st
+                val retryRemMs = ((m["retrySilenceRemainingMs"] as? Number)?.toLong() ?: 0L).coerceAtLeast(0L)
+                val dwellElapsed = ((m["geminiDwellElapsedMs"] as? Number)?.toLong() ?: 0L).coerceAtLeast(0L)
+                val restoredState = if (rebooted && st == AnchorState.REWARD_PASS) AnchorState.IDLE_STANDBY else st
                 val endsAt = if (remMs > 0L) nowElapsed + remMs else 0L
                 val cooldownAt = if (cooldownRemMs > 0L) nowElapsed + cooldownRemMs else 0L
                 val focusAt = if (focusRemMs > 0L) nowElapsed + focusRemMs else 0L
+                val retryAt = if (retryRemMs > 0L) nowElapsed + retryRemMs else 0L
+                val winStart = if (!rebooted && dwellElapsed > 0L) (nowElapsed - dwellElapsed).coerceAtLeast(1L) else 0L
                 AnchorRuntimeState(
                     state = restoredState,
                     stateEndsElapsedMs = endsAt,
+                    geminiWindowStartedElapsedMs = winStart,
+                    activeWindowCode = (m["activeWindowCode"] as? String).orEmpty(),
                     geminiCooldownUntilElapsedMs = cooldownAt,
                     consecutiveEmptyHanded = ((m["consecutiveEmptyHanded"] as? Number)?.toInt() ?: 0).coerceAtLeast(0),
+                    retrySilenceAtElapsedMs = retryAt,
                     lastTriggeredScheduleKey = (m["lastTriggeredScheduleKey"] as? String).orEmpty(),
                     fallbackSolvedCount = ((m["fallbackSolvedCount"] as? Number)?.toInt() ?: 0).coerceAtLeast(0),
                     fallbackFocusEndsElapsedMs = focusAt,
@@ -119,12 +130,16 @@ object AnchorStore {
         val nowElapsed = SystemClock.elapsedRealtime()
         synchronized(lock) {
             val rt = runtime
+            val dwellMs = if (rt.geminiWindowStartedElapsedMs > 0L) (nowElapsed - rt.geminiWindowStartedElapsedMs).coerceAtLeast(0L) else 0L
             val map = linkedMapOf(
                 "state" to rt.state.name,
                 "savedElapsedMs" to nowElapsed,
                 "remainingMs" to (rt.stateEndsElapsedMs - nowElapsed).coerceAtLeast(0L),
+                "geminiDwellElapsedMs" to dwellMs,
+                "activeWindowCode" to rt.activeWindowCode,
                 "cooldownRemainingMs" to (rt.geminiCooldownUntilElapsedMs - nowElapsed).coerceAtLeast(0L),
                 "consecutiveEmptyHanded" to rt.consecutiveEmptyHanded,
+                "retrySilenceRemainingMs" to (rt.retrySilenceAtElapsedMs - nowElapsed).coerceAtLeast(0L),
                 "lastTriggeredScheduleKey" to rt.lastTriggeredScheduleKey,
                 "fallbackSolvedCount" to rt.fallbackSolvedCount,
                 "fallbackFocusRemainingMs" to (rt.fallbackFocusEndsElapsedMs - nowElapsed).coerceAtLeast(0L),
@@ -155,19 +170,42 @@ object AnchorStore {
         return cachedConfig
     }
 
-    fun updateConfig(context: Context, transform: (AnchorConfig) -> AnchorConfig): AnchorConfig {
+    /**
+     * Enforces maintenance window protection on locked fields outside 22:00–22:30 once sealed.
+     */
+    fun updateConfig(context: Context, transform: (AnchorConfig) -> AnchorConfig): Pair<AnchorConfig, Boolean> {
         init(context)
-        val next = synchronized(lock) {
-            val updated = transform(cachedConfig).normalized()
-            cachedConfig = updated
-            writeFile("config.json", updated.toJson())
-            if (updated.randomSilenceEnabled && runtime.nextRandomPulseElapsedMs <= 0L) {
+        val minOfDay = minuteOfDay()
+        val result: Pair<AnchorConfig, Boolean>
+        synchronized(lock) {
+            val proposed = transform(cachedConfig).normalized()
+            val (enforced, blocked) = MaintenanceWindowPolicy.enforceProtectedUpdate(cachedConfig, proposed, minOfDay)
+            cachedConfig = enforced
+            writeFile("config.json", enforced.toJson())
+            if (enforced.randomSilenceEnabled && runtime.nextRandomPulseElapsedMs <= 0L) {
                 runtime = runtime.copy(
-                    nextRandomPulseElapsedMs = RandomPulsePolicy.computeNextPulseElapsedMs(SystemClock.elapsedRealtime(), updated),
+                    nextRandomPulseElapsedMs = RandomPulsePolicy.computeNextPulseElapsedMs(SystemClock.elapsedRealtime(), enforced),
                 )
-            } else if (!updated.randomSilenceEnabled) {
+            } else if (!enforced.randomSilenceEnabled) {
                 runtime = runtime.copy(nextRandomPulseElapsedMs = 0L)
             }
+            result = enforced to blocked
+        }
+        notifyChanged()
+        return result
+    }
+
+    fun queue(context: Context): PlanQueueState {
+        init(context)
+        return cachedQueue
+    }
+
+    fun updateQueue(context: Context, transform: (PlanQueueState) -> PlanQueueState): PlanQueueState {
+        init(context)
+        val next = synchronized(lock) {
+            val updated = transform(cachedQueue)
+            cachedQueue = updated
+            writeFile("queue.json", updated.toJson())
             updated
         }
         notifyChanged()
@@ -193,9 +231,7 @@ object AnchorStore {
 
     fun persistLedgerNow(context: Context) {
         init(context)
-        synchronized(lock) {
-            writeFile("ledger.json", cachedLedger.toJson())
-        }
+        synchronized(lock) { writeFile("ledger.json", cachedLedger.toJson()) }
     }
 
     fun fragments(context: Context): List<FragmentItem> {
@@ -281,28 +317,27 @@ object AnchorStore {
         return extraCommand
     }
 
-    fun setExtraCommand(context: Context, text: String) {
-        init(context)
-        synchronized(lock) {
-            extraCommand = text.trim()
-            writeFile("extra_command.txt", extraCommand)
-        }
-        notifyChanged()
-    }
-
     fun nonces(context: Context): NoncePoolState {
         init(context)
         return cachedNonces
     }
 
-    fun issueOrReuseNonce(context: Context, nowWall: Long = System.currentTimeMillis()): String {
+    fun issueOrReuseNonceForWindow(context: Context, nowWall: Long = System.currentTimeMillis()): String {
         init(context)
+        val boundCode = runtime.activeWindowCode.trim().uppercase()
         val code: String
         synchronized(lock) {
-            val (nextPool, issued) = cachedNonces.issueOrReuse(nowWall)
-            cachedNonces = nextPool
-            writeFile("nonces.json", nextPool.toJson())
-            code = issued
+            if (boundCode.length == 4 && boundCode !in cachedNonces.consumed) {
+                val ensured = cachedNonces.ensureSpecificCode(boundCode, nowWall)
+                cachedNonces = ensured
+                writeFile("nonces.json", ensured.toJson())
+                code = boundCode
+            } else {
+                val (nextPool, issued) = cachedNonces.issueOrReuse(nowWall)
+                cachedNonces = nextPool
+                writeFile("nonces.json", nextPool.toJson())
+                code = issued
+            }
         }
         notifyChanged()
         return code
@@ -317,21 +352,29 @@ object AnchorStore {
         notifyChanged()
     }
 
-    fun buildTextBrief(context: Context, nowWall: Long = System.currentTimeMillis()): Pair<String, String> {
+    fun buildPlanBrief(context: Context, nowWall: Long = System.currentTimeMillis()): String {
         init(context)
-        val code = issueOrReuseNonce(context, nowWall)
         val day = todayKey(nowWall)
-        val ld = ledger(context)
-        val st = ld.statsFor(day)
-        val frags = openFragmentsSorted(context)
-        val brief = ClipboardProtocol.buildBrief(
+        return ClipboardProtocol.buildPlanBrief(
+            nowWall = nowWall,
+            day = day,
+            ledger = ledger(context),
+            planQueue = queue(context),
+            openFragments = openFragmentsSorted(context),
+        )
+    }
+
+    fun buildVerifyBrief(context: Context, nowWall: Long = System.currentTimeMillis()): Pair<String, String> {
+        init(context)
+        val code = issueOrReuseNonceForWindow(context, nowWall)
+        val day = todayKey(nowWall)
+        val brief = ClipboardProtocol.buildVerifyBrief(
             nonce = code,
             nowWall = nowWall,
             day = day,
-            ledger = ld,
-            openFragments = frags,
-            emptyHandedToday = st.emptyHandedCount,
-            emergencyToday = st.emergencyCount,
+            ledger = ledger(context),
+            planQueue = queue(context),
+            openFragments = openFragmentsSorted(context),
         )
         return code to brief
     }
@@ -363,12 +406,13 @@ object AnchorStore {
     }
 
     fun shouldAutoCheckClipboardOnReturn(nowWall: Long = System.currentTimeMillis()): Boolean {
-        val recentGemini = lastGeminiForegroundWallMs > 0L && (nowWall - lastGeminiForegroundWallMs) <= 30_000L
+        val recentGemini = lastGeminiForegroundWallMs > 0L && (nowWall - lastGeminiForegroundWallMs) <= 35_000L
         val debounceOk = (nowWall - lastClipboardCheckWallMs) >= 1_200L
         val st = runtime.state
-        val relevantState = st == AnchorState.GEMINI_TEXT_PASS ||
-            st == AnchorState.DEFAULT_LOCK ||
-            st == AnchorState.FLIP_CHOICE
+        val relevantState = st == AnchorState.GEMINI_PLAN_PASS ||
+            st == AnchorState.GEMINI_VERIFY_PASS ||
+            st == AnchorState.IDLE_STANDBY ||
+            st == AnchorState.FOCUS_BLOCK
         return recentGemini && debounceOk && relevantState
     }
 
@@ -380,9 +424,6 @@ object AnchorStore {
         cal.timeInMillis = nowWall
         return cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
     }
-
-    fun formatTime(nowWall: Long): String =
-        SimpleDateFormat("HH:mm:ss", Locale.US).apply { timeZone = tzBeijing }.format(Date(nowWall))
 
     private fun readFile(name: String): String = runCatching {
         val f = File(dir, name)

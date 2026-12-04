@@ -16,10 +16,16 @@ import java.util.TimeZone
 object KeepAliveWatchdog {
     const val ACTION_KEEPALIVE_ALARM = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_KEEPALIVE_ALARM"
     const val ACTION_SILENCE_ALARM = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_SILENCE_ALARM"
+    const val ACTION_REFREEZE_ALARM = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_REFREEZE_ALARM"
+    const val ACTION_RETRY_SILENCE_ALARM = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_RETRY_SILENCE_ALARM"
+
     private const val JOB_ID = 42091
     private const val REQ_PERIODIC_ALARM = 42092
     private const val REQ_IMMEDIATE_RESTART = 42093
     private const val REQ_SILENCE_ALARM = 42094
+    private const val REQ_SHOW_INTENT = 42095
+    private const val REQ_REFREEZE_ALARM = 42096
+    private const val REQ_RETRY_SILENCE_ALARM = 42097
     private const val PERIODIC_INTERVAL_MS = 5 * 60_000L
     private const val JOB_INTERVAL_MS = 15 * 60_000L
 
@@ -53,6 +59,39 @@ object KeepAliveWatchdog {
         }
     }
 
+    fun scheduleRefreezeAlarm(context: Context, triggerAtWallMs: Long, isEmergency: Boolean = false) {
+        val app = context.applicationContext ?: context
+        val intent = Intent(app, KeepAliveWatchdogReceiver::class.java).apply {
+            action = ACTION_REFREEZE_ALARM
+            putExtra("isEmergency", isEmergency)
+        }
+        val pi = PendingIntent.getBroadcast(
+            app,
+            REQ_REFREEZE_ALARM,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        scheduleExactOrIdle(app, triggerAtWallMs, pi)
+    }
+
+    fun cancelRefreezeAlarm(context: Context) {
+        val app = context.applicationContext ?: context
+        val am = app.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        runCatching { am.cancel(alarmPendingIntent(app, ACTION_REFREEZE_ALARM, REQ_REFREEZE_ALARM)) }
+    }
+
+    fun scheduleRetrySilenceAlarm(context: Context, triggerAtWallMs: Long) {
+        val app = context.applicationContext ?: context
+        val pi = alarmPendingIntent(app, ACTION_RETRY_SILENCE_ALARM, REQ_RETRY_SILENCE_ALARM)
+        scheduleExactOrIdle(app, triggerAtWallMs, pi)
+    }
+
+    fun cancelRetrySilenceAlarm(context: Context) {
+        val app = context.applicationContext ?: context
+        val am = app.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        runCatching { am.cancel(alarmPendingIntent(app, ACTION_RETRY_SILENCE_ALARM, REQ_RETRY_SILENCE_ALARM)) }
+    }
+
     fun scheduleNextSilenceAlarm(context: Context) {
         val app = context.applicationContext ?: context
         AnchorStore.init(app)
@@ -82,20 +121,25 @@ object KeepAliveWatchdog {
             }
         }
         if (bestTrigger == Long.MAX_VALUE) return
+        scheduleExactOrIdle(app, bestTrigger, pi)
+    }
+
+    private fun scheduleExactOrIdle(app: Context, triggerAtWallMs: Long, pi: PendingIntent) {
+        val am = app.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
         val showIntent = PendingIntent.getActivity(
             app,
-            42095,
+            REQ_SHOW_INTENT,
             Intent(app, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         runCatching {
             val canExact = Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()
             if (canExact) {
-                am.setAlarmClock(AlarmManager.AlarmClockInfo(bestTrigger, showIntent), pi)
+                am.setAlarmClock(AlarmManager.AlarmClockInfo(triggerAtWallMs, showIntent), pi)
             } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, bestTrigger, pi)
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtWallMs, pi)
             } else {
-                am.set(AlarmManager.RTC_WAKEUP, bestTrigger, pi)
+                am.set(AlarmManager.RTC_WAKEUP, triggerAtWallMs, pi)
             }
         }
     }
@@ -106,6 +150,8 @@ object KeepAliveWatchdog {
         runCatching { am?.cancel(alarmPendingIntent(app, ACTION_KEEPALIVE_ALARM, REQ_PERIODIC_ALARM)) }
         runCatching { am?.cancel(alarmPendingIntent(app, ACTION_KEEPALIVE_ALARM, REQ_IMMEDIATE_RESTART)) }
         runCatching { am?.cancel(alarmPendingIntent(app, ACTION_SILENCE_ALARM, REQ_SILENCE_ALARM)) }
+        runCatching { am?.cancel(alarmPendingIntent(app, ACTION_REFREEZE_ALARM, REQ_REFREEZE_ALARM)) }
+        runCatching { am?.cancel(alarmPendingIntent(app, ACTION_RETRY_SILENCE_ALARM, REQ_RETRY_SILENCE_ALARM)) }
         val scheduler = app.getSystemService(Context.JOB_SCHEDULER_SERVICE) as? JobScheduler
         runCatching { scheduler?.cancel(JOB_ID) }
     }

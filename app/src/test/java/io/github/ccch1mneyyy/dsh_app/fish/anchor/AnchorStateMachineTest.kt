@@ -10,7 +10,6 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LiveSignalsSnapshot
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SafeForegroundPolicy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -22,6 +21,8 @@ class AnchorStateMachineTest {
         allowPhoneSms = true,
         randomSilenceEnabled = false,
         scheduledSilenceMinutes = listOf(8 * 60 + 30),
+        retrySilenceDelayMin = 15,
+        geminiCooldownMin = 20,
     )
 
     private fun tick(
@@ -29,6 +30,8 @@ class AnchorStateMachineTest {
         rt: AnchorRuntimeState,
         cfg: AnchorConfig = baseCfg,
         signals: LiveSignalsSnapshot = LiveSignalsSnapshot(frontPackage = "com.vivo.launcher", visibleAppPackages = setOf("com.vivo.launcher")),
+        hasActivePlan: Boolean = false,
+        currentBlockDurationMin: Int = 35,
         minuteOfDay: Int = 10 * 60,
         dtSec: Int = 2,
     ) = AnchorStateMachine.evaluateTick(
@@ -41,6 +44,8 @@ class AnchorStateMachineTest {
             config = cfg,
             runtime = rt,
             signals = signals,
+            hasActivePlan = hasActivePlan,
+            currentBlockDurationMin = currentBlockDurationMin,
             ownPackage = ownPkg,
             ownUiResumed = false,
             calibratorShowing = false,
@@ -48,19 +53,18 @@ class AnchorStateMachineTest {
     )
 
     @Test
-    fun `collision 3 hits triggers 3m silence and flips in place after 180s`() {
+    fun `collision 3 hits triggers 3m silence and auto pushes Gemini plan when no plan`() {
         var rt = AnchorRuntimeState()
         val biliSignals = LiveSignalsSnapshot(
             frontPackage = "tv.danmaku.bili",
             visibleAppPackages = setOf("tv.danmaku.bili"),
         )
         val t1 = tick(10_000L, rt, signals = biliSignals)
-        assertEquals(AnchorState.DEFAULT_LOCK, t1.nextRuntime.state)
+        assertEquals(AnchorState.IDLE_STANDBY, t1.nextRuntime.state)
         assertEquals(AnchorAction.SHOW_LOCK_OR_SILENCE, t1.action)
         rt = t1.nextRuntime
 
         val t2 = tick(20_000L, rt, signals = biliSignals)
-        assertEquals(AnchorState.DEFAULT_LOCK, t2.nextRuntime.state)
         rt = t2.nextRuntime
 
         val t3 = tick(30_000L, rt, signals = biliSignals)
@@ -68,72 +72,146 @@ class AnchorStateMachineTest {
         assertTrue(t3.recordSilenceFlip)
         rt = t3.nextRuntime
 
-        val mid = tick(120_000L, rt, signals = LiveSignalsSnapshot(frontPackage = ownPkg, visibleAppPackages = setOf(ownPkg)))
-        assertEquals(AnchorState.SILENCE_3M, mid.nextRuntime.state)
-
-        val flipped = tick(30_000L + 180_000L, mid.nextRuntime, signals = LiveSignalsSnapshot(frontPackage = ownPkg, visibleAppPackages = setOf(ownPkg)))
-        assertEquals(AnchorState.FLIP_CHOICE, flipped.nextRuntime.state)
+        // After 180s with no active plan -> automatically pushes directly into Gemini Plan (does NOT idle)
+        val push = tick(30_000L + 180_000L, rt, hasActivePlan = false)
+        assertEquals(AnchorAction.AUTO_LAUNCH_GEMINI_PLAN, push.action)
+        assertEquals(AnchorState.GEMINI_PLAN_PASS, push.nextRuntime.state)
     }
 
     @Test
-    fun `scheduled silence fires once per day and cannot be bypassed by launcher`() {
+    fun `scheduled 08_30 silence with active plan enters FOCUS_BLOCK then auto launches verify`() {
         val rt = AnchorRuntimeState()
-        val out = tick(10_000L, rt, minuteOfDay = 8 * 60 + 30)
-        assertEquals(AnchorState.SILENCE_3M, out.nextRuntime.state)
-        assertTrue(out.recordSilenceFlip)
+        val start = tick(10_000L, rt, minuteOfDay = 8 * 60 + 30, hasActivePlan = true, currentBlockDurationMin = 35)
+        assertEquals(AnchorState.SILENCE_3M, start.nextRuntime.state)
+        assertTrue(start.recordSilenceFlip)
 
-        // Pressing Home during SILENCE_3M triggers immediate pullback
-        val escape = tick(15_000L, out.nextRuntime, minuteOfDay = 8 * 60 + 30)
+        // Pressing Home during SILENCE_3M triggers immediate zero-escape pullback
+        val escape = tick(15_000L, start.nextRuntime, minuteOfDay = 8 * 60 + 30, hasActivePlan = true)
         assertEquals(AnchorAction.SHOW_LOCK_OR_SILENCE, escape.action)
         assertEquals("com.vivo.launcher", escape.blockedPackage)
+
+        // End of 3m silence -> enters FOCUS_BLOCK for 35m and refreshes lock card to show unique active block
+        val focusStart = tick(10_000L + 180_000L, escape.nextRuntime, hasActivePlan = true, currentBlockDurationMin = 35)
+        assertEquals(AnchorState.FOCUS_BLOCK, focusStart.nextRuntime.state)
+        assertEquals(AnchorAction.SHOW_LOCK_OR_SILENCE, focusStart.action)
+
+        // End of 35m focus -> auto launches Gemini Verify window
+        val focusEnd = tick(10_000L + 180_000L + 35 * 60_000L, focusStart.nextRuntime, hasActivePlan = true, currentBlockDurationMin = 35)
+        assertEquals(AnchorAction.AUTO_LAUNCH_GEMINI_VERIFY, focusEnd.action)
+        assertEquals(AnchorState.GEMINI_VERIFY_PASS, focusEnd.nextRuntime.state)
     }
 
     @Test
-    fun `floating entertainment window is caught even when launcher or gemini is active`() {
-        val rt = AnchorRuntimeState()
-        val splitSignals = LiveSignalsSnapshot(
+    fun `reward expiration refreezes and auto enters next 3m silence`() {
+        val rt = AnchorStateMachine.enterRewardPass(AnchorRuntimeState(), 1_000L, rewardMin = 15)
+        assertEquals(AnchorState.REWARD_PASS, rt.state)
+        val expired = tick(1_000L + 15 * 60_000L, rt)
+        assertEquals(AnchorAction.REFREEZE_AND_START_SILENCE, expired.action)
+        assertEquals(AnchorState.SILENCE_3M, expired.nextRuntime.state)
+        assertTrue(expired.recordSilenceFlip)
+    }
+
+    @Test
+    fun `gemini window is strictly idempotent and debounces transient bounces under 1500ms`() {
+        val w1 = AnchorStateMachine.enterOrResumeGeminiWindow(
+            AnchorRuntimeState(),
+            nowElapsedMs = 10_000L,
+            targetState = AnchorState.GEMINI_VERIFY_PASS,
+            durationMin = 10,
+            code = "ABCD",
+        )
+        // Re-entering later while still active must preserve stateEndsElapsedMs & activeWindowCode
+        val w2 = AnchorStateMachine.enterOrResumeGeminiWindow(
+            w1,
+            nowElapsedMs = 120_000L,
+            targetState = AnchorState.GEMINI_VERIFY_PASS,
+            durationMin = 10,
+            code = "WXYZ",
+        )
+        assertEquals(w1.stateEndsElapsedMs, w2.stateEndsElapsedMs)
+        assertEquals("ABCD", w2.activeWindowCode)
+
+        // Foreground violation under 1500ms waits (debounce) before blocking
+        val launcherSignals = LiveSignalsSnapshot(
             frontPackage = "com.vivo.launcher",
-            visibleAppPackages = setOf("com.vivo.launcher", "com.ss.android.ugc.aweme"),
+            visibleAppPackages = setOf("com.vivo.launcher"),
         )
-        val out = tick(10_000L, rt, signals = splitSignals)
-        assertEquals(AnchorAction.SHOW_LOCK_OR_SILENCE, out.action)
-        assertEquals("com.ss.android.ugc.aweme", out.blockedPackage)
+        val hit1 = tick(140_000L, w2, signals = launcherSignals)
+        assertEquals(AnchorAction.NONE, hit1.action)
+        val hit2 = tick(141_600L, hit1.nextRuntime, signals = launcherSignals)
+        assertEquals(AnchorAction.SHOW_LOCK_OR_SILENCE, hit2.action)
     }
 
     @Test
-    fun `gemini text pass allows camera and gallery companions without kicking user out`() {
-        val rt = AnchorStateMachine.enterGeminiTextPass(AnchorRuntimeState(), 10_000L, 10)
-        val camSignals = LiveSignalsSnapshot(
-            frontPackage = "com.vivo.camera",
-            visibleAppPackages = setOf("com.vivo.camera"),
+    fun `gemini allows bard googlequicksearchbox camera gallery while catching split entertainment`() {
+        val rt = AnchorStateMachine.enterOrResumeGeminiWindow(
+            AnchorRuntimeState(),
+            10_000L,
+            AnchorState.GEMINI_VERIFY_PASS,
+            10,
+            "K7Q2",
         )
-        val out = tick(50_000L, rt, signals = camSignals)
-        assertEquals(AnchorAction.NONE, out.action)
-        assertEquals(AnchorState.GEMINI_TEXT_PASS, out.nextRuntime.state)
-
-        // Lingering in camera > 90s triggers gentle warning
-        val warn = tick(50_000L + 92_000L, out.nextRuntime, signals = camSignals)
-        assertEquals(AnchorAction.MEDIA_COMPANION_DWELL_WARN, warn.action)
+        for (pkg in listOf("com.google.android.apps.bard", "com.google.android.googlequicksearchbox", "com.vivo.camera", "com.vivo.gallery")) {
+            val out = tick(50_000L, rt, signals = LiveSignalsSnapshot(frontPackage = pkg, visibleAppPackages = setOf(pkg)))
+            assertEquals("Package $pkg should be allowed", AnchorAction.NONE, out.action)
+        }
+        val split = tick(
+            50_000L,
+            rt,
+            signals = LiveSignalsSnapshot(
+                frontPackage = "com.google.android.apps.bard",
+                visibleAppPackages = setOf("com.google.android.apps.bard", "com.ss.android.ugc.aweme"),
+            ),
+        )
+        assertEquals(AnchorAction.NONE, split.action) // first tick starts 1500ms debounce
+        val splitConfirmed = tick(
+            51_600L,
+            split.nextRuntime,
+            signals = LiveSignalsSnapshot(
+                frontPackage = "com.google.android.apps.bard",
+                visibleAppPackages = setOf("com.google.android.apps.bard", "com.ss.android.ugc.aweme"),
+            ),
+        )
+        assertEquals(AnchorAction.SHOW_LOCK_OR_SILENCE, splitConfirmed.action)
+        assertEquals("com.ss.android.ugc.aweme", splitConfirmed.blockedPackage)
     }
 
     @Test
-    fun `two consecutive empty-handed gemini passes trigger 20m cooldown`() {
-        var rt = AnchorStateMachine.enterGeminiTextPass(AnchorRuntimeState(), 1_000L, 10)
-        val exp1 = tick(1_000L + 10 * 60_000L, rt)
-        assertEquals(AnchorState.DEFAULT_LOCK, exp1.nextRuntime.state)
+    fun `empty handed schedules 15m retry then second empty handed triggers 20m cooldown`() {
+        val rt1 = AnchorStateMachine.enterOrResumeGeminiWindow(
+            AnchorRuntimeState(),
+            1_000L,
+            AnchorState.GEMINI_VERIFY_PASS,
+            10,
+            "9M3P",
+        )
+        val exp1 = tick(1_000L + 10 * 60_000L, rt1)
+        assertEquals(AnchorState.IDLE_STANDBY, exp1.nextRuntime.state)
         assertTrue(exp1.recordEmptyHanded)
+        assertEquals(AnchorAction.SCHEDULE_RETRY_SILENCE_15M, exp1.action)
         assertEquals(1, exp1.nextRuntime.consecutiveEmptyHanded)
-        assertFalse(AnchorStateMachine.isGeminiInCooldown(exp1.nextRuntime, 1_000L + 10 * 60_000L))
+        assertFalse(AnchorStateMachine.isGeminiInCooldown(exp1.nextRuntime, exp1.nextRuntime.stateEndsElapsedMs))
 
-        rt = AnchorStateMachine.enterGeminiTextPass(exp1.nextRuntime, 700_000L, 10)
-        val exp2 = tick(700_000L + 10 * 60_000L, rt)
-        assertEquals(AnchorState.DEFAULT_LOCK, exp2.nextRuntime.state)
+        // At +15m, idle standby automatically fires 3m silence retry
+        val retry = tick(1_000L + 25 * 60_000L, exp1.nextRuntime)
+        assertEquals(AnchorState.SILENCE_3M, retry.nextRuntime.state)
+        assertEquals("empty_handed_15m_retry", retry.nextRuntime.lastReason)
+
+        // Second consecutive empty handed triggers 20m Gemini cooldown
+        val rt2 = AnchorStateMachine.enterOrResumeGeminiWindow(
+            exp1.nextRuntime,
+            2_000_000L,
+            AnchorState.GEMINI_VERIFY_PASS,
+            10,
+            "9M3P",
+        )
+        val exp2 = tick(2_000_000L + 10 * 60_000L, rt2)
         assertTrue(exp2.recordEmptyHanded)
-        assertTrue(AnchorStateMachine.isGeminiInCooldown(exp2.nextRuntime, 700_000L + 10 * 60_000L))
+        assertTrue(AnchorStateMachine.isGeminiInCooldown(exp2.nextRuntime, 2_000_000L + 10 * 60_000L))
     }
 
     @Test
-    fun `live watch accrues effective seconds and transitions into 3m text harvest buffer`() {
+    fun `live watch accrues effective seconds and transitions into verify window`() {
         val rt = AnchorStateMachine.enterGeminiLiveWatch(AnchorRuntimeState(), 1_000L, baseCfg, durationMin = 25)
         val liveSignals = LiveSignalsSnapshot(
             micRecording = true,
@@ -147,16 +225,15 @@ class AnchorStateMachineTest {
         assertEquals(AnchorAction.NONE, online.action)
 
         val ended = tick(1_000L + 25 * 60_000L, online.nextRuntime, signals = liveSignals)
-        assertEquals(AnchorState.GEMINI_TEXT_PASS, ended.nextRuntime.state)
-        assertNotEquals(0L, ended.nextRuntime.stateEndsElapsedMs)
+        assertEquals(AnchorState.GEMINI_VERIFY_PASS, ended.nextRuntime.state)
     }
 
     @Test
-    fun `pure brick mode blocks dialer and launcher while non-brick allows dialer`() {
+    fun `pure brick mode blocks dialer while non-brick allows dialer`() {
         val dialer = listOf("com.vivo.dialer")
         val normalRes = SafeForegroundPolicy.evaluateVisiblePackages(
             visibleAppPackages = dialer,
-            state = AnchorState.DEFAULT_LOCK,
+            state = AnchorState.IDLE_STANDBY,
             config = baseCfg.copy(pureBrickMode = false, allowPhoneSms = true),
             ownPackage = ownPkg,
         )
@@ -164,7 +241,7 @@ class AnchorStateMachineTest {
 
         val brickRes = SafeForegroundPolicy.evaluateVisiblePackages(
             visibleAppPackages = dialer,
-            state = AnchorState.DEFAULT_LOCK,
+            state = AnchorState.IDLE_STANDBY,
             config = baseCfg.copy(pureBrickMode = true, allowPhoneSms = true),
             ownPackage = ownPkg,
         )

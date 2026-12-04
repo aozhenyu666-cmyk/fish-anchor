@@ -192,16 +192,16 @@ object CueCapsuleOverlay {
             setPadding(0, dp(ctx, 8), 0, 0)
         }
         row2.addView(
-            smallBtn("切文字拿回执(3m)", Color.parseColor("#44403C")) {
+            smallBtn("切文字拿回执", Color.parseColor("#44403C")) {
                 val cfg = AnchorStore.config(app)
                 val nowWall = System.currentTimeMillis()
                 val nowElapsed = SystemClock.elapsedRealtime()
-                val (code, brief) = AnchorStore.buildTextBrief(app, nowWall)
+                val (code, brief) = AnchorStore.buildVerifyBrief(app, nowWall)
                 GeminiLauncher.copyToClipboard(app, brief, "语锚·静默【DFY_BRIEF】")
                 AnchorStore.updateRuntime(app) { rt ->
-                    AnchorStateMachine.finishLiveToHarvestBuffer(rt, nowElapsed, cfg)
+                    AnchorStateMachine.finishLiveToVerifyWindow(rt, nowElapsed, cfg, code)
                 }
-                Toast.makeText(app, "已给 ${cfg.liveHarvestGraceMin}m 收口窗，【DFY_BRIEF】(CODE:$code) 已复制", Toast.LENGTH_LONG).show()
+                Toast.makeText(app, "已切验收窗（CODE:$code），【DFY_BRIEF】已复制", Toast.LENGTH_LONG).show()
                 dismiss()
             },
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(ctx, 6) },
@@ -263,13 +263,13 @@ object CueCapsuleOverlay {
 
     private fun refreshExpandedContent(app: Context) {
         val openList = AnchorStore.openFragmentsSorted(app)
-        val nextTask = AnchorStore.ledger(app).currentNextTask
+        val curBlockTitle = AnchorStore.queue(app).currentBlock()?.title.orEmpty()
         val fragLine = when {
+            curBlockTitle.isNotBlank() -> "🎯 当前执行块：$curBlockTitle"
             openList.isNotEmpty() -> {
                 val idx = AnchorStore.activeCueFragIndex.mod(openList.size)
                 "📌 靶子 (${idx + 1}/${openList.size})：${openList[idx].text}"
             }
-            nextTask.isNotBlank() -> "🎯 当前目标：$nextTask"
             else -> "📌 投喂仓暂无碎片（可直接跟 Live 口头收口）"
         }
         fragTextView?.text = fragLine

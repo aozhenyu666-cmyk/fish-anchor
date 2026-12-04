@@ -30,12 +30,17 @@ object LaunchMode {
 }
 
 /**
- * Pure JVM-testable configuration for 「语锚·静默」(FishAnchor).
+ * Pure JVM-testable configuration for 「语锚·静默 V5.2」.
  */
 data class AnchorConfig(
     val lockEnabled: Boolean = true,
     val pureBrickMode: Boolean = false,
     val allowPhoneSms: Boolean = true,
+    val shizukuFreezeEnabled: Boolean = true,
+    val freezeBlacklistPackages: List<String> = PackageFreezePolicy.DEFAULT_FREEZE_BLACKLIST,
+    val maintenanceStartMin: Int = 22 * 60,
+    val maintenanceEndMin: Int = 22 * 60 + 30,
+    val onboardingSealed: Boolean = false,
     val geminiPassDurationMin: Int = 10,
     val liveWatchDurationMin: Int = 25,
     val liveHarvestGraceMin: Int = 3,
@@ -43,7 +48,10 @@ data class AnchorConfig(
     val collisionThreshold: Int = 3,
     val collisionWindowSec: Int = 300,
     val emptyHandedLimit: Int = 2,
+    val retrySilenceDelayMin: Int = 15,
     val geminiCooldownMin: Int = 20,
+    val minVerifyDwellSec: Int = 60,
+    val minVerifyScore: Int = 60,
     val maxRewardPerPassMin: Int = 25,
     val dailyRewardCapMin: Int = 90,
     val emergencyDurationMin: Int = 3,
@@ -55,7 +63,8 @@ data class AnchorConfig(
     val activeEndMin: Int = 23 * 60,
     val fallbackQuizRequired: Int = 10,
     val fallbackFocusMin: Int = 15,
-    val fallbackRewardMin: Int = 5,
+    val fallbackRewardMin: Int = 3,
+    val fallbackDailyCap: Int = 2,
     val liveCheckMode: String = LiveCheckMode.ANY_LIVE,
     val defaultLaunchMode: String = LaunchMode.INJECT_AND_LIVE,
     val liveBtnX: Float = -1f,
@@ -82,6 +91,9 @@ data class AnchorConfig(
         val minGap = randomMinGapMin.coerceIn(15, 240)
         val maxGap = randomMaxGapMin.coerceIn(minGap, 360)
         return copy(
+            freezeBlacklistPackages = PackageFreezePolicy.sanitizeFreezeTargets(freezeBlacklistPackages),
+            maintenanceStartMin = maintenanceStartMin.coerceIn(0, 1439),
+            maintenanceEndMin = maintenanceEndMin.coerceIn(0, 1439),
             geminiPassDurationMin = geminiPassDurationMin.coerceIn(3, 30),
             liveWatchDurationMin = liveWatchDurationMin.coerceIn(5, 90),
             liveHarvestGraceMin = liveHarvestGraceMin.coerceIn(1, 10),
@@ -89,7 +101,10 @@ data class AnchorConfig(
             collisionThreshold = collisionThreshold.coerceIn(2, 10),
             collisionWindowSec = collisionWindowSec.coerceIn(60, 1800),
             emptyHandedLimit = emptyHandedLimit.coerceIn(1, 5),
+            retrySilenceDelayMin = retrySilenceDelayMin.coerceIn(3, 60),
             geminiCooldownMin = geminiCooldownMin.coerceIn(5, 90),
+            minVerifyDwellSec = minVerifyDwellSec.coerceIn(0, 300),
+            minVerifyScore = minVerifyScore.coerceIn(1, 100),
             maxRewardPerPassMin = maxRewardPerPassMin.coerceIn(5, 60),
             dailyRewardCapMin = dailyRewardCapMin.coerceIn(15, 240),
             emergencyDurationMin = emergencyDurationMin.coerceIn(1, 10),
@@ -100,7 +115,8 @@ data class AnchorConfig(
             activeEndMin = activeEndMin.coerceIn(0, 1439),
             fallbackQuizRequired = fallbackQuizRequired.coerceIn(3, 25),
             fallbackFocusMin = fallbackFocusMin.coerceIn(5, 60),
-            fallbackRewardMin = fallbackRewardMin.coerceIn(2, 15),
+            fallbackRewardMin = fallbackRewardMin.coerceIn(0, 5),
+            fallbackDailyCap = fallbackDailyCap.coerceIn(1, 4),
             liveCheckMode = LiveCheckMode.normalize(liveCheckMode),
             defaultLaunchMode = LaunchMode.normalize(defaultLaunchMode),
             connectingWindowSec = connectingWindowSec.coerceIn(10, 45),
@@ -121,6 +137,11 @@ data class AnchorConfig(
         "lockEnabled" to lockEnabled,
         "pureBrickMode" to pureBrickMode,
         "allowPhoneSms" to allowPhoneSms,
+        "shizukuFreezeEnabled" to shizukuFreezeEnabled,
+        "freezeBlacklistPackages" to freezeBlacklistPackages,
+        "maintenanceStartMin" to maintenanceStartMin,
+        "maintenanceEndMin" to maintenanceEndMin,
+        "onboardingSealed" to onboardingSealed,
         "geminiPassDurationMin" to geminiPassDurationMin,
         "liveWatchDurationMin" to liveWatchDurationMin,
         "liveHarvestGraceMin" to liveHarvestGraceMin,
@@ -128,7 +149,10 @@ data class AnchorConfig(
         "collisionThreshold" to collisionThreshold,
         "collisionWindowSec" to collisionWindowSec,
         "emptyHandedLimit" to emptyHandedLimit,
+        "retrySilenceDelayMin" to retrySilenceDelayMin,
         "geminiCooldownMin" to geminiCooldownMin,
+        "minVerifyDwellSec" to minVerifyDwellSec,
+        "minVerifyScore" to minVerifyScore,
         "maxRewardPerPassMin" to maxRewardPerPassMin,
         "dailyRewardCapMin" to dailyRewardCapMin,
         "emergencyDurationMin" to emergencyDurationMin,
@@ -141,6 +165,7 @@ data class AnchorConfig(
         "fallbackQuizRequired" to fallbackQuizRequired,
         "fallbackFocusMin" to fallbackFocusMin,
         "fallbackRewardMin" to fallbackRewardMin,
+        "fallbackDailyCap" to fallbackDailyCap,
         "liveCheckMode" to liveCheckMode,
         "defaultLaunchMode" to defaultLaunchMode,
         "liveBtnX" to liveBtnX.toDouble(),
@@ -187,10 +212,18 @@ data class AnchorConfig(
             val wl = (m["customWhitelistPackages"] as? List<*>)
                 ?.mapNotNull { (it as? String)?.trim()?.takeIf { s -> s.isNotEmpty() } }
                 ?: emptyList()
+            val bl = (m["freezeBlacklistPackages"] as? List<*>)
+                ?.mapNotNull { (it as? String)?.trim()?.takeIf { s -> s.isNotEmpty() } }
+                ?: PackageFreezePolicy.DEFAULT_FREEZE_BLACKLIST
             return AnchorConfig(
                 lockEnabled = m["lockEnabled"] != false,
                 pureBrickMode = m["pureBrickMode"] == true,
                 allowPhoneSms = m["allowPhoneSms"] != false,
+                shizukuFreezeEnabled = m["shizukuFreezeEnabled"] != false,
+                freezeBlacklistPackages = bl,
+                maintenanceStartMin = (m["maintenanceStartMin"] as? Number)?.toInt() ?: (22 * 60),
+                maintenanceEndMin = (m["maintenanceEndMin"] as? Number)?.toInt() ?: (22 * 60 + 30),
+                onboardingSealed = m["onboardingSealed"] == true,
                 geminiPassDurationMin = (m["geminiPassDurationMin"] as? Number)?.toInt() ?: 10,
                 liveWatchDurationMin = (m["liveWatchDurationMin"] as? Number)?.toInt() ?: 25,
                 liveHarvestGraceMin = (m["liveHarvestGraceMin"] as? Number)?.toInt() ?: 3,
@@ -198,7 +231,10 @@ data class AnchorConfig(
                 collisionThreshold = (m["collisionThreshold"] as? Number)?.toInt() ?: 3,
                 collisionWindowSec = (m["collisionWindowSec"] as? Number)?.toInt() ?: 300,
                 emptyHandedLimit = (m["emptyHandedLimit"] as? Number)?.toInt() ?: 2,
+                retrySilenceDelayMin = (m["retrySilenceDelayMin"] as? Number)?.toInt() ?: 15,
                 geminiCooldownMin = (m["geminiCooldownMin"] as? Number)?.toInt() ?: 20,
+                minVerifyDwellSec = (m["minVerifyDwellSec"] as? Number)?.toInt() ?: 60,
+                minVerifyScore = (m["minVerifyScore"] as? Number)?.toInt() ?: 60,
                 maxRewardPerPassMin = (m["maxRewardPerPassMin"] as? Number)?.toInt() ?: 25,
                 dailyRewardCapMin = (m["dailyRewardCapMin"] as? Number)?.toInt() ?: 90,
                 emergencyDurationMin = (m["emergencyDurationMin"] as? Number)?.toInt() ?: 3,
@@ -210,7 +246,8 @@ data class AnchorConfig(
                 activeEndMin = (m["activeEndMin"] as? Number)?.toInt() ?: (23 * 60),
                 fallbackQuizRequired = (m["fallbackQuizRequired"] as? Number)?.toInt() ?: 10,
                 fallbackFocusMin = (m["fallbackFocusMin"] as? Number)?.toInt() ?: 15,
-                fallbackRewardMin = (m["fallbackRewardMin"] as? Number)?.toInt() ?: 5,
+                fallbackRewardMin = (m["fallbackRewardMin"] as? Number)?.toInt() ?: 3,
+                fallbackDailyCap = (m["fallbackDailyCap"] as? Number)?.toInt() ?: 2,
                 liveCheckMode = (m["liveCheckMode"] as? String) ?: LiveCheckMode.ANY_LIVE,
                 defaultLaunchMode = (m["defaultLaunchMode"] as? String) ?: LaunchMode.INJECT_AND_LIVE,
                 liveBtnX = (m["liveBtnX"] as? Number)?.toFloat() ?: -1f,

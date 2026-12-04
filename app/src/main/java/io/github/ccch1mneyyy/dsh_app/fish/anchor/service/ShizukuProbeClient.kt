@@ -137,12 +137,13 @@ object ShizukuProbeClient {
         }
     }
 
-    private fun transactProbe(binder: IBinder): String? {
+    private fun transactShell(binder: IBinder, code: Int, arg: String? = null): String? {
         val data = Parcel.obtain()
         val reply = Parcel.obtain()
         return try {
             data.writeInterfaceToken(YumaoShizukuUserService.DESCRIPTOR)
-            if (!binder.transact(YumaoShizukuUserService.TRANSACT_PROBE, data, reply, 0)) {
+            if (arg != null) data.writeString(arg)
+            if (!binder.transact(code, data, reply, 0)) {
                 lastError = "transact_returned_false"
                 return null
             }
@@ -158,7 +159,7 @@ object ShizukuProbeClient {
         }
     }
 
-    private fun legacyNewProcessProbe(): String? {
+    private fun legacyNewProcess(script: String): String? {
         return runCatching {
             val method = Shizuku::class.java.getDeclaredMethod(
                 "newProcess",
@@ -166,7 +167,7 @@ object ShizukuProbeClient {
                 Array<String>::class.java,
                 String::class.java,
             ).apply { isAccessible = true }
-            val proc = method.invoke(null, arrayOf("sh", "-c", YumaoShizukuUserService.PROBE_SCRIPT), null, null) as? Process
+            val proc = method.invoke(null, arrayOf("sh", "-c", script), null, null) as? Process
                 ?: run {
                     lastError = "newProcess_null"
                     return@runCatching null
@@ -178,7 +179,7 @@ object ShizukuProbeClient {
                 }.getOrDefault("")
             }, "AnchorLegacyShizukuRead")
             reader.start()
-            val finished = proc.waitFor(4_500L, TimeUnit.MILLISECONDS)
+            val finished = proc.waitFor(5_000L, TimeUnit.MILLISECONDS)
             if (!finished) {
                 runCatching { proc.destroyForcibly() }
                 runCatching { reader.join(500L) }
@@ -195,7 +196,13 @@ object ShizukuProbeClient {
         }.getOrNull()
     }
 
-    fun probeRaw(context: Context): Pair<String?, String> {
+    fun probeRaw(context: Context): Pair<String?, String> =
+        execInternal(context, YumaoShizukuUserService.PROBE_SCRIPT, YumaoShizukuUserService.TRANSACT_PROBE, null)
+
+    fun runShellCommand(context: Context, script: String): Pair<String?, String> =
+        execInternal(context, script, YumaoShizukuUserService.TRANSACT_EXEC, script)
+
+    private fun execInternal(context: Context, script: String, code: Int, arg: String?): Pair<String?, String> {
         val binderAlive = runCatching {
             Shizuku.pingBinder() || Shizuku.getBinder()?.isBinderAlive == true
         }.getOrDefault(false)
@@ -215,7 +222,7 @@ object ShizukuProbeClient {
 
         val binder = ensureBound(context)
         if (binder != null && binder.isBinderAlive) {
-            val out = transactProbe(binder)
+            val out = transactShell(binder, code, arg)
             if (!out.isNullOrBlank() && !out.startsWith("ERR:")) {
                 lastStatus = "user_service_ok"
                 lastError = ""
@@ -225,7 +232,7 @@ object ShizukuProbeClient {
             if (out != null && out.startsWith("ERR:")) lastError = out
         }
 
-        val fallback = legacyNewProcessProbe()
+        val fallback = legacyNewProcess(script)
         if (!fallback.isNullOrBlank()) {
             lastStatus = "legacy_newProcess_ok"
             lastRawSnippet = fallback.take(700)

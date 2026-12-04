@@ -1,19 +1,25 @@
 package io.github.ccch1mneyyy.dsh_app.fish.anchor.core
 
 enum class AnchorState(val label: String) {
-    DEFAULT_LOCK("底网变砖锁"),
+    IDLE_STANDBY("底网硬锁待命"),
     SILENCE_3M("强制静默清脑"),
-    FLIP_CHOICE("清脑完成 · 选出口"),
-    GEMINI_TEXT_PASS("Gemini 文字/交图窗"),
+    GEMINI_PLAN_PASS("Gemini 定计划窗"),
+    FOCUS_BLOCK("专注执行当前块"),
+    GEMINI_VERIFY_PASS("Gemini 交图验收窗"),
+    REWARD_PASS("验收放行通行证"),
     GEMINI_LIVE_WATCH("Gemini Live 实时盯梢"),
     FALLBACK_TASK("固定保底任务"),
-    REWARD_PASS("验收放行通行证"),
     EMERGENCY_3M("15秒应急临时放行"),
 }
 
 enum class AnchorAction {
     NONE,
     SHOW_LOCK_OR_SILENCE,
+    AUTO_LAUNCH_GEMINI_PLAN,
+    AUTO_LAUNCH_GEMINI_VERIFY,
+    REFREEZE_AND_START_SILENCE,
+    REFREEZE_ONLY,
+    SCHEDULE_RETRY_SILENCE_15M,
     PULL_LIVE,
     RECONNECT_LIVE_DIRECT,
     HEADSET_ACOUSTIC_RECALL,
@@ -21,11 +27,15 @@ enum class AnchorAction {
 }
 
 data class AnchorRuntimeState(
-    val state: AnchorState = AnchorState.DEFAULT_LOCK,
+    val state: AnchorState = AnchorState.IDLE_STANDBY,
     val stateEndsElapsedMs: Long = 0L,
+    val geminiWindowStartedElapsedMs: Long = 0L,
+    val activeWindowCode: String = "",
     val geminiCooldownUntilElapsedMs: Long = 0L,
     val consecutiveEmptyHanded: Int = 0,
+    val retrySilenceAtElapsedMs: Long = 0L,
     val collisionTimesElapsedMs: List<Long> = emptyList(),
+    val violationEnteredElapsedMs: Long = 0L,
     val connectingUntilElapsedMs: Long = 0L,
     val lastLiveOnlineElapsedMs: Long = 0L,
     val lastAutoPullElapsedMs: Long = 0L,
@@ -48,6 +58,8 @@ data class AnchorTickInput(
     val config: AnchorConfig,
     val runtime: AnchorRuntimeState,
     val signals: LiveSignalsSnapshot,
+    val hasActivePlan: Boolean = false,
+    val currentBlockDurationMin: Int = 30,
     val ownPackage: String,
     val ownUiResumed: Boolean,
     val calibratorShowing: Boolean,
@@ -66,9 +78,14 @@ data class AnchorTickOutput(
 )
 
 /**
- * Pure JVM-testable single 8-state monotonic state machine for 「语锚·静默」.
+ * Pure JVM-testable V5.2 state machine (6-stage rhythm + Live + Fallback + 15s Emergency):
+ * - Idempotent Gemini 10m singleton windows (never reset countdown or CODE on re-entry).
+ * - 1500ms foreground violation debounce during Gemini windows (prevents Bard/GSA/Camera false-locks).
+ * - Automatic 3m silence push -> Gemini plan or Focus block -> Gemini verify -> Reward -> Refreeze & next silence.
  */
 object AnchorStateMachine {
+    const val GEMINI_VIOLATION_DEBOUNCE_MS = 1_500L
+
     fun isGeminiInCooldown(runtime: AnchorRuntimeState, nowElapsedMs: Long): Boolean =
         runtime.geminiCooldownUntilElapsedMs > nowElapsedMs
 
@@ -77,6 +94,11 @@ object AnchorStateMachine {
 
     fun stateRemainingSec(runtime: AnchorRuntimeState, nowElapsedMs: Long): Int =
         ((runtime.stateEndsElapsedMs - nowElapsedMs).coerceAtLeast(0L) / 1000L).toInt()
+
+    fun isGeminiWindowState(state: AnchorState): Boolean =
+        state == AnchorState.GEMINI_PLAN_PASS ||
+            state == AnchorState.GEMINI_VERIFY_PASS ||
+            state == AnchorState.GEMINI_LIVE_WATCH
 
     fun enterSilence3m(runtime: AnchorRuntimeState, nowElapsedMs: Long, config: AnchorConfig, reason: String): AnchorRuntimeState {
         val norm = config.normalized()
@@ -88,7 +110,11 @@ object AnchorStateMachine {
         return runtime.copy(
             state = AnchorState.SILENCE_3M,
             stateEndsElapsedMs = nowElapsedMs + norm.silenceDurationSec * 1000L,
+            geminiWindowStartedElapsedMs = 0L,
+            activeWindowCode = "",
+            retrySilenceAtElapsedMs = 0L,
             collisionTimesElapsedMs = emptyList(),
+            violationEnteredElapsedMs = 0L,
             connectingUntilElapsedMs = 0L,
             mediaCompanionEnteredElapsedMs = 0L,
             nextRandomPulseElapsedMs = nextPulse,
@@ -96,15 +122,50 @@ object AnchorStateMachine {
         )
     }
 
-    fun enterGeminiTextPass(
+    /**
+     * Strictly idempotent singleton entry for GEMINI_PLAN_PASS / GEMINI_VERIFY_PASS:
+     * If already in `targetState` with `stateEndsElapsedMs > nowElapsedMs`, preserves countdown & activeWindowCode!
+     */
+    fun enterOrResumeGeminiWindow(
+        runtime: AnchorRuntimeState,
+        nowElapsedMs: Long,
+        targetState: AnchorState,
+        durationMin: Int,
+        code: String,
+        reason: String = targetState.name.lowercase(),
+    ): AnchorRuntimeState {
+        if (runtime.state == targetState && runtime.stateEndsElapsedMs > nowElapsedMs) {
+            return runtime.copy(
+                connectingUntilElapsedMs = nowElapsedMs + 15_000L,
+                violationEnteredElapsedMs = 0L,
+            )
+        }
+        return runtime.copy(
+            state = targetState,
+            stateEndsElapsedMs = nowElapsedMs + durationMin.coerceIn(1, 30) * 60_000L,
+            geminiWindowStartedElapsedMs = nowElapsedMs,
+            activeWindowCode = code.trim().uppercase(),
+            retrySilenceAtElapsedMs = 0L,
+            violationEnteredElapsedMs = 0L,
+            connectingUntilElapsedMs = nowElapsedMs + 15_000L,
+            mediaCompanionEnteredElapsedMs = 0L,
+            lastReason = reason,
+        )
+    }
+
+    fun enterFocusBlock(
         runtime: AnchorRuntimeState,
         nowElapsedMs: Long,
         durationMin: Int,
-        reason: String = "gemini_text_pass",
+        reason: String = "focus_block_active",
     ): AnchorRuntimeState = runtime.copy(
-        state = AnchorState.GEMINI_TEXT_PASS,
-        stateEndsElapsedMs = nowElapsedMs + durationMin.coerceIn(1, 30) * 60_000L,
-        connectingUntilElapsedMs = nowElapsedMs + 15_000L,
+        state = AnchorState.FOCUS_BLOCK,
+        stateEndsElapsedMs = nowElapsedMs + durationMin.coerceIn(5, 180) * 60_000L,
+        geminiWindowStartedElapsedMs = 0L,
+        activeWindowCode = "",
+        retrySilenceAtElapsedMs = 0L,
+        violationEnteredElapsedMs = 0L,
+        connectingUntilElapsedMs = 0L,
         mediaCompanionEnteredElapsedMs = 0L,
         lastReason = reason,
     )
@@ -118,8 +179,10 @@ object AnchorStateMachine {
     ): AnchorRuntimeState = runtime.copy(
         state = AnchorState.GEMINI_LIVE_WATCH,
         stateEndsElapsedMs = nowElapsedMs + durationMin.coerceIn(5, 90) * 60_000L,
+        geminiWindowStartedElapsedMs = nowElapsedMs,
         connectingUntilElapsedMs = nowElapsedMs + config.normalized().connectingWindowSec * 1000L,
         lastAutoPullElapsedMs = nowElapsedMs,
+        violationEnteredElapsedMs = 0L,
         mediaCompanionEnteredElapsedMs = 0L,
         lastReason = reason,
     )
@@ -128,6 +191,10 @@ object AnchorStateMachine {
         runtime.copy(
             state = AnchorState.FALLBACK_TASK,
             stateEndsElapsedMs = 0L,
+            geminiWindowStartedElapsedMs = 0L,
+            activeWindowCode = "",
+            retrySilenceAtElapsedMs = 0L,
+            violationEnteredElapsedMs = 0L,
             fallbackSolvedCount = 0,
             fallbackFocusEndsElapsedMs = nowElapsedMs + config.normalized().fallbackFocusMin * 60_000L,
             lastReason = "fallback_task",
@@ -139,13 +206,17 @@ object AnchorStateMachine {
         rewardMin: Int,
         reason: String = "receipt_verified",
     ): AnchorRuntimeState {
-        val nextState = if (rewardMin > 0) AnchorState.REWARD_PASS else AnchorState.DEFAULT_LOCK
+        val nextState = if (rewardMin > 0) AnchorState.REWARD_PASS else AnchorState.IDLE_STANDBY
         val endsAt = if (rewardMin > 0) nowElapsedMs + rewardMin * 60_000L else 0L
         return runtime.copy(
             state = nextState,
             stateEndsElapsedMs = endsAt,
+            geminiWindowStartedElapsedMs = 0L,
+            activeWindowCode = "",
             consecutiveEmptyHanded = 0,
             geminiCooldownUntilElapsedMs = 0L,
+            retrySilenceAtElapsedMs = 0L,
+            violationEnteredElapsedMs = 0L,
             connectingUntilElapsedMs = 0L,
             mediaCompanionEnteredElapsedMs = 0L,
             lastReason = reason,
@@ -156,19 +227,23 @@ object AnchorStateMachine {
         runtime.copy(
             state = AnchorState.EMERGENCY_3M,
             stateEndsElapsedMs = nowElapsedMs + config.normalized().emergencyDurationMin * 60_000L,
+            violationEnteredElapsedMs = 0L,
             connectingUntilElapsedMs = 0L,
             lastReason = "emergency_15s_valve",
         )
 
-    fun finishLiveToHarvestBuffer(
+    fun finishLiveToVerifyWindow(
         runtime: AnchorRuntimeState,
         nowElapsedMs: Long,
         config: AnchorConfig,
-    ): AnchorRuntimeState = enterGeminiTextPass(
+        code: String = "",
+    ): AnchorRuntimeState = enterOrResumeGeminiWindow(
         runtime = runtime,
         nowElapsedMs = nowElapsedMs,
-        durationMin = config.normalized().liveHarvestGraceMin,
-        reason = "live_ended_harvest_buffer",
+        targetState = AnchorState.GEMINI_VERIFY_PASS,
+        durationMin = config.normalized().geminiPassDurationMin,
+        code = code.ifBlank { runtime.activeWindowCode },
+        reason = "live_ended_to_verify",
     )
 
     fun completeFallbackSuccess(
@@ -196,8 +271,8 @@ object AnchorStateMachine {
             )
         }
 
-        // 1. Fixed schedule check (only interrupts DEFAULT_LOCK; never interrupts active Gemini/Fallback/Reward/Emergency)
-        if (rt.state == AnchorState.DEFAULT_LOCK) {
+        // 1. IDLE_STANDBY proactive triggers (scheduled silence, 15m retry silence, random pulse)
+        if (rt.state == AnchorState.IDLE_STANDBY) {
             val matchedMinute = cfg.scheduledSilenceMinutes.firstOrNull { schedMin ->
                 input.minuteOfDay in schedMin..(schedMin + 1)
             }
@@ -219,6 +294,16 @@ object AnchorStateMachine {
                 }
             }
 
+            if (rt.retrySilenceAtElapsedMs > 0L && now >= rt.retrySilenceAtElapsedMs) {
+                val nextRt = enterSilence3m(rt, now, cfg, reason = "empty_handed_15m_retry")
+                return AnchorTickOutput(
+                    nextRuntime = nextRt,
+                    action = AnchorAction.SHOW_LOCK_OR_SILENCE,
+                    recordSilenceFlip = true,
+                    reason = "empty_handed_15m_retry",
+                )
+            }
+
             if (RandomPulsePolicy.shouldTriggerRandomSilence(
                     state = rt.state,
                     minuteOfDay = input.minuteOfDay,
@@ -238,71 +323,136 @@ object AnchorStateMachine {
             }
         }
 
-        // 2. Active state expirations & transitions (pure monotonic elapsedMs)
+        // 2. State countdown completions (strict monotonic elapsedMs)
         when (rt.state) {
             AnchorState.SILENCE_3M -> {
                 if (rt.stateEndsElapsedMs > 0L && now >= rt.stateEndsElapsedMs) {
-                    rt = rt.copy(state = AnchorState.FLIP_CHOICE, stateEndsElapsedMs = 0L, lastReason = "silence_flipped")
+                    return if (input.hasActivePlan) {
+                        val focusRt = enterFocusBlock(rt, now, input.currentBlockDurationMin, reason = "silence_to_focus_block")
+                        AnchorTickOutput(
+                            nextRuntime = focusRt,
+                            action = AnchorAction.SHOW_LOCK_OR_SILENCE,
+                            reason = "silence_to_focus_block",
+                        )
+                    } else {
+                        val planRt = enterOrResumeGeminiWindow(
+                            rt,
+                            now,
+                            AnchorState.GEMINI_PLAN_PASS,
+                            cfg.geminiPassDurationMin,
+                            code = "",
+                            reason = "silence_auto_push_gemini_plan",
+                        )
+                        AnchorTickOutput(
+                            nextRuntime = planRt,
+                            action = AnchorAction.AUTO_LAUNCH_GEMINI_PLAN,
+                            reason = "silence_auto_push_gemini_plan",
+                        )
+                    }
                 }
             }
 
-            AnchorState.REWARD_PASS,
-            AnchorState.EMERGENCY_3M -> {
+            AnchorState.FOCUS_BLOCK -> {
                 if (rt.stateEndsElapsedMs > 0L && now >= rt.stateEndsElapsedMs) {
-                    rt = rt.copy(state = AnchorState.DEFAULT_LOCK, stateEndsElapsedMs = 0L, lastReason = "pass_expired")
+                    val verifyRt = enterOrResumeGeminiWindow(
+                        rt,
+                        now,
+                        AnchorState.GEMINI_VERIFY_PASS,
+                        cfg.geminiPassDurationMin,
+                        code = "",
+                        reason = "focus_block_done_to_verify",
+                    )
+                    return AnchorTickOutput(
+                        nextRuntime = verifyRt,
+                        action = AnchorAction.AUTO_LAUNCH_GEMINI_VERIFY,
+                        reason = "focus_block_done_to_verify",
+                    )
                 }
             }
 
-            AnchorState.GEMINI_TEXT_PASS -> {
+            AnchorState.GEMINI_PLAN_PASS,
+            AnchorState.GEMINI_VERIFY_PASS -> {
                 if (rt.stateEndsElapsedMs > 0L && now >= rt.stateEndsElapsedMs) {
                     val nextEmpty = rt.consecutiveEmptyHanded + 1
                     val hitLimit = nextEmpty >= cfg.emptyHandedLimit
                     val cooldownUntil = if (hitLimit) now + cfg.geminiCooldownMin * 60_000L else rt.geminiCooldownUntilElapsedMs
-                    rt = rt.copy(
-                        state = AnchorState.DEFAULT_LOCK,
+                    val retryAt = if (hitLimit) 0L else now + cfg.retrySilenceDelayMin * 60_000L
+                    val nextRt = rt.copy(
+                        state = AnchorState.IDLE_STANDBY,
                         stateEndsElapsedMs = 0L,
+                        geminiWindowStartedElapsedMs = 0L,
+                        activeWindowCode = "",
                         consecutiveEmptyHanded = if (hitLimit) 0 else nextEmpty,
                         geminiCooldownUntilElapsedMs = cooldownUntil,
+                        retrySilenceAtElapsedMs = retryAt,
+                        violationEnteredElapsedMs = 0L,
                         mediaCompanionEnteredElapsedMs = 0L,
-                        lastReason = if (hitLimit) "gemini_empty_handed_cooldown" else "gemini_pass_expired_empty",
+                        lastReason = if (hitLimit) "gemini_empty_handed_cooldown" else "gemini_pass_expired_empty_retry_15m",
                     )
                     return AnchorTickOutput(
-                        nextRuntime = rt,
-                        action = AnchorAction.SHOW_LOCK_OR_SILENCE,
+                        nextRuntime = nextRt,
+                        action = if (hitLimit) AnchorAction.SHOW_LOCK_OR_SILENCE else AnchorAction.SCHEDULE_RETRY_SILENCE_15M,
                         recordEmptyHanded = true,
-                        reason = rt.lastReason,
+                        reason = nextRt.lastReason,
+                    )
+                }
+            }
+
+            AnchorState.REWARD_PASS -> {
+                if (rt.stateEndsElapsedMs > 0L && now >= rt.stateEndsElapsedMs) {
+                    val nextSilence = enterSilence3m(rt, now, cfg, reason = "reward_expired_next_cycle")
+                    return AnchorTickOutput(
+                        nextRuntime = nextSilence,
+                        action = AnchorAction.REFREEZE_AND_START_SILENCE,
+                        recordSilenceFlip = true,
+                        reason = "reward_expired_next_cycle",
+                    )
+                }
+            }
+
+            AnchorState.EMERGENCY_3M -> {
+                if (rt.stateEndsElapsedMs > 0L && now >= rt.stateEndsElapsedMs) {
+                    val nextIdle = rt.copy(
+                        state = AnchorState.IDLE_STANDBY,
+                        stateEndsElapsedMs = 0L,
+                        violationEnteredElapsedMs = 0L,
+                        lastReason = "emergency_expired",
+                    )
+                    return AnchorTickOutput(
+                        nextRuntime = nextIdle,
+                        action = AnchorAction.REFREEZE_ONLY,
+                        reason = "emergency_expired",
                     )
                 }
             }
 
             AnchorState.GEMINI_LIVE_WATCH -> {
                 if (rt.stateEndsElapsedMs > 0L && now >= rt.stateEndsElapsedMs) {
-                    rt = finishLiveToHarvestBuffer(rt, now, cfg)
+                    val nextVerify = finishLiveToVerifyWindow(rt, now, cfg)
                     return AnchorTickOutput(
-                        nextRuntime = rt,
-                        action = AnchorAction.NONE,
-                        reason = "live_watch_to_harvest_buffer",
+                        nextRuntime = nextVerify,
+                        action = AnchorAction.AUTO_LAUNCH_GEMINI_VERIFY,
+                        reason = "live_watch_done_to_verify",
                     )
                 }
             }
 
             AnchorState.FALLBACK_TASK -> {
                 if (rt.fallbackFocusEndsElapsedMs > 0L && now >= rt.fallbackFocusEndsElapsedMs) {
-                    rt = completeFallbackSuccess(rt, now, cfg)
+                    val nextRt = completeFallbackSuccess(rt, now, cfg)
                     return AnchorTickOutput(
-                        nextRuntime = rt,
+                        nextRuntime = nextRt,
                         action = AnchorAction.NONE,
                         reason = "fallback_focus_completed",
                     )
                 }
             }
 
-            AnchorState.DEFAULT_LOCK,
-            AnchorState.FLIP_CHOICE -> Unit
+            AnchorState.IDLE_STANDBY -> Unit
         }
 
-        // 3. Companion camera/gallery dwell guard during GEMINI_TEXT_PASS (>90s reminder)
-        if (rt.state == AnchorState.GEMINI_TEXT_PASS) {
+        // 3. Companion camera/gallery dwell guard during Gemini windows (>90s reminder)
+        if (rt.state == AnchorState.GEMINI_PLAN_PASS || rt.state == AnchorState.GEMINI_VERIFY_PASS) {
             val front = input.signals.frontPackage
             val inMediaCompanion = SafeForegroundPolicy.isGeminiCompanionMediaPkg(front) && !GeminiNodeMatcher.isGeminiPackage(front)
             if (inMediaCompanion && input.signals.screenOn) {
@@ -321,7 +471,7 @@ object AnchorStateMachine {
             }
         }
 
-        // 4. GEMINI_LIVE_WATCH active signal evaluation
+        // 4. GEMINI_LIVE_WATCH signal evaluation
         if (rt.state == AnchorState.GEMINI_LIVE_WATCH) {
             val liveSatisfied = input.signals.satisfiedFor(cfg.liveCheckMode)
             if (liveSatisfied) {
@@ -329,6 +479,7 @@ object AnchorStateMachine {
                 return AnchorTickOutput(
                     nextRuntime = rt.copy(
                         connectingUntilElapsedMs = 0L,
+                        violationEnteredElapsedMs = 0L,
                         lastLiveOnlineElapsedMs = now,
                         lastReason = if (input.signals.mutedIdleSuspect) "live_online_muted" else "live_online",
                     ),
@@ -355,7 +506,7 @@ object AnchorStateMachine {
                 }
                 return AnchorTickOutput(nextRuntime = rt, action = AnchorAction.NONE, reason = "live_screen_off")
             }
-            // Check multi-window enforcement first during Live Watch
+
             val visibleEval = SafeForegroundPolicy.evaluateVisiblePackages(
                 visibleAppPackages = input.signals.visibleAppPackages.ifEmpty {
                     listOfNotNull(input.signals.frontPackage.takeIf { it.isNotBlank() })
@@ -367,15 +518,26 @@ object AnchorStateMachine {
                 calibratorShowing = input.calibratorShowing,
             )
             if (!visibleEval.allowed) {
+                val vStart = if (rt.violationEnteredElapsedMs > 0L) rt.violationEnteredElapsedMs else now
+                if (now - vStart < GEMINI_VIOLATION_DEBOUNCE_MS) {
+                    return AnchorTickOutput(
+                        nextRuntime = rt.copy(violationEnteredElapsedMs = vStart),
+                        action = AnchorAction.NONE,
+                        reason = "live_violation_debounce",
+                    )
+                }
                 val pullReady = rt.lastAutoPullElapsedMs <= 0L || (now - rt.lastAutoPullElapsedMs) >= 20_000L
                 return AnchorTickOutput(
-                    nextRuntime = if (pullReady) rt.copy(lastAutoPullElapsedMs = now) else rt,
+                    nextRuntime = if (pullReady) rt.copy(lastAutoPullElapsedMs = now, violationEnteredElapsedMs = 0L) else rt,
                     action = if (pullReady) AnchorAction.PULL_LIVE else AnchorAction.SHOW_LOCK_OR_SILENCE,
                     blockedPackage = visibleEval.blockedPackage,
                     recordIntercept = true,
                     reason = visibleEval.reason,
                 )
+            } else if (rt.violationEnteredElapsedMs != 0L) {
+                rt = rt.copy(violationEnteredElapsedMs = 0L)
             }
+
             if (input.signals.inGeminiPkg) {
                 val reconnectReady = rt.lastAutoPullElapsedMs <= 0L || (now - rt.lastAutoPullElapsedMs) >= 20_000L
                 return AnchorTickOutput(
@@ -387,7 +549,7 @@ object AnchorStateMachine {
             return AnchorTickOutput(nextRuntime = rt, action = AnchorAction.NONE, reason = "live_watch_standby")
         }
 
-        // 5. Multi-window foreground enforcement across all locking/active states
+        // 5. Multi-window enforcement (with 1500ms debounce during Gemini windows!)
         val visible = input.signals.visibleAppPackages.ifEmpty {
             listOfNotNull(input.signals.frontPackage.takeIf { it.isNotBlank() })
         }
@@ -400,7 +562,19 @@ object AnchorStateMachine {
             calibratorShowing = input.calibratorShowing,
         )
         if (!eval.allowed && input.signals.screenOn) {
-            if (rt.state == AnchorState.DEFAULT_LOCK) {
+            if (isGeminiWindowState(rt.state)) {
+                val vStart = if (rt.violationEnteredElapsedMs > 0L) rt.violationEnteredElapsedMs else now
+                if (now - vStart < GEMINI_VIOLATION_DEBOUNCE_MS) {
+                    return AnchorTickOutput(
+                        nextRuntime = rt.copy(violationEnteredElapsedMs = vStart),
+                        action = AnchorAction.NONE,
+                        reason = "gemini_transition_debounce",
+                    )
+                }
+                rt = rt.copy(violationEnteredElapsedMs = 0L)
+            }
+
+            if (rt.state == AnchorState.IDLE_STANDBY) {
                 val cutoff = now - cfg.collisionWindowSec * 1000L
                 val recentCollisions = (rt.collisionTimesElapsedMs.filter { it >= cutoff } + now)
                 if (recentCollisions.size >= cfg.collisionThreshold) {
@@ -423,6 +597,8 @@ object AnchorStateMachine {
                 recordIntercept = true,
                 reason = eval.reason,
             )
+        } else if (rt.violationEnteredElapsedMs != 0L) {
+            rt = rt.copy(violationEnteredElapsedMs = 0L)
         }
 
         return AnchorTickOutput(

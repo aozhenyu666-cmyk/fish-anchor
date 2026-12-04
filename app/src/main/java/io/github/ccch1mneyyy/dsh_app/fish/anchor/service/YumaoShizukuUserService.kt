@@ -17,7 +17,15 @@ class YumaoShizukuUserService : Binder {
         when (code) {
             TRANSACT_PROBE -> {
                 data.enforceInterface(DESCRIPTOR)
-                val out = runProbeScript()
+                val out = runShell(PROBE_SCRIPT)
+                reply?.writeNoException()
+                reply?.writeString(out)
+                return true
+            }
+            TRANSACT_EXEC -> {
+                data.enforceInterface(DESCRIPTOR)
+                val script = data.readString().orEmpty()
+                val out = if (script.isBlank()) "ERR:empty_script" else runShell(script)
                 reply?.writeNoException()
                 reply?.writeString(out)
                 return true
@@ -31,9 +39,9 @@ class YumaoShizukuUserService : Binder {
         return super.onTransact(code, data, reply, flags)
     }
 
-    private fun runProbeScript(): String {
+    private fun runShell(script: String): String {
         return runCatching {
-            val proc = ProcessBuilder("sh", "-c", PROBE_SCRIPT)
+            val proc = ProcessBuilder("sh", "-c", script)
                 .redirectErrorStream(true)
                 .start()
             var captured = ""
@@ -43,11 +51,11 @@ class YumaoShizukuUserService : Binder {
                 }.getOrDefault("")
             }, "AnchorShizukuRead")
             reader.start()
-            val finished = proc.waitFor(4_500L, TimeUnit.MILLISECONDS)
+            val finished = proc.waitFor(5_000L, TimeUnit.MILLISECONDS)
             if (!finished) {
                 runCatching { proc.destroyForcibly() }
                 runCatching { reader.join(500L) }
-                return captured.ifBlank { "ERR:probe_timeout" }
+                return captured.ifBlank { "ERR:shell_timeout" }
             }
             runCatching { reader.join(500L) }
             captured
@@ -57,6 +65,7 @@ class YumaoShizukuUserService : Binder {
     companion object {
         const val DESCRIPTOR = "io.github.ccch1mneyyy.dsh_app.fish.anchor.service.IAnchorProbe"
         const val TRANSACT_PROBE = IBinder.FIRST_CALL_TRANSACTION
+        const val TRANSACT_EXEC = IBinder.FIRST_CALL_TRANSACTION + 1
         const val TRANSACT_DESTROY = 16777115
 
         val PROBE_SCRIPT = """

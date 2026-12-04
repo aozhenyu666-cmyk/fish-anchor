@@ -60,7 +60,7 @@ class ShareIntakeActivity : Activity() {
             setOnClickListener {
                 AnchorStore.addFragments(this@ShareIntakeActivity, edit.text.toString(), source = "share", pinFirst = true)
                 AnchorKeeperService.ensureRunning(this@ShareIntakeActivity)
-                GeminiLauncher.launchTextPass(this@ShareIntakeActivity)
+                GeminiLauncher.launchPlanPass(this@ShareIntakeActivity)
                 finish()
             }
         }

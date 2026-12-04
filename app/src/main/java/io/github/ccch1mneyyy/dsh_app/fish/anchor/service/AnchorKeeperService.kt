@@ -28,8 +28,8 @@ import android.speech.tts.UtteranceProgressListener
 import android.widget.Toast
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.R
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.a11y.AnchorA11yService
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.a11y.GeminiLiveAutomator
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.a11y.GeminiLauncher
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.a11y.GeminiLiveAutomator
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorAction
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorLedger
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorState
@@ -52,6 +52,7 @@ class AnchorKeeperService : Service() {
     private var lastLedgerFlushElapsedMs = 0L
     private var lastNotifUpdateElapsedMs = 0L
     private var lastLockShownElapsedMs = 0L
+    private var lastA11yHealElapsedMs = 0L
     private var screenReceiver: BroadcastReceiver? = null
     private var cpuWakeLock: PowerManager.WakeLock? = null
 
@@ -73,6 +74,11 @@ class AnchorKeeperService : Service() {
         LiveSignalEngine.setOnSignalChanged { main.post { step() } }
         registerScreenReceiver()
         KeepAliveWatchdog.schedule(this)
+        val cfg = AnchorStore.config(this)
+        val cur = AnchorStore.runtime.state
+        if (cfg.lockEnabled && cfg.shizukuFreezeEnabled && cur != AnchorState.REWARD_PASS && cur != AnchorState.EMERGENCY_3M) {
+            ShizukuFreezeController.freezeAll(this, "service_start")
+        }
         lastTickElapsedMs = SystemClock.elapsedRealtime()
         main.post(ticker)
     }
@@ -139,7 +145,15 @@ class AnchorKeeperService : Service() {
         val signals = LiveSignalEngine.probe(this, cfg.mutedPauseSec)
         AnchorStore.latestSignals = signals
 
+        // Periodic Shizuku Accessibility self-heal if accessibility drops while lock & Shizuku active
+        if (cfg.lockEnabled && cfg.shizukuFreezeEnabled && !AnchorA11yService.isConnected(this) && nowElapsed - lastA11yHealElapsedMs >= 45_000L) {
+            lastA11yHealElapsedMs = nowElapsed
+            ShizukuFreezeController.healAccessibility(this)
+        }
+
         val day = AnchorStore.todayKey(nowWall)
+        val queue = AnchorStore.queue(this)
+        val curBlock = queue.currentBlock()
         val prevRt = AnchorStore.runtime
         val out = AnchorStateMachine.evaluateTick(
             AnchorTickInput(
@@ -151,6 +165,8 @@ class AnchorKeeperService : Service() {
                 config = cfg,
                 runtime = prevRt,
                 signals = signals,
+                hasActivePlan = curBlock != null,
+                currentBlockDurationMin = curBlock?.durationMin ?: 30,
                 ownPackage = packageName,
                 ownUiResumed = AnchorStore.ownUiResumed,
                 calibratorShowing = CoordinateCalibratorOverlay.isShowing(),
@@ -226,6 +242,28 @@ class AnchorKeeperService : Service() {
                     pulseHaptic(if (rt.state == AnchorState.SILENCE_3M) 180L else 90L)
                     launchLockScreen(this, out.blockedPackage.orEmpty(), out.reason)
                 }
+            }
+            AnchorAction.AUTO_LAUNCH_GEMINI_PLAN -> {
+                pulseHaptic(120L)
+                GeminiLauncher.launchPlanPass(this)
+            }
+            AnchorAction.AUTO_LAUNCH_GEMINI_VERIFY -> {
+                pulseHaptic(120L)
+                GeminiLauncher.launchVerifyPass(this)
+            }
+            AnchorAction.REFREEZE_AND_START_SILENCE -> {
+                KeepAliveWatchdog.cancelRefreezeAlarm(this)
+                ShizukuFreezeController.freezeAll(this, "reward_expired_next_cycle")
+                pulseHaptic(180L)
+                launchLockScreen(this, "", out.reason)
+            }
+            AnchorAction.REFREEZE_ONLY -> {
+                KeepAliveWatchdog.cancelRefreezeAlarm(this)
+                ShizukuFreezeController.freezeAll(this, "emergency_expired")
+            }
+            AnchorAction.SCHEDULE_RETRY_SILENCE_15M -> {
+                KeepAliveWatchdog.scheduleRetrySilenceAlarm(this, nowWall + cfg.retrySilenceDelayMin * 60_000L)
+                launchLockScreen(this, "", out.reason)
             }
             AnchorAction.PULL_LIVE -> {
                 pulseHaptic(120L)
@@ -323,7 +361,8 @@ class AnchorKeeperService : Service() {
         val nowElapsed = SystemClock.elapsedRealtime()
         val remSec = AnchorStateMachine.stateRemainingSec(rt, nowElapsed)
         val stateLabel = if (remSec > 0) "${rt.state.label} (${AnchorLedger.formatDuration(remSec)})" else rt.state.label
-        val brickTag = if (AnchorStore.config(this).pureBrickMode) "纯变砖" else "底网锁"
+        val freezeTag = if (ShizukuFreezeController.isFrozen) "硬冻结" else if (AnchorStore.config(this).pureBrickMode) "纯变砖" else "底网锁"
+        val blockTitle = AnchorStore.queue(this).currentBlock()?.title?.let { " · $it" }.orEmpty()
 
         val openMain = PendingIntent.getActivity(
             this, 1, Intent(this, MainActivity::class.java),
@@ -342,7 +381,7 @@ class AnchorKeeperService : Service() {
 
         return Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_live)
-            .setContentTitle("$brickTag · $stateLabel")
+            .setContentTitle("$freezeTag · $stateLabel$blockTitle")
             .setContentText("今日过关 ${st.passedCount}次(+${st.rewardGrantedMin}m) ｜ Live ${AnchorLedger.formatDuration(st.liveEffectiveSec)}")
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -381,7 +420,7 @@ class AnchorKeeperService : Service() {
             val cfg = AnchorStore.config(app)
             if (!cfg.lockEnabled) return
             val st = AnchorStore.runtime.state
-            if (st != AnchorState.DEFAULT_LOCK) return
+            if (st != AnchorState.IDLE_STANDBY) return
             val nowElapsed = SystemClock.elapsedRealtime()
             val day = AnchorStore.todayKey()
             AnchorStore.flipRollSeed++
@@ -390,6 +429,7 @@ class AnchorKeeperService : Service() {
             }
             AnchorStore.updateLedger(app) { it.recordSilenceFlip(day) }
             KeepAliveWatchdog.scheduleNextSilenceAlarm(app)
+            ShizukuFreezeController.freezeAll(app, reason)
             launchLockScreen(app, "", reason)
         }
 

@@ -2,18 +2,19 @@ package io.github.ccch1mneyyy.dsh_app.fish.anchor.core
 
 import java.util.Random
 
-data class FlipCardTarget(
+data class FocusCardTarget(
     val badge: String,
     val title: String,
     val prompt: String,
-    val isBreather: Boolean = false,
+    val deliverable: String = "",
+    val breakpointHint: String = "",
+    val isRealPlanBlock: Boolean = false,
 )
 
 /**
- * Pure JVM-testable controlled randomness engine:
- * 1. Schedules random forced-silence flips inside [activeStartMin, activeEndMin] with bounded [minGap, maxGap].
- * 2. Never fires during active Gemini, Live, Fallback, Reward, or Emergency windows (only in DEFAULT_LOCK).
- * 3. Picks a controlled-random flip card target from inbox fragments, active next task, or 7 thinking scalpels.
+ * Pure JVM-testable scheduler target selector & random pulse gate:
+ * - Random silence ONLY triggers in `IDLE_STANDBY` within [activeStartMin, activeEndMin].
+ * - Target priority: Active PlanBlock (unique single block) > Inbox Fragment #1 > Random Thinking Scalpel fallback.
  */
 object RandomPulsePolicy {
     fun isWithinActiveWindow(minuteOfDay: Int, config: AnchorConfig): Boolean {
@@ -49,61 +50,54 @@ object RandomPulsePolicy {
         screenOn: Boolean,
     ): Boolean {
         if (!config.lockEnabled || !config.randomSilenceEnabled) return false
-        if (state != AnchorState.DEFAULT_LOCK) return false
+        if (state != AnchorState.IDLE_STANDBY) return false
         if (!screenOn) return false
         if (nextRandomPulseElapsedMs <= 0L || nowElapsedMs < nextRandomPulseElapsedMs) return false
         return isWithinActiveWindow(minuteOfDay, config)
     }
 
-    fun pickFlipTarget(
+    fun pickFocusTarget(
+        planQueue: PlanQueueState,
         openFragments: List<FragmentItem>,
-        currentNextTask: String,
-        passedToday: Int,
         roll: Int,
-    ): FlipCardTarget {
-        val r = ((roll % 100) + 100) % 100
-        val cleanNext = currentNextTask.trim()
-        val topFrag = openFragments
+    ): FocusCardTarget {
+        val curBlock = planQueue.currentBlock()
+        if (curBlock != null) {
+            val left = planQueue.remainingCount()
+            return FocusCardTarget(
+                badge = "当前唯一执行块（队列剩 $left 块）",
+                title = curBlock.title,
+                prompt = "专注 **${curBlock.durationMin} 分钟**，到点后进 Gemini 交图验收，达标最高奖 **${curBlock.rewardMin} 分钟**。",
+                deliverable = curBlock.deliverable,
+                breakpointHint = planQueue.lastBreakpoint,
+                isRealPlanBlock = true,
+            )
+        }
+
+        val sortedFrags = openFragments
             .filter { it.status == FragmentItem.STATUS_OPEN }
             .sortedWith(compareByDescending<FragmentItem> { it.pinned }.thenByDescending { it.createdAt })
-
-        if (passedToday >= 1 && r >= 92) {
-            return FlipCardTarget(
-                badge = "随机彩蛋 · 合法喘息",
-                title = "今天已真过关 $passedToday 次，先深呼吸 2 分钟",
-                prompt = "清脑完成后直接选 **「进 Gemini」** 收口下一块，或做保底题巩固。",
-                isBreather = true,
+        if (sortedFrags.isNotEmpty()) {
+            val top = sortedFrags.first()
+            return FocusCardTarget(
+                badge = "无计划 · 置顶投喂靶子",
+                title = "「${top.text}」",
+                prompt = "当前任务轨为空。进 Gemini 把这 **1 个靶子** 拆成 1–4 个执行块（`【DFY_PLAN】`）再开干。",
+                deliverable = "产出【DFY_PLAN】串联执行块",
+                breakpointHint = planQueue.lastBreakpoint,
+                isRealPlanBlock = false,
             )
         }
 
-        if (r < 45 && (cleanNext.isNotEmpty() || topFrag.isNotEmpty())) {
-            val targetText = if (cleanNext.isNotEmpty() && (topFrag.isEmpty() || r < 25)) {
-                cleanNext
-            } else {
-                topFrag[r % topFrag.size].text
-            }
-            return FlipCardTarget(
-                badge = "随机抽签 · 唯一靶子",
-                title = "「$targetText」",
-                prompt = "只做这 **1 件事** 的最小起步：进 Gemini 定 **10 分钟** 块，或直接开干。",
-            )
-        }
-
-        if (r < 75) {
-            val scalpel = BriefBuilder.SCALPELS[r % BriefBuilder.SCALPELS.size]
-            val anchor = cleanNext.ifBlank { topFrag.firstOrNull()?.text.orEmpty() }
-            val extra = if (anchor.isNotEmpty()) "\n锚定对象：「$anchor」" else ""
-            return FlipCardTarget(
-                badge = "随机思维刀 · ${scalpel.name}",
-                title = scalpel.prompt,
-                prompt = "用这把刀把问题切开，进 Gemini **文字/Live** 交出 1 句明确结论$extra",
-            )
-        }
-
-        return FlipCardTarget(
-            badge = "2 分钟破冰启动",
-            title = "不要想完整计划，只写下此刻卡住的 **1 个具体动作**",
-            prompt = "打开纸笔 / 题目 / Gemini，先推进 **2 分钟** 物理动作再看全局。",
+        val r = ((roll % 100) + 100) % 100
+        val scalpel = BriefBuilder.SCALPELS[r % BriefBuilder.SCALPELS.size]
+        return FocusCardTarget(
+            badge = "兜底引子 · ${scalpel.name}",
+            title = scalpel.prompt,
+            prompt = "当前无计划且靶子仓为空：进 Gemini 口述/打字定出 **未来 2–4 小时第 1 个块**。",
+            deliverable = "产出【DFY_PLAN】",
+            breakpointHint = planQueue.lastBreakpoint,
+            isRealPlanBlock = false,
         )
     }
 }
