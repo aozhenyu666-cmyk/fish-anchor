@@ -1,0 +1,84 @@
+name: Build FishAnchor (语锚·静默) APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  DSH_MAVEN_MIRRORS: 0
+
+jobs:
+  build-android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+          cache-dependency-path: |
+            **/*.gradle.kts
+            gradle/wrapper/gradle-wrapper.properties
+
+      - name: Use official Gradle distribution & Maven mirror on CI
+        run: |
+          f=gradle/wrapper/gradle-wrapper.properties
+          sed -i 's#^distributionUrl=.*/\(gradle-[0-9.]*-all\.zip\)$#distributionUrl=https\\://services.gradle.org/distributions/\1#' "$f"
+          grep -q '^distributionUrl=https\\://services.gradle.org/distributions/gradle-' "$f"
+          chmod +x gradlew
+          bash gradlew --version --console=plain
+
+      - name: Run unit tests
+        run: |
+          bash gradlew :app:testDebugUnitTest --console=plain --stacktrace
+          python3 - <<'PY'
+          import glob, xml.etree.ElementTree as ET
+          files = glob.glob("app/build/test-results/testDebugUnitTest/*.xml")
+          assert files, "missing unit test XML reports"
+          total = fail = skip = 0
+          for f in files:
+              r = ET.parse(f).getroot()
+              total += int(r.get("tests", 0))
+              fail += int(r.get("failures", 0)) + int(r.get("errors", 0))
+              skip += int(r.get("skipped", 0))
+          print(f"FishAnchor unit tests: {total} run, {fail} failed, {skip} skipped")
+          assert total >= 15 and fail == 0
+          PY
+
+      - name: Build release APK
+        run: |
+          bash gradlew :app:assembleRelease --console=plain
+
+      - name: Package APK & SHA256
+        run: |
+          APK=app/build/outputs/apk/release/app-release.apk
+          test -s "$APK"
+          cp "$APK" fish-anchor-universal.apk
+          sha256sum fish-anchor-universal.apk | tee FISH-ANCHOR-SHA256.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fish-anchor-apk
+          path: |
+            fish-anchor-universal.apk
+            FISH-ANCHOR-SHA256.txt
+          retention-days: 14
+
+      - name: Publish prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="fish-anchor-build-${{ github.run_number }}"
+          gh release create "$tag" \
+            fish-anchor-universal.apk FISH-ANCHOR-SHA256.txt \
+            --target "${{ github.sha }}" \
+            --title "语锚·静默 FishAnchor #${{ github.run_number }}" \
+            --notes "Pure-Kotlin standalone brick lock & Gemini dual-mode verifier APK." \
+            --prerelease

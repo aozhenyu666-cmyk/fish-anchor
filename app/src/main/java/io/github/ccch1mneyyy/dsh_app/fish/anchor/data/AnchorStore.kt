@@ -1,0 +1,402 @@
+package io.github.ccch1mneyyy.dsh_app.fish.anchor.data
+
+import android.content.Context
+import android.os.SystemClock
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorConfig
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorJson
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorLedger
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorRuntimeState
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorState
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.BlackboxRun
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.BriefBuilder
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.BriefTemplate
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ClipboardProtocol
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DiagnosticBlackbox
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.FragmentItem
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.FragmentPacker
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LiveSignalsSnapshot
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NoncePoolState
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RandomPulsePolicy
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+import java.util.concurrent.CopyOnWriteArraySet
+
+object AnchorStore {
+    private val lock = Any()
+    private val listeners = CopyOnWriteArraySet<() -> Unit>()
+    private val tzBeijing = TimeZone.getTimeZone("Asia/Shanghai")
+
+    @Volatile private var initialized = false
+    private lateinit var dir: File
+
+    @Volatile private var cachedConfig = AnchorConfig()
+    @Volatile private var cachedLedger = AnchorLedger()
+    @Volatile private var cachedFragments = emptyList<FragmentItem>()
+    @Volatile private var cachedTemplates = BriefTemplate.DEFAULTS
+    @Volatile private var cachedNonces = NoncePoolState()
+    @Volatile private var cachedBlackbox = DiagnosticBlackbox()
+    @Volatile private var extraCommand: String = ""
+
+    @Volatile var runtime: AnchorRuntimeState = AnchorRuntimeState()
+        private set
+
+    @Volatile var ownUiResumed: Boolean = false
+    @Volatile var latestSignals: LiveSignalsSnapshot = LiveSignalsSnapshot()
+    @Volatile var lastBlockedPackage: String = ""
+    @Volatile var lastVoiceActivityElapsedMs: Long = 0L
+    @Volatile var lastSilenceHeartbeatElapsedMs: Long = 0L
+    @Volatile var lastGeminiForegroundWallMs: Long = 0L
+    @Volatile var lastClipboardCheckWallMs: Long = 0L
+    @Volatile var lastClipboardSignature: String = ""
+    @Volatile var lastOwnWrittenClipboard: String = ""
+    @Volatile var activeScalpelIndex: Int = 2
+    @Volatile var activeCueFragIndex: Int = 0
+    @Volatile var flipRollSeed: Int = 0
+
+    fun init(context: Context) {
+        if (initialized) return
+        synchronized(lock) {
+            if (initialized) return
+            val appCtx = context.applicationContext ?: context
+            dir = File(appCtx.filesDir, "fish_anchor").apply { mkdirs() }
+            cachedConfig = AnchorConfig.fromJson(readFile("config.json"))
+            cachedLedger = AnchorLedger.fromJson(readFile("ledger.json"))
+            cachedFragments = FragmentItem.decodeList(readFile("fragments.json"))
+            cachedTemplates = BriefTemplate.decodeList(readFile("templates.json"))
+            cachedNonces = NoncePoolState.fromJson(readFile("nonces.json")).pruned(System.currentTimeMillis())
+            cachedBlackbox = DiagnosticBlackbox.fromJson(readFile("blackbox.json"))
+            extraCommand = readFile("extra_command.txt")
+            runtime = restoreRuntimeLocked(cachedConfig)
+            initialized = true
+        }
+    }
+
+    private fun restoreRuntimeLocked(cfg: AnchorConfig): AnchorRuntimeState {
+        val nowElapsed = SystemClock.elapsedRealtime()
+        val raw = readFile("state_runtime.json")
+        val base = if (raw.isBlank()) {
+            AnchorRuntimeState()
+        } else {
+            val m = runCatching { AnchorJson.parse(raw) as? Map<*, *> }.getOrNull()
+            if (m == null) {
+                AnchorRuntimeState()
+            } else {
+                val stName = (m["state"] as? String).orEmpty()
+                val st = AnchorState.entries.firstOrNull { it.name == stName } ?: AnchorState.DEFAULT_LOCK
+                val savedUptimeCheck = (m["savedElapsedMs"] as? Number)?.toLong() ?: 0L
+                val rebooted = savedUptimeCheck > nowElapsed + 5_000L
+                val remMs = ((m["remainingMs"] as? Number)?.toLong() ?: 0L).coerceAtLeast(0L)
+                val cooldownRemMs = ((m["cooldownRemainingMs"] as? Number)?.toLong() ?: 0L).coerceAtLeast(0L)
+                val focusRemMs = ((m["fallbackFocusRemainingMs"] as? Number)?.toLong() ?: 0L).coerceAtLeast(0L)
+                val restoredState = if (rebooted && st == AnchorState.REWARD_PASS) AnchorState.DEFAULT_LOCK else st
+                val endsAt = if (remMs > 0L) nowElapsed + remMs else 0L
+                val cooldownAt = if (cooldownRemMs > 0L) nowElapsed + cooldownRemMs else 0L
+                val focusAt = if (focusRemMs > 0L) nowElapsed + focusRemMs else 0L
+                AnchorRuntimeState(
+                    state = restoredState,
+                    stateEndsElapsedMs = endsAt,
+                    geminiCooldownUntilElapsedMs = cooldownAt,
+                    consecutiveEmptyHanded = ((m["consecutiveEmptyHanded"] as? Number)?.toInt() ?: 0).coerceAtLeast(0),
+                    lastTriggeredScheduleKey = (m["lastTriggeredScheduleKey"] as? String).orEmpty(),
+                    fallbackSolvedCount = ((m["fallbackSolvedCount"] as? Number)?.toInt() ?: 0).coerceAtLeast(0),
+                    fallbackFocusEndsElapsedMs = focusAt,
+                    lastReason = (m["lastReason"] as? String).orEmpty().ifBlank { "restored" },
+                )
+            }
+        }
+        val nextPulse = if (cfg.randomSilenceEnabled) {
+            RandomPulsePolicy.computeNextPulseElapsedMs(nowElapsed, cfg)
+        } else 0L
+        return base.copy(nextRandomPulseElapsedMs = nextPulse)
+    }
+
+    fun persistRuntimeNow(context: Context) {
+        init(context)
+        val nowElapsed = SystemClock.elapsedRealtime()
+        synchronized(lock) {
+            val rt = runtime
+            val map = linkedMapOf(
+                "state" to rt.state.name,
+                "savedElapsedMs" to nowElapsed,
+                "remainingMs" to (rt.stateEndsElapsedMs - nowElapsed).coerceAtLeast(0L),
+                "cooldownRemainingMs" to (rt.geminiCooldownUntilElapsedMs - nowElapsed).coerceAtLeast(0L),
+                "consecutiveEmptyHanded" to rt.consecutiveEmptyHanded,
+                "lastTriggeredScheduleKey" to rt.lastTriggeredScheduleKey,
+                "fallbackSolvedCount" to rt.fallbackSolvedCount,
+                "fallbackFocusRemainingMs" to (rt.fallbackFocusEndsElapsedMs - nowElapsed).coerceAtLeast(0L),
+                "lastReason" to rt.lastReason,
+            )
+            writeFile("state_runtime.json", AnchorJson.encode(map))
+        }
+    }
+
+    fun updateRuntime(context: Context, persist: Boolean = true, transform: (AnchorRuntimeState) -> AnchorRuntimeState): AnchorRuntimeState {
+        init(context)
+        val next = synchronized(lock) {
+            val updated = transform(runtime)
+            runtime = updated
+            updated
+        }
+        if (persist) persistRuntimeNow(context)
+        notifyChanged()
+        return next
+    }
+
+    fun addListener(l: () -> Unit) { listeners.add(l) }
+    fun removeListener(l: () -> Unit) { listeners.remove(l) }
+    fun notifyChanged() { for (l in listeners) runCatching { l() } }
+
+    fun config(context: Context): AnchorConfig {
+        init(context)
+        return cachedConfig
+    }
+
+    fun updateConfig(context: Context, transform: (AnchorConfig) -> AnchorConfig): AnchorConfig {
+        init(context)
+        val next = synchronized(lock) {
+            val updated = transform(cachedConfig).normalized()
+            cachedConfig = updated
+            writeFile("config.json", updated.toJson())
+            if (updated.randomSilenceEnabled && runtime.nextRandomPulseElapsedMs <= 0L) {
+                runtime = runtime.copy(
+                    nextRandomPulseElapsedMs = RandomPulsePolicy.computeNextPulseElapsedMs(SystemClock.elapsedRealtime(), updated),
+                )
+            } else if (!updated.randomSilenceEnabled) {
+                runtime = runtime.copy(nextRandomPulseElapsedMs = 0L)
+            }
+            updated
+        }
+        notifyChanged()
+        return next
+    }
+
+    fun ledger(context: Context): AnchorLedger {
+        init(context)
+        return cachedLedger
+    }
+
+    fun updateLedger(context: Context, persist: Boolean = true, transform: (AnchorLedger) -> AnchorLedger): AnchorLedger {
+        init(context)
+        val next = synchronized(lock) {
+            val updated = transform(cachedLedger)
+            cachedLedger = updated
+            if (persist) writeFile("ledger.json", updated.toJson())
+            updated
+        }
+        notifyChanged()
+        return next
+    }
+
+    fun persistLedgerNow(context: Context) {
+        init(context)
+        synchronized(lock) {
+            writeFile("ledger.json", cachedLedger.toJson())
+        }
+    }
+
+    fun fragments(context: Context): List<FragmentItem> {
+        init(context)
+        return cachedFragments
+    }
+
+    fun openFragmentsSorted(context: Context): List<FragmentItem> =
+        fragments(context)
+            .filter { it.status == FragmentItem.STATUS_OPEN }
+            .sortedWith(compareByDescending<FragmentItem> { it.pinned }.thenByDescending { it.createdAt })
+
+    fun addFragments(context: Context, rawText: String, source: String = "manual", pinFirst: Boolean = false): Int {
+        init(context)
+        val now = System.currentTimeMillis()
+        val parsed = FragmentPacker.splitMessyInput(rawText, source, now)
+        if (parsed.isEmpty()) return 0
+        var added = 0
+        synchronized(lock) {
+            val existingKeys = cachedFragments
+                .filter { it.status == FragmentItem.STATUS_OPEN }
+                .map { FragmentPacker.dedupKey(FragmentPacker.normalizeLine(it.text)) }
+                .toHashSet()
+            val toAdd = ArrayList<FragmentItem>()
+            for ((idx, item) in parsed.withIndex()) {
+                val k = FragmentPacker.dedupKey(item.text)
+                if (k.isNotEmpty() && existingKeys.add(k)) {
+                    toAdd.add(if (pinFirst && idx == 0) item.copy(pinned = true) else item)
+                }
+            }
+            if (toAdd.isNotEmpty()) {
+                cachedFragments = (toAdd + cachedFragments).take(500)
+                writeFile("fragments.json", FragmentItem.encodeList(cachedFragments))
+                added = toAdd.size
+            }
+        }
+        if (added > 0) notifyChanged()
+        return added
+    }
+
+    fun togglePin(context: Context, id: String) {
+        init(context)
+        synchronized(lock) {
+            cachedFragments = cachedFragments.map { if (it.id == id) it.copy(pinned = !it.pinned) else it }
+            writeFile("fragments.json", FragmentItem.encodeList(cachedFragments))
+        }
+        notifyChanged()
+    }
+
+    fun markFragmentDone(context: Context, id: String, done: Boolean = true) {
+        init(context)
+        synchronized(lock) {
+            cachedFragments = cachedFragments.map {
+                if (it.id == id) it.copy(status = if (done) FragmentItem.STATUS_DONE else FragmentItem.STATUS_OPEN) else it
+            }
+            writeFile("fragments.json", FragmentItem.encodeList(cachedFragments))
+        }
+        notifyChanged()
+    }
+
+    fun deleteFragment(context: Context, id: String) {
+        init(context)
+        synchronized(lock) {
+            cachedFragments = cachedFragments.filterNot { it.id == id }
+            writeFile("fragments.json", FragmentItem.encodeList(cachedFragments))
+        }
+        notifyChanged()
+    }
+
+    fun templates(context: Context): List<BriefTemplate> {
+        init(context)
+        return cachedTemplates
+    }
+
+    fun activeTemplate(context: Context): BriefTemplate {
+        val cfg = config(context)
+        val list = templates(context)
+        return list.firstOrNull { it.id == cfg.activeTemplateId } ?: list.first()
+    }
+
+    fun extraCommand(context: Context): String {
+        init(context)
+        return extraCommand
+    }
+
+    fun setExtraCommand(context: Context, text: String) {
+        init(context)
+        synchronized(lock) {
+            extraCommand = text.trim()
+            writeFile("extra_command.txt", extraCommand)
+        }
+        notifyChanged()
+    }
+
+    fun nonces(context: Context): NoncePoolState {
+        init(context)
+        return cachedNonces
+    }
+
+    fun issueOrReuseNonce(context: Context, nowWall: Long = System.currentTimeMillis()): String {
+        init(context)
+        val code: String
+        synchronized(lock) {
+            val (nextPool, issued) = cachedNonces.issueOrReuse(nowWall)
+            cachedNonces = nextPool
+            writeFile("nonces.json", nextPool.toJson())
+            code = issued
+        }
+        notifyChanged()
+        return code
+    }
+
+    fun updateNonces(context: Context, pool: NoncePoolState) {
+        init(context)
+        synchronized(lock) {
+            cachedNonces = pool
+            writeFile("nonces.json", pool.toJson())
+        }
+        notifyChanged()
+    }
+
+    fun buildTextBrief(context: Context, nowWall: Long = System.currentTimeMillis()): Pair<String, String> {
+        init(context)
+        val code = issueOrReuseNonce(context, nowWall)
+        val day = todayKey(nowWall)
+        val ld = ledger(context)
+        val st = ld.statsFor(day)
+        val frags = openFragmentsSorted(context)
+        val brief = ClipboardProtocol.buildBrief(
+            nonce = code,
+            nowWall = nowWall,
+            day = day,
+            ledger = ld,
+            openFragments = frags,
+            emptyHandedToday = st.emptyHandedCount,
+            emergencyToday = st.emergencyCount,
+        )
+        return code to brief
+    }
+
+    fun buildLiveCommandBrief(context: Context): String {
+        val cfg = config(context)
+        val tmpl = activeTemplate(context)
+        val packed = FragmentPacker.pack(openFragmentsSorted(context), maxChars = 1200, maxCount = 6)
+        return BriefBuilder.buildLiveCommand(
+            template = tmpl,
+            packed = packed,
+            extraCommand = extraCommand(context),
+            checkMode = cfg.liveCheckMode,
+        )
+    }
+
+    fun blackbox(context: Context): DiagnosticBlackbox {
+        init(context)
+        return cachedBlackbox
+    }
+
+    fun recordBlackboxRun(context: Context, run: BlackboxRun) {
+        init(context)
+        synchronized(lock) {
+            cachedBlackbox = cachedBlackbox.record(run)
+            writeFile("blackbox.json", cachedBlackbox.toJson())
+        }
+        notifyChanged()
+    }
+
+    fun shouldAutoCheckClipboardOnReturn(nowWall: Long = System.currentTimeMillis()): Boolean {
+        val recentGemini = lastGeminiForegroundWallMs > 0L && (nowWall - lastGeminiForegroundWallMs) <= 30_000L
+        val debounceOk = (nowWall - lastClipboardCheckWallMs) >= 1_200L
+        val st = runtime.state
+        val relevantState = st == AnchorState.GEMINI_TEXT_PASS ||
+            st == AnchorState.DEFAULT_LOCK ||
+            st == AnchorState.FLIP_CHOICE
+        return recentGemini && debounceOk && relevantState
+    }
+
+    fun todayKey(nowWall: Long = System.currentTimeMillis()): String =
+        SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = tzBeijing }.format(Date(nowWall))
+
+    fun minuteOfDay(nowWall: Long = System.currentTimeMillis()): Int {
+        val cal = Calendar.getInstance(tzBeijing)
+        cal.timeInMillis = nowWall
+        return cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+    }
+
+    fun formatTime(nowWall: Long): String =
+        SimpleDateFormat("HH:mm:ss", Locale.US).apply { timeZone = tzBeijing }.format(Date(nowWall))
+
+    private fun readFile(name: String): String = runCatching {
+        val f = File(dir, name)
+        if (f.isFile) f.readText(Charsets.UTF_8) else ""
+    }.getOrDefault("")
+
+    private fun writeFile(name: String, content: String) {
+        runCatching {
+            val target = File(dir, name)
+            val tmp = File(dir, "$name.tmp")
+            tmp.writeText(content, Charsets.UTF_8)
+            if (!tmp.renameTo(target)) {
+                target.writeText(content, Charsets.UTF_8)
+            }
+        }
+    }
+}

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_tile_live"
+        android:shortcutId="trigger_silence"
+        android:shortcutLongLabel="@string/shortcut_silence_long"
+        android:shortcutShortLabel="@string/shortcut_silence_short">
+        <intent
+            android:action="io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_TRIGGER_SILENCE"
+            android:targetClass="io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.QuickLaunchActivity"
+            android:targetPackage="io.github.ccch1mneyyy.dsh_app.fish.anchor" />
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_tile_live"
+        android:shortcutId="direct_live"
+        android:shortcutLongLabel="@string/shortcut_live_long"
+        android:shortcutShortLabel="@string/shortcut_live_short">
+        <intent
+            android:action="io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_DIRECT_LIVE"
+            android:targetClass="io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.QuickLaunchActivity"
+            android:targetPackage="io.github.ccch1mneyyy.dsh_app.fish.anchor" />
+    </shortcut>
+</shortcuts>
