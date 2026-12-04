@@ -2,8 +2,8 @@ package io.github.ccch1mneyyy.dsh_app.fish.anchor.core
 
 /**
  * Pure JVM-testable maintenance window policy:
- * - Protected lock/freeze settings can ONLY be modified during initial unsealed onboarding
- *   OR inside the daily maintenance window (default 22:00–22:30).
+ * - Protected lock/freeze/free-window/tool-list/strict-judge settings can ONLY be modified
+ *   during initial unsealed onboarding OR inside the daily maintenance window (default 22:00–22:30).
  */
 object MaintenanceWindowPolicy {
     fun isInMaintenanceWindow(minuteOfDay: Int, config: AnchorConfig): Boolean {
@@ -28,7 +28,6 @@ object MaintenanceWindowPolicy {
         val normOld = oldCfg.normalized()
         val normNew = newCfg.normalized()
         if (canEditProtectedSettings(minuteOfDay, normOld)) {
-            // Once sealed during onboarding, disallow unsealing outside maintenance window.
             return normNew to false
         }
         val protectedChanged = normNew.lockEnabled != normOld.lockEnabled ||
@@ -36,6 +35,12 @@ object MaintenanceWindowPolicy {
             normNew.shizukuFreezeEnabled != normOld.shizukuFreezeEnabled ||
             normNew.scheduledSilenceMinutes != normOld.scheduledSilenceMinutes ||
             normNew.freezeBlacklistPackages != normOld.freezeBlacklistPackages ||
+            normNew.grayZonePackages != normOld.grayZonePackages ||
+            normNew.toolWhitelistPackages != normOld.toolWhitelistPackages ||
+            normNew.freeWindows != normOld.freeWindows ||
+            normNew.nightHardLockStartMin != normOld.nightHardLockStartMin ||
+            normNew.nightHardLockEndMin != normOld.nightHardLockEndMin ||
+            normNew.judgeStrictDoubleCheck != normOld.judgeStrictDoubleCheck ||
             normNew.maintenanceStartMin != normOld.maintenanceStartMin ||
             normNew.maintenanceEndMin != normOld.maintenanceEndMin ||
             normNew.onboardingSealed != normOld.onboardingSealed
@@ -46,6 +51,12 @@ object MaintenanceWindowPolicy {
             shizukuFreezeEnabled = normOld.shizukuFreezeEnabled,
             scheduledSilenceMinutes = normOld.scheduledSilenceMinutes,
             freezeBlacklistPackages = normOld.freezeBlacklistPackages,
+            grayZonePackages = normOld.grayZonePackages,
+            toolWhitelistPackages = normOld.toolWhitelistPackages,
+            freeWindows = normOld.freeWindows,
+            nightHardLockStartMin = normOld.nightHardLockStartMin,
+            nightHardLockEndMin = normOld.nightHardLockEndMin,
+            judgeStrictDoubleCheck = normOld.judgeStrictDoubleCheck,
             maintenanceStartMin = normOld.maintenanceStartMin,
             maintenanceEndMin = normOld.maintenanceEndMin,
             onboardingSealed = normOld.onboardingSealed,

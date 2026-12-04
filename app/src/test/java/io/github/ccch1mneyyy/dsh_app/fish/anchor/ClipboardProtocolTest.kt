@@ -102,13 +102,13 @@ class ClipboardProtocolTest {
     }
 
     @Test
-    fun `rejects score under 60 and non-gemini foreground`() {
+    fun `rejects score under 30 and accepts partial 30 to 59 without completing block`() {
         val (pool, code) = NoncePoolState().issueOrReuse(nowWall)
         val lowScore = """
             【DFY_PASS】
             CODE: $code
-            SCORE: 45
-            DID: 只写了两行提纲没有真实证据
+            SCORE: 20
+            DID: 只写了一句话没有任何证据
             BREAKPOINT: 重做第1题
             REWARD_MIN: 15
             【/DFY_PASS】
@@ -127,11 +127,12 @@ class ClipboardProtocolTest {
             requireGeminiSource = true,
         )
         assertTrue(lowRes is ReceiptVerifyResult.Rejected)
-        assertEquals("score_below_60", (lowRes as ReceiptVerifyResult.Rejected).reason)
+        assertEquals("score_below_30", (lowRes as ReceiptVerifyResult.Rejected).reason)
 
-        val goodReply = lowScore.replace("SCORE: 45", "SCORE: 75")
-        val nonGemini = ClipboardProtocol.parseAndVerifyPass(
-            rawClipboard = goodReply,
+        // Score 45 -> PARTIAL carry-over (5m breather, completesBlock=false)
+        val partialReply = lowScore.replace("SCORE: 20", "SCORE: 45")
+        val partialRes = ClipboardProtocol.parseAndVerifyPass(
+            rawClipboard = partialReply,
             noncePool = pool,
             activeWindowCode = code,
             windowStartedElapsedMs = 1_000L,
@@ -140,11 +141,47 @@ class ClipboardProtocolTest {
             day = "2026-12-04",
             ledger = AnchorLedger(),
             config = cfg,
-            lastGeminiForegroundWallMs = nowWall - 120_000L,
+            lastGeminiForegroundWallMs = nowWall + 75_000L,
             requireGeminiSource = true,
         )
-        assertTrue(nonGemini is ReceiptVerifyResult.Rejected)
-        assertEquals("source_not_gemini", (nonGemini as ReceiptVerifyResult.Rejected).reason)
+        assertTrue(partialRes is ReceiptVerifyResult.Verified)
+        val pv = partialRes as ReceiptVerifyResult.Verified
+        assertEquals("PARTIAL", pv.result)
+        assertEquals(cfg.partialPassRewardMin, pv.grantedRewardMin)
+        assertEquals(false, pv.completesBlock)
+
+        // Gemini source window relaxed to 5 minutes: 4 minutes old passes, 6 minutes old rejects
+        val goodReply = lowScore.replace("SCORE: 20", "SCORE: 75")
+        val okWithin5m = ClipboardProtocol.parseAndVerifyPass(
+            rawClipboard = goodReply,
+            noncePool = pool,
+            activeWindowCode = code,
+            windowStartedElapsedMs = 1_000L,
+            nowElapsedMs = 240_000L,
+            nowWall = nowWall + 240_000L,
+            day = "2026-12-04",
+            ledger = AnchorLedger(),
+            config = cfg,
+            lastGeminiForegroundWallMs = nowWall, // 4m ago -> allowed
+            requireGeminiSource = true,
+        )
+        assertTrue(okWithin5m is ReceiptVerifyResult.Verified)
+
+        val staleOver5m = ClipboardProtocol.parseAndVerifyPass(
+            rawClipboard = goodReply,
+            noncePool = pool,
+            activeWindowCode = code,
+            windowStartedElapsedMs = 1_000L,
+            nowElapsedMs = 400_000L,
+            nowWall = nowWall + 400_000L,
+            day = "2026-12-04",
+            ledger = AnchorLedger(),
+            config = cfg,
+            lastGeminiForegroundWallMs = nowWall, // >5m ago -> rejected
+            requireGeminiSource = true,
+        )
+        assertTrue(staleOver5m is ReceiptVerifyResult.Rejected)
+        assertEquals("source_not_gemini", (staleOver5m as ReceiptVerifyResult.Rejected).reason)
     }
 
     @Test

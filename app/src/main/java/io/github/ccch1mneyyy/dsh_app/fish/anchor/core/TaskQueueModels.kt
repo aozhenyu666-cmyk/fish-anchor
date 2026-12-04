@@ -7,6 +7,9 @@ data class PlanBlock(
     val deliverable: String,
     val rewardMin: Int,
     val status: String = STATUS_PENDING,
+    val dependsOn: List<String> = emptyList(),
+    val dueAtWall: Long = 0L,
+    val practiceId: String = "",
 ) {
     fun toMap(): Map<String, Any?> = linkedMapOf(
         "id" to id,
@@ -15,19 +18,27 @@ data class PlanBlock(
         "deliverable" to deliverable,
         "rewardMin" to rewardMin,
         "status" to status,
+        "dependsOn" to dependsOn,
+        "dueAtWall" to dueAtWall,
+        "practiceId" to practiceId,
     )
 
     companion object {
         const val STATUS_PENDING = "pending"
         const val STATUS_ACTIVE = "active"
         const val STATUS_DONE = "done"
+        const val STATUS_DROPPED = "dropped"
 
         fun fromMap(m: Map<*, *>): PlanBlock? {
             val title = (m["title"] as? String)?.trim().orEmpty()
             if (title.isEmpty()) return null
             val id = (m["id"] as? String)?.trim().orEmpty().ifBlank { "blk_${title.hashCode()}" }
             val rawStatus = (m["status"] as? String)?.trim().orEmpty()
-            val st = if (rawStatus in setOf(STATUS_PENDING, STATUS_ACTIVE, STATUS_DONE)) rawStatus else STATUS_PENDING
+            val st = if (rawStatus in setOf(STATUS_PENDING, STATUS_ACTIVE, STATUS_DONE, STATUS_DROPPED)) rawStatus else STATUS_PENDING
+            val deps = (m["dependsOn"] as? List<*>)
+                ?.mapNotNull { (it as? String)?.trim()?.takeIf { s -> s.isNotEmpty() } }
+                ?.distinct()
+                ?: emptyList()
             return PlanBlock(
                 id = id,
                 title = title.take(100),
@@ -35,57 +46,83 @@ data class PlanBlock(
                 deliverable = (m["deliverable"] as? String)?.trim().orEmpty().ifBlank { "提交完成截图或具体产出结论" }.take(200),
                 rewardMin = ((m["rewardMin"] as? Number)?.toInt() ?: 15).coerceIn(0, 25),
                 status = st,
+                dependsOn = deps,
+                dueAtWall = ((m["dueAtWall"] as? Number)?.toLong() ?: 0L).coerceAtLeast(0L),
+                practiceId = (m["practiceId"] as? String)?.trim().orEmpty(),
             )
         }
     }
 }
 
 /**
- * Pure JVM-testable sequential task block queue + cross-block breakpoint state.
+ * Pure JVM-testable NextTodo-inspired DAG task queue + cross-block breakpoint state.
  */
 data class PlanQueueState(
     val blocks: List<PlanBlock> = emptyList(),
     val lastBreakpoint: String = "",
     val updatedAtWall: Long = 0L,
 ) {
-    fun currentBlock(): PlanBlock? =
-        blocks.firstOrNull { it.status == PlanBlock.STATUS_ACTIVE }
-            ?: blocks.firstOrNull { it.status == PlanBlock.STATUS_PENDING }
+    fun readyBlocks(): List<PlanBlock> = DagScheduler.orderedReadyBlocks(blocks)
+
+    fun waitingBlocks(): List<PlanBlock> = blocks.filter { DagScheduler.isWaiting(it, blocks) }
+
+    fun currentBlock(): PlanBlock? = readyBlocks().firstOrNull()
+
+    fun currentUnlocksCount(): Int {
+        val cur = currentBlock() ?: return 0
+        return DagScheduler.unlocksCount(cur.id, blocks)
+    }
 
     fun hasActivePlan(): Boolean = currentBlock() != null
 
-    fun remainingCount(): Int = blocks.count { it.status != PlanBlock.STATUS_DONE }
+    fun remainingCount(): Int = blocks.count { !DagScheduler.isCompletedOrDropped(it.status) }
 
     fun replaceWithPlan(newBlocks: List<PlanBlock>, nowWall: Long): PlanQueueState {
-        val clean = newBlocks.take(4).mapIndexed { idx, b ->
-            b.copy(status = if (idx == 0) PlanBlock.STATUS_ACTIVE else PlanBlock.STATUS_PENDING)
+        val cycleSafe = DagScheduler.sanitizeNoCycles(newBlocks.take(6))
+        val firstReadyId = DagScheduler.orderedReadyBlocks(cycleSafe).firstOrNull()?.id
+        val normalized = cycleSafe.map { b ->
+            if (b.id == firstReadyId) b.copy(status = PlanBlock.STATUS_ACTIVE)
+            else b.copy(status = PlanBlock.STATUS_PENDING)
         }
-        return copy(blocks = clean, updatedAtWall = nowWall)
+        return copy(blocks = normalized, updatedAtWall = nowWall)
     }
 
     fun completeCurrentBlock(newBreakpoint: String, nowWall: Long): PlanQueueState {
         val cur = currentBlock()
-        var promotedNext = false
-        val updated = if (cur == null) {
+        val afterDone = if (cur == null) {
             blocks
         } else {
-            blocks.map { blk ->
-                when {
-                    blk.id == cur.id -> blk.copy(status = PlanBlock.STATUS_DONE)
-                    !promotedNext && blk.status == PlanBlock.STATUS_PENDING -> {
-                        promotedNext = true
-                        blk.copy(status = PlanBlock.STATUS_ACTIVE)
-                    }
-                    else -> blk
-                }
+            blocks.map { blk -> if (blk.id == cur.id) blk.copy(status = PlanBlock.STATUS_DONE) else blk }
+        }
+        val nextReadyId = DagScheduler.orderedReadyBlocks(afterDone).firstOrNull()?.id
+        val promoted = afterDone.map { blk ->
+            if (blk.id == nextReadyId && blk.status == PlanBlock.STATUS_PENDING) {
+                blk.copy(status = PlanBlock.STATUS_ACTIVE)
+            } else {
+                blk
             }
         }
         val cleanBp = newBreakpoint.trim().take(200).ifBlank { lastBreakpoint }
         return PlanQueueState(
-            blocks = updated,
+            blocks = promoted,
             lastBreakpoint = cleanBp,
             updatedAtWall = nowWall,
         )
+    }
+
+    fun dropBlock(blockId: String, nowWall: Long): PlanQueueState {
+        val afterDrop = blocks.map { blk ->
+            if (blk.id == blockId) blk.copy(status = PlanBlock.STATUS_DROPPED) else blk
+        }
+        val nextReadyId = DagScheduler.orderedReadyBlocks(afterDrop).firstOrNull()?.id
+        val promoted = afterDrop.map { blk ->
+            if (blk.id == nextReadyId && blk.status == PlanBlock.STATUS_PENDING) {
+                blk.copy(status = PlanBlock.STATUS_ACTIVE)
+            } else {
+                blk
+            }
+        }
+        return copy(blocks = promoted, updatedAtWall = nowWall)
     }
 
     fun updateBreakpoint(newBreakpoint: String, nowWall: Long): PlanQueueState {

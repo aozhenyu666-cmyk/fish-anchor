@@ -1,16 +1,17 @@
 package io.github.ccch1mneyyy.dsh_app.fish.anchor.core
 
 /**
- * Pure JVM-testable Shizuku `pm suspend` policy with hard safety shields:
- * - Never suspends system/dialer/SMS/IME/launcher/camera/gallery/Gemini/proxy/own packages.
- * - Sanitizes package names strictly to `[a-zA-Z0-9._]+` to prevent shell injection.
+ * Pure JVM-testable 3-tier app governance & Shizuku `pm suspend` policy:
+ * - L1 Dead-Lock Blacklist (`freezeBlacklistPackages`): frozen hard in focus, NEVER eligible for single-app permit.
+ * - L2 Study Tool Whitelist (`toolWhitelistPackages`): always allowed during FOCUS_BLOCK & never suspended.
+ * - L3 Gray-Zone High-Risk Mix (`grayZonePackages`, e.g., Bilibili, Xianyu, WeChat, Browser):
+ *   frozen by default during focus, ONLY single-app unfrozen via high-friction AI `DFY_PERMIT` (cap 2/day, 60m cooldown).
  */
 object PackageFreezePolicy {
     private val VALID_PKG_RE = Regex("^[a-zA-Z0-9._]{3,120}$")
 
+    // L1 Dead-Lock pure entertainment & games (Bilibili intentionally moved to L3 Gray Zone)
     val DEFAULT_FREEZE_BLACKLIST: List<String> = listOf(
-        "tv.danmaku.bili",
-        "tv.danmaku.bilibilihd",
         "com.ss.android.ugc.aweme",
         "com.ss.android.ugc.aweme.lite",
         "com.smile.gifmaker",
@@ -30,6 +31,29 @@ object PackageFreezePolicy {
         "com.miHoYo.Yuanshen",
         "com.miHoYo.hkrpg",
         "com.hypergryph.arknights",
+    )
+
+    // L3 High-risk mixed apps (useful for study/errands occasionally, high binge risk)
+    val DEFAULT_GRAY_ZONE_PACKAGES: List<String> = listOf(
+        "tv.danmaku.bili",
+        "tv.danmaku.bilibilihd",
+        "com.taobao.idlefish",
+        "com.tencent.mm",
+        "com.android.browser",
+        "com.vivo.browser",
+        "com.android.chrome",
+        "org.mozilla.firefox",
+    )
+
+    // L2 Study tool whitelist (Obsidian, Termux, Fenbi, Anki, etc.) - allowed during FOCUS_BLOCK
+    val DEFAULT_TOOL_WHITELIST: List<String> = listOf(
+        "md.obsidian",
+        "com.termux",
+        "com.fenbi.android.servant",
+        "com.fenbi.android.zhenti",
+        "com.huatu.handheld_huatu",
+        "com.ichi2.anki",
+        "com.anki.droid",
     )
 
     val NEVER_SUSPEND_GUARD: Set<String> = buildSet {
@@ -60,16 +84,52 @@ object PackageFreezePolicy {
         return false
     }
 
-    fun sanitizeFreezeTargets(
+    fun sanitizePackageList(
         configured: Collection<String>,
         ownPackage: String = SafeForegroundPolicy.OWN_PACKAGES.first(),
+        maxCount: Int = 64,
     ): List<String> = configured.asSequence()
         .map { it.trim() }
         .filter { VALID_PKG_RE.matches(it) }
         .filterNot { isNeverSuspendProtected(it, ownPackage) }
         .distinct()
-        .take(64)
+        .take(maxCount)
         .toList()
+
+    fun sanitizeFreezeTargets(
+        configured: Collection<String>,
+        ownPackage: String = SafeForegroundPolicy.OWN_PACKAGES.first(),
+    ): List<String> = sanitizePackageList(configured, ownPackage, maxCount = 64)
+
+    fun allFreezeTargets(
+        config: AnchorConfig,
+        ownPackage: String = SafeForegroundPolicy.OWN_PACKAGES.first(),
+        activePermitPkg: String = "",
+    ): List<String> {
+        val toolSet = (config.toolWhitelistPackages + config.customWhitelistPackages).map { it.trim() }.toSet()
+        val permit = activePermitPkg.trim()
+        return sanitizePackageList(config.freezeBlacklistPackages + config.grayZonePackages, ownPackage, 96)
+            .filterNot { it in toolSet || (permit.isNotEmpty() && it == permit) }
+    }
+
+    fun allUnfreezeTargets(
+        config: AnchorConfig,
+        ownPackage: String = SafeForegroundPolicy.OWN_PACKAGES.first(),
+    ): List<String> = sanitizePackageList(
+        config.freezeBlacklistPackages +
+            config.grayZonePackages +
+            DEFAULT_FREEZE_BLACKLIST +
+            DEFAULT_GRAY_ZONE_PACKAGES,
+        ownPackage,
+        96,
+    )
+
+    fun isGrayZoneEligibleForPermit(pkg: String?, config: AnchorConfig): Boolean {
+        val p = pkg?.trim().orEmpty()
+        if (p.isEmpty() || !VALID_PKG_RE.matches(p)) return false
+        if (p in config.freezeBlacklistPackages) return false // L1 strictly forbids permit!
+        return p in config.grayZonePackages
+    }
 
     fun buildSuspendShellCmd(pkgs: List<String>): String {
         if (pkgs.isEmpty()) return "echo NO_TARGETS"
@@ -81,5 +141,17 @@ object PackageFreezePolicy {
         if (pkgs.isEmpty()) return "echo NO_TARGETS"
         val joined = pkgs.joinToString(" ")
         return "for p in $joined; do pm unsuspend --user 0 \"${'$'}p\" >/dev/null 2>&1 || true; done; echo UNSUSPENDED:${pkgs.size}"
+    }
+
+    fun buildSingleSuspendCmd(pkg: String): String {
+        val clean = pkg.trim()
+        if (!VALID_PKG_RE.matches(clean) || isNeverSuspendProtected(clean)) return "echo SKIPPED"
+        return "pm suspend --user 0 \"$clean\" >/dev/null 2>&1 && echo SUSPENDED_ONE || echo FAILED_ONE"
+    }
+
+    fun buildSingleUnsuspendCmd(pkg: String): String {
+        val clean = pkg.trim()
+        if (!VALID_PKG_RE.matches(clean)) return "echo SKIPPED"
+        return "pm unsuspend --user 0 \"$clean\" >/dev/null 2>&1 && echo UNSUSPENDED_ONE || echo FAILED_ONE"
     }
 }

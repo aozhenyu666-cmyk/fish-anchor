@@ -8,6 +8,7 @@ data class FocusCardTarget(
     val prompt: String,
     val deliverable: String = "",
     val breakpointHint: String = "",
+    val unlocksCount: Int = 0,
     val isRealPlanBlock: Boolean = false,
 )
 
@@ -64,12 +65,15 @@ object RandomPulsePolicy {
         val curBlock = planQueue.currentBlock()
         if (curBlock != null) {
             val left = planQueue.remainingCount()
+            val unlocks = planQueue.currentUnlocksCount()
+            val unlockSuffix = if (unlocks > 0) " · 干完解锁 $unlocks 项" else ""
             return FocusCardTarget(
-                badge = "当前唯一执行块（队列剩 $left 块）",
+                badge = "当前唯一 Ready 块（队列剩 $left 块$unlockSuffix）",
                 title = curBlock.title,
-                prompt = "专注 **${curBlock.durationMin} 分钟**，到点后进 Gemini 交图验收，达标最高奖 **${curBlock.rewardMin} 分钟**。",
+                prompt = "专注 **${curBlock.durationMin} 分钟**，到点点「📋 提交双重验收」，达标最高奖 **${curBlock.rewardMin} 分钟**。",
                 deliverable = curBlock.deliverable,
                 breakpointHint = planQueue.lastBreakpoint,
+                unlocksCount = unlocks,
                 isRealPlanBlock = true,
             )
         }

@@ -18,6 +18,8 @@ object KeepAliveWatchdog {
     const val ACTION_SILENCE_ALARM = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_SILENCE_ALARM"
     const val ACTION_REFREEZE_ALARM = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_REFREEZE_ALARM"
     const val ACTION_RETRY_SILENCE_ALARM = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_RETRY_SILENCE_ALARM"
+    const val ACTION_FREE_WINDOW_END_ALARM = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_FREE_WINDOW_END_ALARM"
+    const val ACTION_PERMIT_EXPIRE_ALARM = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_PERMIT_EXPIRE_ALARM"
 
     private const val JOB_ID = 42091
     private const val REQ_PERIODIC_ALARM = 42092
@@ -26,6 +28,8 @@ object KeepAliveWatchdog {
     private const val REQ_SHOW_INTENT = 42095
     private const val REQ_REFREEZE_ALARM = 42096
     private const val REQ_RETRY_SILENCE_ALARM = 42097
+    private const val REQ_FREE_WINDOW_END = 42098
+    private const val REQ_PERMIT_EXPIRE = 42099
     private const val PERIODIC_INTERVAL_MS = 5 * 60_000L
     private const val JOB_INTERVAL_MS = 15 * 60_000L
 
@@ -92,6 +96,38 @@ object KeepAliveWatchdog {
         runCatching { am.cancel(alarmPendingIntent(app, ACTION_RETRY_SILENCE_ALARM, REQ_RETRY_SILENCE_ALARM)) }
     }
 
+    fun scheduleFreeWindowEndAlarm(context: Context, triggerAtWallMs: Long) {
+        val app = context.applicationContext ?: context
+        scheduleExactOrIdle(app, triggerAtWallMs, alarmPendingIntent(app, ACTION_FREE_WINDOW_END_ALARM, REQ_FREE_WINDOW_END))
+    }
+
+    fun cancelFreeWindowEndAlarm(context: Context) {
+        val app = context.applicationContext ?: context
+        val am = app.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        runCatching { am.cancel(alarmPendingIntent(app, ACTION_FREE_WINDOW_END_ALARM, REQ_FREE_WINDOW_END)) }
+    }
+
+    fun schedulePermitExpireAlarm(context: Context, pkg: String, triggerAtWallMs: Long) {
+        val app = context.applicationContext ?: context
+        val intent = Intent(app, KeepAliveWatchdogReceiver::class.java).apply {
+            action = ACTION_PERMIT_EXPIRE_ALARM
+            putExtra("pkg", pkg)
+        }
+        val pi = PendingIntent.getBroadcast(
+            app,
+            REQ_PERMIT_EXPIRE,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        scheduleExactOrIdle(app, triggerAtWallMs, pi)
+    }
+
+    fun cancelPermitExpireAlarm(context: Context) {
+        val app = context.applicationContext ?: context
+        val am = app.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        runCatching { am.cancel(alarmPendingIntent(app, ACTION_PERMIT_EXPIRE_ALARM, REQ_PERMIT_EXPIRE)) }
+    }
+
     fun scheduleNextSilenceAlarm(context: Context) {
         val app = context.applicationContext ?: context
         AnchorStore.init(app)
@@ -152,6 +188,8 @@ object KeepAliveWatchdog {
         runCatching { am?.cancel(alarmPendingIntent(app, ACTION_SILENCE_ALARM, REQ_SILENCE_ALARM)) }
         runCatching { am?.cancel(alarmPendingIntent(app, ACTION_REFREEZE_ALARM, REQ_REFREEZE_ALARM)) }
         runCatching { am?.cancel(alarmPendingIntent(app, ACTION_RETRY_SILENCE_ALARM, REQ_RETRY_SILENCE_ALARM)) }
+        runCatching { am?.cancel(alarmPendingIntent(app, ACTION_FREE_WINDOW_END_ALARM, REQ_FREE_WINDOW_END)) }
+        runCatching { am?.cancel(alarmPendingIntent(app, ACTION_PERMIT_EXPIRE_ALARM, REQ_PERMIT_EXPIRE)) }
         val scheduler = app.getSystemService(Context.JOB_SCHEDULER_SERVICE) as? JobScheduler
         runCatching { scheduler?.cancel(JOB_ID) }
     }

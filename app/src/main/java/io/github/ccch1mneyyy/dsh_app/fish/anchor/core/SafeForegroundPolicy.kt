@@ -1,11 +1,11 @@
 package io.github.ccch1mneyyy.dsh_app.fish.anchor.core
 
 /**
- * Pure JVM-testable multi-window foreground policy.
- * - Permanently excludes floating-window / split-screen helpers (`com.vivo.smartmultiwindow`, `com.vivo.floatingwindow`)
- *   so entertainment floating windows cannot hide behind safe apps.
- * - Gemini PLAN/VERIFY windows allow Gemini (`bard` + `googlequicksearchbox` + `gms`), camera, gallery, pickers,
- *   IME, permission dialogs, systemui, and bound proxy.
+ * Pure JVM-testable multi-window foreground policy with 3-tier app governance:
+ * - Permanently excludes floating-window / split-screen helpers (`com.vivo.smartmultiwindow`, etc.).
+ * - `FREE_WINDOW` / `REWARD_PASS` / `EMERGENCY_3M` allow all apps unconditionally.
+ * - `FOCUS_BLOCK` & `IDLE_STANDBY` (non-brick) allow L2 Tool Whitelist + single active L3 Gray-Zone Permit.
+ * - `SILENCE_3M` & `FALLBACK_TASK` remain strict zero-escape brick walls.
  */
 object SafeForegroundPolicy {
     val OWN_PACKAGES = setOf(
@@ -143,6 +143,14 @@ object SafeForegroundPolicy {
         return isGeminiCompanionMediaPkg(p)
     }
 
+    fun isStudyToolOrPermitAllowed(pkg: String, config: AnchorConfig, activePermitPkg: String): Boolean {
+        if (pkg in config.toolWhitelistPackages || pkg in config.customWhitelistPackages) return true
+        if (activePermitPkg.isNotBlank() && pkg == activePermitPkg.trim()) return true
+        // Always allow camera, gallery, or Gemini during study focus so taking proof notes works seamlessly
+        return isGeminiCompanionMediaPkg(pkg) || GeminiNodeMatcher.isGeminiPackage(pkg) || pkg in PROXY_PACKAGES ||
+            (config.boundProxyPackage.isNotBlank() && pkg == config.boundProxyPackage.trim())
+    }
+
     data class VisibleEvalResult(
         val allowed: Boolean,
         val blockedPackage: String? = null,
@@ -156,10 +164,11 @@ object SafeForegroundPolicy {
         ownPackage: String = OWN_PACKAGES.first(),
         ownUiResumed: Boolean = false,
         calibratorShowing: Boolean = false,
+        activePermitPkg: String = "",
     ): VisibleEvalResult {
         if (ownUiResumed || calibratorShowing) return VisibleEvalResult(true, null, "own_ui_resumed")
         if (!config.lockEnabled) return VisibleEvalResult(true, null, "lock_disabled")
-        if (state == AnchorState.REWARD_PASS || state == AnchorState.EMERGENCY_3M) {
+        if (state == AnchorState.REWARD_PASS || state == AnchorState.EMERGENCY_3M || state == AnchorState.FREE_WINDOW) {
             return VisibleEvalResult(true, null, state.name.lowercase())
         }
 
@@ -174,23 +183,32 @@ object SafeForegroundPolicy {
 
             val allowedForState = when (state) {
                 AnchorState.SILENCE_3M,
-                AnchorState.FOCUS_BLOCK,
                 AnchorState.FALLBACK_TASK -> false
+
+                AnchorState.FOCUS_BLOCK -> {
+                    if (config.pureBrickMode) {
+                        isGeminiCompanionMediaPkg(pkg) || (activePermitPkg.isNotBlank() && pkg == activePermitPkg.trim())
+                    } else {
+                        isLauncherPackage(pkg) ||
+                            pkg == "com.android.systemui" ||
+                            isStudyToolOrPermitAllowed(pkg, config, activePermitPkg)
+                    }
+                }
 
                 AnchorState.IDLE_STANDBY -> {
                     if (config.pureBrickMode) {
-                        false
+                        activePermitPkg.isNotBlank() && pkg == activePermitPkg.trim()
                     } else {
                         isLauncherPackage(pkg) ||
-                            config.customWhitelistPackages.any { it == pkg } ||
-                            pkg == "com.android.settings"
+                            pkg == "com.android.settings" ||
+                            isStudyToolOrPermitAllowed(pkg, config, activePermitPkg)
                     }
                 }
 
                 AnchorState.GEMINI_PLAN_PASS,
                 AnchorState.GEMINI_VERIFY_PASS -> {
                     isGeminiPassCompanion(pkg, config.boundProxyPackage) ||
-                        (!config.pureBrickMode && pkg == "com.android.settings")
+                        (!config.pureBrickMode && (pkg == "com.android.settings" || pkg in config.toolWhitelistPackages || (activePermitPkg.isNotBlank() && pkg == activePermitPkg.trim())))
                 }
 
                 AnchorState.GEMINI_LIVE_WATCH -> {
@@ -199,11 +217,12 @@ object SafeForegroundPolicy {
                         pkg == "com.android.systemui" ||
                         pkg in PROXY_PACKAGES ||
                         (config.boundProxyPackage.isNotBlank() && pkg == config.boundProxyPackage.trim()) ||
-                        (!config.pureBrickMode && config.customWhitelistPackages.any { it == pkg })
+                        (!config.pureBrickMode && isStudyToolOrPermitAllowed(pkg, config, activePermitPkg))
                 }
 
                 AnchorState.REWARD_PASS,
-                AnchorState.EMERGENCY_3M -> true
+                AnchorState.EMERGENCY_3M,
+                AnchorState.FREE_WINDOW -> true
             }
 
             if (!allowedForState) {

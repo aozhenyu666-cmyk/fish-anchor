@@ -35,6 +35,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorLedger
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorState
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorStateMachine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorTickInput
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.FreeWindowPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SilenceHeartbeatAction
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SilenceKeepalivePolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.AnchorStore
@@ -76,7 +77,7 @@ class AnchorKeeperService : Service() {
         KeepAliveWatchdog.schedule(this)
         val cfg = AnchorStore.config(this)
         val cur = AnchorStore.runtime.state
-        if (cfg.lockEnabled && cfg.shizukuFreezeEnabled && cur != AnchorState.REWARD_PASS && cur != AnchorState.EMERGENCY_3M) {
+        if (cfg.lockEnabled && cfg.shizukuFreezeEnabled && cur != AnchorState.REWARD_PASS && cur != AnchorState.EMERGENCY_3M && cur != AnchorState.FREE_WINDOW) {
             ShizukuFreezeController.freezeAll(this, "service_start")
         }
         lastTickElapsedMs = SystemClock.elapsedRealtime()
@@ -261,6 +262,32 @@ class AnchorKeeperService : Service() {
                 KeepAliveWatchdog.cancelRefreezeAlarm(this)
                 ShizukuFreezeController.freezeAll(this, "emergency_expired")
             }
+            AnchorAction.UNFREEZE_FOR_FREE_WINDOW -> {
+                KeepAliveWatchdog.cancelRetrySilenceAlarm(this)
+                ShizukuFreezeController.unfreezeAll(this, "free_window_entered")
+                val minOfDay = AnchorStore.minuteOfDay(nowWall)
+                val remMin = FreeWindowPolicy.remainingMinutesInFreeWindow(minOfDay, cfg)
+                if (remMin > 0) {
+                    KeepAliveWatchdog.scheduleFreeWindowEndAlarm(this, nowWall + remMin * 60_000L)
+                }
+            }
+            AnchorAction.FREE_WINDOW_ENDED_REFREEZE_SILENCE -> {
+                KeepAliveWatchdog.cancelFreeWindowEndAlarm(this)
+                ShizukuFreezeController.freezeAll(this, "free_window_ended")
+                pulseHaptic(180L)
+                launchLockScreen(this, "", out.reason)
+            }
+            AnchorAction.EXPIRE_PERMIT_REFREEZE -> {
+                KeepAliveWatchdog.cancelPermitExpireAlarm(this)
+                val expiredPkg = out.blockedPackage.orEmpty()
+                if (expiredPkg.isNotBlank()) {
+                    ShizukuFreezeController.freezeSingle(this, expiredPkg, "permit_expired")
+                } else {
+                    ShizukuFreezeController.freezeAll(this, "permit_expired")
+                }
+                pulseHaptic(150L)
+                launchLockScreen(this, expiredPkg, out.reason)
+            }
             AnchorAction.SCHEDULE_RETRY_SILENCE_15M -> {
                 KeepAliveWatchdog.scheduleRetrySilenceAlarm(this, nowWall + cfg.retrySilenceDelayMin * 60_000L)
                 launchLockScreen(this, "", out.reason)
@@ -368,6 +395,11 @@ class AnchorKeeperService : Service() {
             this, 1, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
+        val verifyPi = PendingIntent.getActivity(
+            this, 4,
+            Intent(this, QuickLaunchActivity::class.java).setAction(QuickLaunchActivity.ACTION_OPEN_VERIFY),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
         val silencePi = PendingIntent.getActivity(
             this, 2,
             Intent(this, QuickLaunchActivity::class.java).setAction(QuickLaunchActivity.ACTION_TRIGGER_SILENCE),
@@ -382,10 +414,11 @@ class AnchorKeeperService : Service() {
         return Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_live)
             .setContentTitle("$freezeTag · $stateLabel$blockTitle")
-            .setContentText("今日过关 ${st.passedCount}次(+${st.rewardGrantedMin}m) ｜ Live ${AnchorLedger.formatDuration(st.liveEffectiveSec)}")
+            .setContentText("今日过关 ${st.passedCount}次(+${st.rewardGrantedMin}m) ｜ 点「提交验收」直接核验")
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(openMain)
+            .addAction(Notification.Action.Builder(null, "📋 提交验收", verifyPi).build())
             .addAction(Notification.Action.Builder(null, "🔒 3m静默", silencePi).build())
             .addAction(Notification.Action.Builder(null, "🎙 Live", livePi).build())
             .build()

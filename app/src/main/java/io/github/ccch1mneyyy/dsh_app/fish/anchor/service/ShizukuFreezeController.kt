@@ -33,7 +33,9 @@ object ShizukuFreezeController {
             onDone?.invoke(false, lastStatus)
             return
         }
-        val targets = PackageFreezePolicy.sanitizeFreezeTargets(cfg.freezeBlacklistPackages, app.packageName)
+        val activePermit = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorStateMachine
+            .effectiveActivePermitPkg(AnchorStore.runtime, android.os.SystemClock.elapsedRealtime())
+        val targets = PackageFreezePolicy.allFreezeTargets(cfg, app.packageName, activePermit)
         lastTargetCount = targets.size
         if (targets.isEmpty()) {
             lastStatus = "无有效黑名单包名"
@@ -55,10 +57,7 @@ object ShizukuFreezeController {
         val app = context.applicationContext ?: context
         AnchorStore.init(app)
         val cfg = AnchorStore.config(app)
-        val allTargets = PackageFreezePolicy.sanitizeFreezeTargets(
-            cfg.freezeBlacklistPackages + PackageFreezePolicy.DEFAULT_FREEZE_BLACKLIST,
-            app.packageName,
-        )
+        val allTargets = PackageFreezePolicy.allUnfreezeTargets(cfg, app.packageName)
         lastTargetCount = allTargets.size
         if (allTargets.isEmpty()) {
             isFrozen = false
@@ -73,6 +72,30 @@ object ShizukuFreezeController {
             if (ok) isFrozen = false
             lastActionWallMs = System.currentTimeMillis()
             lastStatus = if (ok) "已解冻放行 ($reason)" else "解冻未执行 ($status)"
+            onDone?.invoke(ok, lastStatus)
+        }
+    }
+
+    fun unfreezeSingle(context: Context, pkg: String, reason: String, onDone: ((Boolean, String) -> Unit)? = null) {
+        val app = context.applicationContext ?: context
+        val cmd = PackageFreezePolicy.buildSingleUnsuspendCmd(pkg)
+        exec.execute {
+            val (out, status) = ShizukuProbeClient.runShellCommand(app, cmd)
+            val ok = out != null && out.contains("UNSUSPENDED_ONE")
+            lastActionWallMs = System.currentTimeMillis()
+            lastStatus = if (ok) "特批解冻 ${pkg.substringAfterLast('.')} ($reason)" else "单包解冻未执行 ($status)"
+            onDone?.invoke(ok, lastStatus)
+        }
+    }
+
+    fun freezeSingle(context: Context, pkg: String, reason: String, onDone: ((Boolean, String) -> Unit)? = null) {
+        val app = context.applicationContext ?: context
+        val cmd = PackageFreezePolicy.buildSingleSuspendCmd(pkg)
+        exec.execute {
+            val (out, status) = ShizukuProbeClient.runShellCommand(app, cmd)
+            val ok = out != null && out.contains("SUSPENDED_ONE")
+            lastActionWallMs = System.currentTimeMillis()
+            lastStatus = if (ok) "到期复冻 ${pkg.substringAfterLast('.')} ($reason)" else "单包复冻未执行 ($status)"
             onDone?.invoke(ok, lastStatus)
         }
     }

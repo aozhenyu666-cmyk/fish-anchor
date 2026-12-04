@@ -42,6 +42,27 @@ class KeepAliveWatchdogReceiver : BroadcastReceiver() {
                     }
                 }
             }
+            KeepAliveWatchdog.ACTION_FREE_WINDOW_END_ALARM -> {
+                val nowElapsed = SystemClock.elapsedRealtime()
+                ShizukuFreezeController.freezeAll(app, "free_window_ended_alarm")
+                if (AnchorStore.runtime.state == AnchorState.FREE_WINDOW) {
+                    AnchorStore.updateRuntime(app) { rt ->
+                        AnchorStateMachine.enterSilence3m(rt, nowElapsed, cfg, "free_window_ended_alarm")
+                    }
+                    AnchorStore.updateLedger(app) { it.recordSilenceFlip(AnchorStore.todayKey()) }
+                    AnchorKeeperService.launchLockScreen(app, "", "free_window_ended_alarm")
+                }
+            }
+            KeepAliveWatchdog.ACTION_PERMIT_EXPIRE_ALARM -> {
+                val pkg = intent.getStringExtra("pkg").orEmpty().ifBlank { AnchorStore.runtime.activePermitPkg }
+                AnchorStore.updateRuntime(app) { rt -> AnchorStateMachine.clearExpiredPermit(rt) }
+                if (pkg.isNotBlank()) {
+                    ShizukuFreezeController.freezeSingle(app, pkg, "permit_expired_alarm")
+                } else {
+                    ShizukuFreezeController.freezeAll(app, "permit_expired_alarm")
+                }
+                AnchorKeeperService.launchLockScreen(app, pkg, "permit_expired_alarm")
+            }
             Intent.ACTION_USER_PRESENT,
             Intent.ACTION_TIME_CHANGED -> {
                 KeepAliveWatchdog.scheduleNextSilenceAlarm(app)

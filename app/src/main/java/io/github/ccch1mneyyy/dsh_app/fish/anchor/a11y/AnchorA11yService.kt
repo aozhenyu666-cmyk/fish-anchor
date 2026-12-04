@@ -14,6 +14,7 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorState
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorStateMachine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiNodeMatcher
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SafeForegroundPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SystemWindowSignalMatcher
@@ -153,6 +154,7 @@ class AnchorA11yService : AccessibilityService() {
         val visible = visibleAppPackages.ifEmpty {
             listOfNotNull(latestFrontPackage?.takeIf { it.isNotBlank() })
         }
+        val nowElapsed = SystemClock.elapsedRealtime()
         val eval = SafeForegroundPolicy.evaluateVisiblePackages(
             visibleAppPackages = visible,
             state = rt.state,
@@ -160,9 +162,9 @@ class AnchorA11yService : AccessibilityService() {
             ownPackage = packageName,
             ownUiResumed = AnchorStore.ownUiResumed,
             calibratorShowing = io.github.ccch1mneyyy.dsh_app.fish.anchor.overlay.CoordinateCalibratorOverlay.isShowing(),
+            activePermitPkg = AnchorStateMachine.effectiveActivePermitPkg(rt, nowElapsed),
         )
         if (!eval.allowed) {
-            val nowElapsed = SystemClock.elapsedRealtime()
             if (nowElapsed - lastPullBackElapsedMs >= 450L) {
                 lastPullBackElapsedMs = nowElapsed
                 AnchorStore.lastBlockedPackage = eval.blockedPackage.orEmpty()

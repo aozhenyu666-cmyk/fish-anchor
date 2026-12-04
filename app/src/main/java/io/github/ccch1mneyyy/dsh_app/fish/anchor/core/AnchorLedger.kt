@@ -178,9 +178,9 @@ data class AnchorLedger(
 
     fun recordReceipt(record: ReceiptRecord, day: String): AnchorLedger {
         val cur = statsFor(day)
-        val isRealPass = record.result == "PASS"
+        val isRealPass = record.result == "PASS" || record.result == "PIVOT" || record.result == "PARTIAL"
         val updated = cur.copy(
-            passedCount = cur.passedCount + if (isRealPass) 1 else 0,
+            passedCount = cur.passedCount + if (record.result == "PASS" || record.result == "PIVOT") 1 else 0,
             rewardGrantedMin = cur.rewardGrantedMin + record.rewardMin.coerceAtLeast(0),
         )
         val nextTask = record.nextTask.trim().ifBlank { record.breakpoint.trim() }.ifBlank { currentNextTask }

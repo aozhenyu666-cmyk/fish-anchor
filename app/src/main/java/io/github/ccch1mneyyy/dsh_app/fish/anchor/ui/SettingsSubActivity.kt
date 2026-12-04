@@ -1,0 +1,652 @@
+package io.github.ccch1mneyyy.dsh_app.fish.anchor.ui
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
+import android.provider.Settings
+import android.text.InputType
+import android.view.Gravity
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.Switch
+import android.widget.Toast
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.a11y.AnchorA11yService
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.a11y.GeminiLauncher
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorConfig
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorState
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LiveCheckMode
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MaintenanceWindowPolicy
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PackageFreezePolicy
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TimeWindowRange
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.AnchorStore
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.overlay.CalibrationTarget
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.overlay.CoordinateCalibratorOverlay
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorDeviceAdminReceiver
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorKeeperService
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorNotifListenerService
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.JudgeApiClient
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.KeepAliveWatchdog
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.LiveSignalEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.OemAutoStartHelper
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.ShizukuFreezeController
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+
+/**
+ * Multi-level sub-page host for infrequently changed controls & detailed ledgers,
+ * keeping `MainActivity` clutter-free.
+ */
+class SettingsSubActivity : Activity() {
+    private val main = Handler(Looper.getMainLooper())
+    private lateinit var bodyLayout: LinearLayout
+    private var page: String = PAGE_APPS
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        AnchorStore.init(this)
+        page = intent?.getStringExtra(EXTRA_PAGE).orEmpty().ifBlank { PAGE_APPS }
+
+        val dark = ClaudeTheme.isDark(this)
+        ClaudeTheme.applyEdgeBars(window, dark)
+        val dp = { v: Int -> ClaudeTheme.dp(this, v) }
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(ClaudeTheme.bgColor(dark))
+        }
+        val topBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(18), dp(16), dp(10))
+        }
+        topBar.addView(
+            ClaudeTheme.makeStoneButton(this, dark, "← 控制中心").apply {
+                setPadding(dp(12), dp(6), dp(12), dp(6))
+                setOnClickListener { finish() }
+            },
+        )
+        val pageTitle = when (page) {
+            PAGE_APPS -> "锁机与三层应用管控"
+            PAGE_RHYTHM -> "节律与放风绿洲"
+            PAGE_JUDGE_API -> "双重验收 API 配置"
+            PAGE_LEDGER -> "战绩账本与 Obsidian 导出"
+            else -> "高级与低频工具箱"
+        }
+        topBar.addView(
+            ClaudeTheme.makeSectionTitle(this, dark, pageTitle).apply { setPadding(dp(12), 0, 0, 0) },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        root.addView(topBar)
+
+        val scroll = ScrollView(this).apply { isFillViewport = true }
+        bodyLayout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(4), dp(20), dp(32))
+        }
+        scroll.addView(bodyLayout)
+        root.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        setContentView(root)
+        render()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        AnchorStore.ownUiResumed = true
+        render()
+    }
+
+    override fun onPause() {
+        AnchorStore.ownUiResumed = false
+        super.onPause()
+    }
+
+    private fun currentMinuteOfDay(): Int {
+        val cal = Calendar.getInstance()
+        return cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+    }
+
+    private fun render() {
+        val dark = ClaudeTheme.isDark(this)
+        val dp = { v: Int -> ClaudeTheme.dp(this, v) }
+        bodyLayout.removeAllViews()
+        when (page) {
+            PAGE_APPS -> renderAppsPage(dark, dp)
+            PAGE_RHYTHM -> renderRhythmPage(dark, dp)
+            PAGE_JUDGE_API -> renderJudgeApiPage(dark, dp)
+            PAGE_LEDGER -> renderLedgerPage(dark, dp)
+            else -> renderAdvancedPage(dark, dp)
+        }
+    }
+
+    private fun addMaintenanceBanner(dark: Boolean, dp: (Int) -> Int): Boolean {
+        val cfg = AnchorStore.config(this)
+        val canEdit = MaintenanceWindowPolicy.canEditProtectedSettings(currentMinuteOfDay(), cfg)
+        val mwStart = AnchorConfig.formatMinutesOfDay(cfg.maintenanceStartMin)
+        val mwEnd = AnchorConfig.formatMinutesOfDay(cfg.maintenanceEndMin)
+        val card = ClaudeTheme.makeCard(this, dark)
+        if (!cfg.onboardingSealed) {
+            card.addView(ClaudeTheme.makeBodyText(this, dark, "当前处于**首次配置未封印状态**，配好名单和放风段后请激活硬锁：").apply {
+                setPadding(0, 0, 0, dp(8))
+            })
+            card.addView(ClaudeTheme.makeTerracottaButton(this, "🔒 确认配置并激活 $mwStart–$mwEnd 维护窗硬锁").apply {
+                setOnClickListener {
+                    AnchorStore.updateConfig(this@SettingsSubActivity) { it.copy(onboardingSealed = true) }
+                    ShizukuFreezeController.freezeAll(this@SettingsSubActivity, "onboarding_seal")
+                    Toast.makeText(this@SettingsSubActivity, "已封印！仅每日 $mwStart–$mwEnd 可改核心锁规", Toast.LENGTH_LONG).show()
+                    render()
+                }
+            })
+        } else if (canEdit) {
+            card.addView(ClaudeTheme.makeBodyText(this, dark, "✓ **当前在每日维护窗（$mwStart–$mwEnd）内**：受保护规则可自由编辑。").apply {
+                setTextColor(ClaudeTheme.okGreen())
+            })
+        } else {
+            card.addView(ClaudeTheme.makeBodyText(this, dark, "🔒 **维护窗外硬锁中**：总开关、变砖、放风段与三层应用名单已锁定，每日 **$mwStart–$mwEnd** 开放修改。").apply {
+                setTextColor(ClaudeTheme.errRed())
+            })
+        }
+        bodyLayout.addView(card)
+        return canEdit
+    }
+
+    private fun renderAppsPage(dark: Boolean, dp: (Int) -> Int) {
+        val canEdit = addMaintenanceBanner(dark, dp)
+        val cfg = AnchorStore.config(this)
+        val mwStr = "${AnchorConfig.formatMinutesOfDay(cfg.maintenanceStartMin)}–${AnchorConfig.formatMinutesOfDay(cfg.maintenanceEndMin)}"
+
+        // Core lock switches
+        val switchCard = ClaudeTheme.makeCard(this, dark)
+        switchCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "底网硬锁开关"))
+        switchCard.addView(makeSwitchRow(dark, "锁机底网总开关", cfg.lockEnabled, enabled = canEdit) { on ->
+            val (_, blocked) = AnchorStore.updateConfig(this) { it.copy(lockEnabled = on) }
+            if (blocked) {
+                Toast.makeText(this, "仅每日 $mwStr 可改", Toast.LENGTH_SHORT).show()
+                render(); return@makeSwitchRow
+            }
+            if (on) {
+                AnchorKeeperService.ensureRunning(this); KeepAliveWatchdog.schedule(this)
+                ShizukuFreezeController.freezeAll(this, "switch_on")
+            } else {
+                KeepAliveWatchdog.cancel(this); ShizukuFreezeController.unfreezeAll(this, "switch_off")
+            }
+        })
+        switchCard.addView(makeSwitchRow(dark, "Shizuku pm suspend 硬冻结", cfg.shizukuFreezeEnabled, enabled = canEdit) { on ->
+            val (_, blocked) = AnchorStore.updateConfig(this) { it.copy(shizukuFreezeEnabled = on) }
+            if (blocked) { Toast.makeText(this, "维护窗外禁止修改", Toast.LENGTH_SHORT).show(); render() }
+        })
+        switchCard.addView(makeSwitchRow(dark, "彻底变砖模式（禁用桌面与工具旁路）", cfg.pureBrickMode, enabled = canEdit) { on ->
+            val (_, blocked) = AnchorStore.updateConfig(this) { it.copy(pureBrickMode = on) }
+            if (blocked) { Toast.makeText(this, "维护窗外禁止修改", Toast.LENGTH_SHORT).show(); render() }
+        })
+        bodyLayout.addView(switchCard)
+
+        // 3-tier app list editors
+        val tierCard = ClaudeTheme.makeCard(this, dark)
+        tierCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "三层应用分级管控"))
+        tierCard.addView(
+            ClaudeTheme.makeBodyText(
+                this,
+                dark,
+                "• **L1 死锁黑名单**：专注期硬冻结，**永远禁止特批**\n• **L2 学习工具白名单**：专注期自由切出不弹回\n• **L3 高危灰区池**：默认冻结，仅限凭 AI 审批单包限时借用",
+                13f,
+            ).apply { setPadding(0, 0, 0, dp(10)) },
+        )
+        tierCard.addView(
+            ClaudeTheme.makeStoneButton(this, dark, "L1 死锁黑名单（${cfg.freezeBlacklistPackages.size} 个）").apply {
+                isEnabled = canEdit; alpha = if (canEdit) 1f else 0.5f
+                setOnClickListener { showTierPicker("L1 死锁黑名单（绝不放行/绝不特批）", cfg.freezeBlacklistPackages, PackageFreezePolicy.DEFAULT_FREEZE_BLACKLIST) { sel ->
+                    AnchorStore.updateConfig(this@SettingsSubActivity) { it.copy(freezeBlacklistPackages = sel) }
+                    ShizukuFreezeController.freezeAll(this@SettingsSubActivity, "l1_updated")
+                    render()
+                } }
+            },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) },
+        )
+        tierCard.addView(
+            ClaudeTheme.makeStoneButton(this, dark, "L2 纯工具白名单（${cfg.toolWhitelistPackages.size} 个 · 专注期自由切）").apply {
+                isEnabled = canEdit; alpha = if (canEdit) 1f else 0.5f
+                setOnClickListener { showTierPicker("L2 纯工具白名单（Obsidian / 刷题 / Termux）", cfg.toolWhitelistPackages, PackageFreezePolicy.DEFAULT_TOOL_WHITELIST) { sel ->
+                    AnchorStore.updateConfig(this@SettingsSubActivity) { it.copy(toolWhitelistPackages = sel) }
+                    ShizukuFreezeController.freezeAll(this@SettingsSubActivity, "l2_updated")
+                    render()
+                } }
+            },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) },
+        )
+        tierCard.addView(
+            ClaudeTheme.makeStoneButton(this, dark, "L3 高危灰区池（${cfg.grayZonePackages.size} 个 · B站/闲鱼/微信）").apply {
+                isEnabled = canEdit; alpha = if (canEdit) 1f else 0.5f
+                setOnClickListener { showTierPicker("L3 高危灰区池（默认冻结，需高摩擦特批）", cfg.grayZonePackages, PackageFreezePolicy.DEFAULT_GRAY_ZONE_PACKAGES) { sel ->
+                    AnchorStore.updateConfig(this@SettingsSubActivity) { it.copy(grayZonePackages = sel) }
+                    ShizukuFreezeController.freezeAll(this@SettingsSubActivity, "l3_updated")
+                    render()
+                } }
+            },
+        )
+        bodyLayout.addView(tierCard)
+    }
+
+    private fun renderRhythmPage(dark: Boolean, dp: (Int) -> Int) {
+        val canEdit = addMaintenanceBanner(dark, dp)
+        val cfg = AnchorStore.config(this)
+
+        val freeCard = ClaudeTheme.makeCard(this, dark)
+        freeCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "🟢 固定放风绿洲窗（无条件合法放松）"))
+        freeCard.addView(ClaudeTheme.makeMutedText(this, dark, "格式 HH:MM-HH:MM，多段逗号分隔；到点自动全解冻，结束强行复冻回 3m 黑屏：", 12.5f).apply {
+            setPadding(0, 0, 0, dp(6))
+        })
+        val freeEdit = ClaudeTheme.makeEditText(this, dark, "12:00-13:30, 21:30-22:30").apply {
+            setText(TimeWindowRange.formatList(cfg.freeWindows))
+            isEnabled = canEdit; alpha = if (canEdit) 1f else 0.55f
+        }
+        freeCard.addView(freeEdit, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
+
+        freeCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "🔴 夜间睡眠硬死锁时段（禁止任何放风）"))
+        val nightEdit = ClaudeTheme.makeEditText(this, dark, "23:30-07:30").apply {
+            setText(TimeWindowRange(cfg.nightHardLockStartMin, cfg.nightHardLockEndMin).format())
+            isEnabled = canEdit; alpha = if (canEdit) 1f else 0.55f
+        }
+        freeCard.addView(nightEdit, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
+
+        freeCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "每日固定 3 分钟静默节点"))
+        val schedEdit = ClaudeTheme.makeEditText(this, dark, "08:30, 21:30").apply {
+            setText(cfg.scheduledSilenceMinutes.joinToString(", ") { AnchorConfig.formatMinutesOfDay(it) })
+            isEnabled = canEdit; alpha = if (canEdit) 1f else 0.55f
+        }
+        freeCard.addView(schedEdit, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) })
+
+        freeCard.addView(
+            ClaudeTheme.makeTerracottaButton(this, if (canEdit) "保存三色节律配置" else "🔒 维护窗外不可修改").apply {
+                isEnabled = canEdit; alpha = if (canEdit) 1f else 0.5f
+                setOnClickListener {
+                    if (AnchorStore.runtime.state == AnchorState.SILENCE_3M) {
+                        Toast.makeText(this@SettingsSubActivity, "静默清脑中禁止修改", Toast.LENGTH_SHORT).show()
+                        return@setOnClickListener
+                    }
+                    val freeList = TimeWindowRange.parseList(freeEdit.text.toString())
+                    val nightRange = TimeWindowRange.parseList(nightEdit.text.toString()).firstOrNull()
+                    val sched = schedEdit.text.toString().split(',', ' ', '，', ';').mapNotNull { tok ->
+                        val m = Regex("^(\\d{1,2})[:：](\\d{1,2})$").matchEntire(tok.trim()) ?: return@mapNotNull null
+                        val h = m.groupValues[1].toIntOrNull() ?: return@mapNotNull null
+                        val mm = m.groupValues[2].toIntOrNull() ?: return@mapNotNull null
+                        if (h in 0..23 && mm in 0..59) h * 60 + mm else null
+                    }.distinct().sorted()
+                    val (_, blocked) = AnchorStore.updateConfig(this@SettingsSubActivity) { cur ->
+                        cur.copy(
+                            freeWindows = freeList,
+                            nightHardLockStartMin = nightRange?.startMin ?: cur.nightHardLockStartMin,
+                            nightHardLockEndMin = nightRange?.endMin ?: cur.nightHardLockEndMin,
+                            scheduledSilenceMinutes = sched,
+                        )
+                    }
+                    if (blocked) {
+                        Toast.makeText(this@SettingsSubActivity, "维护窗外已拦截受保护修改", Toast.LENGTH_SHORT).show()
+                    } else {
+                        KeepAliveWatchdog.scheduleNextSilenceAlarm(this@SettingsSubActivity)
+                        Toast.makeText(this@SettingsSubActivity, "已保存 ${freeList.size} 段放风窗与 ${sched.size} 个静默点", Toast.LENGTH_SHORT).show()
+                    }
+                    render()
+                }
+            },
+        )
+        bodyLayout.addView(freeCard)
+
+        val climbCard = ClaudeTheme.makeCard(this, dark)
+        climbCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "爬坡期残血结转 & 随机抽查"))
+        climbCard.addView(makeSwitchRow(dark, "白昼随机静默抽查（45–110m 随机翻转）", cfg.randomSilenceEnabled) { on ->
+            AnchorStore.updateConfig(this) { it.copy(randomSilenceEnabled = on) }
+        })
+        climbCard.addView(ClaudeTheme.makeMutedText(this, dark, "残血结转（SCORE 30–59 分）默认发放 ${cfg.partialPassRewardMin} 分钟解冻喘息（点击切换 5m / 3m / 0m）：", 12.5f).apply {
+            setPadding(0, dp(6), 0, dp(6))
+        })
+        climbCard.addView(
+            ClaudeTheme.makeStoneButton(this, dark, "当前残血喘息：${cfg.partialPassRewardMin} 分钟").apply {
+                setOnClickListener {
+                    val nextVal = when (cfg.partialPassRewardMin) {
+                        5 -> 3
+                        3 -> 0
+                        else -> 5
+                    }
+                    AnchorStore.updateConfig(this@SettingsSubActivity) { it.copy(partialPassRewardMin = nextVal) }
+                    render()
+                }
+            },
+        )
+        bodyLayout.addView(climbCard)
+    }
+
+    private fun renderJudgeApiPage(dark: Boolean, dp: (Int) -> Int) {
+        val canEdit = addMaintenanceBanner(dark, dp)
+        val cfg = AnchorStore.config(this)
+
+        val apiCard = ClaudeTheme.makeCard(this, dark)
+        apiCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "OpenAI 兼容无状态 Judge API"))
+        apiCard.addView(ClaudeTheme.makeBodyText(this, dark, "冷血审题/盲测终审在独立 HTTP 接口完成，彻底阻断 Gemini 对话顺从造假。", 13f).apply {
+            setPadding(0, 0, 0, dp(10))
+        })
+
+        apiCard.addView(ClaudeTheme.makeMutedText(this, dark, "Base URL（自动拼接 /chat/completions）：", 12f))
+        val urlEdit = ClaudeTheme.makeEditText(this, dark, "https://api.deepseek.com/v1").apply {
+            setText(cfg.judgeApiBaseUrl)
+        }
+        apiCard.addView(urlEdit, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
+
+        apiCard.addView(ClaudeTheme.makeMutedText(this, dark, "API Key（仅保存在本机 `config.json`）：", 12f))
+        val keyEdit = ClaudeTheme.makeEditText(this, dark, "sk-...").apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setText(cfg.judgeApiKey)
+        }
+        apiCard.addView(keyEdit, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
+
+        apiCard.addView(ClaudeTheme.makeMutedText(this, dark, "模型名（支持文本如 deepseek-chat / 或多模态 gpt-4o-mini）：", 12f))
+        val modelEdit = ClaudeTheme.makeEditText(this, dark, "deepseek-chat").apply {
+            setText(cfg.judgeApiModel)
+        }
+        apiCard.addView(modelEdit, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
+
+        var visionFlag = cfg.judgeSupportsVision
+        apiCard.addView(makeSwitchRow(dark, "模型支持图片输入（随盲测上传现场直拍照片）", visionFlag) { on ->
+            visionFlag = on
+        })
+        apiCard.addView(makeSwitchRow(dark, "强制 API 双重盲测拦截（维护窗外锁定）", cfg.judgeStrictDoubleCheck, enabled = canEdit) { on ->
+            val (_, blocked) = AnchorStore.updateConfig(this) { it.copy(judgeStrictDoubleCheck = on) }
+            if (blocked) { Toast.makeText(this, "维护窗外禁止关闭严格双审", Toast.LENGTH_SHORT).show(); render() }
+        })
+
+        apiCard.addView(
+            ClaudeTheme.makeTerracottaButton(this, "保存 API 配置").apply {
+                setOnClickListener {
+                    AnchorStore.updateConfig(this@SettingsSubActivity) { cur ->
+                        cur.copy(
+                            judgeApiBaseUrl = urlEdit.text.toString().trim(),
+                            judgeApiKey = keyEdit.text.toString().trim(),
+                            judgeApiModel = modelEdit.text.toString().trim(),
+                            judgeSupportsVision = visionFlag,
+                        )
+                    }
+                    Toast.makeText(this@SettingsSubActivity, "已保存 Judge API 配置", Toast.LENGTH_SHORT).show()
+                    render()
+                }
+            },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(8); bottomMargin = dp(8)
+            },
+        )
+        apiCard.addView(
+            ClaudeTheme.makeInkButton(this, dark, "🔌 测试 API 连通性").apply {
+                setOnClickListener {
+                    val tempCfg = AnchorStore.config(this@SettingsSubActivity).copy(
+                        judgeApiBaseUrl = urlEdit.text.toString().trim(),
+                        judgeApiKey = keyEdit.text.toString().trim(),
+                        judgeApiModel = modelEdit.text.toString().trim(),
+                    ).normalized()
+                    Toast.makeText(this@SettingsSubActivity, "正在探测 ${tempCfg.judgeApiModel}...", Toast.LENGTH_SHORT).show()
+                    JudgeApiClient.testConnection(tempCfg) { ok, msg ->
+                        Toast.makeText(this@SettingsSubActivity, (if (ok) "✓ " else "✗ ") + msg, Toast.LENGTH_LONG).show()
+                    }
+                }
+            },
+        )
+        bodyLayout.addView(apiCard)
+    }
+
+    private fun renderLedgerPage(dark: Boolean, dp: (Int) -> Int) {
+        val ledger = AnchorStore.ledger(this)
+        val queue = AnchorStore.queue(this)
+        val day = AnchorStore.todayKey()
+        val fmt = SimpleDateFormat("MM-dd HH:mm", Locale.US)
+
+        val card = ClaudeTheme.makeCard(this, dark)
+        card.addView(ClaudeTheme.makeSectionTitle(this, dark, "回执账本与断点审计"))
+        card.addView(
+            ClaudeTheme.makeTerracottaButton(this, "📋 复制今日 Obsidian Markdown 日报").apply {
+                setOnClickListener {
+                    val md = ledger.toObsidianMarkdown(day, queue.lastBreakpoint)
+                    GeminiLauncher.copyToClipboard(this@SettingsSubActivity, md, "语锚·静默 日报")
+                    Toast.makeText(this@SettingsSubActivity, "已复制今日日报 Markdown", Toast.LENGTH_SHORT).show()
+                }
+            },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) },
+        )
+
+        val recentReceipts = ledger.receipts.takeLast(15).reversed()
+        if (recentReceipts.isEmpty()) {
+            card.addView(ClaudeTheme.makeMutedText(this, dark, "尚无验收回执记录。"))
+        } else {
+            recentReceipts.forEach { r ->
+                val ts = if (r.atWall > 0L) fmt.format(Date(r.atWall)) else r.day
+                val bp = if (r.breakpoint.isNotBlank()) "\n断点：${r.breakpoint}" else ""
+                card.addView(
+                    ClaudeTheme.makeBodyText(
+                        this,
+                        dark,
+                        "**[$ts · ${r.result} · ${r.score}分 · ${r.code}]** ${r.did.ifBlank { r.task }} (+${r.rewardMin}m)$bp",
+                        13f,
+                    ).apply { setPadding(0, 0, 0, dp(8)) },
+                )
+            }
+        }
+        val recentEmergencies = ledger.emergencies.takeLast(8).reversed()
+        if (recentEmergencies.isNotEmpty()) {
+            card.addView(ClaudeTheme.makeSectionTitle(this, dark, "15s 应急记录").apply { setPadding(0, dp(8), 0, dp(4)) })
+            recentEmergencies.forEach { e ->
+                card.addView(
+                    ClaudeTheme.makeBodyText(this, dark, "🆘 ${fmt.format(Date(e.atWall))} 临时放行 ${e.durationMin}m — ${e.reason}", 12.5f).apply {
+                        setTextColor(ClaudeTheme.errRed()); setPadding(0, 0, 0, dp(4))
+                    },
+                )
+            }
+        }
+        bodyLayout.addView(card)
+    }
+
+    private fun renderAdvancedPage(dark: Boolean, dp: (Int) -> Int) {
+        val cfg = AnchorStore.config(this)
+        val shizukuOk = LiveSignalEngine.isShizukuPermissionGranted()
+
+        // Shizuku & Live calibration
+        val shCard = ClaudeTheme.makeCard(this, dark)
+        shCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "Shizuku 硬冻结调试 & 渐进界面开关"))
+        shCard.addView(ClaudeTheme.makeBodyText(this, dark, "Shizuku 状态：${ShizukuFreezeController.lastStatus}", 13f).apply {
+            setPadding(0, 0, 0, dp(8))
+        })
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        row.addView(
+            ClaudeTheme.makeInkButton(this, dark, "❄ 冻结测试").apply {
+                setOnClickListener {
+                    ShizukuFreezeController.freezeAll(this@SettingsSubActivity, "adv_test") { _, m ->
+                        main.post { Toast.makeText(this@SettingsSubActivity, m, Toast.LENGTH_SHORT).show(); render() }
+                    }
+                }
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) },
+        )
+        row.addView(
+            ClaudeTheme.makeStoneButton(this, dark, "🩹 自愈无障碍").apply {
+                setOnClickListener {
+                    ShizukuFreezeController.healAccessibility(this@SettingsSubActivity) { _, m ->
+                        main.post { Toast.makeText(this@SettingsSubActivity, m, Toast.LENGTH_SHORT).show(); render() }
+                    }
+                }
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        shCard.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
+        shCard.addView(makeSwitchRow(dark, "显示「长期主线 Practice」能力", cfg.showPracticeTab) { on ->
+            AnchorStore.updateConfig(this) { it.copy(showPracticeTab = on) }
+        })
+        shCard.addView(makeSwitchRow(dark, "显示 Gemini Live 快捷入口与心跳", cfg.showLiveControls) { on ->
+            AnchorStore.updateConfig(this) { it.copy(showLiveControls = on) }
+        })
+        shCard.addView(makeSwitchRow(dark, "Live 通话侧边提词胶囊", cfg.cueCapsuleEnabled) { on ->
+            AnchorStore.updateConfig(this) { it.copy(cueCapsuleEnabled = on) }
+        })
+        shCard.addView(makeSwitchRow(dark, "Live 95s 静默防断语音心跳", cfg.silenceKeepaliveEnabled) { on ->
+            AnchorStore.updateConfig(this) { it.copy(silenceKeepaliveEnabled = on) }
+        })
+        bodyLayout.addView(shCard)
+
+        // Tailscale PC URL placeholder (for Wave 2 DeepTutor bridge)
+        val pcCard = ClaudeTheme.makeCard(this, dark)
+        pcCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "PC 端 DeepTutor / Tailscale 联动地址（预留）"))
+        val pcEdit = ClaudeTheme.makeEditText(this, dark, "http://100.x.x.x:3782").apply { setText(cfg.pcTailscaleUrl) }
+        pcCard.addView(pcEdit, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
+        pcCard.addView(ClaudeTheme.makeStoneButton(this, dark, "保存 PC 联动地址").apply {
+            setOnClickListener {
+                AnchorStore.updateConfig(this@SettingsSubActivity) { it.copy(pcTailscaleUrl = pcEdit.text.toString().trim()) }
+                Toast.makeText(this@SettingsSubActivity, "已保存 Tailscale 地址", Toast.LENGTH_SHORT).show()
+            }
+        })
+        bodyLayout.addView(pcCard)
+
+        // Live mode & coordinate calibration
+        val liveCard = ClaudeTheme.makeCard(this, dark)
+        liveCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "Gemini Live 模式与坐标标定"))
+        liveCard.addView(
+            ClaudeTheme.makeStoneButton(this, dark, "盯梢模式：${LiveCheckMode.label(cfg.liveCheckMode)}（点击切换）").apply {
+                setOnClickListener {
+                    val idx = LiveCheckMode.ALL.indexOf(LiveCheckMode.normalize(cfg.liveCheckMode))
+                    val nextMode = LiveCheckMode.ALL[(idx + 1) % LiveCheckMode.ALL.size]
+                    AnchorStore.updateConfig(this@SettingsSubActivity) { it.copy(liveCheckMode = nextMode) }
+                    render()
+                }
+            },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) },
+        )
+        val calRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        calRow.addView(
+            ClaudeTheme.makeStoneButton(this, dark, if (cfg.hasCalibratedLive()) "✓ Live" else "标定Live").apply {
+                setOnClickListener { CoordinateCalibratorOverlay.show(this@SettingsSubActivity, CalibrationTarget.LIVE) { render() } }
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) },
+        )
+        calRow.addView(
+            ClaudeTheme.makeStoneButton(this, dark, if (cfg.hasCalibratedShare()) "✓ 共享屏" else "标定共享").apply {
+                setOnClickListener { CoordinateCalibratorOverlay.show(this@SettingsSubActivity, CalibrationTarget.SHARE) { render() } }
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) },
+        )
+        calRow.addView(
+            ClaudeTheme.makeStoneButton(this, dark, if (cfg.hasCalibratedCamera()) "✓ 相机" else "标定相机").apply {
+                setOnClickListener { CoordinateCalibratorOverlay.show(this@SettingsSubActivity, CalibrationTarget.CAMERA) { render() } }
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        liveCard.addView(calRow)
+        bodyLayout.addView(liveCard)
+
+        // Permission Doctor
+        val permCard = ClaudeTheme.makeCard(this, dark)
+        permCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "系统权限体检（防杀后台）"))
+        val a11yOk = AnchorA11yService.isConnected(this)
+        val overlayOk = Settings.canDrawOverlays(this)
+        val usageOk = LiveSignalEngine.hasUsageStatsAccess(this)
+        val notifOk = AnchorNotifListenerService.isEnabled(this)
+        val adminOk = AnchorDeviceAdminReceiver.isAdminActive(this)
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val batteryOk = pm?.isIgnoringBatteryOptimizations(packageName) == true
+
+        fun permBtn(label: String, ok: Boolean, onClick: () -> Unit) {
+            permCard.addView(
+                ClaudeTheme.makeStoneButton(this, dark, "${if (ok) "✓" else "○"} $label").apply {
+                    setTextColor(if (ok) ClaudeTheme.okGreen() else ClaudeTheme.errRed())
+                    setOnClickListener { onClick() }
+                },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) },
+            )
+        }
+        permBtn("Shizuku 系统级硬冻结", shizukuOk) { LiveSignalEngine.requestShizukuPermission() }
+        permBtn("无障碍服务（多窗口拦截）", a11yOk) {
+            runCatching { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+        }
+        permBtn("悬浮窗权限（提词胶囊 + 标定）", overlayOk) {
+            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+        }
+        permBtn("使用情况统计", usageOk) { startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }
+        permBtn("通知读取", notifOk) { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+        permBtn("设备管理器（防卸载强停）", adminOk) { startActivity(AnchorDeviceAdminReceiver.requestActivationIntent(this)) }
+        permBtn("忽略电池优化", batteryOk) {
+            runCatching { startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))) }
+        }
+        permCard.addView(
+            ClaudeTheme.makeStoneButton(this, dark, "打开 ${OemAutoStartHelper.manufacturerLabel()} 自启动/后台锁定设置").apply {
+                setOnClickListener { OemAutoStartHelper.openAutoStartSettings(this@SettingsSubActivity) }
+            },
+        )
+        bodyLayout.addView(permCard)
+    }
+
+    private fun makeSwitchRow(
+        dark: Boolean,
+        label: String,
+        checked: Boolean,
+        enabled: Boolean = true,
+        onToggle: (Boolean) -> Unit,
+    ): LinearLayout {
+        val dp = { v: Int -> ClaudeTheme.dp(this, v) }
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            alpha = if (enabled) 1f else 0.52f
+            setPadding(0, dp(6), 0, dp(6))
+            addView(ClaudeTheme.makeBodyText(this@SettingsSubActivity, dark, label, 13.5f), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(Switch(this@SettingsSubActivity).apply {
+                isChecked = checked
+                isEnabled = enabled
+                setOnCheckedChangeListener { _, isChecked -> onToggle(isChecked) }
+            })
+        }
+    }
+
+    private fun showTierPicker(
+        title: String,
+        current: List<String>,
+        defaults: List<String>,
+        onSave: (List<String>) -> Unit,
+    ) {
+        val pm = packageManager
+        val mainIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        @Suppress("DEPRECATION")
+        val installed = runCatching { pm.queryIntentActivities(mainIntent, 0) }.getOrDefault(emptyList())
+            .mapNotNull { ri ->
+                val pkg = ri.activityInfo?.packageName?.trim().orEmpty()
+                if (pkg.isEmpty() || PackageFreezePolicy.isNeverSuspendProtected(pkg, packageName)) null
+                else pkg to ri.loadLabel(pm).toString()
+            }.toMap()
+
+        val allPkgs = (installed.keys + current + defaults)
+            .distinct()
+            .filterNot { PackageFreezePolicy.isNeverSuspendProtected(it, packageName) }
+            .sortedBy { installed[it] ?: it }
+        val labels = allPkgs.map { pkg -> installed[pkg]?.let { "$it ($pkg)" } ?: pkg }.toTypedArray()
+        val selected = current.toMutableSet()
+        val checked = BooleanArray(allPkgs.size) { allPkgs[it] in selected }
+
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setMultiChoiceItems(labels, checked) { _, which, isChecked ->
+                val pkg = allPkgs[which]
+                if (isChecked) selected.add(pkg) else selected.remove(pkg)
+            }
+            .setPositiveButton("保存") { _, _ -> onSave(selected.toList()) }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    companion object {
+        const val EXTRA_PAGE = "page"
+        const val PAGE_APPS = "apps"
+        const val PAGE_RHYTHM = "rhythm"
+        const val PAGE_JUDGE_API = "judge_api"
+        const val PAGE_LEDGER = "ledger"
+        const val PAGE_ADVANCED = "advanced"
+    }
+}

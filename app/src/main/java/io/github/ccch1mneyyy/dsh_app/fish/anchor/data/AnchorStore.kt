@@ -18,6 +18,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LiveSignalsSnapshot
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MaintenanceWindowPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NoncePoolState
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PlanQueueState
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PracticeState
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RandomPulsePolicy
 import java.io.File
 import java.text.SimpleDateFormat
@@ -38,6 +39,7 @@ object AnchorStore {
     @Volatile private var cachedConfig = AnchorConfig()
     @Volatile private var cachedLedger = AnchorLedger()
     @Volatile private var cachedQueue = PlanQueueState()
+    @Volatile private var cachedPractices = PracticeState()
     @Volatile private var cachedFragments = emptyList<FragmentItem>()
     @Volatile private var cachedTemplates = BriefTemplate.DEFAULTS
     @Volatile private var cachedNonces = NoncePoolState()
@@ -69,6 +71,7 @@ object AnchorStore {
             cachedConfig = AnchorConfig.fromJson(readFile("config.json"))
             cachedLedger = AnchorLedger.fromJson(readFile("ledger.json"))
             cachedQueue = PlanQueueState.fromJson(readFile("queue.json"))
+            cachedPractices = PracticeState.fromJson(readFile("practices.json"))
             cachedFragments = FragmentItem.decodeList(readFile("fragments.json"))
             cachedTemplates = BriefTemplate.decodeList(readFile("templates.json"))
             cachedNonces = NoncePoolState.fromJson(readFile("nonces.json")).pruned(System.currentTimeMillis())
@@ -103,6 +106,9 @@ object AnchorStore {
                 val cooldownAt = if (cooldownRemMs > 0L) nowElapsed + cooldownRemMs else 0L
                 val focusAt = if (focusRemMs > 0L) nowElapsed + focusRemMs else 0L
                 val retryAt = if (retryRemMs > 0L) nowElapsed + retryRemMs else 0L
+                val permitRemMs = ((m["permitRemainingMs"] as? Number)?.toLong() ?: 0L).coerceAtLeast(0L)
+                val permitPkg = if (!rebooted && permitRemMs > 0L) (m["activePermitPkg"] as? String).orEmpty() else ""
+                val permitEndsAt = if (permitPkg.isNotBlank()) nowElapsed + permitRemMs else 0L
                 val winStart = if (!rebooted && dwellElapsed > 0L) (nowElapsed - dwellElapsed).coerceAtLeast(1L) else 0L
                 AnchorRuntimeState(
                     state = restoredState,
@@ -115,6 +121,10 @@ object AnchorStore {
                     lastTriggeredScheduleKey = (m["lastTriggeredScheduleKey"] as? String).orEmpty(),
                     fallbackSolvedCount = ((m["fallbackSolvedCount"] as? Number)?.toInt() ?: 0).coerceAtLeast(0),
                     fallbackFocusEndsElapsedMs = focusAt,
+                    activePermitPkg = permitPkg,
+                    activePermitEndsElapsedMs = permitEndsAt,
+                    permitsUsedDay = (m["permitsUsedDay"] as? String).orEmpty(),
+                    permitsUsedToday = ((m["permitsUsedToday"] as? Number)?.toInt() ?: 0).coerceAtLeast(0),
                     lastReason = (m["lastReason"] as? String).orEmpty().ifBlank { "restored" },
                 )
             }
@@ -143,6 +153,10 @@ object AnchorStore {
                 "lastTriggeredScheduleKey" to rt.lastTriggeredScheduleKey,
                 "fallbackSolvedCount" to rt.fallbackSolvedCount,
                 "fallbackFocusRemainingMs" to (rt.fallbackFocusEndsElapsedMs - nowElapsed).coerceAtLeast(0L),
+                "activePermitPkg" to rt.activePermitPkg,
+                "permitRemainingMs" to (rt.activePermitEndsElapsedMs - nowElapsed).coerceAtLeast(0L),
+                "permitsUsedDay" to rt.permitsUsedDay,
+                "permitsUsedToday" to rt.permitsUsedToday,
                 "lastReason" to rt.lastReason,
             )
             writeFile("state_runtime.json", AnchorJson.encode(map))
@@ -206,6 +220,23 @@ object AnchorStore {
             val updated = transform(cachedQueue)
             cachedQueue = updated
             writeFile("queue.json", updated.toJson())
+            updated
+        }
+        notifyChanged()
+        return next
+    }
+
+    fun practices(context: Context): PracticeState {
+        init(context)
+        return cachedPractices
+    }
+
+    fun updatePractices(context: Context, transform: (PracticeState) -> PracticeState): PracticeState {
+        init(context)
+        val next = synchronized(lock) {
+            val updated = transform(cachedPractices)
+            cachedPractices = updated
+            writeFile("practices.json", updated.toJson())
             updated
         }
         notifyChanged()
@@ -361,6 +392,7 @@ object AnchorStore {
             ledger = ledger(context),
             planQueue = queue(context),
             openFragments = openFragmentsSorted(context),
+            focusTracks = practices(context).visibleFocusTracks(day),
         )
     }
 
@@ -406,7 +438,7 @@ object AnchorStore {
     }
 
     fun shouldAutoCheckClipboardOnReturn(nowWall: Long = System.currentTimeMillis()): Boolean {
-        val recentGemini = lastGeminiForegroundWallMs > 0L && (nowWall - lastGeminiForegroundWallMs) <= 35_000L
+        val recentGemini = lastGeminiForegroundWallMs > 0L && (nowWall - lastGeminiForegroundWallMs) <= 5 * 60_000L
         val debounceOk = (nowWall - lastClipboardCheckWallMs) >= 1_200L
         val st = runtime.state
         val relevantState = st == AnchorState.GEMINI_PLAN_PASS ||

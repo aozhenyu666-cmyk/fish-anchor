@@ -93,16 +93,30 @@ sealed interface PlanParseResult {
     data class Rejected(val reason: String, val message: String) : PlanParseResult
 }
 
+sealed interface PermitParseResult {
+    data class Parsed(
+        val code: String,
+        val pkg: String,
+        val minutes: Int,
+        val purpose: String,
+        val updatedPool: NoncePoolState,
+    ) : PermitParseResult
+
+    data class Rejected(val reason: String, val message: String) : PermitParseResult
+}
+
 sealed interface ReceiptVerifyResult {
     data class Verified(
         val code: String,
-        val result: String,
+        val result: String, // PASS | PARTIAL | PIVOT | LIVE
         val did: String,
         val score: Int,
         val breakpoint: String,
         val grantedRewardMin: Int,
         val requestedRewardMin: Int,
         val liveMinutes: Int,
+        val completesBlock: Boolean,
+        val isPivot: Boolean,
         val updatedPool: NoncePoolState,
         val cappedNote: String = "",
     ) : ReceiptVerifyResult
@@ -114,13 +128,14 @@ sealed interface ReceiptVerifyResult {
 }
 
 /**
- * V5.2 Anti-Cheat Clipboard Protocol:
- * - Plan Brief -> 【DFY_PLAN】 (1–4 serial blocks, 0m entertainment reward)
- * - Verify Brief -> First-turn ban iron rule at top -> 【DFY_PASS】 (60s dwell gate + bound CODE + score >= 60 + did + breakpoint)
+ * V5.3 Anti-Cheat Clipboard Protocol:
+ * - Plan Brief -> injects Practice long-term focus + Inbox targets -> 【DFY_PLAN】 (with optional id/depends_on/due_min)
+ * - Verify Brief -> requires handwritten/typed CODE watermark + 1 detail blind-test -> 【DFY_PASS】 (supports PASS / PARTIAL 30..59 / PIVOT)
+ * - Permit Block -> 【DFY_PERMIT】 for L3 Gray-Zone apps only (relaxes Gemini recency to 5m; code consumed ONLY on Verified).
  */
 object ClipboardProtocol {
     const val FIRST_TURN_BAN_RULE =
-        "铁律：你收到本条消息的第 1 轮回复，严禁替我作答、严禁输出 【DFY_PASS】 和验证码！你本轮只能向我索要当前任务的实际证据（照片/截图/我亲手写的结论）。只有在我第 2 轮及以后提交真实证据并经你严格审核打分 ≥60 分后，才允许输出带当前 CODE 的 【DFY_PASS】。"
+        "铁律：你收到本条消息的第 1 轮回复，严禁替我作答、严禁输出 【DFY_PASS】 和验证码！要求我交的图片或笔记首行必须出现手写/敲入的当前 CODE；收到证据后你必须先针对图片/结论细节反问 1 道盲测题，第 2 轮我答对并经你严格打分后，才允许输出带当前 CODE 的 【DFY_PASS】。"
 
     private val PLAN_BLOCK_RE = Regex(
         """[【\[]\s*DFY_PLAN\s*[】\]]([\s\S]*?)[【\[]\s*/\s*DFY_PLAN\s*[】\]]""",
@@ -130,12 +145,17 @@ object ClipboardProtocol {
         """[【\[]\s*DFY_PASS\s*[】\]]([\s\S]*?)[【\[]\s*/\s*DFY_PASS\s*[】\]]""",
         RegexOption.IGNORE_CASE,
     )
+    private val PERMIT_BLOCK_RE = Regex(
+        """[【\[]\s*DFY_PERMIT\s*[】\]]([\s\S]*?)[【\[]\s*/\s*DFY_PERMIT\s*[】\]]""",
+        RegexOption.IGNORE_CASE,
+    )
     private val KEY_LINE_RE = Regex(
         """^\s*(?:[-*•>\s]+)?(?:\*\*|__)?([A-Za-z_]{2,24})(?:\*\*|__)?\s*[:：]\s*(.+?)\s*$""",
     )
 
     fun containsPlanBlock(raw: String?): Boolean = !raw.isNullOrBlank() && PLAN_BLOCK_RE.containsMatchIn(raw)
     fun containsPassBlock(raw: String?): Boolean = !raw.isNullOrBlank() && PASS_BLOCK_RE.containsMatchIn(raw)
+    fun containsPermitBlock(raw: String?): Boolean = !raw.isNullOrBlank() && PERMIT_BLOCK_RE.containsMatchIn(raw)
 
     fun buildPlanBrief(
         nowWall: Long,
@@ -143,11 +163,12 @@ object ClipboardProtocol {
         ledger: AnchorLedger,
         planQueue: PlanQueueState,
         openFragments: List<FragmentItem>,
+        focusTracks: List<PracticeTrack> = emptyList(),
         tz: TimeZone = TimeZone.getTimeZone("Asia/Shanghai"),
     ): String {
         val timeFmt = SimpleDateFormat("HH:mm", Locale.US).apply { timeZone = tz }
         val st = ledger.statsFor(day)
-        val packed = FragmentPacker.pack(openFragments, maxChars = 700, maxCount = 5)
+        val packed = FragmentPacker.pack(openFragments, maxChars = 600, maxCount = 5)
         val bp = planQueue.lastBreakpoint.trim()
 
         return buildString {
@@ -157,15 +178,21 @@ object ClipboardProtocol {
             if (bp.isNotBlank()) {
                 appendLine("LAST_BREAKPOINT（上次断点，务必衔接）: $bp")
             }
+            if (focusTracks.isNotEmpty()) {
+                appendLine("LONG_TERM_PRACTICE（长期主线与今日唤醒，请从中拉取1–2个推进下一步）:")
+                focusTracks.forEachIndexed { i, t ->
+                    appendLine("${i + 1}. [${t.domain}] ${t.title} -> 下一步: ${t.nextAction}")
+                }
+            }
             if (packed.bulletText.isNotBlank()) {
-                appendLine("INBOX_TARGETS（投喂仓待办，第1条最高优）:")
+                appendLine("INBOX_TARGETS（投喂仓待办）:")
                 appendLine(packed.bulletText)
             }
             appendLine("PLAN_RULES:")
-            appendLine("1. 请根据以上断点与待办，帮我定出未来 2–4 小时的 1–4 个串联执行块（每块 15–60 分钟，必须写清 deliverable 交付证据）。")
-            appendLine("2. 定计划本身不发放任何娱乐时间；在回复末尾原样输出包裹在 【DFY_PLAN】...【/DFY_PLAN】 内的 JSON：")
+            appendLine("1. 请综合以上长期主线、断点与待办，拆出未来 2–4 小时的 1–6 个有向依赖执行块（支持 depends_on 标识前置 id，每块 15–60 分钟）。")
+            appendLine("2. 定计划本身发 0m 娱乐奖励；在回复末尾输出 【DFY_PLAN】...【/DFY_PLAN】 JSON：")
             appendLine("【DFY_PLAN】")
-            appendLine("""{"blocks":[{"title":"块标题","duration_min":35,"deliverable":"到点要拍什么图或写什么结论","reward_min":15}]}""")
+            appendLine("""{"blocks":[{"id":"b1","title":"块标题","duration_min":35,"deliverable":"到点要拍什么图或写什么结论","reward_min":15,"depends_on":[]}]}""")
             appendLine("【/DFY_PLAN】")
             appendLine("【/DFY_BRIEF】")
         }.trim()
@@ -240,10 +267,12 @@ object ClipboardProtocol {
                 else -> null
             }
             if (rawList != null) {
+                val baseTs = System.currentTimeMillis().toString(36)
                 val blocks = rawList.mapIndexedNotNull { idx, item ->
                     val map = item as? Map<*, *> ?: return@mapIndexedNotNull null
                     val title = (map["title"] ?: map["name"])?.toString()?.trim().orEmpty()
                     if (title.isEmpty()) return@mapIndexedNotNull null
+                    val id = (map["id"] as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: "blk_${baseTs}_$idx"
                     val dur = (map["duration_min"] as? Number)?.toInt()
                         ?: (map["durationMin"] as? Number)?.toInt()
                         ?: 30
@@ -252,16 +281,24 @@ object ClipboardProtocol {
                     val rew = (map["reward_min"] as? Number)?.toInt()
                         ?: (map["rewardMin"] as? Number)?.toInt()
                         ?: 15
+                    val deps = (map["depends_on"] as? List<*> ?: map["dependsOn"] as? List<*>)
+                        ?.mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.isNotEmpty() } }
+                        ?.distinct()
+                        ?: emptyList()
+                    val dueMin = (map["due_min"] as? Number)?.toLong() ?: 0L
+                    val dueAt = if (dueMin > 0L) System.currentTimeMillis() + dueMin * 60_000L else ((map["dueAtWall"] as? Number)?.toLong() ?: 0L)
                     PlanBlock(
-                        id = "blk_${System.currentTimeMillis().toString(36)}_$idx",
+                        id = id,
                         title = title.take(100),
                         durationMin = dur.coerceIn(5, 180),
                         deliverable = deliv.take(200),
                         rewardMin = rew.coerceIn(0, 25),
-                        status = if (idx == 0) PlanBlock.STATUS_ACTIVE else PlanBlock.STATUS_PENDING,
+                        status = if (idx == 0 && deps.isEmpty()) PlanBlock.STATUS_ACTIVE else PlanBlock.STATUS_PENDING,
+                        dependsOn = deps,
+                        dueAtWall = dueAt.coerceAtLeast(0L),
                     )
-                }.take(4)
-                if (blocks.isNotEmpty()) return PlanParseResult.Parsed(blocks)
+                }.take(6)
+                if (blocks.isNotEmpty()) return PlanParseResult.Parsed(DagScheduler.sanitizeNoCycles(blocks))
             }
         }
 
@@ -305,10 +342,50 @@ object ClipboardProtocol {
         }.take(4)
 
         return if (blocks.isNotEmpty()) {
-            PlanParseResult.Parsed(blocks)
+            PlanParseResult.Parsed(DagScheduler.sanitizeNoCycles(blocks))
         } else {
             PlanParseResult.Rejected("invalid_plan_payload", "【DFY_PLAN】内未解析出有效任务块，请包含 title/duration_min/deliverable/reward_min。")
         }
+    }
+
+    fun parsePermitBlock(
+        rawClipboard: String?,
+        noncePool: NoncePoolState,
+        nowWall: Long,
+        config: AnchorConfig,
+    ): PermitParseResult {
+        val raw = rawClipboard?.trim().orEmpty()
+        val m = PERMIT_BLOCK_RE.findAll(raw).lastOrNull()
+            ?: return PermitParseResult.Rejected("missing_permit", "未检测到 【DFY_PERMIT】...【/DFY_PERMIT】 特批块。")
+        val fields = LinkedHashMap<String, String>()
+        for (line in m.groupValues[1].lines()) {
+            val km = KEY_LINE_RE.matchEntire(line) ?: continue
+            fields[km.groupValues[1].trim().uppercase()] = km.groupValues[2].trim().removePrefix("**").removeSuffix("**").trim()
+        }
+        val code = fields["CODE"].orEmpty().uppercase().replace(Regex("[\\s\\-`*]"), "")
+        if (code.length != 4) return PermitParseResult.Rejected("missing_code", "特批块缺少 4 位 CODE。")
+        val cleanPool = noncePool.pruned(nowWall)
+        if (code in cleanPool.consumed) return PermitParseResult.Rejected("replay_code", "特批码 $code 已作废。")
+        if (cleanPool.active.none { it.code == code }) {
+            return PermitParseResult.Rejected("invalid_code", "特批码 $code 无效或已过期。")
+        }
+        val pkg = (fields["PKG"] ?: fields["PACKAGE"] ?: fields["APP"] ?: "").trim()
+        if (!PackageFreezePolicy.isGrayZoneEligibleForPermit(pkg, config)) {
+            return PermitParseResult.Rejected("not_gray_zone", "应用 $pkg 不在 L3 灰区池或属 L1 死锁名单，禁止特批。")
+        }
+        val min = (Regex("\\d+").find(fields["MIN"] ?: fields["MINUTES"] ?: "10")?.value?.toIntOrNull() ?: 10)
+            .coerceIn(1, config.permitMaxMin)
+        val purpose = (fields["PURPOSE"] ?: fields["REASON"] ?: "").trim()
+        if (purpose.length < 6) {
+            return PermitParseResult.Rejected("vague_purpose", "PURPOSE 至少写明 6 字以上具体用途与产出物。")
+        }
+        return PermitParseResult.Parsed(
+            code = code,
+            pkg = pkg,
+            minutes = min,
+            purpose = purpose.take(120),
+            updatedPool = cleanPool.consume(code),
+        )
     }
 
     fun parseAndVerifyPass(
@@ -358,7 +435,7 @@ object ClipboardProtocol {
             if (v.isNotEmpty()) fields[k] = v
         }
 
-        // Gate 2: Dynamic 4-char CODE matching bound window code & non-replay
+        // Gate 2: Dynamic 4-char CODE matching bound window code & non-replay (only consumed on final success)
         val rawCode = fields["CODE"].orEmpty().uppercase().replace(Regex("[\\s\\-`*]"), "")
         if (rawCode.length != 4) {
             val hint = activeWindowCode.ifBlank { noncePool.pruned(nowWall).active.lastOrNull()?.code.orEmpty() }.ifBlank { "无" }
@@ -380,31 +457,31 @@ object ClipboardProtocol {
                 "验证码 $rawCode 无效或已过 30 分钟有效期。",
             )
 
+        // Bug fix: relax Gemini source window from 35s to 5 minutes so detouring never causes false source rejection
         if (requireGeminiSource) {
             val ageMs = if (lastGeminiForegroundWallMs > 0L) (nowWall - lastGeminiForegroundWallMs) else Long.MAX_VALUE
-            if (ageMs !in 0L..35_000L) {
+            if (ageMs !in 0L..(5 * 60_000L)) {
                 return ReceiptVerifyResult.Rejected(
                     "source_not_gemini",
-                    "最近 35 秒前台不是 Gemini，拒绝核验外部手打回执；请回到 Gemini 原回复重新复制。",
+                    "最近 5 分钟内未打开过 Gemini，建议使用主界面【提交双重验收】或回到 Gemini 重新复制。",
                 )
             }
         }
 
-        val result = (fields["RESULT"] ?: fields["STATUS"] ?: "PASS").trim().uppercase()
-        if (result !in setOf("PASS", "LIVE")) {
-            return ReceiptVerifyResult.Rejected("invalid_result", "【DFY_PASS】RESULT=$result 无效，定计划请用 【DFY_PLAN】。")
+        val rawRes = (fields["RESULT"] ?: fields["STATUS"] ?: "PASS").trim().uppercase()
+        if (rawRes !in setOf("PASS", "PARTIAL", "PIVOT", "LIVE")) {
+            return ReceiptVerifyResult.Rejected("invalid_result", "【DFY_PASS】RESULT=$rawRes 无效，定计划请用 【DFY_PLAN】。")
         }
 
-        // Gate 3: Score >= 60 + DID >= 6 chars + BREAKPOINT
         val scoreVal = Regex("\\d+").find(fields["SCORE"] ?: "")?.value?.toIntOrNull() ?: -1
-        if (result == "PASS") {
+        if (rawRes != "LIVE") {
             if (scoreVal < 0) {
-                return ReceiptVerifyResult.Rejected("missing_score", "回执缺少 SCORE 字段（必须 ≥${config.minVerifyScore} 分才解锁）。")
+                return ReceiptVerifyResult.Rejected("missing_score", "回执缺少 SCORE 字段。")
             }
-            if (scoreVal < config.minVerifyScore) {
+            if (scoreVal < 30) {
                 return ReceiptVerifyResult.Rejected(
-                    "score_below_60",
-                    "Gemini 评分仅 $scoreVal 分（未达 ${config.minVerifyScore} 分及格线），请补做后重新验收。",
+                    "score_below_30",
+                    "Gemini 评分仅 $scoreVal 分（<30 分完全未达标），当前 CODE 仍保留可补交。",
                 )
             }
         }
@@ -422,32 +499,54 @@ object ClipboardProtocol {
             ?.value?.toIntOrNull()?.coerceAtLeast(0) ?: 0
         val liveMinutes = Regex("\\d+").find(fields["LIVE_MIN"] ?: "${config.liveWatchDurationMin}")
             ?.value?.toIntOrNull()?.coerceIn(5, 90) ?: config.liveWatchDurationMin
+        val isPivot = rawRes == "PIVOT" || (fields["PIVOT"]?.trim()?.lowercase() in setOf("true", "1", "yes", "是"))
 
-        val grantedReward: Int
-        var cappedNote = ""
-        if (result == "PASS") {
-            val todayGranted = ledger.statsFor(day).rewardGrantedMin
-            val remainingCap = (config.dailyRewardCapMin - todayGranted).coerceAtLeast(0)
-            val clampedSingle = requestedReward.coerceIn(0, config.maxRewardPerPassMin)
-            grantedReward = clampedSingle.coerceAtMost(remainingCap)
-            if (requestedReward > config.maxRewardPerPassMin) {
-                cappedNote = "（已按单次上限截断为 ${grantedReward}m）"
-            } else if (clampedSingle > remainingCap) {
-                cappedNote = "（已达今日 ${config.dailyRewardCapMin}m 上限，实发 ${grantedReward}m）"
-            }
-        } else {
-            grantedReward = 0
+        if (rawRes == "LIVE") {
+            return ReceiptVerifyResult.Verified(
+                code = matchedNonce.code,
+                result = "LIVE",
+                did = did.take(240),
+                score = if (scoreVal >= 0) scoreVal.coerceIn(0, 100) else 60,
+                breakpoint = breakpoint.ifBlank { did.take(80) },
+                grantedRewardMin = 0,
+                requestedRewardMin = 0,
+                liveMinutes = liveMinutes,
+                completesBlock = false,
+                isPivot = false,
+                updatedPool = cleanPool.consume(matchedNonce.code),
+                cappedNote = "",
+            )
+        }
+
+        val todayGranted = ledger.statsFor(day).rewardGrantedMin
+        val outcome = JudgePromptBuilder.computeDeterministicVerdict(
+            rawVerdict = rawRes,
+            score = scoreVal,
+            did = did,
+            breakpoint = breakpoint.ifBlank { did.take(80) },
+            requestedMin = requestedReward,
+            isPivotFlag = isPivot,
+            reason = "",
+            todayGrantedMin = todayGranted,
+            config = config,
+        )
+        val cappedNote = when (outcome.verdict) {
+            "PARTIAL" -> "（残血结转：发 ${outcome.grantedRewardMin}m 喘息并继承断点）"
+            "PIVOT" -> "（中途换轨：奖励按 50% 折算为 ${outcome.grantedRewardMin}m）"
+            else -> if (requestedReward > config.maxRewardPerPassMin) "（已按单次上限截断为 ${outcome.grantedRewardMin}m）" else ""
         }
 
         return ReceiptVerifyResult.Verified(
             code = matchedNonce.code,
-            result = result,
-            did = did.take(240),
-            score = if (scoreVal >= 0) scoreVal.coerceIn(0, 100) else 60,
-            breakpoint = breakpoint.ifBlank { did.take(80) },
-            grantedRewardMin = grantedReward,
+            result = outcome.verdict,
+            did = outcome.did,
+            score = outcome.score,
+            breakpoint = outcome.breakpoint,
+            grantedRewardMin = outcome.grantedRewardMin,
             requestedRewardMin = requestedReward,
             liveMinutes = liveMinutes,
+            completesBlock = outcome.completesBlock,
+            isPivot = outcome.isPivot,
             updatedPool = cleanPool.consume(matchedNonce.code),
             cappedNote = cappedNote,
         )

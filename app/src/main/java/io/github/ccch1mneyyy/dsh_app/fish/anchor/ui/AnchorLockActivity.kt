@@ -115,6 +115,7 @@ class AnchorLockActivity : Activity() {
                     }
                 }
                 AnchorState.REWARD_PASS,
+                AnchorState.FREE_WINDOW,
                 AnchorState.EMERGENCY_3M -> {
                     finish()
                     return
@@ -224,14 +225,14 @@ class AnchorLockActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         val st = AnchorStore.runtime.state
-        if (st == AnchorState.REWARD_PASS || st == AnchorState.EMERGENCY_3M) {
+        if (st == AnchorState.REWARD_PASS || st == AnchorState.EMERGENCY_3M || st == AnchorState.FREE_WINDOW) {
             super.onBackPressed()
         }
     }
 
     private fun renderForState(animateFlip: Boolean) {
         val rt = AnchorStore.runtime
-        if (rt.state == AnchorState.REWARD_PASS || rt.state == AnchorState.EMERGENCY_3M) {
+        if (rt.state == AnchorState.REWARD_PASS || rt.state == AnchorState.EMERGENCY_3M || rt.state == AnchorState.FREE_WINDOW) {
             finish()
             return
         }
@@ -463,14 +464,27 @@ class AnchorLockActivity : Activity() {
             bottomMargin = dp(12)
         })
 
-        // Primary action 1: Gemini Plan (when empty) or Gemini Verify (when active block exists)
+        // Primary action 1: Direct Dual-Verification Submission Activity (never needs trapping into entertainment apps)
+        val verifyBtn = ClaudeTheme.makeTerracottaButton(this, "📋 提交双重验收（现场拍照 + 独立冷血 API 盲测）").apply {
+            setOnClickListener {
+                startActivity(Intent(this@AnchorLockActivity, VerifySubmissionActivity::class.java).apply {
+                    putExtra(VerifySubmissionActivity.EXTRA_MODE, VerifySubmissionActivity.MODE_VERIFY)
+                })
+            }
+        }
+        wrap.addView(verifyBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(10)
+        })
+
+        // Primary action 2: Gemini Plan / Verify Window
         val hasPlan = queue.hasActivePlan()
-        val textBtn = ClaudeTheme.makeTerracottaButton(
+        val textBtn = ClaudeTheme.makeInkButton(
             this,
+            dark,
             if (hasPlan || state == AnchorState.GEMINI_VERIFY_PASS) {
-                "进 Gemini · 交图验收当前块（${cfg.geminiPassDurationMin} 分钟）"
+                "进 Gemini · 整理证据 / 生成草稿（${cfg.geminiPassDurationMin} 分钟）"
             } else {
-                "进 Gemini · 定 1–4 个执行块计划（${cfg.geminiPassDurationMin} 分钟）"
+                "进 Gemini · 定 1–6 个 DAG 执行块（${cfg.geminiPassDurationMin} 分钟）"
             },
         ).apply {
             setOnClickListener {
@@ -492,15 +506,37 @@ class AnchorLockActivity : Activity() {
             bottomMargin = dp(10)
         })
 
-        // Primary action 2: Gemini Live Watch (25m)
-        val liveBtn = ClaudeTheme.makeInkButton(this, dark, "启动 Gemini Live · 实时盯梢（${cfg.liveWatchDurationMin} 分钟）").apply {
-            setOnClickListener {
-                GeminiLauncher.launchLiveWatch(this@AnchorLockActivity) { ok, msg ->
-                    if (ok) finish() else showBanner(msg.ifBlank { "未能启动 Gemini Live" }, isError = true)
-                }
-            }
+        // Secondary compact row: Live Watch + L3 Gray-Zone Permit + Paste Protocol
+        val auxRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        if (cfg.showLiveControls) {
+            auxRow.addView(
+                ClaudeTheme.makeStoneButton(this, dark, "🎙 Live").apply {
+                    setOnClickListener {
+                        GeminiLauncher.launchLiveWatch(this@AnchorLockActivity) { ok, msg ->
+                            if (ok) finish() else showBanner(msg.ifBlank { "未能启动 Gemini Live" }, isError = true)
+                        }
+                    }
+                },
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) },
+            )
         }
-        wrap.addView(liveBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+        auxRow.addView(
+            ClaudeTheme.makeStoneButton(this, dark, "🎟 灰区特批").apply {
+                setOnClickListener {
+                    startActivity(Intent(this@AnchorLockActivity, VerifySubmissionActivity::class.java).apply {
+                        putExtra(VerifySubmissionActivity.EXTRA_MODE, VerifySubmissionActivity.MODE_PERMIT)
+                    })
+                }
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) },
+        )
+        auxRow.addView(
+            ClaudeTheme.makeStoneButton(this, dark, "📋 贴协议").apply {
+                setOnClickListener { checkClipboardReceipt(manual = true) }
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        wrap.addView(auxRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
             bottomMargin = dp(10)
         })
 
@@ -531,17 +567,7 @@ class AnchorLockActivity : Activity() {
             }
         }
         wrap.addView(fallbackBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-            bottomMargin = dp(10)
-        })
-
-        // Manual clipboard verification for 【DFY_PLAN】 / 【DFY_PASS】
-        val pasteBtn = ClaudeTheme.makeStoneButton(this, dark, "📋 粘贴识别【DFY_PLAN】或【DFY_PASS】").apply {
-            setOnClickListener {
-                checkClipboardReceipt(manual = true)
-            }
-        }
-        wrap.addView(pasteBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-            bottomMargin = dp(16)
+            bottomMargin = dp(14)
         })
 
         // Quiet 15-second continuous hold emergency valve in corner/bottom
@@ -855,6 +881,12 @@ class AnchorLockActivity : Activity() {
         when (val outcome = ClipboardVerifier.checkAndApply(this, manual)) {
             ClipboardCheckOutcome.Skipped -> Unit
             is ClipboardCheckOutcome.Error -> showBanner(outcome.message, isError = true)
+            is ClipboardCheckOutcome.NeedsApiDoubleCheck -> {
+                startActivity(Intent(this, VerifySubmissionActivity::class.java).apply {
+                    putExtra(VerifySubmissionActivity.EXTRA_MODE, VerifySubmissionActivity.MODE_VERIFY)
+                    putExtra(VerifySubmissionActivity.EXTRA_DRAFT_EVIDENCE, outcome.draftEvidence)
+                })
+            }
             is ClipboardCheckOutcome.Success -> {
                 Toast.makeText(this, outcome.message, Toast.LENGTH_LONG).show()
                 if (outcome.shouldFinishLockScreen) {

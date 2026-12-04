@@ -7,6 +7,7 @@ enum class AnchorState(val label: String) {
     FOCUS_BLOCK("专注执行当前块"),
     GEMINI_VERIFY_PASS("Gemini 交图验收窗"),
     REWARD_PASS("验收放行通行证"),
+    FREE_WINDOW("合法放风绿洲"),
     GEMINI_LIVE_WATCH("Gemini Live 实时盯梢"),
     FALLBACK_TASK("固定保底任务"),
     EMERGENCY_3M("15秒应急临时放行"),
@@ -19,6 +20,9 @@ enum class AnchorAction {
     AUTO_LAUNCH_GEMINI_VERIFY,
     REFREEZE_AND_START_SILENCE,
     REFREEZE_ONLY,
+    UNFREEZE_FOR_FREE_WINDOW,
+    FREE_WINDOW_ENDED_REFREEZE_SILENCE,
+    EXPIRE_PERMIT_REFREEZE,
     SCHEDULE_RETRY_SILENCE_15M,
     PULL_LIVE,
     RECONNECT_LIVE_DIRECT,
@@ -46,6 +50,11 @@ data class AnchorRuntimeState(
     val nextRandomPulseElapsedMs: Long = 0L,
     val fallbackSolvedCount: Int = 0,
     val fallbackFocusEndsElapsedMs: Long = 0L,
+    val activePermitPkg: String = "",
+    val activePermitEndsElapsedMs: Long = 0L,
+    val permitCooldownsElapsedMs: Map<String, Long> = emptyMap(),
+    val permitsUsedDay: String = "",
+    val permitsUsedToday: Int = 0,
     val lastReason: String = "init",
 )
 
@@ -257,6 +266,64 @@ object AnchorStateMachine {
         reason = "fallback_completed",
     )
 
+    fun effectiveActivePermitPkg(runtime: AnchorRuntimeState, nowElapsedMs: Long): String =
+        if (runtime.activePermitPkg.isNotBlank() && runtime.activePermitEndsElapsedMs > nowElapsedMs) {
+            runtime.activePermitPkg
+        } else ""
+
+    fun canGrantPermit(
+        runtime: AnchorRuntimeState,
+        pkg: String,
+        dayKey: String,
+        nowElapsedMs: Long,
+        config: AnchorConfig,
+    ): Pair<Boolean, String> {
+        val norm = config.normalized()
+        if (!PackageFreezePolicy.isGrayZoneEligibleForPermit(pkg, norm)) {
+            return false to "$pkg 属于 L1 死锁名单或不在 L3 灰区池，严禁特批"
+        }
+        val used = if (runtime.permitsUsedDay == dayKey) runtime.permitsUsedToday else 0
+        if (used >= norm.permitDailyCap) {
+            return false to "今日高危特批已达上限（$used/${norm.permitDailyCap} 次）"
+        }
+        val cooldownEnd = runtime.permitCooldownsElapsedMs[pkg] ?: 0L
+        if (cooldownEnd > nowElapsedMs) {
+            val remMin = (((cooldownEnd - nowElapsedMs) + 59_999L) / 60_000L).toInt()
+            return false to "$pkg 冷却中，还需等待 ${remMin} 分钟后才可再次申请"
+        }
+        return true to "ok"
+    }
+
+    fun enterPermit(
+        runtime: AnchorRuntimeState,
+        pkg: String,
+        minutes: Int,
+        dayKey: String,
+        nowElapsedMs: Long,
+        config: AnchorConfig,
+    ): AnchorRuntimeState {
+        val norm = config.normalized()
+        val durMin = minutes.coerceIn(1, norm.permitMaxMin)
+        val used = if (runtime.permitsUsedDay == dayKey) runtime.permitsUsedToday + 1 else 1
+        val endMs = nowElapsedMs + durMin * 60_000L
+        val cooldownAt = endMs + norm.permitSameAppCooldownMin * 60_000L
+        return runtime.copy(
+            activePermitPkg = pkg.trim(),
+            activePermitEndsElapsedMs = endMs,
+            permitCooldownsElapsedMs = runtime.permitCooldownsElapsedMs + (pkg.trim() to cooldownAt),
+            permitsUsedDay = dayKey,
+            permitsUsedToday = used,
+            lastReason = "permit_${pkg.substringAfterLast('.')}_${durMin}m",
+        )
+    }
+
+    fun clearExpiredPermit(runtime: AnchorRuntimeState): AnchorRuntimeState =
+        runtime.copy(
+            activePermitPkg = "",
+            activePermitEndsElapsedMs = 0L,
+            lastReason = "permit_expired_refrozen",
+        )
+
     fun evaluateTick(input: AnchorTickInput): AnchorTickOutput {
         val cfg = input.config.normalized()
         var rt = input.runtime
@@ -268,6 +335,44 @@ object AnchorStateMachine {
                 nextRuntime = rt.copy(lastReason = "lock_disabled"),
                 action = AnchorAction.NONE,
                 reason = "lock_disabled",
+            )
+        }
+
+        // 0. Check L3 high-risk gray-zone permit expiration first
+        if (rt.activePermitPkg.isNotBlank() && rt.activePermitEndsElapsedMs > 0L && now >= rt.activePermitEndsElapsedMs) {
+            val expiredPkg = rt.activePermitPkg
+            val cleared = clearExpiredPermit(rt)
+            return AnchorTickOutput(
+                nextRuntime = cleared,
+                action = AnchorAction.EXPIRE_PERMIT_REFREEZE,
+                blockedPackage = expiredPkg,
+                reason = "permit_expired:$expiredPkg",
+            )
+        }
+
+        // 0b. 3-Color Rhythm Free Window transitions (Green Oasis vs Red Night Hard Lock)
+        val activeFree = FreeWindowPolicy.activeFreeWindow(input.minuteOfDay, cfg)
+        if (activeFree != null) {
+            if (rt.state == AnchorState.IDLE_STANDBY || rt.state == AnchorState.FOCUS_BLOCK || rt.state == AnchorState.SILENCE_3M) {
+                val freeRt = rt.copy(
+                    state = AnchorState.FREE_WINDOW,
+                    stateEndsElapsedMs = 0L,
+                    violationEnteredElapsedMs = 0L,
+                    lastReason = "free_window_${activeFree.format()}",
+                )
+                return AnchorTickOutput(
+                    nextRuntime = freeRt,
+                    action = AnchorAction.UNFREEZE_FOR_FREE_WINDOW,
+                    reason = freeRt.lastReason,
+                )
+            }
+        } else if (rt.state == AnchorState.FREE_WINDOW) {
+            val nextSilence = enterSilence3m(rt, now, cfg, reason = "free_window_ended_refreeze")
+            return AnchorTickOutput(
+                nextRuntime = nextSilence,
+                action = AnchorAction.FREE_WINDOW_ENDED_REFREEZE_SILENCE,
+                recordSilenceFlip = true,
+                reason = "free_window_ended_refreeze",
             )
         }
 
@@ -448,6 +553,7 @@ object AnchorStateMachine {
                 }
             }
 
+            AnchorState.FREE_WINDOW,
             AnchorState.IDLE_STANDBY -> Unit
         }
 
@@ -560,6 +666,7 @@ object AnchorStateMachine {
             ownPackage = input.ownPackage,
             ownUiResumed = input.ownUiResumed,
             calibratorShowing = input.calibratorShowing,
+            activePermitPkg = effectiveActivePermitPkg(rt, now),
         )
         if (!eval.allowed && input.signals.screenOn) {
             if (isGeminiWindowState(rt.state)) {

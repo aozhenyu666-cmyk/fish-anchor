@@ -30,7 +30,7 @@ object LaunchMode {
 }
 
 /**
- * Pure JVM-testable configuration for 「语锚·静默 V5.2」.
+ * Pure JVM-testable configuration for 「语锚·静默 V5.3」.
  */
 data class AnchorConfig(
     val lockEnabled: Boolean = true,
@@ -38,9 +38,16 @@ data class AnchorConfig(
     val allowPhoneSms: Boolean = true,
     val shizukuFreezeEnabled: Boolean = true,
     val freezeBlacklistPackages: List<String> = PackageFreezePolicy.DEFAULT_FREEZE_BLACKLIST,
+    val grayZonePackages: List<String> = PackageFreezePolicy.DEFAULT_GRAY_ZONE_PACKAGES,
+    val toolWhitelistPackages: List<String> = PackageFreezePolicy.DEFAULT_TOOL_WHITELIST,
     val maintenanceStartMin: Int = 22 * 60,
     val maintenanceEndMin: Int = 22 * 60 + 30,
     val onboardingSealed: Boolean = false,
+    // 3-color daily rhythm
+    val freeWindows: List<TimeWindowRange> = FreeWindowPolicy.DEFAULT_FREE_WINDOWS,
+    val nightHardLockStartMin: Int = 23 * 60 + 30,
+    val nightHardLockEndMin: Int = 7 * 60 + 30,
+    // Timers & rewards
     val geminiPassDurationMin: Int = 10,
     val liveWatchDurationMin: Int = 25,
     val liveHarvestGraceMin: Int = 3,
@@ -52,19 +59,33 @@ data class AnchorConfig(
     val geminiCooldownMin: Int = 20,
     val minVerifyDwellSec: Int = 60,
     val minVerifyScore: Int = 60,
+    val partialPassRewardMin: Int = 5,
     val maxRewardPerPassMin: Int = 25,
     val dailyRewardCapMin: Int = 90,
     val emergencyDurationMin: Int = 3,
+    // High-friction gray-zone permit caps
+    val permitMaxMin: Int = 15,
+    val permitDailyCap: Int = 2,
+    val permitSameAppCooldownMin: Int = 60,
+    // OpenAI-Compatible stateless Judge API
+    val judgeApiBaseUrl: String = "https://api.deepseek.com/v1",
+    val judgeApiKey: String = "",
+    val judgeApiModel: String = "deepseek-chat",
+    val judgeSupportsVision: Boolean = false,
+    val judgeStrictDoubleCheck: Boolean = true,
+    // Fixed & random schedule
     val scheduledSilenceMinutes: List<Int> = listOf(8 * 60 + 30, 21 * 60 + 30),
     val randomSilenceEnabled: Boolean = true,
     val randomMinGapMin: Int = 45,
     val randomMaxGapMin: Int = 110,
     val activeStartMin: Int = 7 * 60 + 30,
     val activeEndMin: Int = 23 * 60,
+    // Fallback
     val fallbackQuizRequired: Int = 10,
     val fallbackFocusMin: Int = 15,
     val fallbackRewardMin: Int = 3,
     val fallbackDailyCap: Int = 2,
+    // Live settings
     val liveCheckMode: String = LiveCheckMode.ANY_LIVE,
     val defaultLaunchMode: String = LaunchMode.INJECT_AND_LIVE,
     val liveBtnX: Float = -1f,
@@ -86,14 +107,29 @@ data class AnchorConfig(
     val customWhitelistPackages: List<String> = emptyList(),
     val boundProxyPackage: String = "",
     val activeTemplateId: String = "strict_push",
+    // WorkspaceConfig progressive UI toggles & PC companion bridge URL
+    val pcTailscaleUrl: String = "",
+    val showPracticeTab: Boolean = true,
+    val showLiveControls: Boolean = true,
 ) {
     fun normalized(): AnchorConfig {
         val minGap = randomMinGapMin.coerceIn(15, 240)
         val maxGap = randomMaxGapMin.coerceIn(minGap, 360)
+        val cleanTools = PackageFreezePolicy.sanitizePackageList(toolWhitelistPackages, maxCount = 24)
+        val toolSet = cleanTools.toSet()
+        val cleanL1 = PackageFreezePolicy.sanitizeFreezeTargets(freezeBlacklistPackages)
+            .filterNot { it in toolSet }
+        val cleanL3 = PackageFreezePolicy.sanitizePackageList(grayZonePackages, maxCount = 32)
+            .filterNot { it in toolSet || it in cleanL1 }
         return copy(
-            freezeBlacklistPackages = PackageFreezePolicy.sanitizeFreezeTargets(freezeBlacklistPackages),
+            freezeBlacklistPackages = cleanL1,
+            grayZonePackages = cleanL3,
+            toolWhitelistPackages = cleanTools,
             maintenanceStartMin = maintenanceStartMin.coerceIn(0, 1439),
             maintenanceEndMin = maintenanceEndMin.coerceIn(0, 1439),
+            freeWindows = freeWindows.map { it.normalized() }.distinct().take(6),
+            nightHardLockStartMin = nightHardLockStartMin.coerceIn(0, 1439),
+            nightHardLockEndMin = nightHardLockEndMin.coerceIn(0, 1439),
             geminiPassDurationMin = geminiPassDurationMin.coerceIn(3, 30),
             liveWatchDurationMin = liveWatchDurationMin.coerceIn(5, 90),
             liveHarvestGraceMin = liveHarvestGraceMin.coerceIn(1, 10),
@@ -104,10 +140,17 @@ data class AnchorConfig(
             retrySilenceDelayMin = retrySilenceDelayMin.coerceIn(3, 60),
             geminiCooldownMin = geminiCooldownMin.coerceIn(5, 90),
             minVerifyDwellSec = minVerifyDwellSec.coerceIn(0, 300),
-            minVerifyScore = minVerifyScore.coerceIn(1, 100),
+            minVerifyScore = minVerifyScore.coerceIn(40, 100),
+            partialPassRewardMin = partialPassRewardMin.coerceIn(0, 8),
             maxRewardPerPassMin = maxRewardPerPassMin.coerceIn(5, 60),
             dailyRewardCapMin = dailyRewardCapMin.coerceIn(15, 240),
             emergencyDurationMin = emergencyDurationMin.coerceIn(1, 10),
+            permitMaxMin = permitMaxMin.coerceIn(5, 15),
+            permitDailyCap = permitDailyCap.coerceIn(1, 4),
+            permitSameAppCooldownMin = permitSameAppCooldownMin.coerceIn(15, 180),
+            judgeApiBaseUrl = judgeApiBaseUrl.trim().ifBlank { "https://api.deepseek.com/v1" },
+            judgeApiKey = judgeApiKey.trim(),
+            judgeApiModel = judgeApiModel.trim().ifBlank { "deepseek-chat" },
             scheduledSilenceMinutes = scheduledSilenceMinutes.map { it.coerceIn(0, 1439) }.distinct().sorted().take(6),
             randomMinGapMin = minGap,
             randomMaxGapMin = maxGap,
@@ -123,9 +166,10 @@ data class AnchorConfig(
             mutedPauseSec = mutedPauseSec.coerceIn(15, 300),
             silenceKeepaliveIntervalSec = silenceKeepaliveIntervalSec.coerceIn(45, 240),
             silenceKeepalivePhrase = silenceKeepalivePhrase.trim().take(120).ifBlank { DEFAULT_SILENCE_KEEPALIVE_PHRASE },
-            customWhitelistPackages = customWhitelistPackages.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(4),
+            customWhitelistPackages = customWhitelistPackages.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(8),
             boundProxyPackage = boundProxyPackage.trim(),
             activeTemplateId = activeTemplateId.trim().ifBlank { "strict_push" },
+            pcTailscaleUrl = pcTailscaleUrl.trim(),
         )
     }
 
@@ -139,9 +183,14 @@ data class AnchorConfig(
         "allowPhoneSms" to allowPhoneSms,
         "shizukuFreezeEnabled" to shizukuFreezeEnabled,
         "freezeBlacklistPackages" to freezeBlacklistPackages,
+        "grayZonePackages" to grayZonePackages,
+        "toolWhitelistPackages" to toolWhitelistPackages,
         "maintenanceStartMin" to maintenanceStartMin,
         "maintenanceEndMin" to maintenanceEndMin,
         "onboardingSealed" to onboardingSealed,
+        "freeWindows" to freeWindows.map { it.toMap() },
+        "nightHardLockStartMin" to nightHardLockStartMin,
+        "nightHardLockEndMin" to nightHardLockEndMin,
         "geminiPassDurationMin" to geminiPassDurationMin,
         "liveWatchDurationMin" to liveWatchDurationMin,
         "liveHarvestGraceMin" to liveHarvestGraceMin,
@@ -153,9 +202,18 @@ data class AnchorConfig(
         "geminiCooldownMin" to geminiCooldownMin,
         "minVerifyDwellSec" to minVerifyDwellSec,
         "minVerifyScore" to minVerifyScore,
+        "partialPassRewardMin" to partialPassRewardMin,
         "maxRewardPerPassMin" to maxRewardPerPassMin,
         "dailyRewardCapMin" to dailyRewardCapMin,
         "emergencyDurationMin" to emergencyDurationMin,
+        "permitMaxMin" to permitMaxMin,
+        "permitDailyCap" to permitDailyCap,
+        "permitSameAppCooldownMin" to permitSameAppCooldownMin,
+        "judgeApiBaseUrl" to judgeApiBaseUrl,
+        "judgeApiKey" to judgeApiKey,
+        "judgeApiModel" to judgeApiModel,
+        "judgeSupportsVision" to judgeSupportsVision,
+        "judgeStrictDoubleCheck" to judgeStrictDoubleCheck,
         "scheduledSilenceMinutes" to scheduledSilenceMinutes,
         "randomSilenceEnabled" to randomSilenceEnabled,
         "randomMinGapMin" to randomMinGapMin,
@@ -187,6 +245,9 @@ data class AnchorConfig(
         "customWhitelistPackages" to customWhitelistPackages,
         "boundProxyPackage" to boundProxyPackage,
         "activeTemplateId" to activeTemplateId,
+        "pcTailscaleUrl" to pcTailscaleUrl,
+        "showPracticeTab" to showPracticeTab,
+        "showLiveControls" to showLiveControls,
     )
 
     fun toJson(): String = AnchorJson.encode(toMap())
@@ -215,15 +276,33 @@ data class AnchorConfig(
             val bl = (m["freezeBlacklistPackages"] as? List<*>)
                 ?.mapNotNull { (it as? String)?.trim()?.takeIf { s -> s.isNotEmpty() } }
                 ?: PackageFreezePolicy.DEFAULT_FREEZE_BLACKLIST
+            val gray = (m["grayZonePackages"] as? List<*>)
+                ?.mapNotNull { (it as? String)?.trim()?.takeIf { s -> s.isNotEmpty() } }
+                ?: PackageFreezePolicy.DEFAULT_GRAY_ZONE_PACKAGES
+            val tools = (m["toolWhitelistPackages"] as? List<*>)
+                ?.mapNotNull { (it as? String)?.trim()?.takeIf { s -> s.isNotEmpty() } }
+                ?: PackageFreezePolicy.DEFAULT_TOOL_WHITELIST
+            val freeWins = if (m.containsKey("freeWindows")) {
+                (m["freeWindows"] as? List<*>)
+                    ?.mapNotNull { (it as? Map<*, *>)?.let(TimeWindowRange::fromMap) }
+                    ?: emptyList()
+            } else {
+                FreeWindowPolicy.DEFAULT_FREE_WINDOWS
+            }
             return AnchorConfig(
                 lockEnabled = m["lockEnabled"] != false,
                 pureBrickMode = m["pureBrickMode"] == true,
                 allowPhoneSms = m["allowPhoneSms"] != false,
                 shizukuFreezeEnabled = m["shizukuFreezeEnabled"] != false,
                 freezeBlacklistPackages = bl,
+                grayZonePackages = gray,
+                toolWhitelistPackages = tools,
                 maintenanceStartMin = (m["maintenanceStartMin"] as? Number)?.toInt() ?: (22 * 60),
                 maintenanceEndMin = (m["maintenanceEndMin"] as? Number)?.toInt() ?: (22 * 60 + 30),
                 onboardingSealed = m["onboardingSealed"] == true,
+                freeWindows = freeWins,
+                nightHardLockStartMin = (m["nightHardLockStartMin"] as? Number)?.toInt() ?: (23 * 60 + 30),
+                nightHardLockEndMin = (m["nightHardLockEndMin"] as? Number)?.toInt() ?: (7 * 60 + 30),
                 geminiPassDurationMin = (m["geminiPassDurationMin"] as? Number)?.toInt() ?: 10,
                 liveWatchDurationMin = (m["liveWatchDurationMin"] as? Number)?.toInt() ?: 25,
                 liveHarvestGraceMin = (m["liveHarvestGraceMin"] as? Number)?.toInt() ?: 3,
@@ -235,9 +314,18 @@ data class AnchorConfig(
                 geminiCooldownMin = (m["geminiCooldownMin"] as? Number)?.toInt() ?: 20,
                 minVerifyDwellSec = (m["minVerifyDwellSec"] as? Number)?.toInt() ?: 60,
                 minVerifyScore = (m["minVerifyScore"] as? Number)?.toInt() ?: 60,
+                partialPassRewardMin = (m["partialPassRewardMin"] as? Number)?.toInt() ?: 5,
                 maxRewardPerPassMin = (m["maxRewardPerPassMin"] as? Number)?.toInt() ?: 25,
                 dailyRewardCapMin = (m["dailyRewardCapMin"] as? Number)?.toInt() ?: 90,
                 emergencyDurationMin = (m["emergencyDurationMin"] as? Number)?.toInt() ?: 3,
+                permitMaxMin = (m["permitMaxMin"] as? Number)?.toInt() ?: 15,
+                permitDailyCap = (m["permitDailyCap"] as? Number)?.toInt() ?: 2,
+                permitSameAppCooldownMin = (m["permitSameAppCooldownMin"] as? Number)?.toInt() ?: 60,
+                judgeApiBaseUrl = (m["judgeApiBaseUrl"] as? String)?.ifBlank { "https://api.deepseek.com/v1" } ?: "https://api.deepseek.com/v1",
+                judgeApiKey = (m["judgeApiKey"] as? String).orEmpty(),
+                judgeApiModel = (m["judgeApiModel"] as? String)?.ifBlank { "deepseek-chat" } ?: "deepseek-chat",
+                judgeSupportsVision = m["judgeSupportsVision"] == true,
+                judgeStrictDoubleCheck = m["judgeStrictDoubleCheck"] != false,
                 scheduledSilenceMinutes = sched,
                 randomSilenceEnabled = m["randomSilenceEnabled"] != false,
                 randomMinGapMin = (m["randomMinGapMin"] as? Number)?.toInt() ?: 45,
@@ -270,6 +358,9 @@ data class AnchorConfig(
                 customWhitelistPackages = wl,
                 boundProxyPackage = (m["boundProxyPackage"] as? String).orEmpty(),
                 activeTemplateId = (m["activeTemplateId"] as? String)?.ifBlank { "strict_push" } ?: "strict_push",
+                pcTailscaleUrl = (m["pcTailscaleUrl"] as? String).orEmpty(),
+                showPracticeTab = m["showPracticeTab"] != false,
+                showLiveControls = m["showLiveControls"] != false,
             ).normalized()
         }
     }
