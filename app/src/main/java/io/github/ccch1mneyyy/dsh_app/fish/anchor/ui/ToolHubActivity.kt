@@ -166,6 +166,17 @@ class ToolHubActivity : Activity() {
                 },
             )
         }
+        if (!RefreezeAlarmReceiver.canScheduleExactAlarms(this)) {
+            statusCard.addView(
+                ClaudeTheme.makeMutedText(this, dark, "⚠️ 未开启「闹钟和提醒」精确权限，OriginOS 可能会推迟放风到期自动复冻。", 12.5f)
+                    .apply { setPadding(0, dp(8), 0, dp(6)) },
+            )
+            statusCard.addView(
+                ClaudeTheme.makeStoneButton(this, dark, "去开启精确闹钟权限").apply {
+                    setOnClickListener { RefreezeAlarmReceiver.openExactAlarmSettings(this@ToolHubActivity) }
+                },
+            )
+        }
         bodyCol.addView(statusCard)
 
         val dirCard = ClaudeTheme.makeCard(this, dark).apply {
@@ -477,21 +488,48 @@ class ToolHubActivity : Activity() {
         )
         bodyCol.addView(gateCard)
 
+        fun confirmRecoveryPhrase(title: String, msg: String, onConfirmed: () -> Unit) {
+            val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(10), dp(18), dp(6)) }
+            val et = ClaudeTheme.makeEditText(this, dark, "请输入「确认恢复」四个字")
+            box.addView(et)
+            AlertDialog.Builder(this)
+                .setTitle(title)
+                .setMessage(msg)
+                .setView(box)
+                .setPositiveButton("确定执行") { _, _ ->
+                    if (et.text.toString().trim() == "确认恢复") {
+                        onConfirmed()
+                    } else {
+                        Toast.makeText(this@ToolHubActivity, "口令未匹配（防冲动拦截），保持当前保护态", Toast.LENGTH_SHORT).show()
+                        render()
+                    }
+                }
+                .setNegativeButton("取消") { _, _ -> render() }
+                .show()
+        }
+
         val shCard = ClaudeTheme.makeCard(this, dark)
         shCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "Shizuku 纯娱乐静默冻结控制"))
         val sw = Switch(this).apply {
             text = "开启纯娱乐黑名单系统级灰显挂起"
             setTextColor(ClaudeTheme.inkPrimary(dark))
             isChecked = YumaoPrefs.shizukuFreezeEnabled(this@ToolHubActivity)
-            setOnCheckedChangeListener { _, on ->
-                YumaoPrefs.setShizukuFreezeEnabled(this@ToolHubActivity, on)
+            setOnCheckedChangeListener { buttonView, on ->
                 if (on) {
+                    YumaoPrefs.setShizukuFreezeEnabled(this@ToolHubActivity, true)
                     EntertainmentFreezeController.freezeBlacklist(this@ToolHubActivity, "switch_on") { _, m ->
                         main.post { Toast.makeText(this@ToolHubActivity, m, Toast.LENGTH_SHORT).show(); render() }
                     }
                 } else {
-                    EntertainmentFreezeController.unfreezeAllForRecovery(this@ToolHubActivity, "switch_off") { _, m ->
-                        main.post { Toast.makeText(this@ToolHubActivity, m, Toast.LENGTH_SHORT).show(); render() }
+                    buttonView.isChecked = true
+                    confirmRecoveryPhrase(
+                        "关闭纯娱乐总冻结？",
+                        "为防半夜冲动 4 秒关闭，请输入「确认恢复」以关闭冻结开关并恢复软件。",
+                    ) {
+                        YumaoPrefs.setShizukuFreezeEnabled(this@ToolHubActivity, false)
+                        EntertainmentFreezeController.unfreezeAllForRecovery(this@ToolHubActivity, "switch_off") { _, m ->
+                            main.post { Toast.makeText(this@ToolHubActivity, m, Toast.LENGTH_SHORT).show(); render() }
+                        }
                     }
                 }
             }
@@ -502,12 +540,17 @@ class ToolHubActivity : Activity() {
         shCard.addView(
             ClaudeTheme.makeStoneButton(this, dark, "勾选纯娱乐黑名单（当前 ${YumaoPrefs.blacklistPackages(this).size} 个）").apply {
                 setOnClickListener {
+                    val before = YumaoPrefs.blacklistPackages(this@ToolHubActivity)
                     showPackageMultiPicker(
                         title = "勾选需冻结的纯娱乐软件（保护名单自动剔除）",
-                        currentSelected = YumaoPrefs.blacklistPackages(this@ToolHubActivity),
+                        currentSelected = before,
                         filterOutProtected = true,
                     ) { sel ->
+                        val removed = before.filterNot { it in sel }
                         YumaoPrefs.setBlacklistPackages(this@ToolHubActivity, sel)
+                        if (removed.isNotEmpty()) {
+                            EntertainmentFreezeController.unsuspendSpecificPackages(this@ToolHubActivity, removed, "blacklist_unchecked")
+                        }
                         EntertainmentFreezeController.freezeBlacklist(this@ToolHubActivity, "blacklist_edited")
                         render()
                     }
@@ -533,16 +576,14 @@ class ToolHubActivity : Activity() {
         shCard.addView(
             ClaudeTheme.makeInkButton(this, dark, "🔓 应急兜底：解除全部应用冻结").apply {
                 setOnClickListener {
-                    AlertDialog.Builder(this@ToolHubActivity)
-                        .setTitle("确定解除全部系统挂起？")
-                        .setMessage("将对所有黑名单与已安装第三方应用执行 pm unsuspend 恢复正常打开。")
-                        .setPositiveButton("确认恢复") { _, _ ->
-                            EntertainmentFreezeController.unfreezeAllForRecovery(this@ToolHubActivity, "hub_recovery") { _, m ->
-                                main.post { Toast.makeText(this@ToolHubActivity, m, Toast.LENGTH_LONG).show(); render() }
-                            }
+                    confirmRecoveryPhrase(
+                        "确定解除全部系统挂起？",
+                        "若只因误冻可先在黑名单取消勾选；如确需全量解除，请输入「确认恢复」四个字。",
+                    ) {
+                        EntertainmentFreezeController.unfreezeAllForRecovery(this@ToolHubActivity, "hub_recovery") { _, m ->
+                            main.post { Toast.makeText(this@ToolHubActivity, m, Toast.LENGTH_LONG).show(); render() }
                         }
-                        .setNegativeButton("取消", null)
-                        .show()
+                    }
                 }
             },
         )

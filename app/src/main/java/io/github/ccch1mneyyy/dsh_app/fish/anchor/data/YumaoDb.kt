@@ -88,6 +88,7 @@ class YumaoDb private constructor(context: Context) : SQLiteOpenHelper(context, 
                 foreground_min INTEGER NOT NULL,
                 foreground_sec INTEGER NOT NULL DEFAULT 0,
                 launches_or_hits INTEGER NOT NULL DEFAULT 0,
+                exempted_min INTEGER NOT NULL DEFAULT 0,
                 last_updated_at INTEGER NOT NULL,
                 PRIMARY KEY (day, pkg)
             )
@@ -189,6 +190,9 @@ class YumaoDb private constructor(context: Context) : SQLiteOpenHelper(context, 
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) {
+            runCatching { db.execSQL("ALTER TABLE usage_daily_apps ADD COLUMN exempted_min INTEGER NOT NULL DEFAULT 0") }
+        }
         onCreate(db)
     }
 
@@ -267,6 +271,7 @@ class YumaoDb private constructor(context: Context) : SQLiteOpenHelper(context, 
                     put("foreground_min", a.foregroundMin)
                     put("foreground_sec", a.foregroundSec)
                     put("launches_or_hits", a.launchesOrHits)
+                    put("exempted_min", a.exemptedMin)
                     put("last_updated_at", now)
                 }
                 db.insertWithOnConflict("usage_daily_apps", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
@@ -280,7 +285,7 @@ class YumaoDb private constructor(context: Context) : SQLiteOpenHelper(context, 
     fun listDayAppUsage(day: String): List<AppDailyUsage> {
         val out = ArrayList<AppDailyUsage>()
         readableDatabase.rawQuery(
-            "SELECT day, pkg, app_label, bucket, foreground_min, foreground_sec, launches_or_hits FROM usage_daily_apps WHERE day = ? ORDER BY foreground_sec DESC",
+            "SELECT day, pkg, app_label, bucket, foreground_min, foreground_sec, launches_or_hits, exempted_min FROM usage_daily_apps WHERE day = ? ORDER BY foreground_sec DESC",
             arrayOf(day),
         ).use { c ->
             while (c.moveToNext()) {
@@ -293,6 +298,7 @@ class YumaoDb private constructor(context: Context) : SQLiteOpenHelper(context, 
                         foregroundMin = c.getInt(4),
                         foregroundSec = c.getInt(5),
                         launchesOrHits = c.getInt(6),
+                        exemptedMin = c.getInt(7),
                     ),
                 )
             }
@@ -308,16 +314,17 @@ class YumaoDb private constructor(context: Context) : SQLiteOpenHelper(context, 
         ).use { c ->
             while (c.moveToNext()) dayKeys.add(c.getString(0))
         }
-        val active = activeCampaign()
-        val rules = rulesMap()
         return dayKeys.map { d ->
             val apps = listDayAppUsage(d)
-            var study = 0; var ai = 0; var grey = 0; var ent = 0; var hits = 0
+            var study = 0; var ai = 0; var grey = 0; var exemptedGrey = 0; var ent = 0; var hits = 0
             for (a in apps) {
                 when (a.bucket) {
                     UsageBucket.L1_STUDY -> study += a.foregroundMin
                     UsageBucket.L2_AI -> ai += a.foregroundMin
-                    UsageBucket.L35_GREY_ZONE -> grey += a.foregroundMin
+                    UsageBucket.L35_GREY_ZONE -> {
+                        grey += a.foregroundMin
+                        exemptedGrey += a.exemptedMin
+                    }
                     UsageBucket.L4_ENTERTAINMENT -> {
                         ent += a.foregroundMin
                         hits += a.launchesOrHits
@@ -330,11 +337,7 @@ class YumaoDb private constructor(context: Context) : SQLiteOpenHelper(context, 
                 studyMin = study,
                 aiMin = ai,
                 rawGreyZoneMin = grey,
-                exemptedWorkdayGreyMin = if (active.energyMode == EnergyMode.ERRAND_WORKDAY) {
-                    val startH = GovernanceRules.resolveInt(rules, GovernanceRules.KEY_WORKDAY_EXEMPT_START, 9)
-                    val endH = GovernanceRules.resolveInt(rules, GovernanceRules.KEY_WORKDAY_EXEMPT_END, 18)
-                    if (endH > startH) (grey * 2 / 3) else 0
-                } else 0,
+                exemptedWorkdayGreyMin = exemptedGrey,
                 entertainmentMin = ent,
                 blacklistAttempts = hits,
                 topApps = apps,
@@ -747,7 +750,7 @@ class YumaoDb private constructor(context: Context) : SQLiteOpenHelper(context, 
 
     companion object {
         private const val DB_NAME = "yumao_v7.db"
-        private const val DB_VERSION = 1
+        private const val DB_VERSION = 2
 
         @Volatile private var instance: YumaoDb? = null
 

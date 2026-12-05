@@ -142,6 +142,33 @@ object EntertainmentFreezeController {
         }
     }
 
+    fun unsuspendSpecificPackages(
+        context: Context,
+        pkgs: Collection<String>,
+        reason: String,
+        onDone: ((Boolean, String) -> Unit)? = null,
+    ) {
+        val app = context.applicationContext ?: context
+        val targets = ProtectedAppPolicy.sanitizePackageList(pkgs, 128)
+            .filterNot { it == app.packageName || it == ProtectedAppPolicy.SHIZUKU_PACKAGE }
+        if (targets.isEmpty()) {
+            onDone?.invoke(true, "无需解冻")
+            return
+        }
+        val (ready, code) = isShizukuReady()
+        if (!ready) {
+            lastStatus = "Shizuku 未在线 ($code)，移出项暂未执行系统解冻"
+            onDone?.invoke(false, lastStatus)
+            return
+        }
+        exec.execute {
+            val (out, detail) = ShizukuProbeClient.runShellCommand(app, ProtectedAppPolicy.buildUnsuspendShellCmd(targets))
+            val ok = out != null && (out.contains("UNSUSPENDED:") || out.contains("NO_TARGETS"))
+            lastStatus = if (ok) "已恢复移出黑名单的 ${targets.size} 个软件 ($reason)" else "移出恢复未完成 ($detail)"
+            onDone?.invoke(ok, lastStatus)
+        }
+    }
+
     fun unfreezeAllForRecovery(context: Context, reason: String, onDone: ((Boolean, String) -> Unit)? = null) {
         val app = context.applicationContext ?: context
         YumaoPrefs.setTempUnfreezeUntilWallMs(app, 0L)

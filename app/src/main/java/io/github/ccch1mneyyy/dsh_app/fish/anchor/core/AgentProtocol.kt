@@ -73,15 +73,51 @@ data class AntiCheatAuditResult(
  */
 object AgentProtocol {
     private val DIRECTIVE_KEY_RE = Regex("【?语锚指令】?\\s*[:：]?\\s*(.+)$", RegexOption.MULTILINE)
-    private val FENCE_JSON_RE = Regex("```(?:json)?\\s*(\\{[\\s\\S]*\\})\\s*```", RegexOption.IGNORE_CASE)
+    private val THINK_TAG_RE = Regex("<think>[\\s\\S]*?</think>", RegexOption.IGNORE_CASE)
+    private val FENCE_JSON_RE = Regex("```(?:json)?\\s*([\\s\\S]*?)\\s*```", RegexOption.IGNORE_CASE)
 
     fun extractJsonObject(raw: String): String {
-        val trimmed = raw.trim()
-        val match = FENCE_JSON_RE.find(trimmed)
-        if (match != null) return match.groupValues[1]
-        val start = trimmed.indexOf('{')
-        val end = trimmed.lastIndexOf('}')
-        return if (start >= 0 && end > start) trimmed.substring(start, end + 1) else trimmed
+        val cleaned = THINK_TAG_RE.replace(raw, "").trim()
+        val fenced = FENCE_JSON_RE.findAll(cleaned)
+            .map { it.groupValues[1].trim() }
+            .filter { it.startsWith("{") && it.endsWith("}") }
+            .toList()
+        fenced.firstOrNull { it.contains("\"reply\"") }?.let { return it }
+        fenced.firstOrNull()?.let { return it }
+
+        val candidates = ArrayList<String>()
+        var depth = 0
+        var objStart = -1
+        var inString = false
+        var escaped = false
+        for (i in cleaned.indices) {
+            val ch = cleaned[i]
+            if (escaped) {
+                escaped = false
+                continue
+            }
+            if (inString) {
+                if (ch == '\\') escaped = true
+                else if (ch == '"') inString = false
+                continue
+            }
+            when (ch) {
+                '"' -> inString = true
+                '{' -> {
+                    if (depth == 0) objStart = i
+                    depth++
+                }
+                '}' -> if (depth > 0) {
+                    depth--
+                    if (depth == 0 && objStart >= 0) {
+                        candidates.add(cleaned.substring(objStart, i + 1))
+                        objStart = -1
+                    }
+                }
+            }
+        }
+        candidates.lastOrNull { it.contains("\"reply\"") }?.let { return it }
+        return candidates.firstOrNull() ?: cleaned
     }
 
     fun parseAgentDecision(rawText: String): AgentDecision? {
@@ -290,7 +326,7 @@ $agenda
 【用户画像铁律】
 - 23 岁软件工程专业，在「备考（行测/申论）+ 求职 + 突发家事 + 未来全职上班」间切换。
 - 真实行为特点：低电量、50% 衰减规律（定10分只做到5分）、极缺时间紧迫感（超15-20m易白日梦）、依赖视觉锚点与开口/动笔输出、容易借“调工具/看微信浏览器”逃避。
-- 你的风格：清醒、高韧性、零说教鸡汤、摆事实看数据。
+- 你的风格：清醒、高韧性、零说教鸡汤、摆事实看数据。注：被 pm suspend 冻结的娱乐软件不会产生点击尝试事件，故“纯娱乐打开次数”仅统计放风期间的打开；核验重点始终盯死正事+AI净投入、微信/浏览器灰区时长和真实物理交付物。
 
 【你拥有的高权限工具】
 你可以通过 JSON 返回 `toolCalls` 直接读取更深数据并执行控机与制度调整（受宪法红线保护：绝不能撤销 Gemini/微信/支付宝/浏览器/网盘/相机/代理保护，单次放风绝对上限 45m，常态建议 ≤ 20m）：

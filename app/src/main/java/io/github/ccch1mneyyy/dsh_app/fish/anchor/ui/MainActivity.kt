@@ -3,6 +3,7 @@ package io.github.ccch1mneyyy.dsh_app.fish.anchor.ui
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -49,6 +50,8 @@ class MainActivity : Activity() {
     private lateinit var campaignTitleTv: TextView
     private lateinit var energyPillTv: TextView
     private lateinit var timerBannerTv: TextView
+    private lateinit var anchorSummaryTv: TextView
+    private var anchorExpanded = false
     private lateinit var chatScroll: ScrollView
     private lateinit var chatContainer: LinearLayout
     private lateinit var inputEt: EditText
@@ -128,6 +131,21 @@ class MainActivity : Activity() {
             setOnClickListener { showTimerActionsDialog() }
         }
         root.addView(timerBannerTv)
+
+        // 2b. Permanent compact visual anchor strip (always visible even when chat history exists)
+        anchorSummaryTv = TextView(this).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            typeface = ClaudeTheme.thickBodyTypeface()
+            setTextColor(ClaudeTheme.inkBody(dark))
+            setBackgroundColor(ClaudeTheme.cardColor(dark))
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            setOnClickListener {
+                anchorExpanded = !anchorExpanded
+                refreshAnchorBar()
+            }
+        }
+        root.addView(anchorSummaryTv)
+        root.addView(ClaudeTheme.makeHairlineDivider(this, dark))
 
         // 3. Spacious clean chat stream
         chatContainer = LinearLayout(this).apply {
@@ -228,6 +246,18 @@ class MainActivity : Activity() {
         val shDot = if (shReady) "" else " · 伴侣模式"
         campaignTitleTv.text = "${c.name} · $dTag (${c.doneUnits}/${c.targetUnits}${c.unitLabel})$shDot"
         energyPillTv.text = c.energyMode.label
+        refreshAnchorBar()
+    }
+
+    private fun refreshAnchorBar() {
+        val c = YumaoDb.get(this).activeCampaign()
+        val task = c.task3dTitle.ifBlank { "先定今日 1 个 15m 起手动作" }
+        val step = c.tomorrowFirstStep.ifBlank { "坐桌前翻开第 1 页并启动 15m 催命哨" }
+        anchorSummaryTv.text = if (anchorExpanded) {
+            "📌 3日死任务：$task\n• 72h死线：${c.nearestDeadline.ifBlank { "待补充" }}\n• 起手动作：$step（点击收起）"
+        } else {
+            "📌 ${task.take(22)} ｜ 起手：${step.take(18)}（点击展开）"
+        }
     }
 
     private fun refreshTimerBanner() {
@@ -329,6 +359,12 @@ class MainActivity : Activity() {
                     setPadding(0, dp(4), 0, 0)
                 },
             )
+            bubble.setOnLongClickListener {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                cm?.setPrimaryClip(ClipData.newPlainText("语锚消息", m.content))
+                Toast.makeText(this, "已复制本条消息", Toast.LENGTH_SHORT).show()
+                true
+            }
             chatContainer.addView(
                 bubble,
                 LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {

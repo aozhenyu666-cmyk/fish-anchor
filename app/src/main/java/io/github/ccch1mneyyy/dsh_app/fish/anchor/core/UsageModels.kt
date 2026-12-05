@@ -38,6 +38,7 @@ data class AppDailyUsage(
     val foregroundMin: Int,
     val foregroundSec: Int = foregroundMin * 60,
     val launchesOrHits: Int = 0,
+    val exemptedMin: Int = 0,
 )
 
 data class DailyUsageSummary(
@@ -62,7 +63,12 @@ data class DailyUsageSummary(
         } else {
             "微信浏览器${rawGreyZoneMin}m"
         }
-        return "正事${studyMin}m · AI${aiMin}m · $greyNote · 纯娱乐${entertainmentMin}m(撞锁${blacklistAttempts}次)"
+        val entNote = if (entertainmentMin > 0 || blacklistAttempts > 0) {
+            "纯娱乐${entertainmentMin}m(打开${blacklistAttempts}次)"
+        } else {
+            "纯娱乐0m"
+        }
+        return "正事${studyMin}m · AI${aiMin}m · $greyNote · $entNote"
     }
 }
 
@@ -105,6 +111,7 @@ object UsageModels {
         var activeStart = 0L
         val secByPkg = HashMap<String, Long>()
         val hitsByPkg = HashMap<String, Int>()
+        val exemptedSecByPkg = HashMap<String, Long>()
         var exemptedGreySec = 0L
         val tz = TimeZone.getTimeZone("Asia/Shanghai")
 
@@ -129,6 +136,7 @@ object UsageModels {
                             startHr in workdayExemptStartHour until workdayExemptEndHour
                         ) {
                             exemptedGreySec += durSec
+                            exemptedSecByPkg[activePkg] = (exemptedSecByPkg[activePkg] ?: 0L) + durSec
                         }
                     }
                 }
@@ -192,6 +200,7 @@ object UsageModels {
                         foregroundMin = min,
                         foregroundSec = sec.toInt(),
                         launchesOrHits = hits,
+                        exemptedMin = ((exemptedSecByPkg[pkg] ?: 0L) / 60L).toInt(),
                     ),
                 )
             }

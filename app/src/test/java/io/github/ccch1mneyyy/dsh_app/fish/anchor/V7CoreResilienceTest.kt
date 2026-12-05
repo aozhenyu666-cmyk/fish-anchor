@@ -123,6 +123,8 @@ class V7CoreResilienceTest {
         assertEquals(10, workdaySummary.effectiveGreyZoneMin)
         assertEquals(2, workdaySummary.entertainmentMin)
         assertEquals(1, workdaySummary.blacklistAttempts)
+        assertEquals(30, workdaySummary.topApps.first { it.pkg == "com.tencent.mm" }.exemptedMin)
+        assertEquals(0, workdaySummary.topApps.first { it.pkg == "com.android.browser" }.exemptedMin)
         assertEquals(UsageBucket.L2_AI, UsageModels.classifyPackage(ProtectedAppPolicy.GOOGLE_LIVE_HOST_PACKAGE, ProtectedAppPolicy.DEFAULT_L4_BLACKLIST, ProtectedAppPolicy.DEFAULT_L1_STUDY_TOOLS))
     }
 

@@ -9,15 +9,20 @@ import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
 import android.media.ToneGenerator
+import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.provider.Settings
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.R
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.MainActivity
 import java.util.Calendar
 import java.util.TimeZone
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Exact alarm receiver for:
@@ -32,14 +37,26 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
         val action = intent?.action.orEmpty()
         when (action) {
             ACTION_REFREEZE_ALARM -> {
+                val pending = goAsync()
+                val finished = AtomicBoolean(false)
+                fun finishOnce() {
+                    if (finished.compareAndSet(false, true)) {
+                        runCatching { pending.finish() }
+                    }
+                }
+                Handler(Looper.getMainLooper()).postDelayed({ finishOnce() }, 8_000L)
                 YumaoPrefs.setTempUnfreezeUntilWallMs(app, 0L)
                 EntertainmentFreezeController.freezeBlacklist(app, "alarm_expired_refreeze") { ok, _ ->
-                    val text = if (ok) {
-                        "放风倒计时结束，已自动重新灰显挂起娱乐黑名单。"
-                    } else {
-                        "放风已到点，但 Shizuku 离线未能自动复冻；点此查看详情或重连。"
+                    try {
+                        val text = if (ok) {
+                            "放风倒计时结束，已自动重新灰显挂起娱乐黑名单。"
+                        } else {
+                            "放风已到点，但 Shizuku 离线未能自动复冻；点此查看详情或重连。"
+                        }
+                        postNotification(app, NOTIF_REFREEZE_ID, "语锚 · 放风到期自动复冻", text)
+                    } finally {
+                        finishOnce()
                     }
-                    postNotification(app, NOTIF_REFREEZE_ID, "语锚 · 放风到期自动复冻", text)
                 }
             }
             ACTION_MICRO_BLOCK_DONE -> {
@@ -88,6 +105,22 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
         private const val NOTIF_REFREEZE_ID = 7201
         private const val NOTIF_NIGHT_ID = 7202
         private const val NOTIF_MICRO_DONE_ID = 7203
+
+        fun canScheduleExactAlarms(context: Context): Boolean {
+            if (Build.VERSION.SDK_INT < 31) return true
+            val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return false
+            return runCatching { am.canScheduleExactAlarms() }.getOrDefault(false)
+        }
+
+        fun openExactAlarmSettings(context: Context) {
+            if (Build.VERSION.SDK_INT >= 31) {
+                val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                    data = Uri.parse("package:${context.packageName}")
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                runCatching { context.startActivity(intent) }
+            }
+        }
 
         fun scheduleRefreezeAlarm(context: Context, triggerAtWallMs: Long) {
             val app = context.applicationContext ?: context

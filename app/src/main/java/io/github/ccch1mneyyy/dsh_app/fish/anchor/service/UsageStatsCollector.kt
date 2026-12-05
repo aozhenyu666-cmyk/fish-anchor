@@ -170,7 +170,7 @@ object UsageStatsCollector {
         if (today.topApps.isNotEmpty()) {
             sb.append("【今日分 App 明细（前 15 项）】\n")
             today.topApps.take(15).forEach { a ->
-                val hitNote = if (a.launchesOrHits > 0) " · 切入/撞锁${a.launchesOrHits}次" else ""
+                val hitNote = if (a.launchesOrHits > 0) " · 打开${a.launchesOrHits}次" else ""
                 sb.append("• [${a.bucket.label}] ${a.appLabel} (${a.pkg}): ${a.foregroundMin}m$hitNote\n")
             }
         }

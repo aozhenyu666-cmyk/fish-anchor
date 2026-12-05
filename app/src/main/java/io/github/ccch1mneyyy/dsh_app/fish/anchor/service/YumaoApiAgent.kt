@@ -221,26 +221,35 @@ object YumaoApiAgent {
 
     private fun executeWriteTools(app: Context, calls: List<AgentToolCall>): List<String> {
         val db = YumaoDb.get(app)
-        val rules = db.rulesMap()
         val badges = ArrayList<String>()
 
-        for (call in calls) {
+        // Apply governance rule updates BEFORE break approval so adjusted caps/limits take effect immediately
+        val ordered = calls.sortedBy { if (it.tool == AgentToolType.UPDATE_GOVERNANCE_RULE) 0 else 1 }
+
+        for (call in ordered) {
+            val rules = db.rulesMap()
             when (call.tool) {
                 AgentToolType.APPROVE_BREAK_PASS -> {
-                    val maxRule = GovernanceRules.resolveInt(rules, GovernanceRules.KEY_MAX_BREAK_MIN, 20).coerceIn(5, 45)
-                    val defaultMin = GovernanceRules.resolveInt(rules, GovernanceRules.KEY_DEFAULT_BREAK_MIN, 15)
-                    val dur = (if (call.minutes > 0) call.minutes else defaultMin).coerceIn(1, maxRule)
-                    val (ready, code) = EntertainmentFreezeController.isShizukuReady()
-                    if (!ready) {
-                        badges.add("⚠️ 准许${dur}m但Shizuku未连($code)")
+                    val cap = GovernanceRules.resolveInt(rules, GovernanceRules.KEY_DAILY_BREAK_CAP, 3)
+                    val usedBreaks = db.countTodayBreaks()
+                    if (usedBreaks >= cap) {
+                        badges.add("🚫 达今日放风上限($usedBreaks/$cap)")
                     } else {
-                        EntertainmentFreezeController.tempUnfreezeForMinutes(app, dur, call.reason.ifBlank { "agent_approved" })
-                        db.saveMemory(
-                            kind = "unlock_gemini",
-                            title = "API参谋批复放风 ${dur}m",
-                            content = call.reason.ifBlank { "核验通过" },
-                        )
-                        badges.add("🔓 已放风 ${dur}m（闹钟复冻）")
+                        val maxRule = GovernanceRules.resolveInt(rules, GovernanceRules.KEY_MAX_BREAK_MIN, 20).coerceIn(5, 45)
+                        val defaultMin = GovernanceRules.resolveInt(rules, GovernanceRules.KEY_DEFAULT_BREAK_MIN, 15)
+                        val dur = (if (call.minutes > 0) call.minutes else defaultMin).coerceIn(1, maxRule)
+                        val (ready, code) = EntertainmentFreezeController.isShizukuReady()
+                        if (!ready) {
+                            badges.add("⚠️ 准许${dur}m但Shizuku未连($code)")
+                        } else {
+                            EntertainmentFreezeController.tempUnfreezeForMinutes(app, dur, call.reason.ifBlank { "agent_approved" })
+                            db.saveMemory(
+                                kind = "unlock_gemini",
+                                title = "API参谋批复放风 ${dur}m",
+                                content = call.reason.ifBlank { "核验通过" },
+                            )
+                            badges.add("🔓 已放风 ${dur}m（闹钟复冻）")
+                        }
                     }
                 }
                 AgentToolType.UPDATE_GOVERNANCE_RULE -> {

@@ -165,4 +165,21 @@ class V7AgentAndQuizTest {
         assertEquals("https://api.deepseek.com/v1/models", ApiProviderPresets.buildModelsEndpoint("https://api.deepseek.com/v1"))
         assertEquals(listOf("deepseek-chat", "gpt-4o-mini"), ApiProviderPresets.parseModelsListResponse("""{"data":[{"id":"gpt-4o-mini"},{"id":"deepseek-chat"}]}"""))
     }
+
+    @Test
+    fun `agent json extractor strips think blocks and handles stray braces in prose`() {
+        val raw = """
+            <think>
+            Suppose user says {"foo": 123} in reasoning scratchpad.
+            </think>
+            先看结论（参考变量 {a} 和 {b}）：
+            {"reply":"今日正事不足，先做15m微块。","moodTag":"冷静查账","toolCalls":[{"tool":"START_MICRO_BLOCK","minutes":15,"reason":"第1篇5题"}]}
+        """.trimIndent()
+        val dec = AgentProtocol.parseAgentDecision(raw)
+        assertNotNull(dec)
+        assertEquals("冷静查账", dec!!.moodTag)
+        assertEquals(1, dec.toolCalls.size)
+        assertEquals(AgentToolType.START_MICRO_BLOCK, dec.toolCalls.first().tool)
+        assertEquals(15, dec.toolCalls.first().minutes)
+    }
 }
