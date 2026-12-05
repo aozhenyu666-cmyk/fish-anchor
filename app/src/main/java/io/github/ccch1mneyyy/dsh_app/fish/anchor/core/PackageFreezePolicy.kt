@@ -112,6 +112,54 @@ object PackageFreezePolicy {
             .filterNot { it in toolSet || (permit.isNotEmpty() && it == permit) }
     }
 
+    /**
+     * Whitelist-only freeze mode: freezes ALL installed third-party apps except L2 tools,
+     * custom whitelist, active single-app permit, active exam session allow-list, and protected system apps.
+     */
+    fun resolveWhitelistOnlyTargets(
+        installedThirdPartyPkgs: Collection<String>,
+        config: AnchorConfig,
+        ownPackage: String = SafeForegroundPolicy.OWN_PACKAGES.first(),
+        activePermitPkg: String = "",
+        extraExamAllowed: Collection<String> = emptyList(),
+    ): List<String> {
+        val allowed = buildSet {
+            addAll(config.toolWhitelistPackages.map { it.trim() })
+            addAll(config.customWhitelistPackages.map { it.trim() })
+            addAll(extraExamAllowed.map { it.trim() })
+            val p = activePermitPkg.trim()
+            if (p.isNotEmpty()) add(p)
+        }
+        return sanitizePackageList(
+            installedThirdPartyPkgs + config.freezeBlacklistPackages + config.grayZonePackages,
+            ownPackage,
+            256,
+        ).filterNot { it in allowed }
+    }
+
+    /**
+     * Instant defense when user uninstalls & reinstalls an entertainment app or installs a fresh game:
+     * auto-freezes immediately unless inside an unrestricted window or explicitly whitelisted.
+     */
+    fun shouldAutoFreezeNewInstall(
+        pkg: String,
+        config: AnchorConfig,
+        state: AnchorState,
+        ownPackage: String = SafeForegroundPolicy.OWN_PACKAGES.first(),
+    ): Boolean {
+        val clean = pkg.trim()
+        if (!config.lockEnabled || !config.autoFreezeNewInstalls) return false
+        if (clean.isEmpty() || !VALID_PKG_RE.matches(clean)) return false
+        if (state == AnchorState.FREE_WINDOW || state == AnchorState.REWARD_PASS || state == AnchorState.EMERGENCY_3M) {
+            return false
+        }
+        if (isNeverSuspendProtected(clean, ownPackage)) return false
+        if (clean in config.toolWhitelistPackages || clean in config.customWhitelistPackages) return false
+        return config.whitelistOnlyFreezeMode ||
+            clean in config.freezeBlacklistPackages ||
+            clean in config.grayZonePackages
+    }
+
     fun allUnfreezeTargets(
         config: AnchorConfig,
         ownPackage: String = SafeForegroundPolicy.OWN_PACKAGES.first(),

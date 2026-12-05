@@ -51,6 +51,7 @@ object AnchorStore {
     @Volatile private var cachedNonces = NoncePoolState()
     @Volatile private var cachedBlackbox = DiagnosticBlackbox()
     @Volatile private var extraCommand: String = ""
+    @Volatile private var dbHelper: AnchorDbHelper? = null
 
     @Volatile var runtime: AnchorRuntimeState = AnchorRuntimeState()
         private set
@@ -89,7 +90,15 @@ object AnchorStore {
             cachedBlackbox = DiagnosticBlackbox.fromJson(readFile("blackbox.json"))
             extraCommand = readFile("extra_command.txt")
             runtime = restoreRuntimeLocked(cachedConfig)
+            if (dbHelper == null) dbHelper = AnchorDbHelper(appCtx)
             initialized = true
+        }
+    }
+
+    fun db(context: Context): AnchorDbHelper {
+        init(context)
+        return dbHelper ?: synchronized(lock) {
+            dbHelper ?: AnchorDbHelper(context.applicationContext ?: context).also { dbHelper = it }
         }
     }
 
@@ -124,6 +133,14 @@ object AnchorStore {
                 lastUsageAuditDay = (m["lastUsageAuditDay"] as? String).orEmpty()
                 lastPracticePromptDay = (m["lastPracticePromptDay"] as? String).orEmpty()
                 lastDeptPromptDay = (m["lastDeptPromptDay"] as? String).orEmpty()
+                val nextHbRem = ((m["nextExamHeartbeatRemainingMs"] as? Number)?.toLong() ?: 0L).coerceAtLeast(0L)
+                val nextHbAt = if (!rebooted && nextHbRem > 0L) nowElapsed + nextHbRem else 0L
+                val examAllowed = (m["examAllowedPkgs"] as? List<*>)
+                    ?.mapNotNull { (it as? String)?.trim()?.takeIf { s -> s.isNotEmpty() } }
+                    ?: emptyList()
+                val examCps = (m["examCheckpoints"] as? List<*>)
+                    ?.mapNotNull { (it as? String)?.trim()?.takeIf { s -> s.isNotEmpty() } }
+                    ?: emptyList()
                 AnchorRuntimeState(
                     state = restoredState,
                     stateEndsElapsedMs = endsAt,
@@ -140,6 +157,12 @@ object AnchorStore {
                     permitsUsedDay = (m["permitsUsedDay"] as? String).orEmpty(),
                     permitsUsedToday = ((m["permitsUsedToday"] as? Number)?.toInt() ?: 0).coerceAtLeast(0),
                     lastReason = (m["lastReason"] as? String).orEmpty().ifBlank { "restored" },
+                    examTitle = (m["examTitle"] as? String).orEmpty(),
+                    examAllowedPkgs = examAllowed,
+                    examCheckpoints = examCps,
+                    nextExamHeartbeatElapsedMs = nextHbAt,
+                    consecutiveModalSkips = ((m["consecutiveModalSkips"] as? Number)?.toInt() ?: 0).coerceAtLeast(0),
+                    pendingModalJson = (m["pendingModalJson"] as? String).orEmpty(),
                 )
             }
         }
@@ -178,6 +201,12 @@ object AnchorStore {
                 "lastPracticePromptDay" to lastPracticePromptDay,
                 "lastDeptPromptDay" to lastDeptPromptDay,
                 "lastReason" to rt.lastReason,
+                "examTitle" to rt.examTitle,
+                "examAllowedPkgs" to rt.examAllowedPkgs,
+                "examCheckpoints" to rt.examCheckpoints,
+                "nextExamHeartbeatRemainingMs" to (rt.nextExamHeartbeatElapsedMs - nowElapsed).coerceAtLeast(0L),
+                "consecutiveModalSkips" to rt.consecutiveModalSkips,
+                "pendingModalJson" to rt.pendingModalJson,
             )
             writeFile("state_runtime.json", AnchorJson.encode(map))
         }

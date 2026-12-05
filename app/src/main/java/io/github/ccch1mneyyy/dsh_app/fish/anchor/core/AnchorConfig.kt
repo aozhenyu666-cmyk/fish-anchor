@@ -115,6 +115,18 @@ data class AnchorConfig(
     val pcTailscaleUrl: String = "",
     val showPracticeTab: Boolean = true,
     val showLiveControls: Boolean = true,
+    // V6.0 Autonomous Governance Hub & High-Privilege Authority
+    val whitelistOnlyFreezeMode: Boolean = false,
+    val autoFreezeNewInstalls: Boolean = true,
+    val deviceOwnerUninstallBlock: Boolean = true,
+    val examDefaultMin: Int = 120,
+    val examHardCapMin: Int = 300,
+    val examHeartbeatIntervalMin: Int = 25,
+    val pureBrickMaxMin: Int = 30,
+    val autonomousBrainEnabled: Boolean = true,
+    val escalationApiBaseUrl: String = "",
+    val escalationApiKey: String = "",
+    val escalationApiModel: String = "",
 ) {
     fun normalized(): AnchorConfig {
         val minGap = randomMinGapMin.coerceIn(15, 240)
@@ -178,6 +190,13 @@ data class AnchorConfig(
             boundProxyPackage = boundProxyPackage.trim(),
             activeTemplateId = activeTemplateId.trim().ifBlank { "strict_push" },
             pcTailscaleUrl = pcTailscaleUrl.trim(),
+            examDefaultMin = examDefaultMin.coerceIn(30, 300),
+            examHardCapMin = examHardCapMin.coerceIn(60, 300),
+            examHeartbeatIntervalMin = examHeartbeatIntervalMin.coerceIn(10, 60),
+            pureBrickMaxMin = pureBrickMaxMin.coerceIn(3, 45),
+            escalationApiBaseUrl = escalationApiBaseUrl.trim(),
+            escalationApiKey = escalationApiKey.trim(),
+            escalationApiModel = escalationApiModel.trim(),
         )
     }
 
@@ -259,6 +278,17 @@ data class AnchorConfig(
         "pcTailscaleUrl" to pcTailscaleUrl,
         "showPracticeTab" to showPracticeTab,
         "showLiveControls" to showLiveControls,
+        "whitelistOnlyFreezeMode" to whitelistOnlyFreezeMode,
+        "autoFreezeNewInstalls" to autoFreezeNewInstalls,
+        "deviceOwnerUninstallBlock" to deviceOwnerUninstallBlock,
+        "examDefaultMin" to examDefaultMin,
+        "examHardCapMin" to examHardCapMin,
+        "examHeartbeatIntervalMin" to examHeartbeatIntervalMin,
+        "pureBrickMaxMin" to pureBrickMaxMin,
+        "autonomousBrainEnabled" to autonomousBrainEnabled,
+        "escalationApiBaseUrl" to escalationApiBaseUrl,
+        "escalationApiKey" to escalationApiKey,
+        "escalationApiModel" to escalationApiModel,
     )
 
     fun toJson(): String = AnchorJson.encode(toMap())
@@ -375,6 +405,17 @@ data class AnchorConfig(
                 pcTailscaleUrl = (m["pcTailscaleUrl"] as? String).orEmpty(),
                 showPracticeTab = m["showPracticeTab"] != false,
                 showLiveControls = m["showLiveControls"] != false,
+                whitelistOnlyFreezeMode = m["whitelistOnlyFreezeMode"] == true,
+                autoFreezeNewInstalls = m["autoFreezeNewInstalls"] != false,
+                deviceOwnerUninstallBlock = m["deviceOwnerUninstallBlock"] != false,
+                examDefaultMin = (m["examDefaultMin"] as? Number)?.toInt() ?: 120,
+                examHardCapMin = (m["examHardCapMin"] as? Number)?.toInt() ?: 300,
+                examHeartbeatIntervalMin = (m["examHeartbeatIntervalMin"] as? Number)?.toInt() ?: 25,
+                pureBrickMaxMin = (m["pureBrickMaxMin"] as? Number)?.toInt() ?: 30,
+                autonomousBrainEnabled = m["autonomousBrainEnabled"] != false,
+                escalationApiBaseUrl = (m["escalationApiBaseUrl"] as? String).orEmpty(),
+                escalationApiKey = (m["escalationApiKey"] as? String).orEmpty(),
+                escalationApiModel = (m["escalationApiModel"] as? String).orEmpty(),
             ).normalized()
         }
     }

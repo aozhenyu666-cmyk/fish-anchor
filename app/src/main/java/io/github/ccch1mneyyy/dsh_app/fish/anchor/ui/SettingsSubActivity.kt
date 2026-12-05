@@ -21,8 +21,10 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.a11y.GeminiLauncher
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorConfig
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorState
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DepartmentId
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DynamicModalSpec
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LiveCheckMode
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MaintenanceWindowPolicy
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ModalOption
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PackageFreezePolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TimeWindowRange
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.AnchorStore
@@ -32,6 +34,8 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorDeviceAdminReceiv
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorKeeperService
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorNotifListenerService
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.DailyUsageStatsCollector
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.DeviceAuthorityController
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.GovernanceBrainExecutor
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.JudgeApiClient
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.KeepAliveWatchdog
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.LiveSignalEngine
@@ -192,7 +196,46 @@ class SettingsSubActivity : Activity() {
             val (_, blocked) = AnchorStore.updateConfig(this) { it.copy(pureBrickMode = on) }
             if (blocked) { Toast.makeText(this, "维护窗外禁止修改", Toast.LENGTH_SHORT).show(); render() }
         })
+        switchCard.addView(makeSwitchRow(dark, "白名单全冻模式（未授权第三方 App 一律灰显）", cfg.whitelistOnlyFreezeMode, enabled = canEdit) { on ->
+            val (_, blocked) = AnchorStore.updateConfig(this) { it.copy(whitelistOnlyFreezeMode = on) }
+            if (blocked) { Toast.makeText(this, "维护窗外禁止修改", Toast.LENGTH_SHORT).show(); render() }
+            else ShizukuFreezeController.freezeAll(this, "whitelist_mode_toggle")
+        })
+        switchCard.addView(makeSwitchRow(dark, "新装 / 卸载重装娱乐应用瞬间自动秒冻", cfg.autoFreezeNewInstalls, enabled = canEdit) { on ->
+            val (_, blocked) = AnchorStore.updateConfig(this) { it.copy(autoFreezeNewInstalls = on) }
+            if (blocked) { Toast.makeText(this, "维护窗外禁止修改", Toast.LENGTH_SHORT).show(); render() }
+        })
+        switchCard.addView(makeSwitchRow(dark, "Device Owner 防冲动卸载保护", cfg.deviceOwnerUninstallBlock, enabled = canEdit) { on ->
+            val (_, blocked) = AnchorStore.updateConfig(this) { it.copy(deviceOwnerUninstallBlock = on) }
+            if (blocked) { Toast.makeText(this, "维护窗外禁止修改", Toast.LENGTH_SHORT).show(); render() }
+            else DeviceAuthorityController.syncUninstallProtection(this)
+        })
         bodyLayout.addView(switchCard)
+
+        // Device Owner / Dhizuku Authority card
+        val ownerCard = ClaudeTheme.makeCard(this, dark)
+        val isOwner = AnchorDeviceAdminReceiver.isDeviceOwner(this)
+        val hasDhizuku = AnchorDeviceAdminReceiver.isDhizukuInstalled(this)
+        val adbCmd = AnchorDeviceAdminReceiver.adbDeviceOwnerCommand(this)
+        ownerCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "最高治理权限（防卸载 / 白名单全冻）"))
+        ownerCard.addView(
+            ClaudeTheme.makeBodyText(
+                this,
+                dark,
+                "当前最高权限：**${DeviceAuthorityController.authorityBadge(this)}** · Device Owner：${if (isOwner) "✓ 已激活" else "○ 未激活"} · Dhizuku：${if (hasDhizuku) "已安装" else "未安装"}\n如尚未激活防卸载，连接电脑执行一次以下命令：",
+                13f,
+            ).apply { setPadding(0, 0, 0, dp(8)) },
+        )
+        ownerCard.addView(ClaudeTheme.makeMutedText(this, dark, adbCmd, 11.5f).apply { setPadding(0, 0, 0, dp(8)) })
+        ownerCard.addView(
+            ClaudeTheme.makeInkButton(this, dark, "复制 ADB Device Owner 激活命令").apply {
+                setOnClickListener {
+                    GeminiLauncher.copyToClipboard(this@SettingsSubActivity, adbCmd, "语锚ADB命令")
+                    Toast.makeText(this@SettingsSubActivity, "已复制 ADB 激活命令", Toast.LENGTH_SHORT).show()
+                }
+            },
+        )
+        bodyLayout.addView(ownerCard)
 
         // 3-tier app list editors
         val tierCard = ClaudeTheme.makeCard(this, dark)
@@ -306,13 +349,32 @@ class SettingsSubActivity : Activity() {
         bodyLayout.addView(freeCard)
 
         val climbCard = ClaudeTheme.makeCard(this, dark)
-        climbCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "主动微弹窗 & 爬坡期残血"))
+        climbCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "主动微弹窗 & 考场答辩参数"))
+        climbCard.addView(makeSwitchRow(dark, "启用中枢大脑自动巡检与动态弹窗", cfg.autonomousBrainEnabled) { on ->
+            AnchorStore.updateConfig(this) { it.copy(autonomousBrainEnabled = on) }
+        })
         climbCard.addView(makeSwitchRow(dark, "非锁机时段随机主动弹窗（35–75m 浮动填表/复盘）", cfg.proactivePopupEnabled) { on ->
             AnchorStore.updateConfig(this) { it.copy(proactivePopupEnabled = on) }
         })
         climbCard.addView(makeSwitchRow(dark, "白昼随机静默抽查（45–110m 随机翻转）", cfg.randomSilenceEnabled) { on ->
             AnchorStore.updateConfig(this) { it.copy(randomSilenceEnabled = on) }
         })
+        climbCard.addView(ClaudeTheme.makeMutedText(this, dark, "考场默认 ${cfg.examDefaultMin}m / 硬上限 ${cfg.examHardCapMin}m（5h） · 场内心跳每 ${cfg.examHeartbeatIntervalMin}m · 纯变砖上限 ${cfg.pureBrickMaxMin}m", 12.5f).apply {
+            setPadding(0, dp(4), 0, dp(8))
+        })
+        climbCard.addView(
+            ClaudeTheme.makeStoneButton(this, dark, "将维护窗设为午间清醒时段（12:30–12:45）").apply {
+                isEnabled = canEdit; alpha = if (canEdit) 1f else 0.5f
+                setOnClickListener {
+                    AnchorStore.updateConfig(this@SettingsSubActivity) { cur ->
+                        cur.copy(maintenanceStartMin = 12 * 60 + 30, maintenanceEndMin = 12 * 60 + 45)
+                    }
+                    Toast.makeText(this@SettingsSubActivity, "已改至每日 12:30–12:45 午间维护窗", Toast.LENGTH_SHORT).show()
+                    render()
+                }
+            },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) },
+        )
         climbCard.addView(ClaudeTheme.makeMutedText(this, dark, "残血结转（SCORE 30–59 分）默认发放 ${cfg.partialPassRewardMin} 分钟解冻喘息：", 12.5f).apply {
             setPadding(0, dp(6), 0, dp(6))
         })
@@ -331,9 +393,23 @@ class SettingsSubActivity : Activity() {
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) },
         )
         climbCard.addView(
-            ClaudeTheme.makeInkButton(this, dark, "立即预览一次主动浮窗").apply {
+            ClaudeTheme.makeInkButton(this, dark, "立即预览动态主动弹窗").apply {
                 setOnClickListener {
-                    startActivity(Intent(this@SettingsSubActivity, ProactivePromptActivity::class.java))
+                    val previewSpec = DynamicModalSpec(
+                        modalKind = DynamicModalSpec.KIND_PLAN_PICKER,
+                        badge = "语锚中枢 · 动态弹窗预览",
+                        title = "现在没有明确计划，直接选一轨开跑",
+                        body = "不要用思考消耗意志力。点下面任意一个通用动作，或写一句当下阻力交由中枢处理。",
+                        options = listOf(
+                            ModalOption("ex", "开考 2h 标准考场答辩", "exam_2h"),
+                            ModalOption("low", "先跑 15m 残血防走神微块", "low_15"),
+                            ModalOption("err", "放行 10m 集中处理日常杂事", "errand_10"),
+                            ModalOption("gem", "C线打包数据库交 Gemini 拆解", "open_gemini"),
+                        ),
+                        inputHint = "或直接说一句此刻想干嘛 / 卡在哪",
+                        lockDismissSec = 6,
+                    )
+                    GovernanceBrainExecutor.launchPopupActivity(this@SettingsSubActivity, previewSpec)
                 }
             },
         )
@@ -379,6 +455,21 @@ class SettingsSubActivity : Activity() {
         })
 
         apiCard.addView(
+            ClaudeTheme.makeMutedText(this, dark, "可选 · C线外援独立模型配置（留空则自动复用上方主接口）：", 12f).apply {
+                setPadding(0, dp(10), 0, dp(4))
+            },
+        )
+        val escUrlEdit = ClaudeTheme.makeEditText(this, dark, "外援 Base URL（留空复用）").apply { setText(cfg.escalationApiBaseUrl) }
+        val escKeyEdit = ClaudeTheme.makeEditText(this, dark, "外援 API Key（留空复用）").apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setText(cfg.escalationApiKey)
+        }
+        val escModelEdit = ClaudeTheme.makeEditText(this, dark, "外援模型名（如 deepseek-reasoner / gemini-2.5-pro）").apply { setText(cfg.escalationApiModel) }
+        apiCard.addView(escUrlEdit, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) })
+        apiCard.addView(escKeyEdit, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) })
+        apiCard.addView(escModelEdit, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
+
+        apiCard.addView(
             ClaudeTheme.makeTerracottaButton(this, "保存 API 配置").apply {
                 setOnClickListener {
                     AnchorStore.updateConfig(this@SettingsSubActivity) { cur ->
@@ -387,9 +478,12 @@ class SettingsSubActivity : Activity() {
                             judgeApiKey = keyEdit.text.toString().trim(),
                             judgeApiModel = modelEdit.text.toString().trim(),
                             judgeSupportsVision = visionFlag,
+                            escalationApiBaseUrl = escUrlEdit.text.toString().trim(),
+                            escalationApiKey = escKeyEdit.text.toString().trim(),
+                            escalationApiModel = escModelEdit.text.toString().trim(),
                         )
                     }
-                    Toast.makeText(this@SettingsSubActivity, "已保存 Judge API 配置", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@SettingsSubActivity, "已保存 Judge & 外援 API 配置", Toast.LENGTH_SHORT).show()
                     render()
                 }
             },
@@ -422,17 +516,27 @@ class SettingsSubActivity : Activity() {
         val usageHistory = AnchorStore.usageHistory(this)
         val fmt = SimpleDateFormat("MM-dd HH:mm", Locale.US)
 
+        val counts = AnchorStore.db(this).tableCounts()
         val card = ClaudeTheme.makeCard(this, dark)
-        card.addView(ClaudeTheme.makeSectionTitle(this, dark, "回执账本与断点审计"))
+        card.addView(ClaudeTheme.makeSectionTitle(this, dark, "SQLite 5表数据库 & 回执账本"))
+        card.addView(
+            ClaudeTheme.makeMutedText(
+                this,
+                dark,
+                "SQLite 实存：歌单=${counts["playbooks"] ?: 0} · 考场=${counts["exam_sessions"] ?: 0} · 遥测=${counts["usage_telemetry"] ?: 0} · 部门=${counts["dept_audits"] ?: 0} · 记忆=${counts["agent_memory"] ?: 0}",
+                12f,
+            ).apply { setPadding(0, 0, 0, dp(10)) },
+        )
         card.addView(
             ClaudeTheme.makeTerracottaButton(this, "复制今日 Obsidian Markdown 日报").apply {
                 setOnClickListener {
                     DailyUsageStatsCollector.refreshIfStale(this@SettingsSubActivity, 60_000L)
                     val sec = AnchorStore.usageHistory(this@SettingsSubActivity).toObsidianSection(day)
                     val deptSec = AnchorStore.departments(this@SettingsSubActivity).toObsidianSection(day)
-                    val md = ledger.toObsidianMarkdown(day, queue.lastBreakpoint, sec, deptSec)
+                    val dbSec = AnchorStore.db(this@SettingsSubActivity).exportObsidianSection(day)
+                    val md = ledger.toObsidianMarkdown(day, queue.lastBreakpoint, sec, "$deptSec\n\n$dbSec")
                     GeminiLauncher.copyToClipboard(this@SettingsSubActivity, md, "语锚·静默 日报")
-                    Toast.makeText(this@SettingsSubActivity, "已复制今日日报 Markdown", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@SettingsSubActivity, "已复制今日日报与 SQLite 档案 Markdown", Toast.LENGTH_SHORT).show()
                 }
             },
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) },

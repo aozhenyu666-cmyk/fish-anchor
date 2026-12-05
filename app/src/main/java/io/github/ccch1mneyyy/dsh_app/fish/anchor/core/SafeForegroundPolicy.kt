@@ -165,6 +165,7 @@ object SafeForegroundPolicy {
         ownUiResumed: Boolean = false,
         calibratorShowing: Boolean = false,
         activePermitPkg: String = "",
+        extraAllowedPkgs: Collection<String> = emptyList(),
     ): VisibleEvalResult {
         if (ownUiResumed || calibratorShowing) return VisibleEvalResult(true, null, "own_ui_resumed")
         if (!config.lockEnabled) return VisibleEvalResult(true, null, "lock_disabled")
@@ -172,6 +173,7 @@ object SafeForegroundPolicy {
             return VisibleEvalResult(true, null, state.name.lowercase())
         }
 
+        val extraSet = extraAllowedPkgs.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
         val cleanVisible = visibleAppPackages.map { it.trim() }.filter { it.isNotEmpty() }
         if (cleanVisible.isEmpty()) return VisibleEvalResult(true, null, "no_visible_app")
 
@@ -218,6 +220,18 @@ object SafeForegroundPolicy {
                         pkg in PROXY_PACKAGES ||
                         (config.boundProxyPackage.isNotBlank() && pkg == config.boundProxyPackage.trim()) ||
                         (!config.pureBrickMode && isStudyToolOrPermitAllowed(pkg, config, activePermitPkg))
+                }
+
+                AnchorState.EXAM_SESSION -> {
+                    isLauncherPackage(pkg) ||
+                        pkg == "com.android.systemui" ||
+                        pkg in extraSet ||
+                        isStudyToolOrPermitAllowed(pkg, config, activePermitPkg)
+                }
+
+                AnchorState.DEFENSE_AUDIT -> {
+                    isGeminiPassCompanion(pkg, config.boundProxyPackage) ||
+                        (!config.pureBrickMode && (pkg in config.toolWhitelistPackages || (activePermitPkg.isNotBlank() && pkg == activePermitPkg.trim())))
                 }
 
                 AnchorState.REWARD_PASS,

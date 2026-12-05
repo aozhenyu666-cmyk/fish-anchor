@@ -53,5 +53,48 @@ class AnchorDeviceAdminReceiver : DeviceAdminReceiver() {
                 }
             }.getOrDefault(false)
         }
+
+        fun isDeviceOwner(context: Context): Boolean {
+            val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager ?: return false
+            return runCatching { dpm.isDeviceOwnerApp(context.packageName) }.getOrDefault(false)
+        }
+
+        fun setSelfUninstallBlocked(context: Context, blocked: Boolean): Boolean {
+            if (!isDeviceOwner(context)) return false
+            val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager ?: return false
+            return runCatching {
+                dpm.setUninstallBlocked(componentName(context), context.packageName, blocked)
+                true
+            }.getOrDefault(false)
+        }
+
+        fun setPackagesSuspendedAsOwner(
+            context: Context,
+            pkgs: List<String>,
+            suspended: Boolean,
+        ): Pair<Boolean, String> {
+            if (!isDeviceOwner(context)) return false to "not_device_owner"
+            if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.P) {
+                return false to "sdk_below_28"
+            }
+            if (pkgs.isEmpty()) return true to "empty"
+            val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
+                ?: return false to "dpm_null"
+            return runCatching {
+                val failed = dpm.setPackagesSuspended(componentName(context), pkgs.toTypedArray(), suspended)
+                val okCount = (pkgs.size - failed.size).coerceAtLeast(0)
+                true to "dpm_ok:$okCount/${pkgs.size}"
+            }.getOrElse { e ->
+                false to "dpm_err:${e.javaClass.simpleName}"
+            }
+        }
+
+        fun adbDeviceOwnerCommand(context: Context): String =
+            "adb shell dpm set-device-owner ${context.packageName}/${AnchorDeviceAdminReceiver::class.java.name}"
+
+        fun isDhizukuInstalled(context: Context): Boolean = runCatching {
+            context.packageManager.getPackageInfo("com.rosan.dhizuku", 0)
+            true
+        }.getOrDefault(false)
     }
 }

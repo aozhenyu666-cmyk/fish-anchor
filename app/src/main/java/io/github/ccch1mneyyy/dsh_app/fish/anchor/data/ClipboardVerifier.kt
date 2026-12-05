@@ -37,6 +37,16 @@ sealed interface ClipboardCheckOutcome {
  *   `VerifySubmissionActivity` for stateless blind-test challenge; otherwise applies local PASS/PARTIAL/PIVOT.
  */
 object ClipboardVerifier {
+    private fun readPrimaryClipWithText(context: Context): Pair<android.content.ClipData?, String> {
+        val app = context.applicationContext ?: context
+        val cm = app.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return null to ""
+        val clip = runCatching { cm.primaryClip }.getOrNull() ?: return null to ""
+        val text = clip.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(app)?.toString()?.trim().orEmpty()
+        return clip to text
+    }
+
+    fun readClipboardText(context: Context): String = readPrimaryClipWithText(context).second
+
     fun checkAndApply(context: Context, manual: Boolean): ClipboardCheckOutcome {
         val app = context.applicationContext ?: context
         AnchorStore.init(app)
@@ -44,9 +54,7 @@ object ClipboardVerifier {
         val nowElapsed = SystemClock.elapsedRealtime()
         AnchorStore.lastClipboardCheckWallMs = nowWall
 
-        val cm = app.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return ClipboardCheckOutcome.Skipped
-        val clip = runCatching { cm.primaryClip }.getOrNull()
-        val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(app)?.toString()?.trim().orEmpty()
+        val (clip, text) = readPrimaryClipWithText(app)
         if (text.isEmpty()) {
             return if (manual) ClipboardCheckOutcome.Error("剪贴板为空，请先复制回复内容。")
             else ClipboardCheckOutcome.Skipped

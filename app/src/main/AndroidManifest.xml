@@ -17,6 +17,9 @@
     <uses-permission
         android:name="android.permission.PACKAGE_USAGE_STATS"
         tools:ignore="ProtectedPermissions" />
+    <uses-permission
+        android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:ignore="QueryAllPackagesPermission" />
 
     <queries>
         <package android:name="com.google.android.apps.bard" />
@@ -29,6 +32,7 @@
         <package android:name="com.github.metacubex.clash.meta" />
         <package android:name="com.github.kr328.clash" />
         <package android:name="moe.shizuku.privileged.api" />
+        <package android:name="com.rosan.dhizuku" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.HOME" />
@@ -198,6 +202,16 @@
                 <action android:name="io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_RETRY_SILENCE_ALARM" />
                 <action android:name="io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_FREE_WINDOW_END_ALARM" />
                 <action android:name="io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_PERMIT_EXPIRE_ALARM" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name=".service.PackageInstallReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.PACKAGE_ADDED" />
+                <action android:name="android.intent.action.PACKAGE_REPLACED" />
+                <data android:scheme="package" />
             </intent-filter>
         </receiver>
 

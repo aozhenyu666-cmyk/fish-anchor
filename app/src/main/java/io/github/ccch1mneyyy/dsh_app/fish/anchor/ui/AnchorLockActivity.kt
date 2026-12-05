@@ -23,6 +23,7 @@ import android.widget.TextView
 import android.widget.Toast
 import android.content.pm.PackageManager
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.a11y.GeminiLauncher
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorLedger
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorState
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorStateMachine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DailyUsageSnapshot
@@ -88,11 +89,27 @@ class AnchorLockActivity : Activity() {
                     } else {
                         val remSec = (remMs / 1000L).toInt()
                         silenceCountdownView?.text = "%02d:%02d".format(remSec / 60, remSec % 60)
-                        val totalMs = (cfg.silenceDurationSec * 1000L).coerceAtLeast(1L)
+                        val totalMs = maxOf(cfg.silenceDurationSec * 1000L, remMs, 1L)
                         val pct = (((totalMs - remMs) * 1000L) / totalMs).toInt().coerceIn(0, 1000)
                         silenceProgressBar?.progress = pct
                     }
                 }
+                AnchorState.EXAM_SESSION -> {
+                    val remMs = (rt.stateEndsElapsedMs - nowElapsed).coerceAtLeast(0L)
+                    val remSec = (remMs / 1000L).toInt()
+                    focusBlockCountdownView?.text = "考场封场剩余 ${AnchorLedger.formatDuration(remSec)}"
+                    if (remMs == 0L && rt.stateEndsElapsedMs > 0L) {
+                        AnchorStore.updateRuntime(this@AnchorLockActivity) {
+                            AnchorStateMachine.enterDefenseAudit(it, nowElapsed, "lock_exam_expired")
+                        }
+                        startActivity(Intent(this@AnchorLockActivity, VerifySubmissionActivity::class.java).apply {
+                            putExtra(VerifySubmissionActivity.EXTRA_MODE, VerifySubmissionActivity.MODE_DEFENSE_AUDIT)
+                        })
+                        finish()
+                        return
+                    }
+                }
+                AnchorState.DEFENSE_AUDIT -> Unit
                 AnchorState.FOCUS_BLOCK -> {
                     if (rt.stateEndsElapsedMs > 0L) {
                         val remMs = (rt.stateEndsElapsedMs - nowElapsed).coerceAtLeast(0L)
@@ -339,10 +356,11 @@ class AnchorLockActivity : Activity() {
         )
 
         val curBlock = queue.currentBlock()
+        val dynMin = (remSec / 60).coerceAtLeast(cfg.silenceDurationSec / 60).coerceAtLeast(1)
         val msg = if (curBlock != null) {
-            "放下手机深呼吸，先切断冲动与幻想。\n**${cfg.silenceDurationSec / 60} 分钟** 结束后直接进入当前块：**${curBlock.title}**。"
+            "放下手机深呼吸，先切断冲动与幻想。\n**${dynMin} 分钟** 结束后直接进入当前块：**${curBlock.title}**。"
         } else {
-            "放下手机深呼吸，先切断冲动与幻想。\n**${cfg.silenceDurationSec / 60} 分钟** 结束后自动注入靶子并**直推 Gemini 定计划**，不停留菜单。"
+            "放下手机深呼吸，先切断冲动与幻想。\n**${dynMin} 分钟** 结束后自动注入靶子并**直推 Gemini / 默认模式**，不停留菜单。"
         }
         box.addView(
             ClaudeTheme.makeBodyText(
@@ -385,6 +403,8 @@ class AnchorLockActivity : Activity() {
 
         // Top badge row
         val badgeText = when (state) {
+            AnchorState.EXAM_SESSION -> "考场封场中 · 禁止娱乐"
+            AnchorState.DEFENSE_AUDIT -> "汇报答辩席 · 交卷后放行"
             AnchorState.FOCUS_BLOCK -> "专注执行当前块 · 娱乐硬冻结"
             AnchorState.GEMINI_PLAN_PASS -> "Gemini 定计划窗口进行中"
             AnchorState.GEMINI_VERIFY_PASS -> "Gemini 交图验收窗口进行中"
@@ -520,11 +540,20 @@ class AnchorLockActivity : Activity() {
             )
         }
 
-        // Primary action 1: Direct Dual-Verification Submission Activity
-        val verifyBtn = ClaudeTheme.makeTerracottaButton(this, "提交双重验收").apply {
+        // Primary action 1: Direct Dual-Verification / Defense Submission Activity
+        val isExamOrDefense = state == AnchorState.EXAM_SESSION || state == AnchorState.DEFENSE_AUDIT
+        val primaryLabel = when (state) {
+            AnchorState.EXAM_SESSION -> "📋 提前交卷 · 进入汇报答辩"
+            AnchorState.DEFENSE_AUDIT -> "🎓 立即开始汇报答辩交卷"
+            else -> "提交双重验收"
+        }
+        val verifyBtn = ClaudeTheme.makeTerracottaButton(this, primaryLabel).apply {
             setOnClickListener {
                 startActivity(Intent(this@AnchorLockActivity, VerifySubmissionActivity::class.java).apply {
-                    putExtra(VerifySubmissionActivity.EXTRA_MODE, VerifySubmissionActivity.MODE_VERIFY)
+                    putExtra(
+                        VerifySubmissionActivity.EXTRA_MODE,
+                        if (isExamOrDefense) VerifySubmissionActivity.MODE_DEFENSE_AUDIT else VerifySubmissionActivity.MODE_VERIFY,
+                    )
                 })
             }
         }

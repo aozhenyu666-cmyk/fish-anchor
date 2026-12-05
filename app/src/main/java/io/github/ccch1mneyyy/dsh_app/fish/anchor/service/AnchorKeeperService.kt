@@ -35,7 +35,9 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorLedger
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorState
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorStateMachine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorTickInput
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DynamicModalSpec
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.FreeWindowPolicy
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ModalOption
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SilenceHeartbeatAction
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SilenceKeepalivePolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.AnchorStore
@@ -45,6 +47,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.AnchorLockActivity
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.MainActivity
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.ProactivePromptActivity
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.QuickLaunchActivity
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.VerifySubmissionActivity
 import java.util.Locale
 
 class AnchorKeeperService : Service() {
@@ -196,6 +199,11 @@ class AnchorKeeperService : Service() {
             AnchorStore.flipRollSeed++
             KeepAliveWatchdog.scheduleNextSilenceAlarm(this)
         }
+        if (out.recordIntercept) {
+            runCatching {
+                AnchorStore.db(this).logTelemetry(day, "intercept", out.blockedPackage.orEmpty(), out.reason)
+            }
+        }
         if (!out.blockedPackage.isNullOrBlank()) {
             AnchorStore.lastBlockedPackage = out.blockedPackage
         }
@@ -295,14 +303,39 @@ class AnchorKeeperService : Service() {
             AnchorAction.SHOW_PROACTIVE_POPUP -> {
                 if (!AnchorStore.ownUiResumed) {
                     pulseHaptic(45L)
-                    val popIntent = Intent(this, ProactivePromptActivity::class.java).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                    }
-                    val a11yOk = AnchorA11yService.instance?.launchIntent(popIntent) == true
-                    if (!a11yOk) {
-                        runCatching { startActivity(popIntent) }
-                    }
+                    GovernanceBrainExecutor.runAutonomousPatrol(this)
                 }
+            }
+            AnchorAction.SHOW_EXAM_HEARTBEAT -> {
+                if (!AnchorStore.ownUiResumed) {
+                    pulseHaptic(80L)
+                    val remMin = (AnchorStateMachine.stateRemainingSec(rt, nowElapsed) / 60).coerceAtLeast(1)
+                    val spec = DynamicModalSpec(
+                        modalKind = DynamicModalSpec.KIND_EXAM_HEARTBEAT,
+                        badge = "考场心跳防走神 · 剩余 ${remMin}m",
+                        title = "你还在「${rt.examTitle.ifBlank { "考场推进" }}」里吗？",
+                        body = "高度分心期每 ${cfg.examHeartbeatIntervalMin}m 检查一次心跳。选一个动作继续，不要无声发呆。",
+                        options = listOf(
+                            ModalOption("keep_exam", "✓ 仍在考场，继续下一段", "keep_exam"),
+                            ModalOption("early_defense", "📋 已提前产出，立即交卷答辩", "defense"),
+                            ModalOption("errand_10", "🔀 申请 10 分钟处理杂事", "errand_10"),
+                            ModalOption("brick_10", "🧱 已走神！先变砖 10 分钟收心", "brick_10"),
+                        ),
+                        inputHint = "可选：1句话写下刚才推进到哪一步",
+                        requireInput = false,
+                        lockDismissSec = 10,
+                    )
+                    GovernanceBrainExecutor.launchPopupActivity(this, spec)
+                }
+            }
+            AnchorAction.START_DEFENSE_AUDIT -> {
+                pulseHaptic(180L)
+                val defIntent = Intent(this, VerifySubmissionActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    putExtra(VerifySubmissionActivity.EXTRA_MODE, VerifySubmissionActivity.MODE_DEFENSE_AUDIT)
+                }
+                val a11yOk = AnchorA11yService.instance?.launchIntent(defIntent) == true
+                if (!a11yOk) runCatching { startActivity(defIntent) }
             }
             AnchorAction.SCHEDULE_RETRY_SILENCE_15M -> {
                 KeepAliveWatchdog.scheduleRetrySilenceAlarm(this, nowWall + cfg.retrySilenceDelayMin * 60_000L)
@@ -330,6 +363,7 @@ class AnchorKeeperService : Service() {
             lastLedgerFlushElapsedMs = nowElapsed
             AnchorStore.persistLedgerNow(this)
             AnchorStore.persistRuntimeNow(this)
+            DeviceAuthorityController.syncUninstallProtection(this)
         }
         if (stateChanged || nowElapsed - lastNotifUpdateElapsedMs >= 5_000L) {
             lastNotifUpdateElapsedMs = nowElapsed

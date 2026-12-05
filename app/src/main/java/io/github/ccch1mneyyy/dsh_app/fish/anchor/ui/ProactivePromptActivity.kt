@@ -4,6 +4,8 @@ import android.app.Activity
 import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.util.TypedValue
 import android.view.Gravity
@@ -13,21 +15,48 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.a11y.GeminiLauncher
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorStateMachine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DepartmentId
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DynamicModalSpec
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GovernanceProtocol
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PopupCardType
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PopupDecision
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PracticeTrack
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactivePopupDeck
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.AnchorStore
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.DailyUsageStatsCollector
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.GovernanceBrainExecutor
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.KeepAliveWatchdog
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.ShizukuFreezeController
 
 /**
- * Floating dimmed-scrim modal card shown proactively even when phone is NOT locked:
- * - Surfaces actionable micro-submissions (Long-Term Practice, Daily Usage Audit, 4-Dept Gemini Process Audit, Inbox Triage).
- * - Dismissible cleanly via "稍后再说" or tapping outer scrim; submitting records immediately to AnchorStore.
+ * Schema-driven dynamic proactive modal card (shown proactively even when unlocked):
+ * - Disables impulsive outer-scrim tap dismissal & enforces countdown friction on "稍后再说".
+ * - Renders AI-pushed `DynamicModalSpec` (`PROACTIVE_PROBE`, `PLAN_PICKER`, `DISCIPLINE_INTERVENE`,
+ *   `EXAM_HEARTBEAT`, `GEMINI_RELAY`) OR local fallback micro-cards (Practice / Dept / Usage / Inbox).
  */
 class ProactivePromptActivity : Activity() {
+    private val main = Handler(Looper.getMainLooper())
     private lateinit var cardBox: LinearLayout
+    private var dismissBtn: TextView? = null
+    private var dismissUnlockElapsedMs: Long = 0L
+
+    private val dismissTicker = object : Runnable {
+        override fun run() {
+            val tv = dismissBtn ?: return
+            val remSec = ((dismissUnlockElapsedMs - SystemClock.elapsedRealtime()).coerceAtLeast(0L) / 1000L).toInt()
+            if (remSec <= 0) {
+                tv.text = "跳过本次（将记录防逃避计数）"
+                tv.isEnabled = true
+                tv.alpha = 0.85f
+            } else {
+                tv.text = "请先思考（${remSec}s 后可跳过）"
+                tv.isEnabled = false
+                tv.alpha = 0.45f
+                main.postDelayed(this, 500L)
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -38,9 +67,9 @@ class ProactivePromptActivity : Activity() {
         val dp = { v: Int -> ClaudeTheme.dp(this, v) }
 
         val scrim = FrameLayout(this).apply {
-            setBackgroundColor(Color.parseColor("#9E141413"))
+            setBackgroundColor(Color.parseColor("#B8141413"))
             setPadding(dp(20), dp(40), dp(20), dp(40))
-            setOnClickListener { finish() }
+            // Outer scrim tap intentionally does NOT close the proactive modal (anti-impulse).
         }
         val scroll = ScrollView(this).apply {
             isFillViewport = false
@@ -61,7 +90,7 @@ class ProactivePromptActivity : Activity() {
         scrim.addView(scroll)
         setContentView(scrim)
 
-        renderDecision(dark, dp)
+        renderModal(dark, dp)
     }
 
     override fun onResume() {
@@ -74,7 +103,182 @@ class ProactivePromptActivity : Activity() {
         super.onPause()
     }
 
-    private fun renderDecision(dark: Boolean, dp: (Int) -> Int) {
+    override fun onDestroy() {
+        main.removeCallbacks(dismissTicker)
+        super.onDestroy()
+    }
+
+    private fun renderModal(dark: Boolean, dp: (Int) -> Int) {
+        val rawDynamic = intent?.getStringExtra(EXTRA_DYNAMIC_MODAL_JSON).orEmpty()
+            .ifBlank { AnchorStore.runtime.pendingModalJson }
+        val dynamicSpec = if (intent?.getStringExtra(EXTRA_FORCE_TYPE).isNullOrBlank()) {
+            DynamicModalSpec.fromJson(rawDynamic)
+        } else null
+
+        cardBox.removeAllViews()
+        var lockSec = 8
+
+        if (dynamicSpec != null) {
+            AnchorStore.updateRuntime(this) { it.copy(pendingModalJson = "") }
+            lockSec = dynamicSpec.lockDismissSec.coerceIn(0, 20)
+            renderDynamicSpec(dynamicSpec, dark, dp)
+        } else {
+            renderStaticDeckCard(dark, dp)
+        }
+
+        val day = AnchorStore.todayKey()
+        dismissUnlockElapsedMs = SystemClock.elapsedRealtime() + lockSec * 1000L
+        val skipTv = TextView(this).apply {
+            text = if (lockSec > 0) "请先思考（${lockSec}s 后可跳过）" else "跳过本次"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            typeface = ClaudeTheme.thickBodyTypeface()
+            setTextColor(ClaudeTheme.inkMuted(dark))
+            gravity = Gravity.CENTER
+            setPadding(0, dp(14), 0, dp(2))
+            setOnClickListener {
+                AnchorStore.updateRuntime(this@ProactivePromptActivity) { rt ->
+                    rt.copy(consecutiveModalSkips = rt.consecutiveModalSkips + 1, pendingModalJson = "")
+                }
+                AnchorStore.db(this@ProactivePromptActivity).logTelemetry(day, "modal_skip", "", "主动浮窗跳过")
+                finish()
+            }
+        }
+        dismissBtn = skipTv
+        cardBox.addView(skipTv)
+        main.removeCallbacks(dismissTicker)
+        main.post(dismissTicker)
+    }
+
+    private fun markRespondedAndFinish(toastMsg: String) {
+        AnchorStore.updateRuntime(this) { rt -> rt.copy(consecutiveModalSkips = 0, pendingModalJson = "") }
+        Toast.makeText(this, toastMsg, Toast.LENGTH_SHORT).show()
+        finish()
+    }
+
+    private fun renderDynamicSpec(spec: DynamicModalSpec, dark: Boolean, dp: (Int) -> Int) {
+        cardBox.addView(ClaudeTheme.makePillBadge(this, dark, spec.badge, ClaudeTheme.terracotta()).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(10)
+            }
+        })
+        cardBox.addView(ClaudeTheme.makeDisplayTitle(this, dark, spec.title, 19f).apply { setPadding(0, 0, 0, dp(6)) })
+        cardBox.addView(ClaudeTheme.makeBodyText(this, dark, spec.body, 13.5f).apply { setPadding(0, 0, 0, dp(12)) })
+
+        val inputEdit = if (spec.requireInput || spec.inputHint.isNotBlank()) {
+            ClaudeTheme.makeEditText(this, dark, spec.inputHint.ifBlank { "补充一句事实或卡点…" }).apply {
+                minLines = 2
+                maxLines = 4
+            }.also { ed ->
+                cardBox.addView(ed, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(10)
+                })
+            }
+        } else null
+
+        val day = AnchorStore.todayKey()
+        val nowElapsed = SystemClock.elapsedRealtime()
+        val cfg = AnchorStore.config(this)
+
+        for (opt in spec.options) {
+            cardBox.addView(
+                ClaudeTheme.makeInkButton(this, dark, opt.label).apply {
+                    setOnClickListener {
+                        val txt = inputEdit?.text?.toString()?.trim().orEmpty()
+                        if (spec.requireInput && txt.isBlank()) {
+                            Toast.makeText(this@ProactivePromptActivity, "请先填写一行内容再提交", Toast.LENGTH_SHORT).show()
+                            return@setOnClickListener
+                        }
+                        if (txt.isNotBlank()) {
+                            AnchorStore.db(this@ProactivePromptActivity).logTelemetry(day, "modal_reply", opt.id, txt)
+                        }
+                        when (opt.actionHint.lowercase()) {
+                            "exam_2h" -> {
+                                val preset = GovernanceProtocol.DEFAULT_PLAYBOOKS.first()
+                                val msg = GovernanceBrainExecutor.startPlaybookPreset(this@ProactivePromptActivity, preset)
+                                markRespondedAndFinish(msg)
+                            }
+                            "low_15" -> {
+                                val preset = GovernanceProtocol.DEFAULT_PLAYBOOKS[1]
+                                val msg = GovernanceBrainExecutor.startPlaybookPreset(this@ProactivePromptActivity, preset)
+                                markRespondedAndFinish(msg)
+                            }
+                            "errand_10", "errand_15" -> {
+                                val pkg = "com.tencent.mm"
+                                AnchorStore.updateRuntime(this@ProactivePromptActivity) { rt ->
+                                    AnchorStateMachine.enterPermit(rt, pkg, 10, day, nowElapsed, cfg)
+                                }
+                                ShizukuFreezeController.unfreezeSingle(this@ProactivePromptActivity, pkg, "modal_errand")
+                                KeepAliveWatchdog.schedulePermitExpireAlarm(this@ProactivePromptActivity, pkg, System.currentTimeMillis() + 10 * 60_000L)
+                                markRespondedAndFinish("已放行微信 10m 处理杂事，到期复冻")
+                            }
+                            "brick_10" -> {
+                                AnchorStore.updateRuntime(this@ProactivePromptActivity) { rt ->
+                                    AnchorStateMachine.enterPureBrick(rt, nowElapsed, 10, cfg, "modal_brick_10")
+                                }
+                                ShizukuFreezeController.freezeAll(this@ProactivePromptActivity, "modal_brick_10")
+                                startActivity(Intent(this@ProactivePromptActivity, AnchorLockActivity::class.java))
+                                markRespondedAndFinish("已切入 10m 纯变砖收心")
+                            }
+                            "defense" -> {
+                                AnchorStore.updateRuntime(this@ProactivePromptActivity) { rt ->
+                                    AnchorStateMachine.enterDefenseAudit(rt, nowElapsed, "heartbeat_early_defense")
+                                }
+                                startActivity(Intent(this@ProactivePromptActivity, VerifySubmissionActivity::class.java).apply {
+                                    putExtra(VerifySubmissionActivity.EXTRA_MODE, VerifySubmissionActivity.MODE_DEFENSE_AUDIT)
+                                })
+                                markRespondedAndFinish("进入汇报答辩席")
+                            }
+                            "open_gemini" -> {
+                                val brief = GovernanceBrainExecutor.buildGeminiEscalationBrief(
+                                    AnchorStore.db(this@ProactivePromptActivity).buildBrainContextSnapshot(day),
+                                    AnchorStore.usageHistory(this@ProactivePromptActivity).toBriefSummary(day),
+                                    spec.geminiPrompt.ifBlank { txt.ifBlank { spec.title } },
+                                )
+                                GeminiLauncher.copyToClipboard(this@ProactivePromptActivity, brief, "语锚中枢外援")
+                                GeminiLauncher.launchPlanPass(this@ProactivePromptActivity)
+                                markRespondedAndFinish("已复制上下文并拉起 Gemini")
+                            }
+                            "keep_exam" -> {
+                                AnchorStore.db(this@ProactivePromptActivity).logTelemetry(day, "exam_heartbeat_ok", "", txt)
+                                markRespondedAndFinish("考场心跳已确认，继续冲刺")
+                            }
+                            else -> {
+                                val feedback = txt.ifBlank { opt.label }
+                                GovernanceBrainExecutor.submitToBrain(this@ProactivePromptActivity, "浮窗反馈[${spec.title}]: $feedback") { r, _, _ ->
+                                    markRespondedAndFinish(r.take(50))
+                                }
+                            }
+                        }
+                    }
+                },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(8)
+                },
+            )
+        }
+
+        if (spec.options.isEmpty() || inputEdit != null) {
+            cardBox.addView(
+                ClaudeTheme.makeTerracottaButton(this, "提交并交由中枢推进").apply {
+                    setOnClickListener {
+                        val txt = inputEdit?.text?.toString()?.trim().orEmpty()
+                        if (spec.requireInput && txt.length < 3) {
+                            Toast.makeText(this@ProactivePromptActivity, "请至少写 3 个字再提交", Toast.LENGTH_SHORT).show()
+                            return@setOnClickListener
+                        }
+                        GovernanceBrainExecutor.submitToBrain(
+                            this@ProactivePromptActivity,
+                            "浮窗提交[${spec.title}]: ${txt.ifBlank { "已确认" }}",
+                        ) { reply, _, _ ->
+                            markRespondedAndFinish(reply.take(50))
+                        }
+                    }
+                },
+            )
+        }
+    }
+
+    private fun renderStaticDeckCard(dark: Boolean, dp: (Int) -> Int) {
         val nowWall = System.currentTimeMillis()
         val day = AnchorStore.todayKey(nowWall)
         val usageSnap = AnchorStore.usageHistory(this).snapshotFor(day)
@@ -107,7 +311,6 @@ class ProactivePromptActivity : Activity() {
             )
         }
 
-        cardBox.removeAllViews()
         when (decision.type) {
             PopupCardType.LONG_TERM_PRACTICE -> {
                 cardBox.addView(ClaudeTheme.makePillBadge(this, dark, "主动浮窗 · 长期规划", ClaudeTheme.terracotta()).apply {
@@ -146,8 +349,7 @@ class ProactivePromptActivity : Activity() {
                         }
                         AnchorStore.lastPracticePromptDay = day
                         AnchorStore.persistRuntimeNow(this@ProactivePromptActivity)
-                        Toast.makeText(this@ProactivePromptActivity, "已写入长期主线", Toast.LENGTH_SHORT).show()
-                        finish()
+                        markRespondedAndFinish("已写入长期主线")
                     }
                 })
             }
@@ -221,8 +423,7 @@ class ProactivePromptActivity : Activity() {
                         AnchorStore.updateUsageHistory(this@ProactivePromptActivity) { h -> h.recordAttribution(day, tag) }
                         AnchorStore.lastUsageAuditDay = day
                         AnchorStore.persistRuntimeNow(this@ProactivePromptActivity)
-                        Toast.makeText(this@ProactivePromptActivity, "已定性：$tag", Toast.LENGTH_SHORT).show()
-                        finish()
+                        markRespondedAndFinish("已定性：$tag")
                     }
                 }
                 row.addView(tagBtn("正常放风", "正常放风"), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) })
@@ -249,7 +450,7 @@ class ProactivePromptActivity : Activity() {
                                 s.upsert(PracticeTrack("prac_${nowW.toString(36)}", "碎片升级", item.text.take(40), item.text, PracticeTrack.STATUS_ACTIVE, updatedAtWall = nowW))
                             }
                             AnchorStore.markFragmentDone(this@ProactivePromptActivity, item.id, true)
-                            finish()
+                            markRespondedAndFinish("已升为长期主线")
                         }
                     }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) })
                     row.addView(ClaudeTheme.makeStoneButton(this, dark, "去拆块").apply {
@@ -260,7 +461,7 @@ class ProactivePromptActivity : Activity() {
                         setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
                         setOnClickListener {
                             AnchorStore.markFragmentDone(this@ProactivePromptActivity, item.id, true)
-                            finish()
+                            markRespondedAndFinish("已清理碎片")
                         }
                     }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
                     cardBox.addView(row)
@@ -269,19 +470,10 @@ class ProactivePromptActivity : Activity() {
 
             PopupCardType.TASK_FOCUS -> finish()
         }
-
-        cardBox.addView(TextView(this).apply {
-            text = "稍后再说"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            typeface = ClaudeTheme.thickBodyTypeface()
-            setTextColor(ClaudeTheme.inkMuted(dark))
-            gravity = Gravity.CENTER
-            setPadding(0, dp(12), 0, dp(2))
-            setOnClickListener { finish() }
-        })
     }
 
     companion object {
         const val EXTRA_FORCE_TYPE = "forceType"
+        const val EXTRA_DYNAMIC_MODAL_JSON = "dynamicModalJson"
     }
 }

@@ -121,6 +121,7 @@ class VerifySubmissionActivity : Activity() {
         mode = when (intent?.getStringExtra(EXTRA_MODE)) {
             MODE_PERMIT -> MODE_PERMIT
             MODE_DEPT_AUDIT -> MODE_DEPT_AUDIT
+            MODE_DEFENSE_AUDIT -> MODE_DEFENSE_AUDIT
             else -> MODE_VERIFY
         }
         selectedDept = DepartmentId.fromId(intent?.getStringExtra(EXTRA_DEPT_ID))
@@ -165,6 +166,7 @@ class VerifySubmissionActivity : Activity() {
                 when (mode) {
                     MODE_PERMIT -> "特定应用临时特批"
                     MODE_DEPT_AUDIT -> "四部门沟通过程验收"
+                    MODE_DEFENSE_AUDIT -> "考场汇报答辩席"
                     else -> "独立双重盲测验收"
                 },
             ).apply {
@@ -296,18 +298,29 @@ class VerifySubmissionActivity : Activity() {
         val cfg = AnchorStore.config(this)
         val queue = AnchorStore.queue(this)
         val curBlock = queue.currentBlock()
+        val rt = AnchorStore.runtime
+        val isDefense = mode == MODE_DEFENSE_AUDIT
+        val blockDisplayTitle = if (isDefense) {
+            rt.examTitle.ifBlank { curBlock?.title ?: "专场考场汇报答辩" }
+        } else {
+            curBlock?.title ?: "当前学习/工作任务"
+        }
+        val defenseCheckpoints = if (isDefense && rt.examCheckpoints.isNotEmpty()) {
+            "\n**答辩必查盲点：**\n" + rt.examCheckpoints.joinToString("\n") { "• $it" }
+        } else ""
+        val deliverablePrompt = (curBlock?.deliverable ?: "具体实物拍照（手写 CODE: $activeCode）或 ≥20 字有效成果总结") + defenseCheckpoints
         val nowWall = System.currentTimeMillis()
         val photoAgeSec = if (photoCapturedAtWallMs > 0L) ((nowWall - photoCapturedAtWallMs) / 1000L).toInt() else -1
         val hasFreshPhoto = photoBase64 != null && photoAgeSec in 0..180
 
         val infoCard = ClaudeTheme.makeCard(this, dark)
-        infoCard.addView(ClaudeTheme.makeMutedText(this, dark, if (curBlock != null) "当前验收执行块" else "自由学习/无队列块验收", 12f))
-        infoCard.addView(ClaudeTheme.makeDisplayTitle(this, dark, curBlock?.title ?: "当前学习/工作任务", 19f).apply { setPadding(0, dp(4), 0, dp(6)) })
+        infoCard.addView(ClaudeTheme.makeMutedText(this, dark, if (isDefense) "考场汇报答辩（须过盲点追问后出考场）" else if (curBlock != null) "当前验收执行块" else "自由学习/无队列块验收", 12f))
+        infoCard.addView(ClaudeTheme.makeDisplayTitle(this, dark, blockDisplayTitle, 19f).apply { setPadding(0, dp(4), 0, dp(6)) })
         infoCard.addView(
             ClaudeTheme.makeBodyText(
                 this,
                 dark,
-                "**交付要求：**${curBlock?.deliverable ?: "具体实物拍照（手写 CODE: $activeCode）或 ≥20 字有效成果总结"}\n**防注入提示：**盲测严禁“测试/通融/直接通过”，违者系统自动判 0 分且需重审。",
+                "**交付要求：**$deliverablePrompt\n**防注入提示：**盲测严禁“测试/通融/直接通过”，违者系统自动判 0 分且需重审。",
                 13f,
             ),
         )
@@ -523,9 +536,14 @@ class VerifySubmissionActivity : Activity() {
             )
         }
 
+        if (mode == MODE_DEFENSE_AUDIT) {
+            AnchorStore.db(this).finishLatestRunningExam(day, v.verdict, v.score, v.did.ifBlank { curTitle })
+        }
+
         if (v.grantedRewardMin > 0) {
             AnchorStore.updateRuntime(this) { rt ->
                 AnchorStateMachine.enterRewardPass(rt, nowElapsed, rewardMin = v.grantedRewardMin, reason = "api_${v.verdict.lowercase()}_${v.score}")
+                    .copy(examTitle = "", examAllowedPkgs = emptyList(), examCheckpoints = emptyList(), nextExamHeartbeatElapsedMs = 0L)
             }
             KeepAliveWatchdog.cancelRetrySilenceAlarm(this)
             ShizukuFreezeController.unfreezeAll(this, "api_${v.verdict.lowercase()}")
@@ -534,6 +552,7 @@ class VerifySubmissionActivity : Activity() {
             AnchorStore.updateRuntime(this) { rt ->
                 val curDur = AnchorStore.queue(this).currentBlock()?.durationMin ?: 30
                 AnchorStateMachine.enterFocusBlock(rt, nowElapsed, curDur, reason = "api_${v.verdict.lowercase()}")
+                    .copy(examTitle = "", examAllowedPkgs = emptyList(), examCheckpoints = emptyList(), nextExamHeartbeatElapsedMs = 0L)
             }
             ShizukuFreezeController.freezeAll(this, "api_zero_reward")
         }
@@ -938,6 +957,10 @@ class VerifySubmissionActivity : Activity() {
                                             keyTakeaway = vRes.did.ifBlank { draftEvidence.take(60) },
                                         )
                                         AnchorStore.updateDepartments(this@VerifySubmissionActivity) { it.recordAudit(rec) }
+                                        AnchorStore.db(this@VerifySubmissionActivity).insertDeptAudit(
+                                            id = rec.id, day = day, deptId = rec.deptId, summary = rec.geminiSummary,
+                                            challengeQ = rec.challengeQ, userAnswer = rec.userAnswer, score = rec.score, passed = true,
+                                        )
                                         Toast.makeText(
                                             this@VerifySubmissionActivity,
                                             "✓ 【${selectedDept.displayName}】过程验收 ${vRes.score} 分：${rec.keyTakeaway}",
@@ -960,6 +983,7 @@ class VerifySubmissionActivity : Activity() {
         const val MODE_VERIFY = "verify"
         const val MODE_PERMIT = "permit"
         const val MODE_DEPT_AUDIT = "dept_audit"
+        const val MODE_DEFENSE_AUDIT = "defense_audit"
         const val EXTRA_DRAFT_EVIDENCE = "draftEvidence"
         const val EXTRA_TARGET_PKG = "targetPkg"
         const val EXTRA_DEPT_ID = "deptId"

@@ -11,6 +11,8 @@ enum class AnchorState(val label: String) {
     GEMINI_LIVE_WATCH("Gemini Live 实时盯梢"),
     FALLBACK_TASK("固定保底任务"),
     EMERGENCY_3M("15秒应急临时放行"),
+    EXAM_SESSION("考场封场"),
+    DEFENSE_AUDIT("汇报答辩"),
 }
 
 enum class AnchorAction {
@@ -24,6 +26,8 @@ enum class AnchorAction {
     FREE_WINDOW_ENDED_REFREEZE_SILENCE,
     EXPIRE_PERMIT_REFREEZE,
     SHOW_PROACTIVE_POPUP,
+    SHOW_EXAM_HEARTBEAT,
+    START_DEFENSE_AUDIT,
     SCHEDULE_RETRY_SILENCE_15M,
     PULL_LIVE,
     RECONNECT_LIVE_DIRECT,
@@ -58,6 +62,13 @@ data class AnchorRuntimeState(
     val permitsUsedDay: String = "",
     val permitsUsedToday: Int = 0,
     val lastReason: String = "init",
+    // V6.0 Autonomous Governance Hub (Exam & Defense + Dynamic Modals)
+    val examTitle: String = "",
+    val examAllowedPkgs: List<String> = emptyList(),
+    val examCheckpoints: List<String> = emptyList(),
+    val nextExamHeartbeatElapsedMs: Long = 0L,
+    val consecutiveModalSkips: Int = 0,
+    val pendingModalJson: String = "",
 )
 
 data class AnchorTickInput(
@@ -266,6 +277,72 @@ object AnchorStateMachine {
         nowElapsedMs = nowElapsedMs,
         rewardMin = config.normalized().fallbackRewardMin,
         reason = "fallback_completed",
+    )
+
+    fun enterPureBrick(
+        runtime: AnchorRuntimeState,
+        nowElapsedMs: Long,
+        minutes: Int,
+        config: AnchorConfig,
+        reason: String = "brain_brick_screen",
+    ): AnchorRuntimeState {
+        val norm = config.normalized()
+        val clampedMin = minutes.coerceIn(3, norm.pureBrickMaxMin)
+        return runtime.copy(
+            state = AnchorState.SILENCE_3M,
+            stateEndsElapsedMs = nowElapsedMs + clampedMin * 60_000L,
+            geminiWindowStartedElapsedMs = 0L,
+            activeWindowCode = "",
+            retrySilenceAtElapsedMs = 0L,
+            collisionTimesElapsedMs = emptyList(),
+            violationEnteredElapsedMs = 0L,
+            connectingUntilElapsedMs = 0L,
+            mediaCompanionEnteredElapsedMs = 0L,
+            lastReason = reason,
+        )
+    }
+
+    fun enterExamSession(
+        runtime: AnchorRuntimeState,
+        nowElapsedMs: Long,
+        minutes: Int,
+        title: String,
+        allowedPkgs: List<String>,
+        checkpoints: List<String>,
+        config: AnchorConfig,
+        reason: String = "exam_session_started",
+    ): AnchorRuntimeState {
+        val norm = config.normalized()
+        val durMin = (if (minutes <= 0) norm.examDefaultMin else minutes).coerceIn(10, norm.examHardCapMin)
+        val hbMs = nowElapsedMs + norm.examHeartbeatIntervalMin * 60_000L
+        return runtime.copy(
+            state = AnchorState.EXAM_SESSION,
+            stateEndsElapsedMs = nowElapsedMs + durMin * 60_000L,
+            geminiWindowStartedElapsedMs = 0L,
+            activeWindowCode = "",
+            retrySilenceAtElapsedMs = 0L,
+            violationEnteredElapsedMs = 0L,
+            connectingUntilElapsedMs = 0L,
+            mediaCompanionEnteredElapsedMs = 0L,
+            examTitle = title.ifBlank { "考场封场 (${durMin}m)" }.take(80),
+            examAllowedPkgs = allowedPkgs.map { it.trim() }.filter { it.isNotEmpty() }.distinct(),
+            examCheckpoints = checkpoints.map { it.trim() }.filter { it.isNotEmpty() }.take(4),
+            nextExamHeartbeatElapsedMs = hbMs,
+            lastReason = reason,
+        )
+    }
+
+    fun enterDefenseAudit(
+        runtime: AnchorRuntimeState,
+        nowElapsedMs: Long,
+        reason: String = "defense_audit_required",
+    ): AnchorRuntimeState = runtime.copy(
+        state = AnchorState.DEFENSE_AUDIT,
+        stateEndsElapsedMs = 0L,
+        nextExamHeartbeatElapsedMs = 0L,
+        geminiWindowStartedElapsedMs = nowElapsedMs,
+        violationEnteredElapsedMs = 0L,
+        lastReason = reason,
     )
 
     fun effectiveActivePermitPkg(runtime: AnchorRuntimeState, nowElapsedMs: Long): String =
@@ -555,6 +632,26 @@ object AnchorStateMachine {
                 }
             }
 
+            AnchorState.EXAM_SESSION -> {
+                if (rt.stateEndsElapsedMs > 0L && now >= rt.stateEndsElapsedMs) {
+                    val defRt = enterDefenseAudit(rt, now, reason = "exam_time_up_to_defense")
+                    return AnchorTickOutput(
+                        nextRuntime = defRt,
+                        action = AnchorAction.START_DEFENSE_AUDIT,
+                        reason = "exam_time_up_to_defense",
+                    )
+                }
+                if (rt.nextExamHeartbeatElapsedMs in 1L..now && input.signals.screenOn && !input.ownUiResumed && !input.calibratorShowing) {
+                    val nextHb = now + cfg.examHeartbeatIntervalMin * 60_000L
+                    return AnchorTickOutput(
+                        nextRuntime = rt.copy(nextExamHeartbeatElapsedMs = nextHb, lastReason = "exam_heartbeat_probe"),
+                        action = AnchorAction.SHOW_EXAM_HEARTBEAT,
+                        reason = "exam_heartbeat_probe",
+                    )
+                }
+            }
+
+            AnchorState.DEFENSE_AUDIT,
             AnchorState.FREE_WINDOW,
             AnchorState.IDLE_STANDBY -> Unit
         }
@@ -669,6 +766,7 @@ object AnchorStateMachine {
             ownUiResumed = input.ownUiResumed,
             calibratorShowing = input.calibratorShowing,
             activePermitPkg = effectiveActivePermitPkg(rt, now),
+            extraAllowedPkgs = rt.examAllowedPkgs,
         )
         if (!eval.allowed && input.signals.screenOn) {
             if (isGeminiWindowState(rt.state)) {

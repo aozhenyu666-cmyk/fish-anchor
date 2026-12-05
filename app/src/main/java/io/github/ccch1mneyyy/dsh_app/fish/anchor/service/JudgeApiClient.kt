@@ -4,7 +4,9 @@ import android.os.Handler
 import android.os.Looper
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorConfig
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorJson
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.BrainDecision
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DepartmentId
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GovernanceProtocol
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.JudgeChallengeResult
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.JudgePermitResult
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.JudgePromptBuilder
@@ -215,20 +217,113 @@ object JudgeApiClient {
         }
     }
 
+    fun callGovernanceBrain(
+        config: AnchorConfig,
+        systemPrompt: String,
+        userPrompt: String,
+        photoBase64: String? = null,
+        onResult: (ok: Boolean, decision: BrainDecision?, rawText: String, errorMsg: String) -> Unit,
+    ) {
+        val userContent: Any = if (!photoBase64.isNullOrBlank() && config.judgeSupportsVision) {
+            listOf(
+                linkedMapOf("type" to "text", "text" to userPrompt),
+                linkedMapOf("type" to "image_url", "image_url" to linkedMapOf("url" to "data:image/jpeg;base64,$photoBase64")),
+            )
+        } else {
+            userPrompt
+        }
+        val messages = listOf(
+            linkedMapOf("role" to "system", "content" to systemPrompt),
+            linkedMapOf("role" to "user", "content" to userContent),
+        )
+        callChatCustomAsync(
+            baseUrl = config.judgeApiBaseUrl,
+            apiKey = config.judgeApiKey,
+            model = config.judgeApiModel,
+            messages = messages,
+        ) { ok, text, err ->
+            if (!ok) {
+                onResult(false, null, "", err)
+            } else {
+                val parsed = GovernanceProtocol.parseBrainDecision(text, config)
+                if (parsed == null) {
+                    onResult(false, null, text, "中枢返回格式未命中 JSON")
+                } else {
+                    onResult(true, parsed, text, "")
+                }
+            }
+        }
+    }
+
+    /**
+     * C-Route API Escalation Reasoner: uses dedicated `escalationApi*` when configured,
+     * falling back cleanly to `judgeApi*`.
+     */
+    fun callEscalationReasoner(
+        config: AnchorConfig,
+        contextBrief: String,
+        question: String,
+        onResult: (ok: Boolean, analysisSummary: String, extractedTasks: List<String>, errorMsg: String) -> Unit,
+    ) {
+        val baseUrl = config.escalationApiBaseUrl.ifBlank { config.judgeApiBaseUrl }
+        val apiKey = config.escalationApiKey.ifBlank { config.judgeApiKey }
+        val model = config.escalationApiModel.ifBlank { config.judgeApiModel }
+        val sys = """
+你是用户的外置强推理参谋（代表 Gemini 深度脑）。用户当前意志力较低，不能看长报告。
+请结合提供的数据库上下文与难题，输出严格 JSON：
+{"summary":"不超过120字的核心局势定性与盲点预警","tasks":["可直接执行的15分钟物理微动作1","微动作2","微动作3"]}
+        """.trim()
+        val userMsg = "【当前系统快照】\n$contextBrief\n\n【待拆解复杂难题】\n$question"
+        callChatCustomAsync(
+            baseUrl = baseUrl,
+            apiKey = apiKey,
+            model = model,
+            messages = listOf(
+                linkedMapOf("role" to "system", "content" to sys),
+                linkedMapOf("role" to "user", "content" to userMsg),
+            ),
+        ) { ok, text, err ->
+            if (!ok) {
+                onResult(false, "", emptyList(), err)
+                return@callChatCustomAsync
+            }
+            val clean = GovernanceProtocol.extractJsonObject(text)
+            val m = runCatching { AnchorJson.parse(clean) as? Map<*, *> }.getOrNull()
+            if (m == null) {
+                onResult(true, text.take(220), listOf(question.take(40)), "")
+            } else {
+                val summary = (m["summary"] as? String)?.trim().orEmpty().ifBlank { text.take(200) }
+                val tasks = (m["tasks"] as? List<*>)
+                    ?.mapNotNull { (it as? String)?.trim()?.takeIf { s -> s.isNotEmpty() } }
+                    ?.take(5)
+                    ?: emptyList()
+                onResult(true, summary, tasks, "")
+            }
+        }
+    }
+
     private fun callChatAsync(
         config: AnchorConfig,
         messages: List<Map<String, Any?>>,
         cb: (ok: Boolean, assistantText: String, errorMsg: String) -> Unit,
+    ) = callChatCustomAsync(config.judgeApiBaseUrl, config.judgeApiKey, config.judgeApiModel, messages, cb)
+
+    private fun callChatCustomAsync(
+        baseUrl: String,
+        apiKey: String,
+        model: String,
+        messages: List<Map<String, Any?>>,
+        cb: (ok: Boolean, assistantText: String, errorMsg: String) -> Unit,
     ) {
-        if (config.judgeApiKey.isBlank()) {
-            main.post { cb(false, "", "未配置 Judge API Key，请前往「控制中心 → 双重验收 API」填写。") }
+        if (apiKey.isBlank()) {
+            main.post { cb(false, "", "未配置 Judge / Escalation API Key，请前往「控制中心 → 双重验收 API」填写。") }
             return
         }
-        val endpoint = buildChatEndpoint(config.judgeApiBaseUrl)
+        val endpoint = buildChatEndpoint(baseUrl)
         val payload = AnchorJson.encode(
             linkedMapOf(
-                "model" to config.judgeApiModel,
-                "temperature" to 0.1,
+                "model" to model,
+                "temperature" to 0.15,
                 "messages" to messages,
             ),
         )
@@ -238,10 +333,10 @@ object JudgeApiClient {
                 conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
                     connectTimeout = 15_000
-                    readTimeout = 20_000
+                    readTimeout = 25_000
                     doOutput = true
                     setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                    setRequestProperty("Authorization", "Bearer ${config.judgeApiKey.trim()}")
+                    setRequestProperty("Authorization", "Bearer ${apiKey.trim()}")
                 }
                 OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { w ->
                     w.write(payload)

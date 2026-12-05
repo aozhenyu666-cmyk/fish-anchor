@@ -43,7 +43,11 @@ object MaintenanceWindowPolicy {
             normNew.judgeStrictDoubleCheck != normOld.judgeStrictDoubleCheck ||
             normNew.maintenanceStartMin != normOld.maintenanceStartMin ||
             normNew.maintenanceEndMin != normOld.maintenanceEndMin ||
-            normNew.onboardingSealed != normOld.onboardingSealed
+            normNew.onboardingSealed != normOld.onboardingSealed ||
+            normNew.whitelistOnlyFreezeMode != normOld.whitelistOnlyFreezeMode ||
+            normNew.autoFreezeNewInstalls != normOld.autoFreezeNewInstalls ||
+            normNew.deviceOwnerUninstallBlock != normOld.deviceOwnerUninstallBlock ||
+            normNew.examHardCapMin != normOld.examHardCapMin
 
         val sanitized = normNew.copy(
             lockEnabled = normOld.lockEnabled,
@@ -60,6 +64,10 @@ object MaintenanceWindowPolicy {
             maintenanceStartMin = normOld.maintenanceStartMin,
             maintenanceEndMin = normOld.maintenanceEndMin,
             onboardingSealed = normOld.onboardingSealed,
+            whitelistOnlyFreezeMode = normOld.whitelistOnlyFreezeMode,
+            autoFreezeNewInstalls = normOld.autoFreezeNewInstalls,
+            deviceOwnerUninstallBlock = normOld.deviceOwnerUninstallBlock,
+            examHardCapMin = normOld.examHardCapMin,
         )
         return sanitized to protectedChanged
     }
