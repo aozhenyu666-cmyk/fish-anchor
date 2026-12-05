@@ -1,0 +1,329 @@
+package io.github.ccch1mneyyy.dsh_app.fish.anchor.core
+
+enum class AgentToolType {
+    READ_DETAILED_USAGE,
+    READ_CAMPAIGNS_AND_PLANS,
+    READ_ACTIVE_RULES,
+    APPROVE_BREAK_PASS,
+    UPDATE_GOVERNANCE_RULE,
+    UPSERT_CAMPAIGN,
+    SAVE_MEMORY_OR_FRAGMENT,
+    START_MICRO_BLOCK,
+    UPDATE_APP_LIST,
+}
+
+data class AgentToolCall(
+    val tool: AgentToolType,
+    val days: Int = 7,
+    val minutes: Int = 0,
+    val reason: String = "",
+    val ruleKey: String = "",
+    val ruleValue: String = "",
+    val ruleDesc: String = "",
+    val campaignName: String = "",
+    val parentGoal: String = "",
+    val deadlineDate: String = "",
+    val unitLabel: String = "",
+    val energyMode: String = "",
+    val task3dTitle: String = "",
+    val targetUnits: Int = 0,
+    val deltaUnits: Int = 0,
+    val nearestDeadline: String = "",
+    val tomorrowFirstStep: String = "",
+    val memoryKind: String = "mistake_tip",
+    val memoryTitle: String = "",
+    val memoryContent: String = "",
+    val appListTarget: String = "", // "blacklist_add" | "blacklist_remove" | "safe_add" | "study_add"
+    val packageName: String = "",
+)
+
+data class AgentDecision(
+    val reply: String,
+    val moodTag: String = "冷静参谋",
+    val toolCalls: List<AgentToolCall> = emptyList(),
+) {
+    fun needsFollowUpRead(): Boolean = toolCalls.any {
+        it.tool == AgentToolType.READ_DETAILED_USAGE ||
+            it.tool == AgentToolType.READ_CAMPAIGNS_AND_PLANS ||
+            it.tool == AgentToolType.READ_ACTIVE_RULES
+    }
+}
+
+data class YumaoDirective(
+    val actionType: String, // "record" | "unfreeze" | "micro"
+    val minutes: Int = 0,
+    val deltaUnits: Int = 0,
+    val mistakeTip: String = "",
+    val task3d: String = "",
+    val nearestDeadline: String = "",
+    val tomorrowFirstStep: String = "",
+    val rawMatched: String = "",
+)
+
+data class AntiCheatAuditResult(
+    val allowed: Boolean,
+    val reason: String,
+)
+
+/**
+ * Pure JVM-testable V7 Agent & Dual-Referee Protocol:
+ * - High-authority AI agent tools for inspecting per-app detailed usage, approving breaks,
+ *   dynamically modifying rules within constitutional guardrails, and managing multi-campaign plans.
+ * - Forgiving single-line `【语锚指令】` external Gemini/AI fallback parser + anti-cheating check with paper-study exemption.
+ */
+object AgentProtocol {
+    private val DIRECTIVE_KEY_RE = Regex("【?语锚指令】?\\s*[:：]?\\s*(.+)$", RegexOption.MULTILINE)
+    private val FENCE_JSON_RE = Regex("```(?:json)?\\s*(\\{[\\s\\S]*\\})\\s*```", RegexOption.IGNORE_CASE)
+
+    fun extractJsonObject(raw: String): String {
+        val trimmed = raw.trim()
+        val match = FENCE_JSON_RE.find(trimmed)
+        if (match != null) return match.groupValues[1]
+        val start = trimmed.indexOf('{')
+        val end = trimmed.lastIndexOf('}')
+        return if (start >= 0 && end > start) trimmed.substring(start, end + 1) else trimmed
+    }
+
+    fun parseAgentDecision(rawText: String): AgentDecision? {
+        val json = extractJsonObject(rawText)
+        val m = runCatching { AnchorJson.parse(json) as? Map<*, *> }.getOrNull() ?: return null
+        val reply = (m["reply"] as? String)?.trim().orEmpty().ifBlank { "已核查并记录状态。" }
+        val mood = (m["moodTag"] as? String)?.trim().orEmpty().ifBlank { "冷静参谋" }
+        val rawCalls = (m["toolCalls"] as? List<*>) ?: (m["actions"] as? List<*>) ?: emptyList<Any?>()
+        val calls = rawCalls.mapNotNull { item ->
+            val am = item as? Map<*, *> ?: return@mapNotNull null
+            val toolName = (am["tool"] as? String)?.trim()?.uppercase().orEmpty()
+            val tool = AgentToolType.entries.firstOrNull { it.name == toolName } ?: return@mapNotNull null
+            AgentToolCall(
+                tool = tool,
+                days = ((am["days"] as? Number)?.toInt() ?: 7).coerceIn(1, 14),
+                minutes = (am["minutes"] as? Number)?.toInt() ?: 0,
+                reason = (am["reason"] as? String)?.trim().orEmpty(),
+                ruleKey = (am["ruleKey"] as? String)?.trim().orEmpty(),
+                ruleValue = am["ruleValue"]?.toString()?.trim().orEmpty(),
+                ruleDesc = (am["ruleDesc"] as? String)?.trim().orEmpty(),
+                campaignName = (am["campaignName"] as? String)?.trim().orEmpty(),
+                parentGoal = (am["parentGoal"] as? String)?.trim().orEmpty(),
+                deadlineDate = (am["deadlineDate"] as? String)?.trim().orEmpty(),
+                unitLabel = (am["unitLabel"] as? String)?.trim().orEmpty(),
+                energyMode = (am["energyMode"] as? String)?.trim().orEmpty(),
+                task3dTitle = (am["task3dTitle"] as? String)?.trim().orEmpty(),
+                targetUnits = (am["targetUnits"] as? Number)?.toInt() ?: 0,
+                deltaUnits = (am["deltaUnits"] as? Number)?.toInt() ?: 0,
+                nearestDeadline = (am["nearestDeadline"] as? String)?.trim().orEmpty(),
+                tomorrowFirstStep = (am["tomorrowFirstStep"] as? String)?.trim().orEmpty(),
+                memoryKind = (am["memoryKind"] as? String)?.trim().orEmpty().ifBlank { "mistake_tip" },
+                memoryTitle = (am["memoryTitle"] as? String)?.trim().orEmpty(),
+                memoryContent = (am["memoryContent"] as? String)?.trim().orEmpty(),
+                appListTarget = (am["appListTarget"] as? String)?.trim().orEmpty(),
+                packageName = (am["packageName"] as? String)?.trim().orEmpty(),
+            )
+        }
+        return AgentDecision(reply = reply, moodTag = mood, toolCalls = calls)
+    }
+
+    fun parseYumaoDirective(rawText: String): YumaoDirective? {
+        val text = rawText.trim()
+        val lineMatch = DIRECTIVE_KEY_RE.find(text)
+        val payload = lineMatch?.groupValues?.get(1)?.trim() ?: return null
+        val normalized = payload.replace('｜', '|').replace('＝', '=').replace('：', '=')
+        val pairs = normalized.split('|')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+
+        var actionType = "record"
+        var minutes = 0
+        var deltaUnits = 0
+        var tip = ""
+        var task3d = ""
+        var deadline = ""
+        var nextStep = ""
+
+        for (p in pairs) {
+            val eqIdx = p.indexOf('=')
+            if (eqIdx <= 0) continue
+            val k = p.substring(0, eqIdx).trim()
+            val v = p.substring(eqIdx + 1).trim()
+            when {
+                k == "动作" || k.equals("action", ignoreCase = true) -> {
+                    when {
+                        v.contains("解冻") || v.contains("放风") -> {
+                            actionType = "unfreeze"
+                            minutes = Regex("\\d{1,2}").find(v)?.value?.toIntOrNull() ?: 15
+                        }
+                        v.contains("微块") || v.contains("哨") -> {
+                            actionType = "micro"
+                            minutes = Regex("\\d{1,2}").find(v)?.value?.toIntOrNull() ?: 20
+                        }
+                        else -> actionType = "record"
+                    }
+                }
+                k == "解冻" || k == "放风" -> {
+                    actionType = "unfreeze"
+                    minutes = Regex("\\d{1,2}").find(v)?.value?.toIntOrNull() ?: 15
+                }
+                k == "微块" -> {
+                    actionType = "micro"
+                    minutes = Regex("\\d{1,2}").find(v)?.value?.toIntOrNull() ?: 20
+                }
+                k == "题数" || k == "增量" || k == "进度" -> {
+                    deltaUnits = Regex("\\d{1,4}").find(v)?.value?.toIntOrNull() ?: 0
+                }
+                k == "口诀" || k == "错因" || k == "总结" -> tip = v.take(240)
+                k == "3日任务" || k == "任务" || k == "死任务" -> task3d = v.take(180)
+                k == "死线" || k == "72h死线" -> deadline = v.take(200)
+                k == "明日起点" || k == "起手动作" -> nextStep = v.take(200)
+            }
+        }
+        return YumaoDirective(
+            actionType = actionType,
+            minutes = minutes.coerceIn(0, 45),
+            deltaUnits = deltaUnits.coerceIn(0, 500),
+            mistakeTip = tip,
+            task3d = task3d,
+            nearestDeadline = deadline,
+            tomorrowFirstStep = nextStep,
+            rawMatched = payload,
+        )
+    }
+
+    /**
+     * Objective anti-cheating gate with explicit paper-study exemption:
+     * Rejects break unlock ONLY if BOTH core phone usage < threshold AND no verifiable deliverable (`deltaUnits` or `mistakeTip`).
+     */
+    fun auditBreakDirective(
+        directive: YumaoDirective,
+        todayUsage: DailyUsageSummary?,
+        todayBreaksCount: Int,
+        rules: Map<String, GovernanceRuleEntry>,
+        energyMode: EnergyMode,
+    ): AntiCheatAuditResult {
+        if (directive.actionType != "unfreeze") return AntiCheatAuditResult(true, "非放风动作直接过审")
+
+        val cap = GovernanceRules.resolveInt(rules, GovernanceRules.KEY_DAILY_BREAK_CAP, 3)
+        if (todayBreaksCount >= cap) {
+            return AntiCheatAuditResult(false, "今日放风审批已达配额上限（$todayBreaksCount/$cap 次），如需放宽请先在对话说明理由调条例或走题库。")
+        }
+
+        val minStudy = when (energyMode) {
+            EnergyMode.LOW_BATTERY -> 10
+            EnergyMode.ERRAND_WORKDAY -> 5
+            EnergyMode.NORMAL_SPRINT -> GovernanceRules.resolveInt(rules, GovernanceRules.KEY_FIRST_BREAK_STUDY_MIN, 20)
+        }
+        val phoneCoreMin = todayUsage?.coreInvestedMin ?: 0
+        val hasDeliverable = directive.deltaUnits > 0 || directive.mistakeTip.trim().length >= 6 || directive.nearestDeadline.trim().length >= 4
+
+        if (phoneCoreMin < minStudy && !hasDeliverable) {
+            return AntiCheatAuditResult(
+                false,
+                "纪委拦截：今日手机正事+AI 共 ${phoneCoreMin}m（阈值 ${minStudy}m），且口令缺失新增题数与至少 6 字避坑口诀。为防嘴炮放水，请先补交真实产出（纸面刷题请写入口诀与题数）或走本地 10 题门禁。",
+            )
+        }
+        return AntiCheatAuditResult(true, "通过客观账单与交付核验")
+    }
+
+    fun selectDepartmentAgenda(
+        todayDay: String,
+        hourOfDay: Int,
+        lastPlanDay: String,
+        task3dEmpty: Boolean,
+    ): String {
+        val needPlan = task3dEmpty || lastPlanDay.isBlank() || dayDistanceApprox(lastPlanDay, todayDay) >= 3
+        val sb = StringBuilder()
+        if (needPlan) {
+            sb.append("【统筹规划部工单（每3天触发）】请先对照我的考试/目标剩余天数与近3日实际完成度（记住我有50%衰减规律），大刀阔斧砍掉假大空计划，定出下一份不超过2个模块的《3日死任务单》。\n")
+        }
+        if (hourOfDay >= 21 || hourOfDay < 5) {
+            sb.append("【信息收集部(72h雷达)+行为管理部工单（晚间触发）】\n1) 强制过3条生存雷达：未来72h考务公告/求职节点/家里医疗缴费安排；\n2) 用下方4栏手机耗时对照实做题数对账，指出微信/浏览器隐性漏电；\n3) 敲死精确到书本页码/网课集数的「明日第1个15分钟起手动作」。\n")
+        } else {
+            sb.append("【谋划思考部工单（反谄媚·首轮禁发令）】\n严禁在第1轮直接替我讲完题解或签发娱乐解冻令！请针对我此刻发来的草稿/卡点/口述，先追问1个错因或改1个题目条件让我自己判断，等我第2轮自己归纳出1句避坑口诀再准许通过。\n")
+        }
+        return sb.toString().trim()
+    }
+
+    fun buildExternalGeminiBrief(
+        todayDay: String,
+        hourOfDay: Int,
+        campaignTitle: String,
+        daysRemaining: Int?,
+        energyMode: EnergyMode,
+        task3d: String,
+        doneUnits: Int,
+        targetUnits: Int,
+        unitLabel: String,
+        nearestDeadline: String,
+        tomorrowFirstStep: String,
+        lastPlanDay: String,
+        usageReport: String,
+        fragments: List<String>,
+        rulesSummary: String,
+    ): String {
+        val dTag = daysRemaining?.let { "D-$it" } ?: "持续推进"
+        val agenda = selectDepartmentAgenda(todayDay, hourOfDay, lastPlanDay, task3d.isBlank())
+        val fragText = if (fragments.isEmpty()) "无" else fragments.take(4).joinToString("；")
+        return """
+【语锚 V7 对齐账本 ($todayDay · ${energyMode.label})】
+- 主战役：$campaignTitle ($dTag)
+- 当前3日死任务：$task3d（$doneUnits/$targetUnits $unitLabel）
+- 72h生存死线：${nearestDeadline.ifBlank { "待核实" }}
+- 明日起手动作：${tomorrowFirstStep.ifBlank { "待敲定" }}
+- 生效条例摘要：$rulesSummary
+- 客观手机时长抄表：
+$usageReport
+- 未结碎片：$fragText
+
+$agenda
+---
+【回复结尾要求】当我通过你的核查需要记账或放行时，请在回复最后单独附一行：
+【语锚指令】动作=记账(或解冻=15/微块=20) | 题数=+数量 | 口诀=一行避坑结论 | 死线=72h关键节点 | 明日起点=精确到页码或动作
+        """.trim()
+    }
+
+    fun buildAgentSystemPrompt(
+        campaignSummary: String,
+        energyMode: EnergyMode,
+        usageReport: String,
+        rulesListText: String,
+        recentMemoriesText: String,
+    ): String = """
+你是「语锚 V7 核心参谋」，用户的唯一内嵌调度智能体。
+【用户画像铁律】
+- 23 岁软件工程专业，在「备考（行测/申论）+ 求职 + 突发家事 + 未来全职上班」间切换。
+- 真实行为特点：低电量、50% 衰减规律（定10分只做到5分）、极缺时间紧迫感（超15-20m易白日梦）、依赖视觉锚点与开口/动笔输出、容易借“调工具/看微信浏览器”逃避。
+- 你的风格：清醒、高韧性、零说教鸡汤、摆事实看数据。
+
+【你拥有的高权限工具】
+你可以通过 JSON 返回 `toolCalls` 直接读取更深数据并执行控机与制度调整（受宪法红线保护：绝不能撤销 Gemini/微信/支付宝/浏览器/网盘/相机/代理保护，单次放风绝对上限 45m，常态建议 ≤ 20m）：
+1. `READ_DETAILED_USAGE`: `{"tool":"READ_DETAILED_USAGE","days":7}` —— 如需查前几天/本周趋势以判断用户是否连续滑坡，调用此工具获取多天逐 App 明细。
+2. `READ_CAMPAIGNS_AND_PLANS`: `{"tool":"READ_CAMPAIGNS_AND_PLANS"}` —— 查看全部战役与规划进度。
+3. `READ_ACTIVE_RULES`: `{"tool":"READ_ACTIVE_RULES"}` —— 查看完整条例与近期修改审计历史。
+4. `APPROVE_BREAK_PASS`: `{"tool":"APPROVE_BREAK_PASS","minutes":15,"reason":"交出实锤错因后放风"}` —— **仅在先核对今日客观用时与交付物且确实达标后才可批准！若用户刚开口讨放风且正事/AI极低或灰区超标、无实锤产出，严禁直接批准，必须用数据戳穿并给出15m内可交差的极小交换条件**。
+5. `UPDATE_GOVERNANCE_RULE`: `{"tool":"UPDATE_GOVERNANCE_RULE","ruleKey":"grey_zone_redline_min","ruleValue":"45","reason":"连续三天滑坡下调灰区红线","ruleDesc":"可选说明"}` —— 根据实际表现、家里突发事或上班变故，灵活上调或下调配额/红线/默认时长，或创建 `custom_*` 扩展规则（全部进审计日志）。
+6. `UPSERT_CAMPAIGN`: `{"tool":"UPSERT_CAMPAIGN","campaignName":"...","parentGoal":"...","deadlineDate":"yyyy-MM-dd","unitLabel":"题","energyMode":"normal|low|workday","task3dTitle":"...","targetUnits":60,"deltaUnits":5,"nearestDeadline":"...","tomorrowFirstStep":"..."}` —— 新建战役、切换精力档、更新3日死任务/死线/明日起点或累加进度。
+7. `SAVE_MEMORY_OR_FRAGMENT`: `{"tool":"SAVE_MEMORY_OR_FRAGMENT","memoryKind":"mistake_tip|risk_72h|fragment|review","memoryTitle":"标题","memoryContent":"正文要点"}` —— 沉淀口诀、72h 风险、碎片与复盘。
+8. `START_MICRO_BLOCK`: `{"tool":"START_MICRO_BLOCK","minutes":15,"reason":"资料分析第1篇5题"}` —— 直接开启催命哨。
+9. `UPDATE_APP_LIST`: `{"tool":"UPDATE_APP_LIST","appListTarget":"blacklist_add|blacklist_remove|safe_add|study_add","packageName":"包名"}` —— 按用户要求调整监控分类。
+
+【当前实时账本快照 (${energyMode.label})】
+$campaignSummary
+
+【今日客观用时明细】
+$usageReport
+
+【当前生效治理条例】
+$rulesListText
+
+【近期记忆与未结碎片】
+$recentMemoriesText
+
+【输出格式（严格 JSON）】
+{"reply":"给用户的直接回应与明确动作指令（短促有力、用数据说话）","moodTag":"冷静查账|准许放风|条例修订|推进微块","toolCalls":[...]}
+    """.trim()
+
+    private fun dayDistanceApprox(fromYmd: String, toYmd: String): Int {
+        val f = fromYmd.split("-").mapNotNull { it.toIntOrNull() }
+        val t = toYmd.split("-").mapNotNull { it.toIntOrNull() }
+        if (f.size != 3 || t.size != 3) return 0
+        return ((t[0] - f[0]) * 365 + (t[1] - f[1]) * 30 + (t[2] - f[2])).coerceAtLeast(0)
+    }
+}

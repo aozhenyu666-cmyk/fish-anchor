@@ -1,0 +1,168 @@
+package io.github.ccch1mneyyy.dsh_app.fish.anchor.service
+
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
+import android.os.Build
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
+import java.util.concurrent.Executors
+
+/**
+ * OS-level pure-entertainment suspension controller via Shizuku (`pm suspend --user 0`).
+ * Never suspends any constitutional protected package (Gemini, WeChat, Alipay, Browsers, Netdisk, Camera, Proxies).
+ * Gracefully degrades to companion mode if Shizuku is offline.
+ */
+object EntertainmentFreezeController {
+    private val exec = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "YumaoFreezeWorker").apply { isDaemon = true }
+    }
+
+    @Volatile var lastStatus: String = "待检查"
+        private set
+    @Volatile var isTempUnfrozen: Boolean = false
+        private set
+
+    fun isShizukuReady(): Pair<Boolean, String> = ShizukuProbeClient.checkStatus()
+
+    fun openShizukuApp(context: Context): Boolean {
+        val pm = context.packageManager
+        val intent = pm.getLaunchIntentForPackage(ProtectedAppPolicy.SHIZUKU_PACKAGE)?.apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        } ?: return false
+        return runCatching {
+            context.startActivity(intent)
+            true
+        }.getOrDefault(false)
+    }
+
+    fun listInstalledThirdPartyPackages(context: Context): List<String> {
+        val pm = context.packageManager
+        val apps = runCatching {
+            if (Build.VERSION.SDK_INT >= 33) {
+                pm.getInstalledApplications(PackageManager.ApplicationInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getInstalledApplications(0)
+            }
+        }.getOrNull() ?: return emptyList()
+        return apps.asSequence()
+            .filter { (it.flags and ApplicationInfo.FLAG_SYSTEM) == 0 }
+            .map { it.packageName }
+            .filter { it != context.packageName }
+            .distinct()
+            .sorted()
+            .toList()
+    }
+
+    fun freezeBlacklist(context: Context, reason: String, onDone: ((Boolean, String) -> Unit)? = null) {
+        val app = context.applicationContext ?: context
+        if (!YumaoPrefs.shizukuFreezeEnabled(app)) {
+            lastStatus = "冻结总开关未开启（伴侣模式）"
+            onDone?.invoke(false, lastStatus)
+            return
+        }
+        val (ready, stateCode) = isShizukuReady()
+        if (!ready) {
+            lastStatus = if (stateCode == "shizuku_offline") "Shizuku 未启动（伴侣模式运行中）" else "Shizuku 未授权"
+            onDone?.invoke(false, lastStatus)
+            return
+        }
+        val targets = ProtectedAppPolicy.sanitizeFreezeTargets(
+            configuredBlacklist = YumaoPrefs.blacklistPackages(app),
+            ownPackage = app.packageName,
+            extraSafePkgs = YumaoPrefs.extraSafePackages(app) + YumaoPrefs.studyToolPackages(app),
+        )
+        if (targets.isEmpty()) {
+            lastStatus = "娱乐黑名单为空"
+            onDone?.invoke(false, lastStatus)
+            return
+        }
+        exec.execute {
+            val cmd = ProtectedAppPolicy.buildSuspendShellCmd(targets)
+            val (out, detail) = ShizukuProbeClient.runShellCommand(app, cmd)
+            val ok = out != null && out.contains("SUSPENDED:")
+            if (ok) {
+                isTempUnfrozen = false
+                YumaoPrefs.setTempUnfreezeUntilWallMs(app, 0L)
+            }
+            lastStatus = if (ok) "已静默冻结 ${targets.size} 个娱乐软件 ($reason)" else "冻结未完成 ($detail)"
+            onDone?.invoke(ok, lastStatus)
+        }
+    }
+
+    /**
+     * Grants temporary unfreeze (`minutes`, bounded 1..45), pre-checking Shizuku online FIRST,
+     * setting `setAlarmClock` exact refreeze, and storing `temp_unfreeze_until_wall_ms`.
+     */
+    fun tempUnfreezeForMinutes(
+        context: Context,
+        minutes: Int,
+        reason: String,
+        onDone: ((Boolean, String) -> Unit)? = null,
+    ) {
+        val app = context.applicationContext ?: context
+        val (ready, code) = isShizukuReady()
+        if (!ready) {
+            lastStatus = if (code == "shizuku_offline") "Shizuku 已掉线，请先激活 Shizuku 再执行放行" else "Shizuku 未授权"
+            onDone?.invoke(false, lastStatus)
+            return
+        }
+        val safeMin = minutes.coerceIn(1, 45)
+        val targets = ProtectedAppPolicy.sanitizeFreezeTargets(
+            configuredBlacklist = YumaoPrefs.blacklistPackages(app),
+            ownPackage = app.packageName,
+            extraSafePkgs = YumaoPrefs.extraSafePackages(app) + YumaoPrefs.studyToolPackages(app),
+        )
+        val untilWall = System.currentTimeMillis() + safeMin * 60_000L
+        exec.execute {
+            val cmd = ProtectedAppPolicy.buildUnsuspendShellCmd(targets)
+            val (out, detail) = ShizukuProbeClient.runShellCommand(app, cmd)
+            val ok = out != null && (out.contains("UNSUSPENDED:") || out.contains("NO_TARGETS"))
+            if (ok) {
+                isTempUnfrozen = true
+                YumaoPrefs.setTempUnfreezeUntilWallMs(app, untilWall)
+                RefreezeAlarmReceiver.scheduleRefreezeAlarm(app, untilWall)
+                lastStatus = "已临时放风 ${safeMin} 分钟，闹钟到点自动复冻 ($reason)"
+            } else {
+                lastStatus = "临时放行执行失败 ($detail)"
+            }
+            onDone?.invoke(ok, lastStatus)
+        }
+    }
+
+    fun checkAndEnforceOverdueRefreeze(context: Context) {
+        val app = context.applicationContext ?: context
+        val until = YumaoPrefs.tempUnfreezeUntilWallMs(app)
+        if (until > 0L && System.currentTimeMillis() >= until) {
+            YumaoPrefs.setTempUnfreezeUntilWallMs(app, 0L)
+            RefreezeAlarmReceiver.cancelRefreezeAlarm(app)
+            freezeBlacklist(app, "overdue_refreeze_recovery")
+        }
+    }
+
+    fun unfreezeAllForRecovery(context: Context, reason: String, onDone: ((Boolean, String) -> Unit)? = null) {
+        val app = context.applicationContext ?: context
+        YumaoPrefs.setTempUnfreezeUntilWallMs(app, 0L)
+        RefreezeAlarmReceiver.cancelRefreezeAlarm(app)
+        val (ready, code) = isShizukuReady()
+        if (!ready) {
+            lastStatus = "Shizuku 未在线 ($code)，无法执行系统解冻"
+            onDone?.invoke(false, lastStatus)
+            return
+        }
+        exec.execute {
+            val installed = listInstalledThirdPartyPackages(app)
+            val targets = ProtectedAppPolicy.sanitizePackageList(
+                ProtectedAppPolicy.allUnfreezeTargets(YumaoPrefs.blacklistPackages(app), app.packageName) + installed,
+                maxCount = 256,
+            ).filterNot { it == app.packageName || it == ProtectedAppPolicy.SHIZUKU_PACKAGE }
+            val (out, detail) = ShizukuProbeClient.runShellCommand(app, ProtectedAppPolicy.buildUnsuspendShellCmd(targets))
+            val ok = out != null && (out.contains("UNSUSPENDED:") || out.contains("NO_TARGETS"))
+            if (ok) isTempUnfrozen = false
+            lastStatus = if (ok) "已恢复全部已冻结软件 ($reason)" else "恢复未执行 ($detail)"
+            onDone?.invoke(ok, lastStatus)
+        }
+    }
+}

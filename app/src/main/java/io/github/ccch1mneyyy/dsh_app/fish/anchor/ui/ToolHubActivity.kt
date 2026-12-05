@@ -1,0 +1,752 @@
+package io.github.ccch1mneyyy.dsh_app.fish.anchor.ui
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.text.InputType
+import android.util.TypedValue
+import android.view.Gravity
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.Switch
+import android.widget.TextView
+import android.widget.Toast
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ApiProviderPresets
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LocalQuizImporter
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.CampaignRow
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.EntertainmentFreezeController
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.RefreezeAlarmReceiver
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.UsageStatsCollector
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoApiAgent
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * Unified Tool Hub (`🧰 功能总库`) keeping MainActivity completely uncluttered while preserving full depth:
+ * 1) 📊 详细统计与时间账本
+ * 2) 🗺️ 长期规划与多战役库
+ * 3) 📜 动态治理条例与审计日志
+ * 4) 🔒 纯娱乐冻结与题库门禁
+ * 5) 🗂️ 长期记忆、碎片与 Obsidian 导出
+ * 6) ⚙️ 模型 API 与系统体检
+ */
+class ToolHubActivity : Activity() {
+    private val main = Handler(Looper.getMainLooper())
+    private var currentPage: String = PAGE_HOME
+    private lateinit var titleTv: TextView
+    private lateinit var bodyCol: LinearLayout
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        currentPage = intent?.getStringExtra(EXTRA_PAGE) ?: PAGE_HOME
+        val dark = ClaudeTheme.isDark(this)
+        ClaudeTheme.applyEdgeBars(window, dark)
+
+        val dp = { v: Int -> ClaudeTheme.dp(this, v) }
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(ClaudeTheme.bgColor(dark))
+        }
+        val top = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(14), dp(14), dp(14), dp(10))
+        }
+        top.addView(
+            ClaudeTheme.makeStoneButton(this, dark, "← 返回").apply {
+                setPadding(dp(10), dp(6), dp(10), dp(6))
+                setOnClickListener {
+                    if (currentPage == PAGE_HOME) finish() else {
+                        currentPage = PAGE_HOME
+                        render()
+                    }
+                }
+            },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                marginEnd = dp(10)
+            },
+        )
+        titleTv = ClaudeTheme.makeDisplayTitle(this, dark, "🧰 语锚功能总库", 19f)
+        top.addView(titleTv, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        root.addView(top)
+        root.addView(ClaudeTheme.makeHairlineDivider(this, dark))
+
+        bodyCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(28))
+        }
+        root.addView(
+            ScrollView(this).apply {
+                isFillViewport = true
+                addView(bodyCol)
+            },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f),
+        )
+        setContentView(root)
+        render()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        render()
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        if (currentPage != PAGE_HOME) {
+            currentPage = PAGE_HOME
+            render()
+        } else {
+            super.onBackPressed()
+        }
+    }
+
+    private fun render() {
+        val dark = ClaudeTheme.isDark(this)
+        val dp = { v: Int -> ClaudeTheme.dp(this, v) }
+        bodyCol.removeAllViews()
+        titleTv.text = when (currentPage) {
+            PAGE_STATS -> "📊 详细统计与时间账本"
+            PAGE_CAMPAIGNS -> "🗺️ 长期规划与多战役库"
+            PAGE_RULES -> "📜 动态治理条例库"
+            PAGE_LOCK_QUIZ -> "🔒 娱乐冻结与题库门禁"
+            PAGE_MEMORY -> "🗂️ 长期记忆、碎片与导出"
+            PAGE_API -> "⚙️ 模型 API 与系统体检"
+            else -> "🧰 语锚功能总库"
+        }
+        when (currentPage) {
+            PAGE_STATS -> renderStatsPage(dark, dp)
+            PAGE_CAMPAIGNS -> renderCampaignsPage(dark, dp)
+            PAGE_RULES -> renderRulesPage(dark, dp)
+            PAGE_LOCK_QUIZ -> renderLockQuizPage(dark, dp)
+            PAGE_MEMORY -> renderMemoryPage(dark, dp)
+            PAGE_API -> renderApiPage(dark, dp)
+            else -> renderHomeDirectory(dark, dp)
+        }
+    }
+
+    private fun renderHomeDirectory(dark: Boolean, dp: (Int) -> Int) {
+        val db = YumaoDb.get(this)
+        val c = db.activeCampaign()
+        val (shReady, shCode) = EntertainmentFreezeController.isShizukuReady()
+        val statusCard = ClaudeTheme.makeCard(this, dark)
+        statusCard.addView(
+            ClaudeTheme.makePillBadge(
+                this,
+                dark,
+                if (shReady) "✓ Shizuku 在线 · 纯娱乐冻结护航中" else "○ Shizuku 未连接 ($shCode · 伴侣模式正常)",
+                if (shReady) ClaudeTheme.okGreen() else ClaudeTheme.warnAmber(),
+            ),
+        )
+        if (!shReady) {
+            statusCard.addView(
+                ClaudeTheme.makeMutedText(this, dark, "未连接 Shizuku 时所有统计/对话/催命哨照常运行；需启用冻结娱乐可点此打开 Shizuku。", 12.5f)
+                    .apply { setPadding(0, dp(8), 0, dp(8)) },
+            )
+            statusCard.addView(
+                ClaudeTheme.makeStoneButton(this, dark, "去激活 Shizuku").apply {
+                    setOnClickListener {
+                        if (!EntertainmentFreezeController.openShizukuApp(this@ToolHubActivity)) {
+                            Toast.makeText(this@ToolHubActivity, "请先安装 Shizuku", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                },
+            )
+        }
+        bodyCol.addView(statusCard)
+
+        val dirCard = ClaudeTheme.makeCard(this, dark).apply {
+            setPadding(dp(16), dp(6), dp(16), dp(6))
+        }
+        val usageAccess = UsageStatsCollector.hasUsageStatsAccess(this)
+        dirCard.addView(
+            ClaudeTheme.makeActionRowItem(
+                this,
+                dark,
+                "📊 详细统计与时间账本",
+                if (usageAccess) "分 App 精细时长 · 4 栏总账 · 近 7 天对比（AI 检测数据源）" else "尚未授权使用情况访问 · 点此去授权",
+                if (usageAccess) "已就绪" else "待授权",
+            ) { currentPage = PAGE_STATS; render() },
+        )
+        dirCard.addView(ClaudeTheme.makeHairlineDivider(this, dark))
+        dirCard.addView(
+            ClaudeTheme.makeActionRowItem(
+                this,
+                dark,
+                "🗺️ 长期规划与多战役库",
+                "${c.name} (${c.doneUnits}/${c.targetUnits}${c.unitLabel}) · 支持备考/求职/上班多战役切换",
+            ) { currentPage = PAGE_CAMPAIGNS; render() },
+        )
+        dirCard.addView(ClaudeTheme.makeHairlineDivider(this, dark))
+        dirCard.addView(
+            ClaudeTheme.makeActionRowItem(
+                this,
+                dark,
+                "📜 动态治理条例库",
+                "${db.listRules().size} 条生效规则 · 含 AI 修改条例审计日志",
+            ) { currentPage = PAGE_RULES; render() },
+        )
+        dirCard.addView(ClaudeTheme.makeHairlineDivider(this, dark))
+        dirCard.addView(
+            ClaudeTheme.makeActionRowItem(
+                this,
+                dark,
+                "🔒 纯娱乐冻结与题库门禁",
+                "黑名单 ${YumaoPrefs.blacklistPackages(this).size} 个 · 题库 ${db.quizBankCount()} 题 · 免冻保护名单不可冻结",
+            ) { currentPage = PAGE_LOCK_QUIZ; render() },
+        )
+        dirCard.addView(ClaudeTheme.makeHairlineDivider(this, dark))
+        dirCard.addView(
+            ClaudeTheme.makeActionRowItem(
+                this,
+                dark,
+                "🗂️ 长期记忆、碎片与 Obsidian 导出",
+                "碎片/口诀/72h死线/放风流水全留存 · 一键导出日报",
+            ) { currentPage = PAGE_MEMORY; render() },
+        )
+        dirCard.addView(ClaudeTheme.makeHairlineDivider(this, dark))
+        dirCard.addView(
+            ClaudeTheme.makeActionRowItem(
+                this,
+                dark,
+                "⚙️ 模型 API 与系统体检",
+                if (YumaoPrefs.apiKey(this).isNotBlank()) "模型：${YumaoPrefs.apiModel(this)}" else "待配 API Key（离线模式可配合外接 Gemini）",
+            ) { currentPage = PAGE_API; render() },
+        )
+        bodyCol.addView(dirCard)
+    }
+
+    private fun renderStatsPage(dark: Boolean, dp: (Int) -> Int) {
+        val hasPerm = UsageStatsCollector.hasUsageStatsAccess(this)
+        if (!hasPerm) {
+            val permCard = ClaudeTheme.makeCard(this, dark)
+            permCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "尚未开启【使用情况访问权限】"))
+            permCard.addView(ClaudeTheme.makeBodyText(this, dark, "开启后语锚可精准记录各 App 分钟数并供 AI 放风审批查账。", 13.5f).apply { setPadding(0, 0, 0, dp(10)) })
+            permCard.addView(ClaudeTheme.makeTerracottaButton(this, "去系统设置开启使用情况访问").apply {
+                setOnClickListener { UsageStatsCollector.openUsageAccessSettings(this@ToolHubActivity) }
+            })
+            bodyCol.addView(permCard)
+            return
+        }
+
+        val actionCard = ClaudeTheme.makeCard(this, dark)
+        actionCard.addView(ClaudeTheme.makeTerracottaButton(this, "🔄 立即重新采集今日与近3日统计").apply {
+            setOnClickListener {
+                UsageStatsCollector.refreshAsyncIfStale(this@ToolHubActivity, maxAgeMs = 0L) {
+                    main.post { Toast.makeText(this@ToolHubActivity, "已刷新使用统计", Toast.LENGTH_SHORT).show(); render() }
+                }
+            }
+        })
+        bodyCol.addView(actionCard)
+
+        val db = YumaoDb.get(this)
+        val summaries = db.summarizeDays(7)
+        if (summaries.isEmpty()) {
+            bodyCol.addView(ClaudeTheme.makeCard(this, dark).apply {
+                addView(ClaudeTheme.makeMutedText(this@ToolHubActivity, dark, "暂无统计记录，请点击上方按钮采集一次。"))
+            })
+            return
+        }
+
+        val today = summaries.first()
+        val headCard = ClaudeTheme.makeCard(this, dark)
+        headCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "今日 4 栏客观总账 (${today.day})"))
+        headCard.addView(ClaudeTheme.makeBodyText(this, dark, today.toBriefLine(), 14.5f))
+        bodyCol.addView(headCard)
+
+        val appCard = ClaudeTheme.makeCard(this, dark)
+        appCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "分 App 精细用时明细 (${today.topApps.size} 项)"))
+        today.topApps.forEachIndexed { idx, app ->
+            if (idx > 0) appCard.addView(ClaudeTheme.makeHairlineDivider(this, dark))
+            val hitStr = if (app.launchesOrHits > 0) " · ${app.launchesOrHits}次" else ""
+            appCard.addView(
+                ClaudeTheme.makeBodyText(
+                    this,
+                    dark,
+                    "**[${app.bucket.label}] ${app.appLabel}**：${app.foregroundMin}m$hitStr (`${app.pkg}`)",
+                    13f,
+                ).apply { setPadding(0, dp(6), 0, dp(6)) },
+            )
+        }
+        bodyCol.addView(appCard)
+
+        if (summaries.size > 1) {
+            val histCard = ClaudeTheme.makeCard(this, dark)
+            histCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "多日历史对照（近 ${summaries.size} 天）"))
+            summaries.forEach { s ->
+                histCard.addView(ClaudeTheme.makeBodyText(this, dark, "• **${s.day}**：${s.toBriefLine()}", 13f).apply { setPadding(0, dp(3), 0, dp(3)) })
+            }
+            bodyCol.addView(histCard)
+        }
+    }
+
+    private fun renderCampaignsPage(dark: Boolean, dp: (Int) -> Int) {
+        val db = YumaoDb.get(this)
+        val active = db.activeCampaign()
+        val all = db.listCampaigns()
+
+        val editCard = ClaudeTheme.makeCard(this, dark)
+        editCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "当前激活战役：${active.name}"))
+        val nameEt = ClaudeTheme.makeEditText(this, dark, "战役名称").apply { setText(active.name) }
+        val goalEt = ClaudeTheme.makeEditText(this, dark, "长期北极星目标").apply { setText(active.parentGoal) }
+        val dateEt = ClaudeTheme.makeEditText(this, dark, "硬死线日期 yyyy-MM-dd").apply { setText(active.deadlineDate) }
+        val taskEt = ClaudeTheme.makeEditText(this, dark, "当前3日死任务").apply { setText(active.task3dTitle) }
+        val unitEt = ClaudeTheme.makeEditText(this, dark, "计量单位（如 题 / 页 / 份）").apply { setText(active.unitLabel) }
+        val doneEt = ClaudeTheme.makeEditText(this, dark, "已完成数量").apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+            setText(active.doneUnits.toString())
+        }
+        val targetEt = ClaudeTheme.makeEditText(this, dark, "3日目标总量").apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+            setText(active.targetUnits.toString())
+        }
+        val dead72Et = ClaudeTheme.makeEditText(this, dark, "72h 最近生活/考务死线").apply { setText(active.nearestDeadline) }
+        val nextEt = ClaudeTheme.makeEditText(this, dark, "明日第 1 个 15m 物理起手动作").apply { setText(active.tomorrowFirstStep) }
+
+        listOf(nameEt, goalEt, dateEt, taskEt, unitEt, doneEt, targetEt, dead72Et, nextEt).forEach { et ->
+            editCard.addView(et, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
+        }
+        editCard.addView(ClaudeTheme.makeTerracottaButton(this, "保存当前战役修改").apply {
+            setOnClickListener {
+                db.upsertCampaign(
+                    active.copy(
+                        name = nameEt.text.toString().trim().ifBlank { active.name },
+                        parentGoal = goalEt.text.toString().trim(),
+                        deadlineDate = dateEt.text.toString().trim(),
+                        task3dTitle = taskEt.text.toString().trim(),
+                        unitLabel = unitEt.text.toString().trim().ifBlank { "题" },
+                        doneUnits = doneEt.text.toString().toIntOrNull() ?: active.doneUnits,
+                        targetUnits = targetEt.text.toString().toIntOrNull() ?: active.targetUnits,
+                        nearestDeadline = dead72Et.text.toString().trim(),
+                        tomorrowFirstStep = nextEt.text.toString().trim(),
+                    ),
+                    makeActive = true,
+                )
+                Toast.makeText(this@ToolHubActivity, "已保存战役规划", Toast.LENGTH_SHORT).show()
+                render()
+            }
+        })
+        bodyCol.addView(editCard)
+
+        val switchCard = ClaudeTheme.makeCard(this, dark)
+        switchCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "全部战役列表与切换（${all.size}）"))
+        all.forEach { c ->
+            val label = "${if (c.isActive) "✓ [激活] " else "○ "}${c.name} (${c.doneUnits}/${c.targetUnits}${c.unitLabel})"
+            switchCard.addView(
+                ClaudeTheme.makeStoneButton(this, dark, label).apply {
+                    setOnClickListener {
+                        db.setActiveCampaign(c.id)
+                        render()
+                    }
+                },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) },
+            )
+        }
+        switchCard.addView(ClaudeTheme.makeInkButton(this, dark, "+ 新建一条战役槽（求职/上班/备考）").apply {
+            setOnClickListener { showCreateCampaignDialog(dark, dp) }
+        })
+        bodyCol.addView(switchCard)
+    }
+
+    private fun showCreateCampaignDialog(dark: Boolean, dp: (Int) -> Int) {
+        val db = YumaoDb.get(this)
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(10), dp(18), dp(6)) }
+        val nameEt = ClaudeTheme.makeEditText(this, dark, "战役名称（如：Java/测试求职冲刺）")
+        val dateEt = ClaudeTheme.makeEditText(this, dark, "目标日期 yyyy-MM-dd")
+        val unitEt = ClaudeTheme.makeEditText(this, dark, "单位（默认 题 / 份）")
+        val taskEt = ClaudeTheme.makeEditText(this, dark, "3日死任务")
+        listOf(nameEt, dateEt, unitEt, taskEt).forEach { et ->
+            box.addView(et, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
+        }
+        AlertDialog.Builder(this)
+            .setTitle("新建战役槽")
+            .setView(box)
+            .setPositiveButton("创建并激活") { _, _ ->
+                val n = nameEt.text.toString().trim()
+                if (n.isEmpty()) return@setPositiveButton
+                val cur = db.activeCampaign()
+                db.upsertCampaign(
+                    CampaignRow(
+                        id = "camp_${System.currentTimeMillis().toString(36)}",
+                        parentGoal = n,
+                        name = n,
+                        deadlineDate = dateEt.text.toString().trim(),
+                        unitLabel = unitEt.text.toString().trim().ifBlank { "份" },
+                        energyMode = cur.energyMode,
+                        task3dTitle = taskEt.text.toString().trim().ifBlank { "$n 起步块" },
+                        targetUnits = 20,
+                        doneUnits = 0,
+                        nearestDeadline = "",
+                        tomorrowFirstStep = "",
+                        lastPlanDay = YumaoDb.todayKey(),
+                        lastReviewDay = "",
+                        isActive = true,
+                        updatedAt = System.currentTimeMillis(),
+                    ),
+                    makeActive = true,
+                )
+                render()
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun renderRulesPage(dark: Boolean, dp: (Int) -> Int) {
+        val db = YumaoDb.get(this)
+        val rules = db.listRules()
+        val card = ClaudeTheme.makeCard(this, dark)
+        card.addView(ClaudeTheme.makeSectionTitle(this, dark, "生效中的治理条例（AI 可在安全护栏内动态调参）"))
+        card.addView(ClaudeTheme.makeMutedText(this, dark, "宪法底线永久写死不可改：Gemini/微信/支付宝/浏览器/网盘/相机永久免冻；无障碍与防卸载永久禁用；单次放风绝对上限 45m。", 12f).apply { setPadding(0, 0, 0, dp(10)) })
+        rules.forEachIndexed { idx, r ->
+            if (idx > 0) card.addView(ClaudeTheme.makeHairlineDivider(this, dark))
+            val boundNote = if (r.minBound != null && r.maxBound != null) " [护栏 ${r.minBound}..${r.maxBound}]" else ""
+            card.addView(
+                ClaudeTheme.makeActionRowItem(
+                    this,
+                    dark,
+                    "${r.key} = ${r.valueStr}$boundNote",
+                    "${r.description} · 最近调整：${r.updatedBy} (${r.updateReason})",
+                    "修改",
+                ) {
+                    val et = ClaudeTheme.makeEditText(this, dark, "新值").apply { setText(r.valueStr) }
+                    AlertDialog.Builder(this)
+                        .setTitle("调整条例：${r.key}")
+                        .setMessage(r.description + boundNote)
+                        .setView(et)
+                        .setPositiveButton("保存") { _, _ ->
+                            val (ok, msg) = db.updateRuleWithAudit(r.key, et.text.toString(), "user", "总库手动调整")
+                            Toast.makeText(this@ToolHubActivity, msg, Toast.LENGTH_SHORT).show()
+                            if (ok) render()
+                        }
+                        .setNegativeButton("取消", null)
+                        .show()
+                },
+            )
+        }
+        bodyCol.addView(card)
+
+        val auditCard = ClaudeTheme.makeCard(this, dark)
+        auditCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "动态条例修改审计日志"))
+        val logs = db.listRuleAuditLogs(20)
+        if (logs.isEmpty()) {
+            auditCard.addView(ClaudeTheme.makeMutedText(this, dark, "尚无修改记录（AI 或你修改过任何规则后都会完整记录在此）。"))
+        } else {
+            val fmt = SimpleDateFormat("MM-dd HH:mm", Locale.US)
+            logs.forEach { a ->
+                auditCard.addView(
+                    ClaudeTheme.makeBodyText(
+                        this,
+                        dark,
+                        "• ${fmt.format(Date(a.createdAt))} [${a.actor}] `${a.ruleKey}`: `${a.oldValue}` → `${a.newValue}` (${a.reason})",
+                        12.5f,
+                    ).apply { setPadding(0, dp(4), 0, dp(4)) },
+                )
+            }
+        }
+        bodyCol.addView(auditCard)
+    }
+
+    private fun renderLockQuizPage(dark: Boolean, dp: (Int) -> Int) {
+        val db = YumaoDb.get(this)
+        val gateCard = ClaudeTheme.makeCard(this, dark)
+        gateCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "纯本地 10 题硬门禁解锁（无审批唯一通路）"))
+        gateCard.addView(ClaudeTheme.makeMutedText(this, dark, "为防半夜发呆破功，主页不放秒解冻。需答对 10 题且每题强制 3 秒防盲点冷却，通关后解冻并定死闹钟复冻。", 12.5f).apply { setPadding(0, 0, 0, dp(10)) })
+        gateCard.addView(
+            ClaudeTheme.makeTerracottaButton(this, "进入 10 题硬门禁解锁纯娱乐").apply {
+                setOnClickListener { startActivity(Intent(this@ToolHubActivity, QuizGateActivity::class.java)) }
+            },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) },
+        )
+        gateCard.addView(
+            ClaudeTheme.makeStoneButton(this, dark, "📥 导入外部 JSON / 纯文本题库 (当前共 ${db.quizBankCount()} 题)").apply {
+                setOnClickListener { showQuizImportDialog(dark, dp) }
+            },
+        )
+        bodyCol.addView(gateCard)
+
+        val shCard = ClaudeTheme.makeCard(this, dark)
+        shCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "Shizuku 纯娱乐静默冻结控制"))
+        val sw = Switch(this).apply {
+            text = "开启纯娱乐黑名单系统级灰显挂起"
+            setTextColor(ClaudeTheme.inkPrimary(dark))
+            isChecked = YumaoPrefs.shizukuFreezeEnabled(this@ToolHubActivity)
+            setOnCheckedChangeListener { _, on ->
+                YumaoPrefs.setShizukuFreezeEnabled(this@ToolHubActivity, on)
+                if (on) {
+                    EntertainmentFreezeController.freezeBlacklist(this@ToolHubActivity, "switch_on") { _, m ->
+                        main.post { Toast.makeText(this@ToolHubActivity, m, Toast.LENGTH_SHORT).show(); render() }
+                    }
+                } else {
+                    EntertainmentFreezeController.unfreezeAllForRecovery(this@ToolHubActivity, "switch_off") { _, m ->
+                        main.post { Toast.makeText(this@ToolHubActivity, m, Toast.LENGTH_SHORT).show(); render() }
+                    }
+                }
+            }
+        }
+        shCard.addView(sw, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
+        shCard.addView(ClaudeTheme.makeMutedText(this, dark, "最近执行状态：${EntertainmentFreezeController.lastStatus}", 12f).apply { setPadding(0, 0, 0, dp(10)) })
+
+        shCard.addView(
+            ClaudeTheme.makeStoneButton(this, dark, "勾选纯娱乐黑名单（当前 ${YumaoPrefs.blacklistPackages(this).size} 个）").apply {
+                setOnClickListener {
+                    showPackageMultiPicker(
+                        title = "勾选需冻结的纯娱乐软件（保护名单自动剔除）",
+                        currentSelected = YumaoPrefs.blacklistPackages(this@ToolHubActivity),
+                        filterOutProtected = true,
+                    ) { sel ->
+                        YumaoPrefs.setBlacklistPackages(this@ToolHubActivity, sel)
+                        EntertainmentFreezeController.freezeBlacklist(this@ToolHubActivity, "blacklist_edited")
+                        render()
+                    }
+                }
+            },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) },
+        )
+        shCard.addView(
+            ClaudeTheme.makeStoneButton(this, dark, "勾选正事学习工具统计与免冻 (${YumaoPrefs.studyToolPackages(this).size} 个)").apply {
+                setOnClickListener {
+                    showPackageMultiPicker(
+                        title = "正事工具列表（计入 L1 正事投入并受保护）",
+                        currentSelected = YumaoPrefs.studyToolPackages(this@ToolHubActivity),
+                        filterOutProtected = false,
+                    ) { sel ->
+                        YumaoPrefs.setStudyToolPackages(this@ToolHubActivity, sel)
+                        render()
+                    }
+                }
+            },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) },
+        )
+        shCard.addView(
+            ClaudeTheme.makeInkButton(this, dark, "🔓 应急兜底：解除全部应用冻结").apply {
+                setOnClickListener {
+                    AlertDialog.Builder(this@ToolHubActivity)
+                        .setTitle("确定解除全部系统挂起？")
+                        .setMessage("将对所有黑名单与已安装第三方应用执行 pm unsuspend 恢复正常打开。")
+                        .setPositiveButton("确认恢复") { _, _ ->
+                            EntertainmentFreezeController.unfreezeAllForRecovery(this@ToolHubActivity, "hub_recovery") { _, m ->
+                                main.post { Toast.makeText(this@ToolHubActivity, m, Toast.LENGTH_LONG).show(); render() }
+                            }
+                        }
+                        .setNegativeButton("取消", null)
+                        .show()
+                }
+            },
+        )
+        bodyCol.addView(shCard)
+    }
+
+    private fun showQuizImportDialog(dark: Boolean, dp: (Int) -> Int) {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(10), dp(18), dp(6)) }
+        val bankEt = ClaudeTheme.makeEditText(this, dark, "题库名称（如：资料分析错题集）")
+        val contentEt = ClaudeTheme.makeEditText(this, dark, "粘贴 JSON（兼容【名称/题目】）或带参考答案的纯文本选择题目…").apply {
+            minLines = 5
+            val clip = runCatching {
+                (getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)?.primaryClip?.getItemAt(0)?.coerceToText(this@ToolHubActivity)?.toString().orEmpty()
+            }.getOrDefault("")
+            if (clip.length > 30) setText(clip)
+        }
+        box.addView(bankEt, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
+        box.addView(contentEt)
+
+        AlertDialog.Builder(this)
+            .setTitle("导入纯本地题库")
+            .setView(box)
+            .setPositiveButton("解析并入库") { _, _ ->
+                val outcome = LocalQuizImporter.importQuestions(contentEt.text.toString(), bankEt.text.toString().trim().ifBlank { "用户导入题库" })
+                if (outcome.questions.isEmpty()) {
+                    Toast.makeText(this, "未解析到有效选择题（需含题干、至少 2 选项与答案字母）", Toast.LENGTH_LONG).show()
+                } else {
+                    YumaoDb.get(this).upsertQuizQuestions(outcome.bankName, outcome.questions)
+                    Toast.makeText(this, "成功导入 ${outcome.questions.size} 题（跳过 ${outcome.skippedCount} 条残缺题）", Toast.LENGTH_LONG).show()
+                    render()
+                }
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun renderMemoryPage(dark: Boolean, dp: (Int) -> Int) {
+        val db = YumaoDb.get(this)
+        val topCard = ClaudeTheme.makeCard(this, dark)
+        topCard.addView(ClaudeTheme.makeTerracottaButton(this, "📋 复制完整 Obsidian Markdown 日报").apply {
+            setOnClickListener {
+                val md = db.exportObsidianMarkdown()
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                cm?.setPrimaryClip(ClipData.newPlainText("语锚日报", md))
+                Toast.makeText(this@ToolHubActivity, "已复制本日完整账本、明细与口诀到剪贴板", Toast.LENGTH_LONG).show()
+            }
+        })
+        bodyCol.addView(topCard)
+
+        val listCard = ClaudeTheme.makeCard(this, dark)
+        val items = db.listMemories(limit = 50)
+        listCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "记忆、碎片、口诀与放风审批流 (${items.size})"))
+        if (items.isEmpty()) {
+            listCard.addView(ClaudeTheme.makeMutedText(this, dark, "暂无记录"))
+        } else {
+            items.forEachIndexed { idx, m ->
+                if (idx > 0) listCard.addView(ClaudeTheme.makeHairlineDivider(this, dark))
+                val stateTag = if (m.resolved) "✓ 已结" else "待办"
+                listCard.addView(
+                    ClaudeTheme.makeActionRowItem(
+                        this,
+                        dark,
+                        "[${m.kind}] ${m.title}",
+                        "${m.day} · $stateTag · ${m.content}",
+                        if (m.resolved) "✓" else "结项",
+                    ) {
+                        if (!m.resolved) {
+                            db.resolveMemory(m.id)
+                            render()
+                        }
+                    },
+                )
+            }
+        }
+        bodyCol.addView(listCard)
+    }
+
+    private fun renderApiPage(dark: Boolean, dp: (Int) -> Int) {
+        val card = ClaudeTheme.makeCard(this, dark)
+        card.addView(ClaudeTheme.makeSectionTitle(this, dark, "快速选择服务商模板"))
+        val presetRow = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val urlEt = ClaudeTheme.makeEditText(this, dark, "Base URL (如 https://api.deepseek.com/v1)").apply { setText(YumaoPrefs.apiBaseUrl(this@ToolHubActivity)) }
+        val keyEt = ClaudeTheme.makeEditText(this, dark, "API Key (sk-...)").apply { setText(YumaoPrefs.apiKey(this@ToolHubActivity)) }
+        val modelEt = ClaudeTheme.makeEditText(this, dark, "模型 ID (如 deepseek-chat / gemini-2.5-flash)").apply { setText(YumaoPrefs.apiModel(this@ToolHubActivity)) }
+
+        ApiProviderPresets.PRESETS.forEach { p ->
+            presetRow.addView(
+                ClaudeTheme.makeStoneButton(this, dark, "${p.name} · ${p.defaultModel}").apply {
+                    setOnClickListener {
+                        urlEt.setText(p.baseUrl)
+                        modelEt.setText(p.defaultModel)
+                    }
+                },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) },
+            )
+        }
+        card.addView(presetRow)
+        card.addView(urlEt, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
+        card.addView(keyEt, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
+        card.addView(modelEt, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) })
+
+        val btnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        btnRow.addView(
+            ClaudeTheme.makeTerracottaButton(this, "保存配置").apply {
+                setOnClickListener {
+                    YumaoPrefs.saveApiConfig(this@ToolHubActivity, urlEt.text.toString(), keyEt.text.toString(), modelEt.text.toString())
+                    Toast.makeText(this@ToolHubActivity, "已保存 API 配置", Toast.LENGTH_SHORT).show()
+                }
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) },
+        )
+        btnRow.addView(
+            ClaudeTheme.makeInkButton(this, dark, "拉取可选模型").apply {
+                setOnClickListener {
+                    val u = urlEt.text.toString().trim()
+                    val k = keyEt.text.toString().trim()
+                    if (k.isBlank()) {
+                        Toast.makeText(this@ToolHubActivity, "请先填写 API Key", Toast.LENGTH_SHORT).show()
+                        return@setOnClickListener
+                    }
+                    YumaoPrefs.saveApiConfig(this@ToolHubActivity, u, k, modelEt.text.toString())
+                    Toast.makeText(this@ToolHubActivity, "正在异步拉取模型列表…", Toast.LENGTH_SHORT).show()
+                    YumaoApiAgent.fetchModelsAsync(this@ToolHubActivity, u, k) { ok, list, msg ->
+                        main.post {
+                            if (!ok || list.isEmpty()) {
+                                Toast.makeText(this@ToolHubActivity, msg, Toast.LENGTH_LONG).show()
+                            } else {
+                                AlertDialog.Builder(this@ToolHubActivity)
+                                    .setTitle("选择模型 (${list.size} 个)")
+                                    .setItems(list.toTypedArray()) { _, which ->
+                                        val picked = list[which]
+                                        modelEt.setText(picked)
+                                        YumaoPrefs.saveApiConfig(this@ToolHubActivity, u, k, picked)
+                                        Toast.makeText(this@ToolHubActivity, "已切换模型：$picked", Toast.LENGTH_SHORT).show()
+                                    }
+                                    .show()
+                            }
+                        }
+                    }
+                }
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        card.addView(btnRow)
+        bodyCol.addView(card)
+
+        val nightCard = ClaudeTheme.makeCard(this, dark)
+        val nightSw = Switch(this).apply {
+            text = "每晚 21:30 推送温和复盘与 72h 排雷通知"
+            setTextColor(ClaudeTheme.inkPrimary(dark))
+            isChecked = YumaoPrefs.nightReminderEnabled(this@ToolHubActivity)
+            setOnCheckedChangeListener { _, on ->
+                YumaoPrefs.setNightReminderEnabled(this@ToolHubActivity, on)
+                RefreezeAlarmReceiver.scheduleNextNightReminder(this@ToolHubActivity)
+            }
+        }
+        nightCard.addView(nightSw)
+        bodyCol.addView(nightCard)
+    }
+
+    private fun showPackageMultiPicker(
+        title: String,
+        currentSelected: List<String>,
+        filterOutProtected: Boolean,
+        onSave: (List<String>) -> Unit,
+    ) {
+        val pm = packageManager
+        val installed = EntertainmentFreezeController.listInstalledThirdPartyPackages(this)
+            .filter { pkg -> !filterOutProtected || !ProtectedAppPolicy.isConstitutionalProtected(pkg, packageName) }
+        val pool = (installed + currentSelected).distinct()
+            .filter { pkg -> !filterOutProtected || !ProtectedAppPolicy.isConstitutionalProtected(pkg, packageName) }
+            .sorted()
+
+        val labels = pool.map { pkg ->
+            val name = runCatching {
+                val ai = if (Build.VERSION.SDK_INT >= 33) pm.getApplicationInfo(pkg, PackageManager.ApplicationInfoFlags.of(0))
+                else @Suppress("DEPRECATION") pm.getApplicationInfo(pkg, 0)
+                pm.getApplicationLabel(ai).toString()
+            }.getOrNull().orEmpty().ifBlank { pkg.substringAfterLast('.') }
+            "$name ($pkg)"
+        }.toTypedArray()
+
+        val checked = BooleanArray(pool.size) { pool[it] in currentSelected }
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setMultiChoiceItems(labels, checked) { _, which, isChecked ->
+                checked[which] = isChecked
+            }
+            .setPositiveButton("保存") { _, _ ->
+                val out = pool.filterIndexed { index, _ -> checked[index] }
+                onSave(out)
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    companion object {
+        const val EXTRA_PAGE = "page"
+        const val PAGE_HOME = "home"
+        const val PAGE_STATS = "stats"
+        const val PAGE_CAMPAIGNS = "campaigns"
+        const val PAGE_RULES = "rules"
+        const val PAGE_LOCK_QUIZ = "lock_quiz"
+        const val PAGE_MEMORY = "memory"
+        const val PAGE_API = "api"
+    }
+}

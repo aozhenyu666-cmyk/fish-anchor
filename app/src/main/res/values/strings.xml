@@ -1,12 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">语锚·静默</string>
-    <string name="a11y_service_label">语锚·静默 · 锁机与 Gemini 护航</string>
-    <string name="a11y_service_description">提供默认底网变砖锁、3分钟强制静默翻转、多窗口防绕过检测，以及一键切入 Gemini 文字/Live 的自动注入与点击。</string>
-    <string name="notif_listener_label">语锚·静默 · Live 通话态感知</string>
-    <string name="tile_label">语锚·静默</string>
-    <string name="shortcut_silence_short">3m 静默</string>
-    <string name="shortcut_silence_long">🔒 立即 3 分钟静默清脑</string>
-    <string name="shortcut_live_short">直冲 Live</string>
-    <string name="shortcut_live_long">🎙 启动 Gemini Live 盯梢</string>
+    <string name="app_name">语锚</string>
 </resources>

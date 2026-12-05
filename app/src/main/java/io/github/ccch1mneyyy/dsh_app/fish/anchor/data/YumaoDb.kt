@@ -1,0 +1,764 @@
+package io.github.ccch1mneyyy.dsh_app.fish.anchor.data
+
+import android.content.ContentValues
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorJson
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AppDailyUsage
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DailyUsageSummary
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EnergyMode
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GovernanceRuleEntry
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GovernanceRules
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.OfflineSeedBank
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RuleAuditRow
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UsageBucket
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+import kotlin.math.ceil
+
+data class CampaignRow(
+    val id: String,
+    val parentGoal: String,
+    val name: String,
+    val deadlineDate: String,
+    val unitLabel: String,
+    val energyMode: EnergyMode,
+    val task3dTitle: String,
+    val targetUnits: Int,
+    val doneUnits: Int,
+    val nearestDeadline: String,
+    val tomorrowFirstStep: String,
+    val lastPlanDay: String,
+    val lastReviewDay: String,
+    val isActive: Boolean,
+    val updatedAt: Long,
+) {
+    fun daysRemaining(nowWall: Long = System.currentTimeMillis()): Int? {
+        if (deadlineDate.isBlank()) return null
+        val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("Asia/Shanghai")
+        }
+        val target = runCatching { fmt.parse(deadlineDate)?.time }.getOrNull() ?: return null
+        val diff = target - nowWall
+        return ceil(diff.toDouble() / 86_400_000.0).toInt().coerceAtLeast(0)
+    }
+}
+
+data class ChatMessageRow(
+    val id: Long,
+    val day: String,
+    val role: String, // "user" | "assistant" | "system"
+    val content: String,
+    val toolBadges: List<String>,
+    val moodTag: String,
+    val createdAt: Long,
+)
+
+data class MemoryEntryRow(
+    val id: String,
+    val day: String,
+    val campaignId: String,
+    val kind: String, // "fragment" | "review" | "risk_72h" | "mistake_tip" | "unlock_gemini" | "unlock_quiz" | "micro_block"
+    val title: String,
+    val content: String,
+    val dueDate: String,
+    val deltaUnits: Int,
+    val resolved: Boolean,
+    val createdAt: Long,
+)
+
+/**
+ * Single Source of Truth 6-table SQLite database (`yumao_v7.db`) + `rule_audit_log`.
+ * Consolidates per-app usage, multi-campaigns, flexible dynamic rules, chat/tool logs,
+ * long-term memories/fragments, and pure-local quiz bank questions.
+ */
+class YumaoDb private constructor(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERSION) {
+
+    override fun onCreate(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS usage_daily_apps (
+                day TEXT NOT NULL,
+                pkg TEXT NOT NULL,
+                app_label TEXT NOT NULL,
+                bucket TEXT NOT NULL,
+                foreground_min INTEGER NOT NULL,
+                foreground_sec INTEGER NOT NULL DEFAULT 0,
+                launches_or_hits INTEGER NOT NULL DEFAULT 0,
+                last_updated_at INTEGER NOT NULL,
+                PRIMARY KEY (day, pkg)
+            )
+            """.trimIndent(),
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS campaigns_and_plans (
+                id TEXT PRIMARY KEY,
+                parent_goal TEXT NOT NULL DEFAULT '',
+                name TEXT NOT NULL,
+                deadline_date TEXT NOT NULL DEFAULT '',
+                unit_label TEXT NOT NULL DEFAULT '题',
+                energy_mode TEXT NOT NULL DEFAULT 'normal',
+                task_3d_title TEXT NOT NULL DEFAULT '',
+                target_units INTEGER NOT NULL DEFAULT 60,
+                done_units INTEGER NOT NULL DEFAULT 0,
+                nearest_deadline TEXT NOT NULL DEFAULT '',
+                tomorrow_first_step TEXT NOT NULL DEFAULT '',
+                last_plan_day TEXT NOT NULL DEFAULT '',
+                last_review_day TEXT NOT NULL DEFAULT '',
+                is_active INTEGER NOT NULL DEFAULT 0,
+                updated_at INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS governance_rules (
+                rule_key TEXT PRIMARY KEY,
+                value_str TEXT NOT NULL,
+                min_bound INTEGER,
+                max_bound INTEGER,
+                description TEXT NOT NULL,
+                updated_by TEXT NOT NULL DEFAULT 'system',
+                update_reason TEXT NOT NULL DEFAULT '',
+                updated_at INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS rule_audit_log (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                rule_key TEXT NOT NULL,
+                old_value TEXT NOT NULL,
+                new_value TEXT NOT NULL,
+                actor TEXT NOT NULL,
+                reason TEXT NOT NULL,
+                created_at INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS chat_and_tool_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                day TEXT NOT NULL,
+                role TEXT NOT NULL,
+                content TEXT NOT NULL,
+                tool_calls_json TEXT NOT NULL DEFAULT '[]',
+                mood_tag TEXT NOT NULL DEFAULT '',
+                created_at INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS memory_and_fragments (
+                id TEXT PRIMARY KEY,
+                day TEXT NOT NULL,
+                campaign_id TEXT NOT NULL DEFAULT '',
+                kind TEXT NOT NULL,
+                title TEXT NOT NULL,
+                content TEXT NOT NULL,
+                due_date TEXT NOT NULL DEFAULT '',
+                delta_units INTEGER NOT NULL DEFAULT 0,
+                resolved INTEGER NOT NULL DEFAULT 0,
+                created_at INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS quiz_questions (
+                id TEXT PRIMARY KEY,
+                bank_name TEXT NOT NULL,
+                topic TEXT NOT NULL,
+                stem TEXT NOT NULL,
+                options_json TEXT NOT NULL,
+                answer TEXT NOT NULL,
+                analysis TEXT NOT NULL,
+                wrong_count INTEGER NOT NULL DEFAULT 0,
+                last_seen_at INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent(),
+        )
+        seedInitialData(db)
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        onCreate(db)
+    }
+
+    private fun seedInitialData(db: SQLiteDatabase) {
+        val now = System.currentTimeMillis()
+        val today = todayKey(now)
+        // Seed default campaign if none exists
+        val activeCount = db.rawQuery("SELECT COUNT(*) FROM campaigns_and_plans", null).use { c ->
+            if (c.moveToFirst()) c.getInt(0) else 0
+        }
+        if (activeCount == 0) {
+            val cv = ContentValues().apply {
+                put("id", "camp_exam_default")
+                put("parent_goal", "资料分析+言语稳75%+ & 产出软件工程/测试实战简历")
+                put("name", "省考/事业编 + 求职")
+                put("deadline_date", "2026-03-15")
+                put("unit_label", "题")
+                put("energy_mode", EnergyMode.NORMAL_SPRINT.code)
+                put("task_3d_title", "资料分析基期/乘积辨析 + 言语成语 + 1页简历定稿")
+                put("target_units", 60)
+                put("done_units", 0)
+                put("nearest_deadline", "周四17:00核对省内岗位公告，每日问清次日家里做饭/陪诊安排")
+                put("tomorrow_first_step", "坐桌前翻开资料分析P14第1篇，直接开15m催命哨圈时间主体做前5题")
+                put("last_plan_day", today)
+                put("last_review_day", "")
+                put("is_active", 1)
+                put("updated_at", now)
+            }
+            db.insertWithOnConflict("campaigns_and_plans", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+        }
+        // Seed flexible governance rules
+        for (r in GovernanceRules.DEFAULT_RULES) {
+            val cv = ContentValues().apply {
+                put("rule_key", r.key)
+                put("value_str", r.valueStr)
+                if (r.minBound != null) put("min_bound", r.minBound) else putNull("min_bound")
+                if (r.maxBound != null) put("max_bound", r.maxBound) else putNull("max_bound")
+                put("description", r.description)
+                put("updated_by", r.updatedBy)
+                put("update_reason", r.updateReason)
+                put("updated_at", now)
+            }
+            db.insertWithOnConflict("governance_rules", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
+        }
+        // Seed 18 built-in quiz questions
+        for (q in OfflineSeedBank.QUESTIONS) {
+            val cv = ContentValues().apply {
+                put("id", q.id)
+                put("bank_name", OfflineSeedBank.BANK_NAME)
+                put("topic", q.topic)
+                put("stem", q.stem)
+                put("options_json", AnchorJson.encode(q.options))
+                put("answer", q.answer)
+                put("analysis", q.analysis)
+                put("wrong_count", 0)
+                put("last_seen_at", 0L)
+            }
+            db.insertWithOnConflict("quiz_questions", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
+        }
+    }
+
+    // ==================== Usage Telemetry ====================
+
+    fun replaceDayAppUsage(day: String, apps: List<AppDailyUsage>) {
+        val db = writableDatabase
+        val now = System.currentTimeMillis()
+        db.beginTransaction()
+        try {
+            db.delete("usage_daily_apps", "day = ?", arrayOf(day))
+            for (a in apps) {
+                val cv = ContentValues().apply {
+                    put("day", day)
+                    put("pkg", a.pkg)
+                    put("app_label", a.appLabel)
+                    put("bucket", a.bucket.name)
+                    put("foreground_min", a.foregroundMin)
+                    put("foreground_sec", a.foregroundSec)
+                    put("launches_or_hits", a.launchesOrHits)
+                    put("last_updated_at", now)
+                }
+                db.insertWithOnConflict("usage_daily_apps", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    fun listDayAppUsage(day: String): List<AppDailyUsage> {
+        val out = ArrayList<AppDailyUsage>()
+        readableDatabase.rawQuery(
+            "SELECT day, pkg, app_label, bucket, foreground_min, foreground_sec, launches_or_hits FROM usage_daily_apps WHERE day = ? ORDER BY foreground_sec DESC",
+            arrayOf(day),
+        ).use { c ->
+            while (c.moveToNext()) {
+                out.add(
+                    AppDailyUsage(
+                        day = c.getString(0),
+                        pkg = c.getString(1),
+                        appLabel = c.getString(2),
+                        bucket = UsageBucket.fromName(c.getString(3)),
+                        foregroundMin = c.getInt(4),
+                        foregroundSec = c.getInt(5),
+                        launchesOrHits = c.getInt(6),
+                    ),
+                )
+            }
+        }
+        return out
+    }
+
+    fun summarizeDays(days: Int = 7): List<DailyUsageSummary> {
+        val dayKeys = ArrayList<String>()
+        readableDatabase.rawQuery(
+            "SELECT DISTINCT day FROM usage_daily_apps ORDER BY day DESC LIMIT ?",
+            arrayOf(days.toString()),
+        ).use { c ->
+            while (c.moveToNext()) dayKeys.add(c.getString(0))
+        }
+        val active = activeCampaign()
+        val rules = rulesMap()
+        return dayKeys.map { d ->
+            val apps = listDayAppUsage(d)
+            var study = 0; var ai = 0; var grey = 0; var ent = 0; var hits = 0
+            for (a in apps) {
+                when (a.bucket) {
+                    UsageBucket.L1_STUDY -> study += a.foregroundMin
+                    UsageBucket.L2_AI -> ai += a.foregroundMin
+                    UsageBucket.L35_GREY_ZONE -> grey += a.foregroundMin
+                    UsageBucket.L4_ENTERTAINMENT -> {
+                        ent += a.foregroundMin
+                        hits += a.launchesOrHits
+                    }
+                    UsageBucket.OTHER -> Unit
+                }
+            }
+            DailyUsageSummary(
+                day = d,
+                studyMin = study,
+                aiMin = ai,
+                rawGreyZoneMin = grey,
+                exemptedWorkdayGreyMin = if (active.energyMode == EnergyMode.ERRAND_WORKDAY) {
+                    val startH = GovernanceRules.resolveInt(rules, GovernanceRules.KEY_WORKDAY_EXEMPT_START, 9)
+                    val endH = GovernanceRules.resolveInt(rules, GovernanceRules.KEY_WORKDAY_EXEMPT_END, 18)
+                    if (endH > startH) (grey * 2 / 3) else 0
+                } else 0,
+                entertainmentMin = ent,
+                blacklistAttempts = hits,
+                topApps = apps,
+            )
+        }
+    }
+
+    // ==================== Campaigns & Plans ====================
+
+    fun listCampaigns(): List<CampaignRow> {
+        val out = ArrayList<CampaignRow>()
+        readableDatabase.rawQuery(
+            "SELECT id, parent_goal, name, deadline_date, unit_label, energy_mode, task_3d_title, target_units, done_units, nearest_deadline, tomorrow_first_step, last_plan_day, last_review_day, is_active, updated_at FROM campaigns_and_plans ORDER BY is_active DESC, updated_at DESC",
+            null,
+        ).use { c ->
+            while (c.moveToNext()) {
+                out.add(
+                    CampaignRow(
+                        id = c.getString(0),
+                        parentGoal = c.getString(1),
+                        name = c.getString(2),
+                        deadlineDate = c.getString(3),
+                        unitLabel = c.getString(4),
+                        energyMode = EnergyMode.fromCode(c.getString(5)),
+                        task3dTitle = c.getString(6),
+                        targetUnits = c.getInt(7),
+                        doneUnits = c.getInt(8),
+                        nearestDeadline = c.getString(9),
+                        tomorrowFirstStep = c.getString(10),
+                        lastPlanDay = c.getString(11),
+                        lastReviewDay = c.getString(12),
+                        isActive = c.getInt(13) == 1,
+                        updatedAt = c.getLong(14),
+                    ),
+                )
+            }
+        }
+        return out
+    }
+
+    fun activeCampaign(): CampaignRow {
+        val list = listCampaigns()
+        return list.firstOrNull { it.isActive } ?: list.first()
+    }
+
+    fun upsertCampaign(row: CampaignRow, makeActive: Boolean = row.isActive) {
+        val db = writableDatabase
+        val now = System.currentTimeMillis()
+        db.beginTransaction()
+        try {
+            if (makeActive) {
+                db.execSQL("UPDATE campaigns_and_plans SET is_active = 0")
+            }
+            val cv = ContentValues().apply {
+                put("id", row.id)
+                put("parent_goal", row.parentGoal.take(300))
+                put("name", row.name.take(80))
+                put("deadline_date", row.deadlineDate.take(16))
+                put("unit_label", row.unitLabel.ifBlank { "题" }.take(12))
+                put("energy_mode", row.energyMode.code)
+                put("task_3d_title", row.task3dTitle.take(200))
+                put("target_units", row.targetUnits.coerceIn(1, 5000))
+                put("done_units", row.doneUnits.coerceAtLeast(0))
+                put("nearest_deadline", row.nearestDeadline.take(240))
+                put("tomorrow_first_step", row.tomorrowFirstStep.take(240))
+                put("last_plan_day", row.lastPlanDay)
+                put("last_review_day", row.lastReviewDay)
+                put("is_active", if (makeActive) 1 else 0)
+                put("updated_at", now)
+            }
+            db.insertWithOnConflict("campaigns_and_plans", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    fun setActiveCampaign(id: String) {
+        val db = writableDatabase
+        val now = System.currentTimeMillis()
+        db.beginTransaction()
+        try {
+            db.execSQL("UPDATE campaigns_and_plans SET is_active = 0")
+            db.execSQL("UPDATE campaigns_and_plans SET is_active = 1, updated_at = ? WHERE id = ?", arrayOf<Any>(now, id))
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    fun updateEnergyMode(mode: EnergyMode) {
+        val cur = activeCampaign()
+        upsertCampaign(cur.copy(energyMode = mode), makeActive = true)
+    }
+
+    // ==================== Flexible Governance Rules + Audit ====================
+
+    fun listRules(): List<GovernanceRuleEntry> {
+        val out = ArrayList<GovernanceRuleEntry>()
+        readableDatabase.rawQuery(
+            "SELECT rule_key, value_str, min_bound, max_bound, description, updated_by, update_reason, updated_at FROM governance_rules ORDER BY rule_key ASC",
+            null,
+        ).use { c ->
+            while (c.moveToNext()) {
+                out.add(
+                    GovernanceRuleEntry(
+                        key = c.getString(0),
+                        valueStr = c.getString(1),
+                        minBound = if (c.isNull(2)) null else c.getInt(2),
+                        maxBound = if (c.isNull(3)) null else c.getInt(3),
+                        description = c.getString(4),
+                        updatedBy = c.getString(5),
+                        updateReason = c.getString(6),
+                        updatedAt = c.getLong(7),
+                    ),
+                )
+            }
+        }
+        return out
+    }
+
+    fun rulesMap(): Map<String, GovernanceRuleEntry> = listRules().associateBy { it.key }
+
+    fun updateRuleWithAudit(
+        ruleKey: String,
+        newValue: String,
+        actor: String,
+        reason: String,
+        description: String? = null,
+    ): Pair<Boolean, String> {
+        val validation = GovernanceRules.validateRuleUpdate(ruleKey, newValue)
+        if (!validation.allowed) return false to validation.message
+
+        val db = writableDatabase
+        val now = System.currentTimeMillis()
+        val existing = rulesMap()[ruleKey.trim()]
+        val oldVal = existing?.valueStr ?: "(新建)"
+        val desc = description?.takeIf { it.isNotBlank() } ?: existing?.description ?: "动态扩展治理条例"
+
+        db.beginTransaction()
+        try {
+            val cv = ContentValues().apply {
+                put("rule_key", ruleKey.trim())
+                put("value_str", validation.normalizedValue)
+                if (existing?.minBound != null) put("min_bound", existing.minBound) else putNull("min_bound")
+                if (existing?.maxBound != null) put("max_bound", existing.maxBound) else putNull("max_bound")
+                put("description", desc)
+                put("updated_by", actor.take(32))
+                put("update_reason", reason.take(200))
+                put("updated_at", now)
+            }
+            db.insertWithOnConflict("governance_rules", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+
+            val audit = ContentValues().apply {
+                put("rule_key", ruleKey.trim())
+                put("old_value", oldVal)
+                put("new_value", validation.normalizedValue)
+                put("actor", actor.take(32))
+                put("reason", reason.take(240))
+                put("created_at", now)
+            }
+            db.insert("rule_audit_log", null, audit)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        return true to "已将 $ruleKey 调整为 ${validation.normalizedValue}"
+    }
+
+    fun listRuleAuditLogs(limit: Int = 30): List<RuleAuditRow> {
+        val out = ArrayList<RuleAuditRow>()
+        readableDatabase.rawQuery(
+            "SELECT id, rule_key, old_value, new_value, actor, reason, created_at FROM rule_audit_log ORDER BY id DESC LIMIT ?",
+            arrayOf(limit.toString()),
+        ).use { c ->
+            while (c.moveToNext()) {
+                out.add(
+                    RuleAuditRow(
+                        id = c.getLong(0),
+                        ruleKey = c.getString(1),
+                        oldValue = c.getString(2),
+                        newValue = c.getString(3),
+                        actor = c.getString(4),
+                        reason = c.getString(5),
+                        createdAt = c.getLong(6),
+                    ),
+                )
+            }
+        }
+        return out
+    }
+
+    // ==================== Chat & Tool Execution Logs ====================
+
+    fun appendChatMessage(
+        role: String,
+        content: String,
+        toolBadges: List<String> = emptyList(),
+        moodTag: String = "",
+        day: String = todayKey(),
+        createdAt: Long = System.currentTimeMillis(),
+    ): Long {
+        val cv = ContentValues().apply {
+            put("day", day)
+            put("role", role.take(16))
+            put("content", content.take(3000))
+            put("tool_calls_json", AnchorJson.encode(toolBadges))
+            put("mood_tag", moodTag.take(24))
+            put("created_at", createdAt)
+        }
+        return writableDatabase.insert("chat_and_tool_logs", null, cv)
+    }
+
+    fun recentChatMessages(limit: Int = 60): List<ChatMessageRow> {
+        val desc = ArrayList<ChatMessageRow>()
+        readableDatabase.rawQuery(
+            "SELECT id, day, role, content, tool_calls_json, mood_tag, created_at FROM chat_and_tool_logs ORDER BY id DESC LIMIT ?",
+            arrayOf(limit.toString()),
+        ).use { c ->
+            while (c.moveToNext()) {
+                val badges = (runCatching { AnchorJson.parse(c.getString(4)) as? List<*> }.getOrNull() ?: emptyList<Any?>())
+                    .mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.isNotEmpty() } }
+                desc.add(
+                    ChatMessageRow(
+                        id = c.getLong(0),
+                        day = c.getString(1),
+                        role = c.getString(2),
+                        content = c.getString(3),
+                        toolBadges = badges,
+                        moodTag = c.getString(5),
+                        createdAt = c.getLong(6),
+                    ),
+                )
+            }
+        }
+        return desc.reversed()
+    }
+
+    // ==================== Memory & Fragments ====================
+
+    fun saveMemory(
+        kind: String,
+        title: String,
+        content: String,
+        dueDate: String = "",
+        deltaUnits: Int = 0,
+        campaignId: String = "",
+        day: String = todayKey(),
+    ) {
+        val now = System.currentTimeMillis()
+        val id = "${kind}_${now.toString(36)}_${(title.hashCode() and 0xfff).toString(16)}"
+        val cv = ContentValues().apply {
+            put("id", id)
+            put("day", day)
+            put("campaign_id", campaignId.ifBlank { activeCampaign().id })
+            put("kind", kind.take(24))
+            put("title", title.take(120))
+            put("content", content.take(1500))
+            put("due_date", dueDate.take(24))
+            put("delta_units", deltaUnits)
+            put("resolved", 0)
+            put("created_at", now)
+        }
+        writableDatabase.insertWithOnConflict("memory_and_fragments", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    fun listMemories(kindFilter: String? = null, limit: Int = 50): List<MemoryEntryRow> {
+        val out = ArrayList<MemoryEntryRow>()
+        val sql = if (kindFilter.isNullOrBlank()) {
+            "SELECT id, day, campaign_id, kind, title, content, due_date, delta_units, resolved, created_at FROM memory_and_fragments ORDER BY resolved ASC, created_at DESC LIMIT ?"
+        } else {
+            "SELECT id, day, campaign_id, kind, title, content, due_date, delta_units, resolved, created_at FROM memory_and_fragments WHERE kind = ? ORDER BY resolved ASC, created_at DESC LIMIT ?"
+        }
+        val args = if (kindFilter.isNullOrBlank()) arrayOf(limit.toString()) else arrayOf(kindFilter, limit.toString())
+        readableDatabase.rawQuery(sql, args).use { c ->
+            while (c.moveToNext()) {
+                out.add(
+                    MemoryEntryRow(
+                        id = c.getString(0),
+                        day = c.getString(1),
+                        campaignId = c.getString(2),
+                        kind = c.getString(3),
+                        title = c.getString(4),
+                        content = c.getString(5),
+                        dueDate = c.getString(6),
+                        deltaUnits = c.getInt(7),
+                        resolved = c.getInt(8) == 1,
+                        createdAt = c.getLong(9),
+                    ),
+                )
+            }
+        }
+        return out
+    }
+
+    fun resolveMemory(id: String) {
+        writableDatabase.execSQL("UPDATE memory_and_fragments SET resolved = 1 WHERE id = ?", arrayOf(id))
+    }
+
+    fun countTodayBreaks(day: String = todayKey()): Int {
+        readableDatabase.rawQuery(
+            "SELECT COUNT(*) FROM memory_and_fragments WHERE day = ? AND kind IN ('unlock_gemini', 'unlock_quiz')",
+            arrayOf(day),
+        ).use { c ->
+            return if (c.moveToFirst()) c.getInt(0) else 0
+        }
+    }
+
+    // ==================== Quiz Bank ====================
+
+    fun quizBankCount(): Int {
+        readableDatabase.rawQuery("SELECT COUNT(*) FROM quiz_questions", null).use { c ->
+            return if (c.moveToFirst()) c.getInt(0) else 0
+        }
+    }
+
+    fun upsertQuizQuestions(bankName: String, list: List<OfflineSeedBank.SeedQuestion>) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            for (q in list) {
+                val cv = ContentValues().apply {
+                    put("id", q.id)
+                    put("bank_name", bankName.take(80))
+                    put("topic", q.topic.take(32))
+                    put("stem", q.stem.take(1200))
+                    put("options_json", AnchorJson.encode(q.options))
+                    put("answer", q.answer)
+                    put("analysis", q.analysis.take(800))
+                    put("wrong_count", 0)
+                    put("last_seen_at", 0L)
+                }
+                db.insertWithOnConflict("quiz_questions", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    fun pickNextQuizQuestion(excludeIds: Set<String>): OfflineSeedBank.SeedQuestion {
+        val all = ArrayList<OfflineSeedBank.SeedQuestion>()
+        readableDatabase.rawQuery(
+            "SELECT id, topic, stem, options_json, answer, analysis FROM quiz_questions ORDER BY wrong_count DESC, last_seen_at ASC LIMIT 80",
+            null,
+        ).use { c ->
+            while (c.moveToNext()) {
+                val opts = (runCatching { AnchorJson.parse(c.getString(3)) as? List<*> }.getOrNull() ?: emptyList<Any?>())
+                    .mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.isNotEmpty() } }
+                if (opts.size >= 2) {
+                    all.add(
+                        OfflineSeedBank.SeedQuestion(
+                            id = c.getString(0),
+                            topic = c.getString(1),
+                            stem = c.getString(2),
+                            options = opts,
+                            answer = c.getString(4),
+                            analysis = c.getString(5),
+                        ),
+                    )
+                }
+            }
+        }
+        val pool = all.ifEmpty { OfflineSeedBank.QUESTIONS }
+        val unseen = pool.filterNot { it.id in excludeIds }
+        return (if (unseen.isNotEmpty()) unseen else pool).random()
+    }
+
+    fun recordQuizAttempt(id: String, correct: Boolean) {
+        val now = System.currentTimeMillis()
+        if (correct) {
+            writableDatabase.execSQL("UPDATE quiz_questions SET last_seen_at = ? WHERE id = ?", arrayOf<Any>(now, id))
+        } else {
+            writableDatabase.execSQL("UPDATE quiz_questions SET wrong_count = wrong_count + 1, last_seen_at = ? WHERE id = ?", arrayOf<Any>(now, id))
+        }
+    }
+
+    fun exportObsidianMarkdown(day: String = todayKey()): String {
+        val c = activeCampaign()
+        val apps = listDayAppUsage(day)
+        val mems = listMemories(limit = 30)
+        val audits = listRuleAuditLogs(10)
+        val sb = StringBuilder()
+        sb.append("# 语锚日报 ($day)\n\n")
+        sb.append("- **当前战役**：${c.name}（死线 ${c.deadlineDate}｜3日死任务：${c.task3dTitle}｜进度 ${c.doneUnits}/${c.targetUnits}${c.unitLabel}）\n")
+        sb.append("- **72h 最近死线**：${c.nearestDeadline}\n")
+        sb.append("- **明日第 1 个 15m 起步动作**：${c.tomorrowFirstStep}\n\n")
+        if (apps.isNotEmpty()) {
+            sb.append("## 今日分 App 用时明细\n")
+            apps.take(20).forEach { a ->
+                sb.append("- [${a.bucket.label}] **${a.appLabel}** (`${a.pkg}`): ${a.foregroundMin}m (启动/触发 ${a.launchesOrHits}次)\n")
+            }
+            sb.append("\n")
+        }
+        if (mems.isNotEmpty()) {
+            sb.append("## 碎片、避坑口诀与审批记录\n")
+            mems.take(20).forEach { m ->
+                sb.append("- [${m.kind}] (${m.day}) **${m.title}**：${m.content}\n")
+            }
+            sb.append("\n")
+        }
+        if (audits.isNotEmpty()) {
+            sb.append("## 动态治理条例变更日志\n")
+            audits.forEach { a ->
+                sb.append("- `${a.ruleKey}`: `${a.oldValue}` → `${a.newValue}` (${a.actor}: ${a.reason})\n")
+            }
+        }
+        return sb.toString().trimEnd()
+    }
+
+    companion object {
+        private const val DB_NAME = "yumao_v7.db"
+        private const val DB_VERSION = 1
+
+        @Volatile private var instance: YumaoDb? = null
+
+        fun get(context: Context): YumaoDb =
+            instance ?: synchronized(this) {
+                instance ?: YumaoDb(context.applicationContext ?: context).also { instance = it }
+            }
+
+        fun todayKey(wallMs: Long = System.currentTimeMillis()): String =
+            SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("Asia/Shanghai")
+            }.format(Date(wallMs))
+    }
+}

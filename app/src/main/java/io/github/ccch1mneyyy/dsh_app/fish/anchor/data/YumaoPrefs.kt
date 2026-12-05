@@ -1,0 +1,139 @@
+package io.github.ccch1mneyyy.dsh_app.fish.anchor.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorJson
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
+
+/**
+ * Lightweight single-source SharedPreferences for V7 runtime clocks, API settings, and app lists.
+ */
+object YumaoPrefs {
+    private const val PREF_NAME = "yumao_v7_prefs"
+
+    private fun prefs(context: Context): SharedPreferences =
+        (context.applicationContext ?: context).getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+
+    fun shizukuFreezeEnabled(context: Context): Boolean =
+        prefs(context).getBoolean("shizuku_freeze_enabled", true)
+
+    fun setShizukuFreezeEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean("shizuku_freeze_enabled", enabled).apply()
+    }
+
+    fun nightReminderEnabled(context: Context): Boolean =
+        prefs(context).getBoolean("night_reminder_enabled", true)
+
+    fun setNightReminderEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean("night_reminder_enabled", enabled).apply()
+    }
+
+    fun blacklistPackages(context: Context): List<String> {
+        val raw = prefs(context).getString("blacklist_pkgs", null)
+            ?: return ProtectedAppPolicy.DEFAULT_L4_BLACKLIST
+        val parsed = (runCatching { AnchorJson.parse(raw) as? List<*> }.getOrNull() ?: emptyList<Any?>())
+            .mapNotNull { it as? String }
+        return ProtectedAppPolicy.sanitizeFreezeTargets(parsed, context.packageName, extraSafePackages(context))
+    }
+
+    fun setBlacklistPackages(context: Context, pkgs: List<String>) {
+        val clean = ProtectedAppPolicy.sanitizeFreezeTargets(pkgs, context.packageName, extraSafePackages(context))
+        prefs(context).edit().putString("blacklist_pkgs", AnchorJson.encode(clean)).apply()
+    }
+
+    fun extraSafePackages(context: Context): List<String> {
+        val raw = prefs(context).getString("extra_safe_pkgs", null) ?: return emptyList()
+        val parsed = (runCatching { AnchorJson.parse(raw) as? List<*> }.getOrNull() ?: emptyList<Any?>())
+            .mapNotNull { it as? String }
+        return ProtectedAppPolicy.sanitizePackageList(parsed, 128)
+    }
+
+    fun setExtraSafePackages(context: Context, pkgs: List<String>) {
+        val clean = ProtectedAppPolicy.sanitizePackageList(pkgs, 128)
+        prefs(context).edit().putString("extra_safe_pkgs", AnchorJson.encode(clean)).apply()
+    }
+
+    fun studyToolPackages(context: Context): List<String> {
+        val raw = prefs(context).getString("study_tool_pkgs", null)
+            ?: return ProtectedAppPolicy.DEFAULT_L1_STUDY_TOOLS
+        val parsed = (runCatching { AnchorJson.parse(raw) as? List<*> }.getOrNull() ?: emptyList<Any?>())
+            .mapNotNull { it as? String }
+        return ProtectedAppPolicy.sanitizePackageList(parsed, 128)
+    }
+
+    fun setStudyToolPackages(context: Context, pkgs: List<String>) {
+        val clean = ProtectedAppPolicy.sanitizePackageList(pkgs, 128)
+        prefs(context).edit().putString("study_tool_pkgs", AnchorJson.encode(clean)).apply()
+    }
+
+    // Wall-clock persisted temporary break window (alarm clock refreeze guard)
+    fun tempUnfreezeUntilWallMs(context: Context): Long =
+        prefs(context).getLong("temp_unfreeze_until_wall_ms", 0L)
+
+    fun setTempUnfreezeUntilWallMs(context: Context, untilWallMs: Long) {
+        prefs(context).edit().putLong("temp_unfreeze_until_wall_ms", untilWallMs).apply()
+    }
+
+    // Wall-clock persisted micro-block timer (strictly idempotent across Activity switches / kills)
+    fun microBlockEndWallMs(context: Context): Long =
+        prefs(context).getLong("micro_block_end_wall_ms", 0L)
+
+    fun microBlockLabel(context: Context): String =
+        prefs(context).getString("micro_block_label", "").orEmpty()
+
+    fun microBlockDurationMin(context: Context): Int =
+        prefs(context).getInt("micro_block_duration_min", 20)
+
+    fun setMicroBlockState(context: Context, endWallMs: Long, label: String, durationMin: Int) {
+        prefs(context).edit()
+            .putLong("micro_block_end_wall_ms", endWallMs)
+            .putString("micro_block_label", label)
+            .putInt("micro_block_duration_min", durationMin)
+            .apply()
+    }
+
+    fun clearMicroBlockState(context: Context) {
+        prefs(context).edit()
+            .putLong("micro_block_end_wall_ms", 0L)
+            .putString("micro_block_label", "")
+            .apply()
+    }
+
+    // Clipboard anti-duplicate probe hash
+    fun lastHandledClipHash(context: Context): String =
+        prefs(context).getString("last_handled_clip_hash", "").orEmpty()
+
+    fun setLastHandledClipHash(context: Context, hash: String) {
+        prefs(context).edit().putString("last_handled_clip_hash", hash).apply()
+    }
+
+    // Lightweight OpenAI-compatible API settings
+    fun apiBaseUrl(context: Context): String =
+        prefs(context).getString("api_base_url", "https://api.deepseek.com/v1").orEmpty()
+            .ifBlank { "https://api.deepseek.com/v1" }
+
+    fun apiKey(context: Context): String =
+        prefs(context).getString("api_key", "").orEmpty()
+
+    fun apiModel(context: Context): String =
+        prefs(context).getString("api_model", "deepseek-chat").orEmpty()
+            .ifBlank { "deepseek-chat" }
+
+    fun saveApiConfig(context: Context, baseUrl: String, apiKey: String, model: String) {
+        prefs(context).edit()
+            .putString("api_base_url", baseUrl.trim().ifBlank { "https://api.deepseek.com/v1" })
+            .putString("api_key", apiKey.trim())
+            .putString("api_model", model.trim().ifBlank { "deepseek-chat" })
+            .apply()
+    }
+
+    fun cachedModelList(context: Context): List<String> {
+        val raw = prefs(context).getString("cached_models_json", null) ?: return emptyList()
+        return (runCatching { AnchorJson.parse(raw) as? List<*> }.getOrNull() ?: emptyList<Any?>())
+            .mapNotNull { it as? String }
+    }
+
+    fun setCachedModelList(context: Context, models: List<String>) {
+        prefs(context).edit().putString("cached_models_json", AnchorJson.encode(models.take(150))).apply()
+    }
+}

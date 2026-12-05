@@ -199,6 +199,18 @@ object ShizukuProbeClient {
     fun probeRaw(context: Context): Pair<String?, String> =
         execInternal(context, YumaoShizukuUserService.PROBE_SCRIPT, YumaoShizukuUserService.TRANSACT_PROBE, null)
 
+    fun checkStatus(): Pair<Boolean, String> {
+        val binderAlive = runCatching {
+            Shizuku.pingBinder() || Shizuku.getBinder()?.isBinderAlive == true
+        }.getOrDefault(false)
+        if (!binderAlive) return false to "shizuku_offline"
+        val granted = runCatching {
+            Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
+        }.getOrDefault(false)
+        if (!granted) return false to "shizuku_ungranted"
+        return true to "shizuku_ready"
+    }
+
     fun runShellCommand(context: Context, script: String): Pair<String?, String> =
         execInternal(context, script, YumaoShizukuUserService.TRANSACT_EXEC, script)
 
