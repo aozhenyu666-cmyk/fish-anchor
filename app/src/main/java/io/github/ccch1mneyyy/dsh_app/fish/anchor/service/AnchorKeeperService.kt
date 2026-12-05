@@ -43,6 +43,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.overlay.CoordinateCalibratorOve
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.overlay.CueCapsuleOverlay
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.AnchorLockActivity
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.MainActivity
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.ProactivePromptActivity
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.QuickLaunchActivity
 import java.util.Locale
 
@@ -290,6 +291,18 @@ class AnchorKeeperService : Service() {
                 }
                 pulseHaptic(150L)
                 launchLockScreen(this, expiredPkg, out.reason)
+            }
+            AnchorAction.SHOW_PROACTIVE_POPUP -> {
+                if (!AnchorStore.ownUiResumed) {
+                    pulseHaptic(45L)
+                    val popIntent = Intent(this, ProactivePromptActivity::class.java).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    }
+                    val a11yOk = AnchorA11yService.instance?.launchIntent(popIntent) == true
+                    if (!a11yOk) {
+                        runCatching { startActivity(popIntent) }
+                    }
+                }
             }
             AnchorAction.SCHEDULE_RETRY_SILENCE_15M -> {
                 KeepAliveWatchdog.scheduleRetrySilenceAlarm(this, nowWall + cfg.retrySilenceDelayMin * 60_000L)

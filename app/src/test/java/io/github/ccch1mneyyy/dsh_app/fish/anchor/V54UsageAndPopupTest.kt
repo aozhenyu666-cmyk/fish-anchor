@@ -125,7 +125,7 @@ class V54UsageAndPopupTest {
         )
         assertEquals(PopupCardType.LONG_TERM_PRACTICE, pracDec.type)
 
-        // Random roll 35 with >= 3 inbox items -> INBOX_TRIAGE
+        // Random roll 45 with >= 3 inbox items -> INBOX_TRIAGE
         val frags = listOf(
             FragmentItem("1", "查社保"),
             FragmentItem("2", "买打印纸"),
@@ -139,9 +139,10 @@ class V54UsageAndPopupTest {
             dayKey = "2026-12-05",
             minuteOfDay = 15 * 60,
             nowWall = 1_100_000L,
-            roll = 35,
+            roll = 45,
             lastUsageAuditDay = "2026-12-05",
             lastPracticePromptDay = "2026-12-05",
+            lastDeptPromptDay = "2026-12-05",
         )
         assertEquals(PopupCardType.INBOX_TRIAGE, triageDec.type)
     }

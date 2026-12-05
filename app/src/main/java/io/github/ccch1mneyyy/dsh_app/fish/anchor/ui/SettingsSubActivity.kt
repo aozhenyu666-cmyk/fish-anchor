@@ -20,6 +20,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.a11y.AnchorA11yService
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.a11y.GeminiLauncher
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorConfig
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorState
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DepartmentId
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LiveCheckMode
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MaintenanceWindowPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PackageFreezePolicy
@@ -80,6 +81,7 @@ class SettingsSubActivity : Activity() {
             PAGE_JUDGE_API -> "双重验收 API 配置"
             PAGE_LEDGER -> "战绩账本与 Obsidian 导出"
             PAGE_USAGE -> "手机时长与 7 天时间损益"
+            PAGE_DEPARTMENTS -> "四部门监督库"
             else -> "高级与低频工具箱"
         }
         topBar.addView(
@@ -125,6 +127,7 @@ class SettingsSubActivity : Activity() {
             PAGE_JUDGE_API -> renderJudgeApiPage(dark, dp)
             PAGE_LEDGER -> renderLedgerPage(dark, dp)
             PAGE_USAGE -> renderUsagePage(dark, dp)
+            PAGE_DEPARTMENTS -> renderDepartmentsPage(dark, dp)
             else -> renderAdvancedPage(dark, dp)
         }
     }
@@ -303,15 +306,18 @@ class SettingsSubActivity : Activity() {
         bodyLayout.addView(freeCard)
 
         val climbCard = ClaudeTheme.makeCard(this, dark)
-        climbCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "爬坡期残血结转 & 随机抽查"))
+        climbCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "主动微弹窗 & 爬坡期残血"))
+        climbCard.addView(makeSwitchRow(dark, "非锁机时段随机主动弹窗（35–75m 浮动填表/复盘）", cfg.proactivePopupEnabled) { on ->
+            AnchorStore.updateConfig(this) { it.copy(proactivePopupEnabled = on) }
+        })
         climbCard.addView(makeSwitchRow(dark, "白昼随机静默抽查（45–110m 随机翻转）", cfg.randomSilenceEnabled) { on ->
             AnchorStore.updateConfig(this) { it.copy(randomSilenceEnabled = on) }
         })
-        climbCard.addView(ClaudeTheme.makeMutedText(this, dark, "残血结转（SCORE 30–59 分）默认发放 ${cfg.partialPassRewardMin} 分钟解冻喘息（点击切换 5m / 3m / 0m）：", 12.5f).apply {
+        climbCard.addView(ClaudeTheme.makeMutedText(this, dark, "残血结转（SCORE 30–59 分）默认发放 ${cfg.partialPassRewardMin} 分钟解冻喘息：", 12.5f).apply {
             setPadding(0, dp(6), 0, dp(6))
         })
         climbCard.addView(
-            ClaudeTheme.makeStoneButton(this, dark, "当前残血喘息：${cfg.partialPassRewardMin} 分钟").apply {
+            ClaudeTheme.makeStoneButton(this, dark, "当前残血喘息：${cfg.partialPassRewardMin} 分钟（点击切换）").apply {
                 setOnClickListener {
                     val nextVal = when (cfg.partialPassRewardMin) {
                         5 -> 3
@@ -320,6 +326,14 @@ class SettingsSubActivity : Activity() {
                     }
                     AnchorStore.updateConfig(this@SettingsSubActivity) { it.copy(partialPassRewardMin = nextVal) }
                     render()
+                }
+            },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) },
+        )
+        climbCard.addView(
+            ClaudeTheme.makeInkButton(this, dark, "立即预览一次主动浮窗").apply {
+                setOnClickListener {
+                    startActivity(Intent(this@SettingsSubActivity, ProactivePromptActivity::class.java))
                 }
             },
         )
@@ -411,11 +425,12 @@ class SettingsSubActivity : Activity() {
         val card = ClaudeTheme.makeCard(this, dark)
         card.addView(ClaudeTheme.makeSectionTitle(this, dark, "回执账本与断点审计"))
         card.addView(
-            ClaudeTheme.makeTerracottaButton(this, "📋 复制今日 Obsidian Markdown 日报（含手机时长）").apply {
+            ClaudeTheme.makeTerracottaButton(this, "复制今日 Obsidian Markdown 日报").apply {
                 setOnClickListener {
                     DailyUsageStatsCollector.refreshIfStale(this@SettingsSubActivity, 60_000L)
                     val sec = AnchorStore.usageHistory(this@SettingsSubActivity).toObsidianSection(day)
-                    val md = ledger.toObsidianMarkdown(day, queue.lastBreakpoint, sec)
+                    val deptSec = AnchorStore.departments(this@SettingsSubActivity).toObsidianSection(day)
+                    val md = ledger.toObsidianMarkdown(day, queue.lastBreakpoint, sec, deptSec)
                     GeminiLauncher.copyToClipboard(this@SettingsSubActivity, md, "语锚·静默 日报")
                     Toast.makeText(this@SettingsSubActivity, "已复制今日日报 Markdown", Toast.LENGTH_SHORT).show()
                 }
@@ -529,6 +544,73 @@ class SettingsSubActivity : Activity() {
             }
         }
         bodyLayout.addView(weekCard)
+    }
+
+    private fun renderDepartmentsPage(dark: Boolean, dp: (Int) -> Int) {
+        val day = AnchorStore.todayKey()
+        val deptState = AnchorStore.departments(this)
+        val usageSummary = AnchorStore.usageHistory(this).toBriefSummary(day)
+
+        val introCard = ClaudeTheme.makeCard(this, dark)
+        introCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "四部门监督库"))
+        introCard.addView(
+            ClaudeTheme.makeMutedText(
+                this,
+                dark,
+                "外部与 Gemini 交流，最终由语锚内置 Judge API 独立盲测验收流程含金量并沉淀结论。",
+                12.5f,
+            ),
+        )
+        bodyLayout.addView(introCard)
+
+        DepartmentId.entries.forEach { dept ->
+            val latest = deptState.latestFor(dept)
+            val passCnt = deptState.passedCountFor(dept)
+            val card = ClaudeTheme.makeCard(this, dark)
+            card.addView(
+                ClaudeTheme.makeSectionTitle(this, dark, "${dept.displayName} · 过审 $passCnt 次"),
+            )
+            card.addView(ClaudeTheme.makeMutedText(this, dark, dept.roleBrief, 12.5f).apply { setPadding(0, 0, 0, dp(6)) })
+            if (latest != null) {
+                card.addView(
+                    ClaudeTheme.makeBodyText(
+                        this,
+                        dark,
+                        "**最近结论 (${latest.score}分)：**${latest.keyTakeaway}",
+                        13f,
+                    ).apply { setPadding(0, 0, 0, dp(10)) },
+                )
+            }
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            row.addView(
+                ClaudeTheme.makeStoneButton(this, dark, "去 Gemini 沟通").apply {
+                    setOnClickListener {
+                        val brief = deptState.buildGeminiDeptBrief(
+                            dept = dept,
+                            day = day,
+                            usageSummary = usageSummary,
+                            activeBlockTitle = AnchorStore.queue(this@SettingsSubActivity).currentBlock()?.title.orEmpty(),
+                        )
+                        GeminiLauncher.copyToClipboard(this@SettingsSubActivity, brief, "语锚四部门·${dept.displayName}")
+                        GeminiLauncher.launchPlanPass(this@SettingsSubActivity)
+                    }
+                },
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) },
+            )
+            row.addView(
+                ClaudeTheme.makeInkButton(this, dark, "验收此过程").apply {
+                    setOnClickListener {
+                        startActivity(Intent(this@SettingsSubActivity, VerifySubmissionActivity::class.java).apply {
+                            putExtra(VerifySubmissionActivity.EXTRA_MODE, VerifySubmissionActivity.MODE_DEPT_AUDIT)
+                            putExtra(VerifySubmissionActivity.EXTRA_DEPT_ID, dept.id)
+                        })
+                    }
+                },
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+            )
+            card.addView(row)
+            bodyLayout.addView(card)
+        }
     }
 
     private fun renderAdvancedPage(dark: Boolean, dp: (Int) -> Int) {
@@ -731,6 +813,7 @@ class SettingsSubActivity : Activity() {
         const val PAGE_JUDGE_API = "judge_api"
         const val PAGE_LEDGER = "ledger"
         const val PAGE_USAGE = "usage"
+        const val PAGE_DEPARTMENTS = "departments"
         const val PAGE_ADVANCED = "advanced"
     }
 }

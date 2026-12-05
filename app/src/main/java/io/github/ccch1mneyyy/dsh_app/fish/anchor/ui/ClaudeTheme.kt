@@ -36,9 +36,9 @@ object ClaudeTheme {
     // Light (Warm Parchment) & Dark (Warm Obsidian) tokens
     fun bgColor(dark: Boolean): Int = Color.parseColor(if (dark) "#141413" else "#FAF9F5")
     fun cardColor(dark: Boolean): Int = Color.parseColor(if (dark) "#1F1E1C" else "#FFFFFF")
-    fun softPillColor(dark: Boolean): Int = Color.parseColor(if (dark) "#2B2926" else "#EFECE4")
-    fun hairlineColor(dark: Boolean): Int = Color.parseColor(if (dark) "#34312C" else "#E6E2D8")
-    fun buttonBorderColor(dark: Boolean): Int = Color.parseColor(if (dark) "#433F39" else "#DDD8CE")
+    fun softPillColor(dark: Boolean): Int = Color.parseColor(if (dark) "#2B2926" else "#F2EFE8")
+    fun hairlineColor(dark: Boolean): Int = Color.parseColor(if (dark) "#2E2B27" else "#EBE6DC")
+    fun buttonBorderColor(dark: Boolean): Int = Color.parseColor(if (dark) "#3F3B35" else "#E2DDD3")
     fun inkPrimary(dark: Boolean): Int = Color.parseColor(if (dark) "#F3F0E8" else "#1C1917")
     fun inkBody(dark: Boolean): Int = Color.parseColor(if (dark) "#DCD6CA" else "#292524")
     fun inkMuted(dark: Boolean): Int = Color.parseColor(if (dark) "#A0998E" else "#6E6A63")
@@ -91,7 +91,7 @@ object ClaudeTheme {
         }
     }
 
-    fun cardDrawable(context: Context, dark: Boolean, cornerDp: Int = 18): GradientDrawable = GradientDrawable().apply {
+    fun cardDrawable(context: Context, dark: Boolean, cornerDp: Int = 20): GradientDrawable = GradientDrawable().apply {
         shape = GradientDrawable.RECTANGLE
         cornerRadius = dp(context, cornerDp).toFloat()
         setColor(cardColor(dark))
@@ -181,14 +181,68 @@ object ClaudeTheme {
     fun makeCard(context: Context, dark: Boolean): LinearLayout = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
         background = cardDrawable(context, dark)
-        val p = dp(context, 16)
+        val p = dp(context, 18)
         setPadding(p, p, p, p)
         layoutParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT,
         ).apply {
-            bottomMargin = dp(context, 12)
+            bottomMargin = dp(context, 14)
         }
+    }
+
+    fun makeHairlineDivider(context: Context, dark: Boolean): View = View(context).apply {
+        setBackgroundColor(hairlineColor(dark))
+        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(context, 1).coerceAtLeast(1))
+    }
+
+    fun makeEyebrow(context: Context, dark: Boolean, label: String): TextView = TextView(context).apply {
+        text = label
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+        typeface = thickTitleTypeface()
+        letterSpacing = 0.06f
+        setTextColor(inkMuted(dark))
+        setPadding(dp(context, 4), dp(context, 4), 0, dp(context, 8))
+    }
+
+    fun makeActionRowItem(
+        context: Context,
+        dark: Boolean,
+        title: String,
+        subtitle: String,
+        trailing: String = "›",
+        onClick: () -> Unit,
+    ): LinearLayout = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        isClickable = true
+        isFocusable = true
+        setPadding(dp(context, 4), dp(context, 12), dp(context, 4), dp(context, 12))
+        val textCol = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        textCol.addView(TextView(context).apply {
+            text = title
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            typeface = thickTitleTypeface()
+            setTextColor(inkPrimary(dark))
+        })
+        if (subtitle.isNotBlank()) {
+            textCol.addView(TextView(context).apply {
+                text = subtitle
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                typeface = thickBodyTypeface()
+                setTextColor(inkMuted(dark))
+                setPadding(0, dp(context, 2), 0, 0)
+            })
+        }
+        addView(textCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        addView(TextView(context).apply {
+            text = trailing
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+            typeface = thickBodyTypeface()
+            setTextColor(inkMuted(dark))
+            setPadding(dp(context, 8), 0, dp(context, 2), 0)
+        })
+        setOnClickListener { onClick() }
     }
 
     fun makeDisplayTitle(context: Context, dark: Boolean, title: String, sizeSp: Float = 22f): TextView = TextView(context).apply {

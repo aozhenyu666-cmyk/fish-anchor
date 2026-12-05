@@ -26,6 +26,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.a11y.GeminiLauncher
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorState
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorStateMachine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DailyUsageSnapshot
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DepartmentId
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.OfflineSeedBank
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PackageFreezePolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PopupCardType
@@ -411,7 +412,7 @@ class AnchorLockActivity : Activity() {
             bottomMargin = dp(12)
         })
 
-        // Proactive Micro-Submit Popup Deck (renders Long-Term Practice, Usage Audit, or Inbox Triage above hero card when due/selected)
+        // Proactive Micro-Submit Popup Deck (renders Long-Term Practice, Usage Audit, 4-Dept Audit, or Inbox Triage)
         if (!popupCardSkippedThisVisit) {
             val deckDecision = ProactivePopupDeck.choosePopupCard(
                 planQueue = queue,
@@ -424,6 +425,8 @@ class AnchorLockActivity : Activity() {
                 roll = AnchorStore.flipRollSeed + st.silenceFlipCount + st.lockInterceptCount,
                 lastUsageAuditDay = AnchorStore.lastUsageAuditDay,
                 lastPracticePromptDay = AnchorStore.lastPracticePromptDay,
+                deptState = AnchorStore.departments(this),
+                lastDeptPromptDay = AnchorStore.lastDeptPromptDay,
             )
             if (deckDecision.type != PopupCardType.TASK_FOCUS) {
                 wrap.addView(buildProactiveMicroCard(dark, dp, deckDecision, day, usageSnap))
@@ -503,7 +506,7 @@ class AnchorLockActivity : Activity() {
         if (blockedPkg.isNotBlank() && PackageFreezePolicy.isPermitEligible(blockedPkg, cfg, packageName)) {
             val friendlyName = resolveAppLabel(blockedPkg)
             wrap.addView(
-                ClaudeTheme.makeInkButton(this, dark, "🎟 特批临时使用「$friendlyName」（写明用途 + 结合已用时长审批）").apply {
+                ClaudeTheme.makeInkButton(this, dark, "特批临时使用「$friendlyName」").apply {
                     setOnClickListener {
                         startActivity(Intent(this@AnchorLockActivity, VerifySubmissionActivity::class.java).apply {
                             putExtra(VerifySubmissionActivity.EXTRA_MODE, VerifySubmissionActivity.MODE_PERMIT)
@@ -517,8 +520,8 @@ class AnchorLockActivity : Activity() {
             )
         }
 
-        // Primary action 1: Direct Dual-Verification Submission Activity (never needs trapping into entertainment apps)
-        val verifyBtn = ClaudeTheme.makeTerracottaButton(this, "📋 提交双重验收（现场拍照 + 独立冷血 API 盲测）").apply {
+        // Primary action 1: Direct Dual-Verification Submission Activity
+        val verifyBtn = ClaudeTheme.makeTerracottaButton(this, "提交双重验收").apply {
             setOnClickListener {
                 startActivity(Intent(this@AnchorLockActivity, VerifySubmissionActivity::class.java).apply {
                     putExtra(VerifySubmissionActivity.EXTRA_MODE, VerifySubmissionActivity.MODE_VERIFY)
@@ -1085,6 +1088,51 @@ class AnchorLockActivity : Activity() {
                     )
                     card.addView(ops, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) })
                 }
+            }
+
+            PopupCardType.DEPT_AUDIT -> {
+                val dept = decision.deptTarget ?: DepartmentId.INFO_GATHER
+                card.addView(ClaudeTheme.makePillBadge(this, dark, "四部门随机监督 · ${dept.displayName}", ClaudeTheme.terracotta()).apply {
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                        bottomMargin = dp(8)
+                    }
+                })
+                card.addView(ClaudeTheme.makeMutedText(this, dark, dept.roleBrief, 12.5f).apply { setPadding(0, 0, 0, dp(8)) })
+                val ops = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                ops.addView(
+                    ClaudeTheme.makeStoneButton(this, dark, "去Gemini聊").apply {
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                        setOnClickListener {
+                            val deptState = AnchorStore.departments(this@AnchorLockActivity)
+                            val brief = deptState.buildGeminiDeptBrief(
+                                dept = dept,
+                                day = day,
+                                usageSummary = AnchorStore.usageHistory(this@AnchorLockActivity).toBriefSummary(day),
+                                activeBlockTitle = AnchorStore.queue(this@AnchorLockActivity).currentBlock()?.title.orEmpty(),
+                            )
+                            GeminiLauncher.copyToClipboard(this@AnchorLockActivity, brief, "语锚四部门·${dept.displayName}")
+                            AnchorStore.lastDeptPromptDay = day
+                            AnchorStore.persistRuntimeNow(this@AnchorLockActivity)
+                            GeminiLauncher.launchPlanPass(this@AnchorLockActivity) { ok -> if (ok) finish() }
+                        }
+                    },
+                    LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) },
+                )
+                ops.addView(
+                    ClaudeTheme.makeInkButton(this, dark, "提交过程验收").apply {
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                        setOnClickListener {
+                            AnchorStore.lastDeptPromptDay = day
+                            AnchorStore.persistRuntimeNow(this@AnchorLockActivity)
+                            startActivity(Intent(this@AnchorLockActivity, VerifySubmissionActivity::class.java).apply {
+                                putExtra(VerifySubmissionActivity.EXTRA_MODE, VerifySubmissionActivity.MODE_DEPT_AUDIT)
+                                putExtra(VerifySubmissionActivity.EXTRA_DEPT_ID, dept.id)
+                            })
+                        }
+                    },
+                    LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+                )
+                card.addView(ops, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) })
             }
 
             PopupCardType.TASK_FOCUS -> Unit

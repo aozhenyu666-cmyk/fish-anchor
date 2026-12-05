@@ -25,7 +25,10 @@ import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.a11y.GeminiLauncher
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorStateMachine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DepartmentId
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DeptAuditRecord
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.JudgeChallengeResult
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.JudgePermitResult
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.JudgeVerdictResult
@@ -72,6 +75,10 @@ class VerifySubmissionActivity : Activity() {
     private var calmWaitTargetPkg: String = ""
     private var calmWaitPurpose: String = ""
 
+    // 4-Dept Process Audit state
+    private var selectedDept: DepartmentId = DepartmentId.INFO_GATHER
+    private var deptSummaryEdit: EditText? = null
+
     private var evidenceEdit: EditText? = null
     private var answerEdit: EditText? = null
     private var purposeEdit: EditText? = null
@@ -111,7 +118,12 @@ class VerifySubmissionActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AnchorStore.init(this)
-        mode = intent?.getStringExtra(EXTRA_MODE)?.takeIf { it == MODE_PERMIT } ?: MODE_VERIFY
+        mode = when (intent?.getStringExtra(EXTRA_MODE)) {
+            MODE_PERMIT -> MODE_PERMIT
+            MODE_DEPT_AUDIT -> MODE_DEPT_AUDIT
+            else -> MODE_VERIFY
+        }
+        selectedDept = DepartmentId.fromId(intent?.getStringExtra(EXTRA_DEPT_ID))
         draftEvidence = intent?.getStringExtra(EXTRA_DRAFT_EVIDENCE).orEmpty()
         selectedPermitPkg = intent?.getStringExtra(EXTRA_TARGET_PKG).orEmpty().trim()
         val cfg = AnchorStore.config(this)
@@ -147,7 +159,15 @@ class VerifySubmissionActivity : Activity() {
             },
         )
         topBar.addView(
-            ClaudeTheme.makeSectionTitle(this, dark, if (mode == MODE_PERMIT) "特定应用高摩擦批准" else "独立双重冷血验收").apply {
+            ClaudeTheme.makeSectionTitle(
+                this,
+                dark,
+                when (mode) {
+                    MODE_PERMIT -> "特定应用临时特批"
+                    MODE_DEPT_AUDIT -> "四部门沟通过程验收"
+                    else -> "独立双重盲测验收"
+                },
+            ).apply {
                 setPadding(dp(12), 0, 0, 0)
             },
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
@@ -265,7 +285,11 @@ class VerifySubmissionActivity : Activity() {
             })
         }
 
-        if (mode == MODE_PERMIT) renderPermitMode(dark, dp) else renderVerifyMode(dark, dp)
+        when (mode) {
+            MODE_PERMIT -> renderPermitMode(dark, dp)
+            MODE_DEPT_AUDIT -> renderDeptAuditMode(dark, dp)
+            else -> renderVerifyMode(dark, dp)
+        }
     }
 
     private fun renderVerifyMode(dark: Boolean, dp: (Int) -> Int) {
@@ -714,16 +738,231 @@ class VerifySubmissionActivity : Activity() {
             }
         }
         KeepAliveWatchdog.schedulePermitExpireAlarm(this, pkg, nowWall + minutes * 60_000L)
-        Toast.makeText(this, "🎟 已特批 ${resolveAppLabel(pkg)} ${minutes} 分钟（${reason.take(40)}）", Toast.LENGTH_LONG).show()
+        Toast.makeText(this, "已特批 ${resolveAppLabel(pkg)} ${minutes} 分钟（${reason.take(40)}）", Toast.LENGTH_LONG).show()
         finish()
+    }
+
+    private fun renderDeptAuditMode(dark: Boolean, dp: (Int) -> Int) {
+        val cfg = AnchorStore.config(this)
+        val day = AnchorStore.todayKey()
+        val deptState = AnchorStore.departments(this)
+        val usageSummary = AnchorStore.usageHistory(this).toBriefSummary(day)
+
+        val topCard = ClaudeTheme.makeCard(this, dark)
+        topCard.addView(ClaudeTheme.makeMutedText(this, dark, "选择或切换沟通部门（四部门监督库 · 独立过程验收）", 12f))
+        topCard.addView(
+            ClaudeTheme.makeDisplayTitle(this, dark, selectedDept.displayName, 20f).apply {
+                setPadding(0, dp(4), 0, dp(4))
+            },
+        )
+        topCard.addView(ClaudeTheme.makeBodyText(this, dark, selectedDept.roleBrief, 13.5f).apply { setPadding(0, 0, 0, dp(10)) })
+
+        val rowSwitch = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        DepartmentId.entries.forEachIndexed { idx, d ->
+            val btn = if (d == selectedDept) ClaudeTheme.makeInkButton(this, dark, d.displayName) else ClaudeTheme.makeStoneButton(this, dark, d.displayName)
+            btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            btn.setPadding(dp(6), dp(6), dp(6), dp(6))
+            btn.setOnClickListener {
+                selectedDept = d
+                challengeQuestion = ""
+                challengeDeadlineElapsedMs = 0L
+                render()
+            }
+            rowSwitch.addView(
+                btn,
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (idx < DepartmentId.entries.lastIndex) marginEnd = dp(4)
+                },
+            )
+        }
+        topCard.addView(rowSwitch, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(10)
+        })
+        topCard.addView(
+            ClaudeTheme.makeStoneButton(this, dark, "去 Gemini 进行「${selectedDept.displayName}」沟通（自动带入上下文）").apply {
+                setOnClickListener {
+                    val brief = deptState.buildGeminiDeptBrief(
+                        dept = selectedDept,
+                        day = day,
+                        usageSummary = usageSummary,
+                        activeBlockTitle = AnchorStore.queue(this@VerifySubmissionActivity).currentBlock()?.title.orEmpty(),
+                    )
+                    GeminiLauncher.copyToClipboard(this@VerifySubmissionActivity, brief, "语锚四部门·${selectedDept.displayName}")
+                    GeminiLauncher.launchPlanPass(this@VerifySubmissionActivity)
+                }
+            },
+        )
+        bodyLayout.addView(topCard)
+
+        val formCard = ClaudeTheme.makeCard(this, dark)
+        formCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "第 1 步 · 提交 Gemini 沟通沉淀"))
+        val nowWall = System.currentTimeMillis()
+        val photoAgeSec = if (photoCapturedAtWallMs > 0L) ((nowWall - photoCapturedAtWallMs) / 1000L).toInt() else -1
+        val hasFreshPhoto = photoBase64 != null && photoAgeSec in 0..180
+        val camRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        camRow.addView(
+            ClaudeTheme.makeStoneButton(this, dark, if (hasFreshPhoto) "已拍截图 (${photoAgeSec}s)" else "现场拍笔记/屏幕").apply {
+                isEnabled = !inFlight
+                setOnClickListener { launchFreshCamera() }
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) },
+        )
+        camRow.addView(
+            ClaudeTheme.makeStoneButton(this, dark, "贴剪贴板").apply {
+                isEnabled = !inFlight
+                setOnClickListener {
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    val txt = cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)
+                        ?.coerceToText(this@VerifySubmissionActivity)?.toString().orEmpty().trim()
+                    if (txt.isNotEmpty()) {
+                        draftEvidence = txt
+                        deptSummaryEdit?.setText(txt)
+                    }
+                }
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        formCard.addView(camRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
+
+        val sumEdit = ClaudeTheme.makeEditText(this, dark, "概括你在 ${selectedDept.displayName} 中与 Gemini 讨论出的关键事实、数字、判断或取舍（≥20字）").apply {
+            minLines = 3; maxLines = 6; setText(draftEvidence)
+        }
+        deptSummaryEdit = sumEdit
+        formCard.addView(sumEdit, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) })
+
+        if (cfg.judgeApiKey.isNotBlank()) {
+            formCard.addView(
+                ClaudeTheme.makeTerracottaButton(this, if (inFlight) "冷血过程审计中…" else "提交 Judge API 过程盲测初审").apply {
+                    isEnabled = !inFlight
+                    setOnClickListener {
+                        val sum = sumEdit.text.toString().trim()
+                        draftEvidence = sum
+                        if (sum.length < 20 && !hasFreshPhoto) {
+                            statusError = true; statusMessage = "请写至少 20 字沟通所得实质内容（拒绝空话）或附带照片。"; render(); return@setOnClickListener
+                        }
+                        inFlight = true; statusError = false; statusMessage = "正由独立过程审计官生成盲测题…"; render()
+                        val imgB64 = if (hasFreshPhoto && cfg.judgeSupportsVision) photoBase64 else null
+                        JudgeApiClient.requestDeptChallenge(cfg, selectedDept, sum, imgB64) { ok, res, err ->
+                            inFlight = false
+                            if (!ok || res == null) { statusError = true; statusMessage = err; render(); return@requestDeptChallenge }
+                            when (res) {
+                                is JudgeChallengeResult.ParseError -> { statusError = true; statusMessage = res.message }
+                                is JudgeChallengeResult.ImmediateReject -> {
+                                    statusError = true
+                                    statusMessage = "过程初审被拒（${res.score}分）：${res.reason}"
+                                    challengeQuestion = ""; challengeDeadlineElapsedMs = 0L
+                                }
+                                is JudgeChallengeResult.AskChallenge -> {
+                                    statusError = false
+                                    statusMessage = "第 1 轮已受理，请直接回答下方细节盲测题："
+                                    challengeQuestion = res.question
+                                    challengeDeadlineElapsedMs = SystemClock.elapsedRealtime() + 90_000L
+                                }
+                            }
+                            render()
+                        }
+                    }
+                },
+            )
+        } else {
+            formCard.addView(
+                ClaudeTheme.makeTerracottaButton(this, "未配置 API Key · 本地防敷衍校验入库").apply {
+                    setOnClickListener {
+                        val sum = sumEdit.text.toString().trim()
+                        val filler = listOf("测试", "帮我过", "嗯", "还行", "知道了").any { sum.contains(it) }
+                        if (sum.length < 30 || filler) {
+                            statusError = true; statusMessage = "本地校验拒收：未配 API Key 时须写明至少 30 字具体事实/判断，禁止敷衍测试语。"; render(); return@setOnClickListener
+                        }
+                        val rec = DeptAuditRecord(
+                            id = "d_${System.currentTimeMillis().toString(36)}",
+                            deptId = selectedDept.id,
+                            atWall = System.currentTimeMillis(),
+                            day = day,
+                            geminiSummary = sum.take(400),
+                            challengeQ = "local_check",
+                            userAnswer = "",
+                            verdict = "LOCAL_AUDIT",
+                            score = 62,
+                            keyTakeaway = sum.take(60),
+                        )
+                        AnchorStore.updateDepartments(this@VerifySubmissionActivity) { it.recordAudit(rec) }
+                        Toast.makeText(this@VerifySubmissionActivity, "已记入【${selectedDept.displayName}】监督库", Toast.LENGTH_SHORT).show()
+                        finish()
+                    }
+                },
+            )
+        }
+        bodyLayout.addView(formCard)
+
+        if (challengeQuestion.isNotBlank()) {
+            val chCard = ClaudeTheme.makeCard(this, dark)
+            chCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "第 2 步 · 过程细节盲测"))
+            val remSec = ((challengeDeadlineElapsedMs - SystemClock.elapsedRealtime()).coerceAtLeast(0L) / 1000L).toInt()
+            val ctv = TextView(this).apply {
+                text = "作答倒计时：%02d:%02d".format(remSec / 60, remSec % 60)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f); typeface = ClaudeTheme.monoBoldTypeface()
+                setTextColor(ClaudeTheme.terracotta()); setPadding(0, 0, 0, dp(8))
+            }
+            challengeCountdownTv = ctv
+            chCard.addView(ctv)
+            chCard.addView(ClaudeTheme.makeDisplayTitle(this, dark, challengeQuestion, 17f).apply { setPadding(0, 0, 0, dp(10)) })
+            val ansEdit = ClaudeTheme.makeEditText(this, dark, "回答该追问以证实你真实参与并理解沟通内容").apply { minLines = 2; maxLines = 5 }
+            chCard.addView(ansEdit, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) })
+            chCard.addView(
+                ClaudeTheme.makeTerracottaButton(this, if (inFlight) "终审评分中…" else "提交盲测答案并归档").apply {
+                    isEnabled = !inFlight
+                    setOnClickListener {
+                        val ans = ansEdit.text.toString().trim()
+                        if (ans.length < 4) { Toast.makeText(this@VerifySubmissionActivity, "请认真作答（≥4字）", Toast.LENGTH_SHORT).show(); return@setOnClickListener }
+                        inFlight = true; statusError = false; statusMessage = "正由终审官裁决并提炼核心结论…"; render()
+                        JudgeApiClient.evaluateDeptChallenge(cfg, selectedDept, draftEvidence, challengeQuestion, ans) { ok, vRes, err ->
+                            inFlight = false
+                            if (!ok || vRes == null) { statusError = true; statusMessage = err; render(); return@evaluateDeptChallenge }
+                            when (vRes) {
+                                is JudgeVerdictResult.ParseError -> { statusError = true; statusMessage = vRes.message; render() }
+                                is JudgeVerdictResult.Decided -> {
+                                    if (vRes.verdict == "REJECT") {
+                                        challengeQuestion = ""; challengeDeadlineElapsedMs = 0L
+                                        statusError = true; statusMessage = "过程盲测未过（${vRes.score}分）：${vRes.reason}"; render()
+                                    } else {
+                                        val rec = DeptAuditRecord(
+                                            id = "d_${System.currentTimeMillis().toString(36)}",
+                                            deptId = selectedDept.id,
+                                            atWall = System.currentTimeMillis(),
+                                            day = day,
+                                            geminiSummary = draftEvidence.take(400),
+                                            challengeQ = challengeQuestion,
+                                            userAnswer = ans.take(300),
+                                            verdict = vRes.verdict,
+                                            score = vRes.score,
+                                            keyTakeaway = vRes.did.ifBlank { draftEvidence.take(60) },
+                                        )
+                                        AnchorStore.updateDepartments(this@VerifySubmissionActivity) { it.recordAudit(rec) }
+                                        Toast.makeText(
+                                            this@VerifySubmissionActivity,
+                                            "✓ 【${selectedDept.displayName}】过程验收 ${vRes.score} 分：${rec.keyTakeaway}",
+                                            Toast.LENGTH_LONG,
+                                        ).show()
+                                        finish()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+            )
+            bodyLayout.addView(chCard)
+        }
     }
 
     companion object {
         const val EXTRA_MODE = "mode"
         const val MODE_VERIFY = "verify"
         const val MODE_PERMIT = "permit"
+        const val MODE_DEPT_AUDIT = "dept_audit"
         const val EXTRA_DRAFT_EVIDENCE = "draftEvidence"
         const val EXTRA_TARGET_PKG = "targetPkg"
+        const val EXTRA_DEPT_ID = "deptId"
         private const val REQ_CAMERA_CAPTURE = 9101
     }
 }

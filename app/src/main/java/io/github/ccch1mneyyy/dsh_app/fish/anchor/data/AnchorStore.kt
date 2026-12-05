@@ -11,6 +11,8 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.BlackboxRun
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.BriefBuilder
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.BriefTemplate
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ClipboardProtocol
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DailyUsageSnapshot
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DeptSupervisionState
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DiagnosticBlackbox
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.FragmentItem
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.FragmentPacker
@@ -19,6 +21,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MaintenanceWindowPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NoncePoolState
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PlanQueueState
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PracticeState
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactivePopupDeck
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RandomPulsePolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UsageHistoryState
 import java.io.File
@@ -42,6 +45,7 @@ object AnchorStore {
     @Volatile private var cachedQueue = PlanQueueState()
     @Volatile private var cachedPractices = PracticeState()
     @Volatile private var cachedUsageHistory = UsageHistoryState()
+    @Volatile private var cachedDepartments = DeptSupervisionState()
     @Volatile private var cachedFragments = emptyList<FragmentItem>()
     @Volatile private var cachedTemplates = BriefTemplate.DEFAULTS
     @Volatile private var cachedNonces = NoncePoolState()
@@ -65,6 +69,7 @@ object AnchorStore {
     @Volatile var flipRollSeed: Int = 0
     @Volatile var lastUsageAuditDay: String = ""
     @Volatile var lastPracticePromptDay: String = ""
+    @Volatile var lastDeptPromptDay: String = ""
 
     fun init(context: Context) {
         if (initialized) return
@@ -77,6 +82,7 @@ object AnchorStore {
             cachedQueue = PlanQueueState.fromJson(readFile("queue.json"))
             cachedPractices = PracticeState.fromJson(readFile("practices.json"))
             cachedUsageHistory = UsageHistoryState.fromJson(readFile("usage_history.json"))
+            cachedDepartments = DeptSupervisionState.fromJson(readFile("departments.json"))
             cachedFragments = FragmentItem.decodeList(readFile("fragments.json"))
             cachedTemplates = BriefTemplate.decodeList(readFile("templates.json"))
             cachedNonces = NoncePoolState.fromJson(readFile("nonces.json")).pruned(System.currentTimeMillis())
@@ -117,6 +123,7 @@ object AnchorStore {
                 val winStart = if (!rebooted && dwellElapsed > 0L) (nowElapsed - dwellElapsed).coerceAtLeast(1L) else 0L
                 lastUsageAuditDay = (m["lastUsageAuditDay"] as? String).orEmpty()
                 lastPracticePromptDay = (m["lastPracticePromptDay"] as? String).orEmpty()
+                lastDeptPromptDay = (m["lastDeptPromptDay"] as? String).orEmpty()
                 AnchorRuntimeState(
                     state = restoredState,
                     stateEndsElapsedMs = endsAt,
@@ -139,7 +146,10 @@ object AnchorStore {
         val nextPulse = if (cfg.randomSilenceEnabled) {
             RandomPulsePolicy.computeNextPulseElapsedMs(nowElapsed, cfg)
         } else 0L
-        return base.copy(nextRandomPulseElapsedMs = nextPulse)
+        val nextProactive = if (cfg.proactivePopupEnabled) {
+            ProactivePopupDeck.computeNextProactivePopupElapsedMs(nowElapsed, cfg)
+        } else 0L
+        return base.copy(nextRandomPulseElapsedMs = nextPulse, nextProactivePopupElapsedMs = nextProactive)
     }
 
     fun persistRuntimeNow(context: Context) {
@@ -166,6 +176,7 @@ object AnchorStore {
                 "permitsUsedToday" to rt.permitsUsedToday,
                 "lastUsageAuditDay" to lastUsageAuditDay,
                 "lastPracticePromptDay" to lastPracticePromptDay,
+                "lastDeptPromptDay" to lastDeptPromptDay,
                 "lastReason" to rt.lastReason,
             )
             writeFile("state_runtime.json", AnchorJson.encode(map))
@@ -211,6 +222,13 @@ object AnchorStore {
                 )
             } else if (!enforced.randomSilenceEnabled) {
                 runtime = runtime.copy(nextRandomPulseElapsedMs = 0L)
+            }
+            if (enforced.proactivePopupEnabled && runtime.nextProactivePopupElapsedMs <= 0L) {
+                runtime = runtime.copy(
+                    nextProactivePopupElapsedMs = ProactivePopupDeck.computeNextProactivePopupElapsedMs(SystemClock.elapsedRealtime(), enforced),
+                )
+            } else if (!enforced.proactivePopupEnabled) {
+                runtime = runtime.copy(nextProactivePopupElapsedMs = 0L)
             }
             result = enforced to blocked
         }
@@ -263,6 +281,23 @@ object AnchorStore {
             val updated = transform(cachedUsageHistory)
             cachedUsageHistory = updated
             writeFile("usage_history.json", updated.toJson())
+            updated
+        }
+        notifyChanged()
+        return next
+    }
+
+    fun departments(context: Context): DeptSupervisionState {
+        init(context)
+        return cachedDepartments
+    }
+
+    fun updateDepartments(context: Context, transform: (DeptSupervisionState) -> DeptSupervisionState): DeptSupervisionState {
+        init(context)
+        val next = synchronized(lock) {
+            val updated = transform(cachedDepartments)
+            cachedDepartments = updated
+            writeFile("departments.json", updated.toJson())
             updated
         }
         notifyChanged()

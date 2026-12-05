@@ -85,6 +85,14 @@
             android:windowSoftInputMode="adjustResize" />
 
         <activity
+            android:name=".ui.ProactivePromptActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
             android:name=".ui.ShareIntakeActivity"
             android:excludeFromRecents="true"
             android:exported="true"

@@ -80,6 +80,10 @@ data class AnchorConfig(
     val randomMaxGapMin: Int = 110,
     val activeStartMin: Int = 7 * 60 + 30,
     val activeEndMin: Int = 23 * 60,
+    // Proactive standalone micro-submit popup (even when phone is unlocked)
+    val proactivePopupEnabled: Boolean = true,
+    val proactiveMinGapMin: Int = 35,
+    val proactiveMaxGapMin: Int = 75,
     // Fallback
     val fallbackQuizRequired: Int = 10,
     val fallbackFocusMin: Int = 15,
@@ -115,6 +119,8 @@ data class AnchorConfig(
     fun normalized(): AnchorConfig {
         val minGap = randomMinGapMin.coerceIn(15, 240)
         val maxGap = randomMaxGapMin.coerceIn(minGap, 360)
+        val pMin = proactiveMinGapMin.coerceIn(15, 180)
+        val pMax = proactiveMaxGapMin.coerceIn(pMin, 240)
         val cleanTools = PackageFreezePolicy.sanitizePackageList(toolWhitelistPackages, maxCount = 24)
         val toolSet = cleanTools.toSet()
         val cleanL1 = PackageFreezePolicy.sanitizeFreezeTargets(freezeBlacklistPackages)
@@ -156,6 +162,8 @@ data class AnchorConfig(
             randomMaxGapMin = maxGap,
             activeStartMin = activeStartMin.coerceIn(0, 1439),
             activeEndMin = activeEndMin.coerceIn(0, 1439),
+            proactiveMinGapMin = pMin,
+            proactiveMaxGapMin = pMax,
             fallbackQuizRequired = fallbackQuizRequired.coerceIn(3, 25),
             fallbackFocusMin = fallbackFocusMin.coerceIn(5, 60),
             fallbackRewardMin = fallbackRewardMin.coerceIn(0, 5),
@@ -220,6 +228,9 @@ data class AnchorConfig(
         "randomMaxGapMin" to randomMaxGapMin,
         "activeStartMin" to activeStartMin,
         "activeEndMin" to activeEndMin,
+        "proactivePopupEnabled" to proactivePopupEnabled,
+        "proactiveMinGapMin" to proactiveMinGapMin,
+        "proactiveMaxGapMin" to proactiveMaxGapMin,
         "fallbackQuizRequired" to fallbackQuizRequired,
         "fallbackFocusMin" to fallbackFocusMin,
         "fallbackRewardMin" to fallbackRewardMin,
@@ -332,6 +343,9 @@ data class AnchorConfig(
                 randomMaxGapMin = (m["randomMaxGapMin"] as? Number)?.toInt() ?: 110,
                 activeStartMin = (m["activeStartMin"] as? Number)?.toInt() ?: (7 * 60 + 30),
                 activeEndMin = (m["activeEndMin"] as? Number)?.toInt() ?: (23 * 60),
+                proactivePopupEnabled = m["proactivePopupEnabled"] != false,
+                proactiveMinGapMin = (m["proactiveMinGapMin"] as? Number)?.toInt() ?: 35,
+                proactiveMaxGapMin = (m["proactiveMaxGapMin"] as? Number)?.toInt() ?: 75,
                 fallbackQuizRequired = (m["fallbackQuizRequired"] as? Number)?.toInt() ?: 10,
                 fallbackFocusMin = (m["fallbackFocusMin"] as? Number)?.toInt() ?: 15,
                 fallbackRewardMin = (m["fallbackRewardMin"] as? Number)?.toInt() ?: 3,

@@ -240,6 +240,7 @@ data class AnchorLedger(
         day: String,
         lastBreakpoint: String = "",
         usageSection: String = "",
+        deptSection: String = "",
         tz: TimeZone = TimeZone.getTimeZone("Asia/Shanghai"),
     ): String {
         val st = statsFor(day)
@@ -276,6 +277,10 @@ data class AnchorLedger(
             if (usageSection.isNotBlank()) {
                 appendLine()
                 appendLine(usageSection.trim())
+            }
+            if (deptSection.isNotBlank()) {
+                appendLine()
+                appendLine(deptSection.trim())
             }
         }.trim()
     }

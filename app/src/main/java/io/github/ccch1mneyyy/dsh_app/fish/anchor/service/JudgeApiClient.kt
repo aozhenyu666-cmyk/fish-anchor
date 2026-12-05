@@ -4,6 +4,7 @@ import android.os.Handler
 import android.os.Looper
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorConfig
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorJson
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DepartmentId
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.JudgeChallengeResult
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.JudgePermitResult
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.JudgePromptBuilder
@@ -157,6 +158,60 @@ object JudgeApiClient {
             } else {
                 onResult(true, JudgePromptBuilder.parsePermitResponse(text, config.permitMaxMin), "")
             }
+        }
+    }
+
+    fun requestDeptChallenge(
+        config: AnchorConfig,
+        dept: DepartmentId,
+        geminiSummary: String,
+        photoBase64: String?,
+        onResult: (ok: Boolean, result: JudgeChallengeResult?, errorMsg: String) -> Unit,
+    ) {
+        val userPrompt = JudgePromptBuilder.buildDeptChallengeUserPrompt(
+            dept = dept,
+            geminiSummary = geminiSummary,
+            hasFreshPhoto = !photoBase64.isNullOrBlank(),
+        )
+        val userContent: Any = if (!photoBase64.isNullOrBlank() && config.judgeSupportsVision) {
+            listOf(
+                linkedMapOf("type" to "text", "text" to userPrompt),
+                linkedMapOf("type" to "image_url", "image_url" to linkedMapOf("url" to "data:image/jpeg;base64,$photoBase64")),
+            )
+        } else {
+            userPrompt
+        }
+        val messages = listOf(
+            linkedMapOf("role" to "system", "content" to JudgePromptBuilder.DEPT_CHALLENGE_SYSTEM_PROMPT),
+            linkedMapOf("role" to "user", "content" to userContent),
+        )
+        callChatAsync(config, messages) { ok, text, err ->
+            if (!ok) onResult(false, null, err)
+            else onResult(true, JudgePromptBuilder.parseChallengeResponse(text), "")
+        }
+    }
+
+    fun evaluateDeptChallenge(
+        config: AnchorConfig,
+        dept: DepartmentId,
+        geminiSummary: String,
+        challengeQuestion: String,
+        userAnswer: String,
+        onResult: (ok: Boolean, result: JudgeVerdictResult?, errorMsg: String) -> Unit,
+    ) {
+        val userPrompt = JudgePromptBuilder.buildDeptVerdictUserPrompt(
+            dept = dept,
+            geminiSummary = geminiSummary,
+            challengeQuestion = challengeQuestion,
+            userAnswer = userAnswer,
+        )
+        val messages = listOf(
+            linkedMapOf("role" to "system", "content" to JudgePromptBuilder.DEPT_VERDICT_SYSTEM_PROMPT),
+            linkedMapOf("role" to "user", "content" to userPrompt),
+        )
+        callChatAsync(config, messages) { ok, text, err ->
+            if (!ok) onResult(false, null, err)
+            else onResult(true, JudgePromptBuilder.parseVerdictResponse(text, isPivotFlag = false, todayGrantedMin = 0, config = config), "")
         }
     }
 

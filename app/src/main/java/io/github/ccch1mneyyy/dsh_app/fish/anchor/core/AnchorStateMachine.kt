@@ -23,6 +23,7 @@ enum class AnchorAction {
     UNFREEZE_FOR_FREE_WINDOW,
     FREE_WINDOW_ENDED_REFREEZE_SILENCE,
     EXPIRE_PERMIT_REFREEZE,
+    SHOW_PROACTIVE_POPUP,
     SCHEDULE_RETRY_SILENCE_15M,
     PULL_LIVE,
     RECONNECT_LIVE_DIRECT,
@@ -48,6 +49,7 @@ data class AnchorRuntimeState(
     val lastMediaWarnElapsedMs: Long = 0L,
     val lastTriggeredScheduleKey: String = "",
     val nextRandomPulseElapsedMs: Long = 0L,
+    val nextProactivePopupElapsedMs: Long = 0L,
     val fallbackSolvedCount: Int = 0,
     val fallbackFocusEndsElapsedMs: Long = 0L,
     val activePermitPkg: String = "",
@@ -706,6 +708,24 @@ object AnchorStateMachine {
             )
         } else if (rt.violationEnteredElapsedMs != 0L) {
             rt = rt.copy(violationEnteredElapsedMs = 0L)
+        }
+
+        // 6. Unlocked & focus proactive micro-submit popup trigger (35–75m daytime random cadence)
+        val canProactive = cfg.proactivePopupEnabled &&
+            input.signals.screenOn &&
+            !input.ownUiResumed &&
+            !input.calibratorShowing &&
+            !FreeWindowPolicy.isInNightHardLock(input.minuteOfDay, cfg) &&
+            (rt.state == AnchorState.IDLE_STANDBY || rt.state == AnchorState.FOCUS_BLOCK || rt.state == AnchorState.FREE_WINDOW) &&
+            rt.nextProactivePopupElapsedMs in 1L..now &&
+            effectiveActivePermitPkg(rt, now).isEmpty()
+        if (canProactive) {
+            val nextAt = ProactivePopupDeck.computeNextProactivePopupElapsedMs(now, cfg)
+            return AnchorTickOutput(
+                nextRuntime = rt.copy(nextProactivePopupElapsedMs = nextAt, lastReason = "proactive_popup_trigger"),
+                action = AnchorAction.SHOW_PROACTIVE_POPUP,
+                reason = "proactive_popup_trigger",
+            )
         }
 
         return AnchorTickOutput(
