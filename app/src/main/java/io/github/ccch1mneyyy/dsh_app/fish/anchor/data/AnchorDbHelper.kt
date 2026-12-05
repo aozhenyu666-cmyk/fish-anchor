@@ -58,6 +58,8 @@ class AnchorDbHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, null
                 duration_min INTEGER NOT NULL,
                 blocks_json TEXT NOT NULL,
                 checkpoints_json TEXT NOT NULL,
+                start_time TEXT NOT NULL DEFAULT '',
+                wake_action TEXT NOT NULL DEFAULT '',
                 is_default INTEGER NOT NULL DEFAULT 0,
                 updated_at INTEGER NOT NULL
             )
@@ -142,6 +144,10 @@ class AnchorDbHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, null
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 3) {
+            runCatching { db.execSQL("ALTER TABLE playbooks ADD COLUMN start_time TEXT NOT NULL DEFAULT ''") }
+            runCatching { db.execSQL("ALTER TABLE playbooks ADD COLUMN wake_action TEXT NOT NULL DEFAULT ''") }
+        }
         onCreate(db)
     }
 
@@ -153,6 +159,8 @@ class AnchorDbHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, null
             put("duration_min", preset.defaultMin)
             put("blocks_json", preset.blocksJson())
             put("checkpoints_json", preset.checkpointsJson())
+            put("start_time", preset.startTime)
+            put("wake_action", preset.wakeAction)
             put("is_default", if (isDefault) 1 else 0)
             put("updated_at", now)
         }
@@ -163,7 +171,7 @@ class AnchorDbHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, null
         val out = ArrayList<PlaybookPreset>()
         val db = readableDatabase
         db.rawQuery(
-            "SELECT id, name, mode, duration_min, blocks_json, checkpoints_json FROM playbooks ORDER BY is_default DESC, updated_at DESC",
+            "SELECT id, name, mode, duration_min, blocks_json, checkpoints_json, start_time, wake_action FROM playbooks ORDER BY is_default DESC, updated_at DESC",
             null,
         ).use { c ->
             while (c.moveToNext()) {
@@ -174,7 +182,20 @@ class AnchorDbHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, null
                 val blocks = PlaybookPreset.decodeBlocks(c.getString(4))
                     .ifEmpty { listOf(PlanBlock("${id}_b1", name, dur.coerceIn(10, 180), "提交产出与盲点答辩", 10)) }
                 val cps = PlaybookPreset.decodeCheckpoints(c.getString(5))
-                out.add(PlaybookPreset(id = id, name = name, mode = mode, defaultMin = dur, blocks = blocks, checkpoints = cps))
+                val startTime = c.getString(6).orEmpty()
+                val wakeAction = c.getString(7).orEmpty()
+                out.add(
+                    PlaybookPreset(
+                        id = id,
+                        name = name,
+                        mode = mode,
+                        defaultMin = dur,
+                        blocks = blocks,
+                        checkpoints = cps,
+                        startTime = startTime,
+                        wakeAction = wakeAction,
+                    ),
+                )
             }
         }
         return if (out.isEmpty()) GovernanceProtocol.DEFAULT_PLAYBOOKS else out
@@ -469,6 +490,6 @@ class AnchorDbHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, null
 
     companion object {
         private const val DB_NAME = "fish_anchor_v6.db"
-        private const val DB_VERSION = 2
+        private const val DB_VERSION = 3
     }
 }

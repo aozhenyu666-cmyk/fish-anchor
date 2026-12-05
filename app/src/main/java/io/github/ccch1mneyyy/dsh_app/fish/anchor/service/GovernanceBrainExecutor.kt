@@ -9,6 +9,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.a11y.AnchorA11yService
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.a11y.GeminiLauncher
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorState
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorStateMachine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AutopilotTrigger
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.BrainDecision
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.BrainToolCall
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.BrainToolType
@@ -186,6 +187,84 @@ object GovernanceBrainExecutor {
             outMsg
         }
     }
+
+    fun triggerAutopilotSlot(context: Context, trigger: AutopilotTrigger): String {
+        val app = context.applicationContext ?: context
+        AnchorStore.init(app)
+        val nowElapsed = SystemClock.elapsedRealtime()
+        val nowWall = System.currentTimeMillis()
+        val day = AnchorStore.todayKey(nowWall)
+
+        val effectivePreset = if (trigger.downshifted) {
+            trigger.preset.copy(
+                mode = "FOCUS_BLOCK",
+                defaultMin = trigger.effectiveMinutes,
+                blocks = listOf(
+                    PlanBlock(
+                        id = "warm_${trigger.preset.id}",
+                        title = "保底降档热身：${trigger.preset.name}",
+                        durationMin = trigger.effectiveMinutes,
+                        deliverable = "先完成 ${trigger.effectiveMinutes}m 物理起步即可，绝不摆烂废天",
+                        rewardMin = 5,
+                    ),
+                ),
+            )
+        } else {
+            trigger.preset.copy(defaultMin = trigger.effectiveMinutes)
+        }
+        val startSummary = startPlaybookPreset(app, effectivePreset)
+        val modalTitle = if (trigger.downshifted) {
+            "自动保底降档启动：${trigger.preset.name}（15m 热身）"
+        } else {
+            "到点自动拉起：${trigger.preset.name}（${trigger.preset.startTime}）"
+        }
+        AnchorStore.updateRuntime(app) { rt ->
+            rt.copy(
+                autopilotDayKey = day,
+                triggeredAutopilotSlotIds = (rt.triggeredAutopilotSlotIds + trigger.slotId).distinct().takeLast(32),
+                pendingWakeProofTitle = modalTitle,
+                wakeProofAttempts = 1,
+                wakeProofRepromptElapsedMs = nowElapsed + AnchorStateMachine.WAKE_PROOF_REPROMPT_MS,
+                autopilotLastTriggeredElapsedMs = nowElapsed,
+                lastReason = "autopilot_${trigger.preset.id}",
+            )
+        }
+        val modal = buildWakeProofModal(
+            title = modalTitle,
+            wakeAction = trigger.wakeAction,
+            attempt = 1,
+            downshifted = trigger.downshifted,
+            durationMin = trigger.effectiveMinutes,
+        )
+        AnchorStore.db(app).appendBrainMessage(
+            day = day,
+            role = "proactive",
+            content = "⏰ 全天自动排班触发「${trigger.preset.name}」(${trigger.effectiveMinutes}m)：${trigger.wakeAction}",
+            badges = listOf(if (trigger.downshifted) "⚡ 自动降档15m保底" else "⏰ 到点自动开跑"),
+        )
+        launchPopupActivity(app, modal)
+        return startSummary
+    }
+
+    fun buildWakeProofModal(
+        title: String,
+        wakeAction: String,
+        attempt: Int,
+        downshifted: Boolean,
+        durationMin: Int,
+    ): DynamicModalSpec = DynamicModalSpec(
+        modalKind = DynamicModalSpec.KIND_PROACTIVE_PROBE,
+        badge = if (downshifted) "全天排班 · 15m降档保底 ($attempt/${AnchorStateMachine.MAX_WAKE_PROOF_ATTEMPTS})" else "全天排班 · 物理唤醒确认 ($attempt/${AnchorStateMachine.MAX_WAKE_PROOF_ATTEMPTS})",
+        title = title,
+        body = "【物理起手动作（${durationMin}m）】\n$wakeAction\n\n未点确认前每 5 分钟重弹提醒（满 3 次未起手记为本段爽约，下段自动降档 15m 保底）。",
+        options = listOf(
+            ModalOption("confirm_wake", "✓ 我已完成起手动作，开始计时", "confirm_wake"),
+            ModalOption("brick_10", "🧱 状态太差！先变砖 10 分钟清脑", "brick_10"),
+        ),
+        inputHint = "可选：写 1 句话记录你刚翻开的页码或物理动作",
+        requireInput = false,
+        lockDismissSec = 6,
+    )
 
     fun runAutonomousPatrol(context: Context, openFloatingModal: Boolean = true, onDone: ((launchedDynamic: Boolean) -> Unit)? = null) {
         val app = context.applicationContext ?: context

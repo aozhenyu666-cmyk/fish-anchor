@@ -141,6 +141,12 @@ object AnchorStore {
                 val examCps = (m["examCheckpoints"] as? List<*>)
                     ?.mapNotNull { (it as? String)?.trim()?.takeIf { s -> s.isNotEmpty() } }
                     ?: emptyList()
+                val triggeredSlots = (m["triggeredAutopilotSlotIds"] as? List<*>)
+                    ?.mapNotNull { (it as? String)?.trim()?.takeIf { s -> s.isNotEmpty() } }
+                    ?: emptyList()
+                val wakeRemMs = ((m["wakeProofRepromptRemainingMs"] as? Number)?.toLong() ?: 0L).coerceAtLeast(0L)
+                val wakeAt = if (!rebooted && wakeRemMs > 0L) nowElapsed + wakeRemMs else 0L
+                val wakeTitle = if (!rebooted) (m["pendingWakeProofTitle"] as? String).orEmpty() else ""
                 AnchorRuntimeState(
                     state = restoredState,
                     stateEndsElapsedMs = endsAt,
@@ -163,6 +169,12 @@ object AnchorStore {
                     nextExamHeartbeatElapsedMs = nextHbAt,
                     consecutiveModalSkips = ((m["consecutiveModalSkips"] as? Number)?.toInt() ?: 0).coerceAtLeast(0),
                     pendingModalJson = (m["pendingModalJson"] as? String).orEmpty(),
+                    autopilotDayKey = (m["autopilotDayKey"] as? String).orEmpty(),
+                    triggeredAutopilotSlotIds = triggeredSlots,
+                    missedSlotsToday = ((m["missedSlotsToday"] as? Number)?.toInt() ?: 0).coerceAtLeast(0),
+                    pendingWakeProofTitle = wakeTitle,
+                    wakeProofAttempts = if (wakeTitle.isNotBlank()) ((m["wakeProofAttempts"] as? Number)?.toInt() ?: 0).coerceAtLeast(0) else 0,
+                    wakeProofRepromptElapsedMs = wakeAt,
                 )
             }
         }
@@ -207,6 +219,12 @@ object AnchorStore {
                 "nextExamHeartbeatRemainingMs" to (rt.nextExamHeartbeatElapsedMs - nowElapsed).coerceAtLeast(0L),
                 "consecutiveModalSkips" to rt.consecutiveModalSkips,
                 "pendingModalJson" to rt.pendingModalJson,
+                "autopilotDayKey" to rt.autopilotDayKey,
+                "triggeredAutopilotSlotIds" to rt.triggeredAutopilotSlotIds,
+                "missedSlotsToday" to rt.missedSlotsToday,
+                "pendingWakeProofTitle" to rt.pendingWakeProofTitle,
+                "wakeProofAttempts" to rt.wakeProofAttempts,
+                "wakeProofRepromptRemainingMs" to (rt.wakeProofRepromptElapsedMs - nowElapsed).coerceAtLeast(0L),
             )
             writeFile("state_runtime.json", AnchorJson.encode(map))
         }

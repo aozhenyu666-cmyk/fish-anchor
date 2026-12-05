@@ -96,5 +96,20 @@ class AnchorDeviceAdminReceiver : DeviceAdminReceiver() {
             context.packageManager.getPackageInfo("com.rosan.dhizuku", 0)
             true
         }.getOrDefault(false)
+
+        fun clearDeviceOwner(context: Context): Pair<Boolean, String> {
+            val app = context.applicationContext ?: context
+            if (!isDeviceOwner(app)) return true to "not_device_owner"
+            val dpm = app.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
+                ?: return false to "dpm_null"
+            return runCatching {
+                setSelfUninstallBlocked(app, false)
+                @Suppress("DEPRECATION")
+                dpm.clearDeviceOwnerApp(app.packageName)
+                true to "cleared"
+            }.getOrElse { e ->
+                false to "clear_err:${e.javaClass.simpleName}"
+            }
+        }
     }
 }

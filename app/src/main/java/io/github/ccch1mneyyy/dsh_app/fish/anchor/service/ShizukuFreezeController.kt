@@ -65,13 +65,23 @@ object ShizukuFreezeController {
         }
     }
 
-    fun unfreezeAll(context: Context, reason: String, onDone: ((Boolean, String) -> Unit)? = null) {
+    fun unfreezeAll(
+        context: Context,
+        reason: String,
+        onDone: ((Boolean, String) -> Unit)? = null,
+        includeInstalled: Boolean = false,
+    ) {
         val app = context.applicationContext ?: context
         AnchorStore.init(app)
         val cfg = AnchorStore.config(app)
         val baseTargets = PackageFreezePolicy.allUnfreezeTargets(cfg, app.packageName)
         val tracked = DeviceAuthorityController.getRecordedFrozenTargets(app)
-        val allTargets = PackageFreezePolicy.sanitizePackageList(baseTargets + tracked, app.packageName, 256)
+        val installed = if (includeInstalled) {
+            DeviceAuthorityController.listInstalledThirdPartyPackages(app)
+        } else {
+            emptyList()
+        }
+        val allTargets = PackageFreezePolicy.sanitizePackageList(baseTargets + tracked + installed, app.packageName, 256)
         lastTargetCount = allTargets.size
         if (allTargets.isEmpty()) {
             isFrozen = false
@@ -90,6 +100,42 @@ object ShizukuFreezeController {
             lastStatus = if (ok) "已解冻放行 ($reason)" else "解冻未执行 ($detail)"
             onDone?.invoke(ok, lastStatus)
         }
+    }
+
+    /**
+     * One-tap reversible reset: exits any active lock/exam/brick state back to IDLE_STANDBY,
+     * logs the unlock audit event, and runs unfreezeAll across known + installed targets.
+     */
+    fun emergencyUnfreezeEverything(
+        context: Context,
+        reason: String = "manual_emergency_unfreeze",
+        onDone: ((Boolean, String) -> Unit)? = null,
+    ) {
+        val app = context.applicationContext ?: context
+        AnchorStore.init(app)
+        AnchorStore.updateRuntime(app) { rt ->
+            rt.copy(
+                state = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorState.IDLE_STANDBY,
+                stateEndsElapsedMs = 0L,
+                activePermitPkg = "",
+                examTitle = "",
+                examAllowedPkgs = emptyList(),
+                examCheckpoints = emptyList(),
+                nextExamHeartbeatElapsedMs = 0L,
+                pendingWakeProofTitle = "",
+                wakeProofAttempts = 0,
+                wakeProofRepromptElapsedMs = 0L,
+            )
+        }
+        runCatching {
+            AnchorStore.db(app).appendBrainMessage(
+                day = AnchorStore.todayKey(),
+                role = "assistant",
+                content = "一键全部解冻恢复 ($reason)：已回到待命态并恢复软件可用。",
+                badges = listOf("🔓 全部解冻"),
+            )
+        }
+        unfreezeAll(app, reason, onDone, includeInstalled = true)
     }
 
     fun unfreezeSingle(context: Context, pkg: String, reason: String, onDone: ((Boolean, String) -> Unit)? = null) {

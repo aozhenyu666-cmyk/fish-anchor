@@ -28,6 +28,7 @@ enum class AnchorAction {
     SHOW_PROACTIVE_POPUP,
     SHOW_EXAM_HEARTBEAT,
     START_DEFENSE_AUDIT,
+    REPROMPT_WAKE_PROOF,
     SCHEDULE_RETRY_SILENCE_15M,
     PULL_LIVE,
     RECONNECT_LIVE_DIRECT,
@@ -69,6 +70,14 @@ data class AnchorRuntimeState(
     val nextExamHeartbeatElapsedMs: Long = 0L,
     val consecutiveModalSkips: Int = 0,
     val pendingModalJson: String = "",
+    // V6.2 Zero-Willpower Full-Day Autopilot & Physical Wake-Proof
+    val autopilotDayKey: String = "",
+    val triggeredAutopilotSlotIds: List<String> = emptyList(),
+    val missedSlotsToday: Int = 0,
+    val pendingWakeProofTitle: String = "",
+    val wakeProofAttempts: Int = 0,
+    val wakeProofRepromptElapsedMs: Long = 0L,
+    val autopilotLastTriggeredElapsedMs: Long = 0L,
 )
 
 data class AnchorTickInput(
@@ -107,6 +116,8 @@ data class AnchorTickOutput(
  */
 object AnchorStateMachine {
     const val GEMINI_VIOLATION_DEBOUNCE_MS = 1_500L
+    const val WAKE_PROOF_REPROMPT_MS = 5 * 60_000L
+    const val MAX_WAKE_PROOF_ATTEMPTS = 3
 
     fun isGeminiInCooldown(runtime: AnchorRuntimeState, nowElapsedMs: Long): Boolean =
         runtime.geminiCooldownUntilElapsedMs > nowElapsedMs
@@ -241,6 +252,9 @@ object AnchorStateMachine {
             violationEnteredElapsedMs = 0L,
             connectingUntilElapsedMs = 0L,
             mediaCompanionEnteredElapsedMs = 0L,
+            pendingWakeProofTitle = "",
+            wakeProofAttempts = 0,
+            wakeProofRepromptElapsedMs = 0L,
             lastReason = reason,
         )
     }
@@ -298,6 +312,9 @@ object AnchorStateMachine {
             violationEnteredElapsedMs = 0L,
             connectingUntilElapsedMs = 0L,
             mediaCompanionEnteredElapsedMs = 0L,
+            pendingWakeProofTitle = "",
+            wakeProofAttempts = 0,
+            wakeProofRepromptElapsedMs = 0L,
             lastReason = reason,
         )
     }
@@ -414,6 +431,49 @@ object AnchorStateMachine {
                 nextRuntime = rt.copy(lastReason = "lock_disabled"),
                 action = AnchorAction.NONE,
                 reason = "lock_disabled",
+            )
+        }
+
+        // V6.2 Daily autopilot rollover & wake-proof reprompt watchdog (5m cadence up to 3 attempts)
+        if (rt.autopilotDayKey.isNotBlank() && rt.autopilotDayKey != input.dayKey) {
+            rt = rt.copy(
+                autopilotDayKey = input.dayKey,
+                triggeredAutopilotSlotIds = emptyList(),
+                missedSlotsToday = 0,
+                pendingWakeProofTitle = "",
+                wakeProofAttempts = 0,
+                wakeProofRepromptElapsedMs = 0L,
+                autopilotLastTriggeredElapsedMs = 0L,
+            )
+        } else if (rt.autopilotDayKey.isBlank()) {
+            rt = rt.copy(autopilotDayKey = input.dayKey)
+        }
+
+        if (rt.pendingWakeProofTitle.isNotBlank() && rt.wakeProofRepromptElapsedMs in 1L..now) {
+            if (rt.wakeProofAttempts >= MAX_WAKE_PROOF_ATTEMPTS) {
+                val cleared = rt.copy(
+                    pendingWakeProofTitle = "",
+                    wakeProofAttempts = 0,
+                    wakeProofRepromptElapsedMs = 0L,
+                    missedSlotsToday = rt.missedSlotsToday + 1,
+                    lastReason = "wake_proof_missed_slot",
+                )
+                return AnchorTickOutput(
+                    nextRuntime = cleared,
+                    action = AnchorAction.NONE,
+                    reason = "wake_proof_missed_slot",
+                )
+            }
+            val nextAttempt = rt.wakeProofAttempts + 1
+            val reprompted = rt.copy(
+                wakeProofAttempts = nextAttempt,
+                wakeProofRepromptElapsedMs = now + WAKE_PROOF_REPROMPT_MS,
+                lastReason = "wake_proof_reprompt_$nextAttempt",
+            )
+            return AnchorTickOutput(
+                nextRuntime = reprompted,
+                action = AnchorAction.REPROMPT_WAKE_PROOF,
+                reason = reprompted.lastReason,
             )
         }
 

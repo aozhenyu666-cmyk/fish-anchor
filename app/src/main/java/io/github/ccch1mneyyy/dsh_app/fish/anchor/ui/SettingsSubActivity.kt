@@ -179,6 +179,66 @@ class SettingsSubActivity : Activity() {
         val canEdit = addMaintenanceBanner(dark, dp)
         val cfg = AnchorStore.config(this)
         val mwStr = "${AnchorConfig.formatMinutesOfDay(cfg.maintenanceStartMin)}–${AnchorConfig.formatMinutesOfDay(cfg.maintenanceEndMin)}"
+        val isOwner = AnchorDeviceAdminReceiver.isDeviceOwner(this)
+
+        // Emergency reversible unlock & Device Owner exit card (always accessible!)
+        val safetyCard = ClaudeTheme.makeCard(this, dark)
+        safetyCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "🛡 一键解冻与权限可逆开关"))
+        safetyCard.addView(
+            ClaudeTheme.makeBodyText(
+                this,
+                dark,
+                "微信、支付宝与主流浏览器默认**永久免疫不冻结**；任何时候都能在 App 内亲手解冻全部应用并解除 Device Owner。",
+                13f,
+            ).apply { setPadding(0, 0, 0, dp(10)) },
+        )
+        safetyCard.addView(
+            ClaudeTheme.makeTerracottaButton(this, "🔓 一键全部解冻恢复所有软件").apply {
+                setOnClickListener {
+                    AlertDialog.Builder(this@SettingsSubActivity)
+                        .setTitle("确认一键全部解冻？")
+                        .setMessage("将退回待命态，并恢复全部受控与第三方应用正常打开。")
+                        .setPositiveButton("立即解冻") { _, _ ->
+                            ShizukuFreezeController.emergencyUnfreezeEverything(this@SettingsSubActivity, "settings_emergency_unfreeze") { _, msg ->
+                                main.post {
+                                    Toast.makeText(this@SettingsSubActivity, msg, Toast.LENGTH_LONG).show()
+                                    render()
+                                }
+                            }
+                        }
+                        .setNegativeButton("取消", null)
+                        .show()
+                }
+            },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) },
+        )
+        safetyCard.addView(
+            ClaudeTheme.makeStoneButton(
+                this,
+                dark,
+                if (isOwner) "🛑 一键退出 Device Owner（恢复可卸载）" else "✓ 当前未激活 Device Owner（可随时正常卸载）",
+            ).apply {
+                isEnabled = isOwner
+                alpha = if (isOwner) 1f else 0.65f
+                setOnClickListener {
+                    AlertDialog.Builder(this@SettingsSubActivity)
+                        .setTitle("退出 Device Owner？")
+                        .setMessage("退出后防卸载锁将被移除，本 App 将恢复可普通卸载状态；如需再启可随时通过 ADB 重绑。")
+                        .setPositiveButton("确认退出") { _, _ ->
+                            val (ok, detail) = AnchorDeviceAdminReceiver.clearDeviceOwner(this@SettingsSubActivity)
+                            Toast.makeText(
+                                this@SettingsSubActivity,
+                                if (ok) "已退出 Device Owner ($detail)" else "退出失败：$detail",
+                                Toast.LENGTH_LONG,
+                            ).show()
+                            render()
+                        }
+                        .setNegativeButton("取消", null)
+                        .show()
+                }
+            },
+        )
+        bodyLayout.addView(safetyCard)
 
         // Core lock switches
         val switchCard = ClaudeTheme.makeCard(this, dark)
@@ -198,6 +258,14 @@ class SettingsSubActivity : Activity() {
         })
         switchCard.addView(makeSwitchRow(dark, "Shizuku pm suspend 硬冻结", cfg.shizukuFreezeEnabled, enabled = canEdit) { on ->
             val (_, blocked) = AnchorStore.updateConfig(this) { it.copy(shizukuFreezeEnabled = on) }
+            if (blocked) { Toast.makeText(this, "维护窗外禁止修改", Toast.LENGTH_SHORT).show(); render() }
+        })
+        switchCard.addView(makeSwitchRow(dark, "仅在考场/专注期间冻结软件（待命不误锁）", cfg.freezeOnlyDuringActiveSession, enabled = canEdit) { on ->
+            val (_, blocked) = AnchorStore.updateConfig(this) { it.copy(freezeOnlyDuringActiveSession = on) }
+            if (blocked) { Toast.makeText(this, "维护窗外禁止修改", Toast.LENGTH_SHORT).show(); render() }
+        })
+        switchCard.addView(makeSwitchRow(dark, "全天定时自动排班触发与失约降档 15m", cfg.autopilotScheduleEnabled, enabled = canEdit) { on ->
+            val (_, blocked) = AnchorStore.updateConfig(this) { it.copy(autopilotScheduleEnabled = on) }
             if (blocked) { Toast.makeText(this, "维护窗外禁止修改", Toast.LENGTH_SHORT).show(); render() }
         })
         switchCard.addView(makeSwitchRow(dark, "彻底变砖模式（禁用桌面与工具旁路）", cfg.pureBrickMode, enabled = canEdit) { on ->
@@ -222,7 +290,6 @@ class SettingsSubActivity : Activity() {
 
         // Device Owner / Dhizuku Authority card
         val ownerCard = ClaudeTheme.makeCard(this, dark)
-        val isOwner = AnchorDeviceAdminReceiver.isDeviceOwner(this)
         val hasDhizuku = AnchorDeviceAdminReceiver.isDhizukuInstalled(this)
         val adbCmd = AnchorDeviceAdminReceiver.adbDeviceOwnerCommand(this)
         ownerCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "最高治理权限（防卸载 / 白名单全冻）"))
@@ -252,7 +319,7 @@ class SettingsSubActivity : Activity() {
             ClaudeTheme.makeBodyText(
                 this,
                 dark,
-                "• **L1 死锁黑名单**：专注期硬冻结，**永远禁止特批**\n• **L2 学习工具白名单**：专注期自由切出不弹回\n• **L3 高危灰区池**：默认冻结，仅限凭 AI 审批单包限时借用",
+                "• **L1 死锁黑名单**：专注期硬冻结，**永远禁止特批**\n• **L2 学习工具白名单**：专注期自由切出不弹回\n• **L3 高危灰区池**：默认冻结，仅限凭 AI 审批单包限时借用\n• **默认生活免疫**：微信 / 支付宝 / 主流浏览器默认不自动冻结（除非主动放入 L1）",
                 13f,
             ).apply { setPadding(0, 0, 0, dp(10)) },
         )
@@ -279,7 +346,7 @@ class SettingsSubActivity : Activity() {
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) },
         )
         tierCard.addView(
-            ClaudeTheme.makeStoneButton(this, dark, "L3 高危灰区池（${cfg.grayZonePackages.size} 个 · B站/闲鱼/微信）").apply {
+            ClaudeTheme.makeStoneButton(this, dark, "L3 高危灰区池（${cfg.grayZonePackages.size} 个 · B站/闲鱼）").apply {
                 isEnabled = canEdit; alpha = if (canEdit) 1f else 0.5f
                 setOnClickListener { showTierPicker("L3 高危灰区池（默认冻结，需高摩擦特批）", cfg.grayZonePackages, PackageFreezePolicy.DEFAULT_GRAY_ZONE_PACKAGES) { sel ->
                     AnchorStore.updateConfig(this@SettingsSubActivity) { it.copy(grayZonePackages = sel) }
@@ -844,13 +911,16 @@ class SettingsSubActivity : Activity() {
         })
         shCard.addView(makeSwitchRow(dark, "显示 Gemini Live 快捷入口与心跳", cfg.showLiveControls) { on ->
             AnchorStore.updateConfig(this) { it.copy(showLiveControls = on) }
+            render()
         })
-        shCard.addView(makeSwitchRow(dark, "Live 通话侧边提词胶囊", cfg.cueCapsuleEnabled) { on ->
-            AnchorStore.updateConfig(this) { it.copy(cueCapsuleEnabled = on) }
-        })
-        shCard.addView(makeSwitchRow(dark, "Live 95s 静默防断语音心跳", cfg.silenceKeepaliveEnabled) { on ->
-            AnchorStore.updateConfig(this) { it.copy(silenceKeepaliveEnabled = on) }
-        })
+        if (cfg.showLiveControls) {
+            shCard.addView(makeSwitchRow(dark, "Live 通话侧边提词胶囊", cfg.cueCapsuleEnabled) { on ->
+                AnchorStore.updateConfig(this) { it.copy(cueCapsuleEnabled = on) }
+            })
+            shCard.addView(makeSwitchRow(dark, "Live 95s 静默防断语音心跳", cfg.silenceKeepaliveEnabled) { on ->
+                AnchorStore.updateConfig(this) { it.copy(silenceKeepaliveEnabled = on) }
+            })
+        }
         bodyLayout.addView(shCard)
 
         // Tailscale PC URL placeholder (for Wave 2 DeepTutor bridge)
@@ -866,41 +936,43 @@ class SettingsSubActivity : Activity() {
         })
         bodyLayout.addView(pcCard)
 
-        // Live mode & coordinate calibration
-        val liveCard = ClaudeTheme.makeCard(this, dark)
-        liveCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "Gemini Live 模式与坐标标定"))
-        liveCard.addView(
-            ClaudeTheme.makeStoneButton(this, dark, "盯梢模式：${LiveCheckMode.label(cfg.liveCheckMode)}（点击切换）").apply {
-                setOnClickListener {
-                    val idx = LiveCheckMode.ALL.indexOf(LiveCheckMode.normalize(cfg.liveCheckMode))
-                    val nextMode = LiveCheckMode.ALL[(idx + 1) % LiveCheckMode.ALL.size]
-                    AnchorStore.updateConfig(this@SettingsSubActivity) { it.copy(liveCheckMode = nextMode) }
-                    render()
-                }
-            },
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) },
-        )
-        val calRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        calRow.addView(
-            ClaudeTheme.makeStoneButton(this, dark, if (cfg.hasCalibratedLive()) "✓ Live" else "标定Live").apply {
-                setOnClickListener { CoordinateCalibratorOverlay.show(this@SettingsSubActivity, CalibrationTarget.LIVE) { render() } }
-            },
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) },
-        )
-        calRow.addView(
-            ClaudeTheme.makeStoneButton(this, dark, if (cfg.hasCalibratedShare()) "✓ 共享屏" else "标定共享").apply {
-                setOnClickListener { CoordinateCalibratorOverlay.show(this@SettingsSubActivity, CalibrationTarget.SHARE) { render() } }
-            },
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) },
-        )
-        calRow.addView(
-            ClaudeTheme.makeStoneButton(this, dark, if (cfg.hasCalibratedCamera()) "✓ 相机" else "标定相机").apply {
-                setOnClickListener { CoordinateCalibratorOverlay.show(this@SettingsSubActivity, CalibrationTarget.CAMERA) { render() } }
-            },
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
-        )
-        liveCard.addView(calRow)
-        bodyLayout.addView(liveCard)
+        // Live mode & coordinate calibration (hidden by default unless showLiveControls is enabled)
+        if (cfg.showLiveControls) {
+            val liveCard = ClaudeTheme.makeCard(this, dark)
+            liveCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "Gemini Live 模式与坐标标定"))
+            liveCard.addView(
+                ClaudeTheme.makeStoneButton(this, dark, "盯梢模式：${LiveCheckMode.label(cfg.liveCheckMode)}（点击切换）").apply {
+                    setOnClickListener {
+                        val idx = LiveCheckMode.ALL.indexOf(LiveCheckMode.normalize(cfg.liveCheckMode))
+                        val nextMode = LiveCheckMode.ALL[(idx + 1) % LiveCheckMode.ALL.size]
+                        AnchorStore.updateConfig(this@SettingsSubActivity) { it.copy(liveCheckMode = nextMode) }
+                        render()
+                    }
+                },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) },
+            )
+            val calRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            calRow.addView(
+                ClaudeTheme.makeStoneButton(this, dark, if (cfg.hasCalibratedLive()) "✓ Live" else "标定Live").apply {
+                    setOnClickListener { CoordinateCalibratorOverlay.show(this@SettingsSubActivity, CalibrationTarget.LIVE) { render() } }
+                },
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) },
+            )
+            calRow.addView(
+                ClaudeTheme.makeStoneButton(this, dark, if (cfg.hasCalibratedShare()) "✓ 共享屏" else "标定共享").apply {
+                    setOnClickListener { CoordinateCalibratorOverlay.show(this@SettingsSubActivity, CalibrationTarget.SHARE) { render() } }
+                },
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) },
+            )
+            calRow.addView(
+                ClaudeTheme.makeStoneButton(this, dark, if (cfg.hasCalibratedCamera()) "✓ 相机" else "标定相机").apply {
+                    setOnClickListener { CoordinateCalibratorOverlay.show(this@SettingsSubActivity, CalibrationTarget.CAMERA) { render() } }
+                },
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+            )
+            liveCard.addView(calRow)
+            bodyLayout.addView(liveCard)
+        }
 
         // Permission Doctor
         val permCard = ClaudeTheme.makeCard(this, dark)

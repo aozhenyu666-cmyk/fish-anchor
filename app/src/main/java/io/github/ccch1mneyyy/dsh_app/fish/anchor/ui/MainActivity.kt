@@ -386,6 +386,22 @@ class MainActivity : Activity() {
             })
         }
 
+        addBadge("🔓 全部解冻", ClaudeTheme.okGreen()) {
+            AlertDialog.Builder(this)
+                .setTitle("一键全部解冻并恢复待命？")
+                .setMessage("将退出当前锁机/考场倒计时，并调用已授权通道立即解冻全部受控及第三方应用。")
+                .setPositiveButton("立即解冻") { _, _ ->
+                    ShizukuFreezeController.emergencyUnfreezeEverything(this, "hub_badge_unlock") { _, msg ->
+                        main.post {
+                            Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+                            refreshBadgeStrip(); refreshChatMessages(); refreshHeaderBadge()
+                        }
+                    }
+                }
+                .setNegativeButton("取消", null)
+                .show()
+        }
+
         val stateBadge = when (rt.state) {
             AnchorState.EXAM_SESSION -> "🎯 考场 ${AnchorLedger.formatDuration(AnchorStateMachine.stateRemainingSec(rt, nowElapsed))}"
             AnchorState.DEFENSE_AUDIT -> "🎓 待汇报答辩"
@@ -450,10 +466,16 @@ class MainActivity : Activity() {
                 putExtra(VerifySubmissionActivity.EXTRA_MODE, VerifySubmissionActivity.MODE_PERMIT)
             })
         }
-        addBadge("🏛 四部门") {
-            startActivity(Intent(this, SettingsSubActivity::class.java).apply {
-                putExtra(SettingsSubActivity.EXTRA_PAGE, SettingsSubActivity.PAGE_DEPARTMENTS)
-            })
+        val nextSlot = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AutopilotSchedulePolicy.nextScheduledSlot(presets, AnchorStore.minuteOfDay())
+        val autoLabel = when {
+            !cfg.autopilotScheduleEnabled -> "⏰ 自动排班:关"
+            nextSlot != null -> "⏰ 下一段 ${nextSlot.first.startTime}"
+            else -> "⏰ 自动排班:开"
+        }
+        addBadge(autoLabel) {
+            activeTab = 1
+            trackSubTab = 0
+            renderTabs()
         }
         val usageStr = if (usageToday != null) "📊 工具${usageToday.studyMin}m·娱${usageToday.entertainmentMin}m" else "📊 时长"
         addBadge(usageStr) {
@@ -645,8 +667,12 @@ class MainActivity : Activity() {
 
         for (p in presets) {
             val c = ClaudeTheme.makeCard(this, dark)
-            c.addView(ClaudeTheme.makeMutedText(this, dark, "${p.mode} · 默认 ${p.defaultMin} 分钟", 12f))
-            c.addView(ClaudeTheme.makeDisplayTitle(this, dark, p.name, 18f).apply { setPadding(0, dp(4), 0, dp(6)) })
+            val timeTag = if (p.startTime.isNotBlank()) "⏰ ${p.startTime} 自动拉起" else "手动随时启动"
+            c.addView(ClaudeTheme.makeMutedText(this, dark, "$timeTag · ${p.mode} · 默认 ${p.defaultMin} 分钟", 12f))
+            c.addView(ClaudeTheme.makeDisplayTitle(this, dark, p.name, 18f).apply { setPadding(0, dp(4), 0, dp(4)) })
+            if (p.wakeAction.isNotBlank()) {
+                c.addView(ClaudeTheme.makeBodyText(this, dark, "起手动作：${p.wakeAction}", 12.5f).apply { setPadding(0, 0, 0, dp(4)) })
+            }
             if (p.checkpoints.isNotEmpty()) {
                 c.addView(ClaudeTheme.makeBodyText(this, dark, "答辩必查：" + p.checkpoints.joinToString("；"), 12.5f).apply { setPadding(0, 0, 0, dp(10)) })
             }
@@ -941,7 +967,7 @@ class MainActivity : Activity() {
                 this,
                 dark,
                 "高级与低频工具箱",
-                "权限体检、Shizuku 自愈、Live 坐标标定、Tailscale 预留",
+                "权限体检、Shizuku 自愈、Tailscale 预留",
             ) { openSub(SettingsSubActivity.PAGE_ADVANCED) },
         )
         body.addView(dataGroup)

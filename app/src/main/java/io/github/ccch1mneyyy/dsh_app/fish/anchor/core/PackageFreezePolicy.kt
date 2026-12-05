@@ -4,8 +4,9 @@ package io.github.ccch1mneyyy.dsh_app.fish.anchor.core
  * Pure JVM-testable 3-tier app governance & Shizuku `pm suspend` policy:
  * - L1 Dead-Lock Blacklist (`freezeBlacklistPackages`): frozen hard in focus, NEVER eligible for single-app permit.
  * - L2 Study Tool Whitelist (`toolWhitelistPackages`): always allowed during FOCUS_BLOCK & never suspended.
- * - L3 Gray-Zone High-Risk Mix (`grayZonePackages`, e.g., Bilibili, Xianyu, WeChat, Browser):
- *   frozen by default during focus, ONLY single-app unfrozen via high-friction AI `DFY_PERMIT` (cap 2/day, 60m cooldown).
+ * - L3 Gray-Zone High-Risk Mix (`grayZonePackages`, e.g., Bilibili, Xianyu):
+ *   frozen by default during focus, ONLY single-app unfrozen via high-friction AI permit.
+ * - Essential Life Immunity (`ESSENTIAL_LIFE_PACKAGES`, e.g., WeChat, Alipay, Browsers): never frozen unless explicitly added to L1 blacklist.
  */
 object PackageFreezePolicy {
     private val VALID_PKG_RE = Regex("^[a-zA-Z0-9._]{3,120}$")
@@ -38,11 +39,19 @@ object PackageFreezePolicy {
         "tv.danmaku.bili",
         "tv.danmaku.bilibilihd",
         "com.taobao.idlefish",
+    )
+
+    // Essential life / communication / payment / browser apps immune from auto-freeze by default
+    val ESSENTIAL_LIFE_PACKAGES: List<String> = listOf(
         "com.tencent.mm",
+        "com.tencent.mobileqq",
+        "com.eg.android.AlipayGphone",
         "com.android.browser",
         "com.vivo.browser",
         "com.android.chrome",
         "org.mozilla.firefox",
+        "com.autonavi.minimap",
+        "com.sankuai.meituan",
     )
 
     // L2 Study tool whitelist (Obsidian, Termux, Fenbi, Anki, etc.) - allowed during FOCUS_BLOCK
@@ -107,14 +116,16 @@ object PackageFreezePolicy {
         activePermitPkg: String = "",
     ): List<String> {
         val toolSet = (config.toolWhitelistPackages + config.customWhitelistPackages).map { it.trim() }.toSet()
+        val blacklistSet = config.freezeBlacklistPackages.map { it.trim() }.toSet()
+        val essentialImmune = ESSENTIAL_LIFE_PACKAGES.filterNot { it in blacklistSet }.toSet()
         val permit = activePermitPkg.trim()
         return sanitizePackageList(config.freezeBlacklistPackages + config.grayZonePackages, ownPackage, 96)
-            .filterNot { it in toolSet || (permit.isNotEmpty() && it == permit) }
+            .filterNot { it in toolSet || it in essentialImmune || (permit.isNotEmpty() && it == permit) }
     }
 
     /**
      * Whitelist-only freeze mode: freezes ALL installed third-party apps except L2 tools,
-     * custom whitelist, active single-app permit, active exam session allow-list, and protected system apps.
+     * custom whitelist, essential life apps (unless in L1 blacklist), active permit, exam allow-list, and protected system apps.
      */
     fun resolveWhitelistOnlyTargets(
         installedThirdPartyPkgs: Collection<String>,
@@ -123,10 +134,12 @@ object PackageFreezePolicy {
         activePermitPkg: String = "",
         extraExamAllowed: Collection<String> = emptyList(),
     ): List<String> {
+        val blacklistSet = config.freezeBlacklistPackages.map { it.trim() }.toSet()
         val allowed = buildSet {
             addAll(config.toolWhitelistPackages.map { it.trim() })
             addAll(config.customWhitelistPackages.map { it.trim() })
             addAll(extraExamAllowed.map { it.trim() })
+            ESSENTIAL_LIFE_PACKAGES.filterNot { it in blacklistSet }.forEach { add(it) }
             val p = activePermitPkg.trim()
             if (p.isNotEmpty()) add(p)
         }
@@ -154,6 +167,7 @@ object PackageFreezePolicy {
             return false
         }
         if (isNeverSuspendProtected(clean, ownPackage)) return false
+        if (clean in ESSENTIAL_LIFE_PACKAGES && clean !in config.freezeBlacklistPackages) return false
         if (clean in config.toolWhitelistPackages || clean in config.customWhitelistPackages) return false
         return config.whitelistOnlyFreezeMode ||
             clean in config.freezeBlacklistPackages ||
@@ -167,9 +181,10 @@ object PackageFreezePolicy {
         config.freezeBlacklistPackages +
             config.grayZonePackages +
             DEFAULT_FREEZE_BLACKLIST +
-            DEFAULT_GRAY_ZONE_PACKAGES,
+            DEFAULT_GRAY_ZONE_PACKAGES +
+            ESSENTIAL_LIFE_PACKAGES,
         ownPackage,
-        96,
+        128,
     )
 
     fun isGrayZoneEligibleForPermit(pkg: String?, config: AnchorConfig): Boolean {

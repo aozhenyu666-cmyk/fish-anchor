@@ -114,7 +114,7 @@ data class AnchorConfig(
     // WorkspaceConfig progressive UI toggles & PC companion bridge URL
     val pcTailscaleUrl: String = "",
     val showPracticeTab: Boolean = true,
-    val showLiveControls: Boolean = true,
+    val showLiveControls: Boolean = false,
     // V6.0 Autonomous Governance Hub & High-Privilege Authority
     val whitelistOnlyFreezeMode: Boolean = false,
     val autoFreezeNewInstalls: Boolean = true,
@@ -127,6 +127,9 @@ data class AnchorConfig(
     val escalationApiBaseUrl: String = "",
     val escalationApiKey: String = "",
     val escalationApiModel: String = "",
+    // V6.2 Safe reversible lock + Zero-willpower full-day autopilot schedule
+    val freezeOnlyDuringActiveSession: Boolean = true,
+    val autopilotScheduleEnabled: Boolean = true,
 ) {
     fun normalized(): AnchorConfig {
         val minGap = randomMinGapMin.coerceIn(15, 240)
@@ -289,6 +292,8 @@ data class AnchorConfig(
         "escalationApiBaseUrl" to escalationApiBaseUrl,
         "escalationApiKey" to escalationApiKey,
         "escalationApiModel" to escalationApiModel,
+        "freezeOnlyDuringActiveSession" to freezeOnlyDuringActiveSession,
+        "autopilotScheduleEnabled" to autopilotScheduleEnabled,
     )
 
     fun toJson(): String = AnchorJson.encode(toMap())
@@ -404,7 +409,7 @@ data class AnchorConfig(
                 activeTemplateId = (m["activeTemplateId"] as? String)?.ifBlank { "strict_push" } ?: "strict_push",
                 pcTailscaleUrl = (m["pcTailscaleUrl"] as? String).orEmpty(),
                 showPracticeTab = m["showPracticeTab"] != false,
-                showLiveControls = m["showLiveControls"] != false,
+                showLiveControls = m["showLiveControls"] == true,
                 whitelistOnlyFreezeMode = m["whitelistOnlyFreezeMode"] == true,
                 autoFreezeNewInstalls = m["autoFreezeNewInstalls"] != false,
                 deviceOwnerUninstallBlock = m["deviceOwnerUninstallBlock"] != false,
@@ -416,6 +421,8 @@ data class AnchorConfig(
                 escalationApiBaseUrl = (m["escalationApiBaseUrl"] as? String).orEmpty(),
                 escalationApiKey = (m["escalationApiKey"] as? String).orEmpty(),
                 escalationApiModel = (m["escalationApiModel"] as? String).orEmpty(),
+                freezeOnlyDuringActiveSession = m["freezeOnlyDuringActiveSession"] != false,
+                autopilotScheduleEnabled = m["autopilotScheduleEnabled"] != false,
             ).normalized()
         }
     }

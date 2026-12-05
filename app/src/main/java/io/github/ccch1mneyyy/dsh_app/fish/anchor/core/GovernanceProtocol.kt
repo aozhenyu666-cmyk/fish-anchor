@@ -152,6 +152,8 @@ data class PlaybookPreset(
     val defaultMin: Int,
     val blocks: List<PlanBlock>,
     val checkpoints: List<String>,
+    val startTime: String = "", // Optional "HH:mm" for zero-willpower autopilot
+    val wakeAction: String = "", // Physical anti-anesthesia wake-up proof requirement
 ) {
     fun blocksJson(): String = AnchorJson.encode(blocks.map { it.toMap() })
     fun checkpointsJson(): String = AnchorJson.encode(checkpoints)
@@ -188,6 +190,8 @@ object GovernanceProtocol {
                 "给出至少 3 条可核验的真实产出或题号",
                 "接受端内裁判 1 道改条件反例变式追问",
             ),
+            startTime = "09:30",
+            wakeAction = "坐到书桌前打开第一页题单/电脑文档并开始动笔",
         ),
         PlaybookPreset(
             id = "low_energy_15m",
@@ -200,6 +204,8 @@ object GovernanceProtocol {
             checkpoints = listOf(
                 "用 1 句话写出刚才亲手完成的最小物理动作",
             ),
+            startTime = "08:30",
+            wakeAction = "倒水坐到桌前，翻开本子写下今天第 1 个 15 分钟物理动作",
         ),
         PlaybookPreset(
             id = "errand_defense_20m",
@@ -213,6 +219,8 @@ object GovernanceProtocol {
                 "核对 72 小时内有无遗漏的签字、缴费或家人健康/社保截止节点",
                 "写清下一步明确动作与负责人",
             ),
+            startTime = "16:30",
+            wakeAction = "集中核对微信/短信里未来 72 小时缴费、签字与家事节点",
         ),
         PlaybookPreset(
             id = "pc_deeptutor_120m",
@@ -226,6 +234,8 @@ object GovernanceProtocol {
                 "拍下电脑当前学习界面或用 3 句话复述核心机制",
                 "指出 1 个原本理解错误或容易混淆的盲点",
             ),
+            startTime = "14:00",
+            wakeAction = "坐回电脑前打开 DeepSeek / DeepTutor 并把无关娱乐端移出视线",
         ),
     )
 
@@ -519,28 +529,45 @@ $dbSnapshot
             val cps = (m["checkpoints"] as? List<*>)?.mapNotNull { (it as? String)?.trim()?.takeIf { s -> s.isNotEmpty() } }
                 ?.ifEmpty { listOf("给出 2 条以上真实物理产出") }
                 ?: listOf("给出 2 条以上真实物理产出")
-            PlaybookPreset(id = id, name = name.take(48), mode = mode, defaultMin = defaultMin, blocks = blocks, checkpoints = cps)
+            val rawStart = (m["startTime"] as? String)?.trim().orEmpty()
+            val normalizedStart = AutopilotSchedulePolicy.parseMinuteOfDay(rawStart)
+                ?.let(AutopilotSchedulePolicy::formatMinuteOfDay)
+                ?: ""
+            val wakeAction = (m["wakeAction"] as? String)?.trim().orEmpty().take(120)
+            PlaybookPreset(
+                id = id,
+                name = name.take(48),
+                mode = mode,
+                defaultMin = defaultMin,
+                blocks = blocks,
+                checkpoints = cps,
+                startTime = normalizedStart,
+                wakeAction = wakeAction,
+            )
         }
     }
 
     fun buildGeminiPresetPrompt(): String = """
-请根据我“低意志力、易分心、经常无计划空转”的特点，严格贯彻以下 4 道人×AI 交互夹具，为我设计 3 套可随时一键启动的「通用预设模板」（学习考场 / 残血保底 / 日常杂事防爆雷）：
-1. 清晰边界（不写空泛长篇大论）；
-2. 反麻药短节拍（每次微块必带可检验物理交付物）；
-3. 排雷检查点（强制查遗漏前提与 72h 截止日）；
-4. 资产沉淀（【DFY_PRESET】结构化导入）。
+请根据我“零意志力启动困难、易分心、一旦掉出节拍容易整天摆烂”的特点，严格贯彻以下 4 道人×AI 交互夹具，为我编排一套可定时自动触发的「通用预设模板（全天零意志力自动排班）」：到点由 App 自动弹窗叫醒并锁定分心软件，无需我主动做决定。
+必须贯彻：
+1. 每段只含清晰物理边界与起手动作（`wakeAction`：离开床/沙发、坐下开动前必做的 1 个物理动作）；
+2. 反麻药短节拍（每个微块自带真实交付物，若前段爽约 App 会自动降档到 15 分钟热身块防废天）；
+3. 排雷检查点（强制核对 72h 截止日与盲点反例）；
+4. 全天按 `startTime`（24小时制 `HH:mm`，例如 `08:30` / `09:30` / `14:00` / `16:30` / `20:00`）分布 3~5 个时间段。
 最后必须输出一行 `【DFY_PRESET】` 紧跟纯 JSON 数组，格式如下：
 【DFY_PRESET】
 [
   {
-    "id": "exam_custom_1",
-    "name": "模板名称",
-    "mode": "EXAM_SESSION",
-    "defaultMin": 120,
+    "id": "slot_morning_1",
+    "name": "早间残血启动块",
+    "mode": "FOCUS_BLOCK",
+    "startTime": "08:30",
+    "wakeAction": "倒一杯水坐到书桌前，翻开纸质笔记本写下第1题编号",
+    "defaultMin": 15,
     "blocks": [
-      {"id":"b1","title":"具体动作1","durationMin":60,"deliverable":"交付物要求","rewardMin":10}
+      {"id":"b1","title":"具体动作1","durationMin":15,"deliverable":"交付物要求","rewardMin":5}
     ],
-    "checkpoints": ["答辩必查盲点1", "答辩必查盲点2"]
+    "checkpoints": ["答辩必查盲点1", "核对72h截止日"]
   }
 ]
     """.trim()

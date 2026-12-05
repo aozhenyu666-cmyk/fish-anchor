@@ -242,6 +242,18 @@ class ProactivePromptActivity : Activity() {
                                 AnchorStore.db(this@ProactivePromptActivity).logTelemetry(day, "exam_heartbeat_ok", "", txt)
                                 markRespondedAndFinish("考场心跳已确认，继续冲刺")
                             }
+                            "confirm_wake" -> {
+                                AnchorStore.updateRuntime(this@ProactivePromptActivity) { rt ->
+                                    rt.copy(
+                                        pendingWakeProofTitle = "",
+                                        wakeProofAttempts = 0,
+                                        wakeProofRepromptElapsedMs = 0L,
+                                        lastReason = "wake_proof_confirmed",
+                                    )
+                                }
+                                AnchorStore.db(this@ProactivePromptActivity).logTelemetry(day, "wake_proof_confirmed", "", txt)
+                                markRespondedAndFinish("✓ 已确认物理起手动作，正式计时推进中")
+                            }
                             else -> {
                                 val feedback = txt.ifBlank { opt.label }
                                 GovernanceBrainExecutor.submitToBrain(this@ProactivePromptActivity, "浮窗反馈[${spec.title}]: $feedback") { r, _, _ ->

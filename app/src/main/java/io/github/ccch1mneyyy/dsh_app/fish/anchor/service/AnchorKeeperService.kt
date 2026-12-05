@@ -34,6 +34,8 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorAction
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorLedger
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorState
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorStateMachine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AutopilotSchedulePolicy
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GovernanceProtocol
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorTickInput
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DynamicModalSpec
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.FreeWindowPolicy
@@ -81,7 +83,8 @@ class AnchorKeeperService : Service() {
         KeepAliveWatchdog.schedule(this)
         val cfg = AnchorStore.config(this)
         val cur = AnchorStore.runtime.state
-        if (cfg.lockEnabled && cfg.shizukuFreezeEnabled && cur != AnchorState.REWARD_PASS && cur != AnchorState.EMERGENCY_3M && cur != AnchorState.FREE_WINDOW) {
+        val allowFreezeOnStart = !cfg.freezeOnlyDuringActiveSession || cur != AnchorState.IDLE_STANDBY
+        if (allowFreezeOnStart && cfg.lockEnabled && cfg.shizukuFreezeEnabled && cur != AnchorState.REWARD_PASS && cur != AnchorState.EMERGENCY_3M && cur != AnchorState.FREE_WINDOW) {
             ShizukuFreezeController.freezeAll(this, "service_start")
         }
         lastTickElapsedMs = SystemClock.elapsedRealtime()
@@ -337,6 +340,20 @@ class AnchorKeeperService : Service() {
                 val a11yOk = AnchorA11yService.instance?.launchIntent(defIntent) == true
                 if (!a11yOk) runCatching { startActivity(defIntent) }
             }
+            AnchorAction.REPROMPT_WAKE_PROOF -> {
+                if (!AnchorStore.ownUiResumed) {
+                    pulseHaptic(140L)
+                    val remMin = (io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorStateMachine.stateRemainingSec(rt, nowElapsed) / 60).coerceAtLeast(15)
+                    val modal = GovernanceBrainExecutor.buildWakeProofModal(
+                        title = rt.pendingWakeProofTitle.ifBlank { "到点自动排班 · 物理起手确认" },
+                        wakeAction = "未收到起手确认，请完成物理动作并点下方确认按钮（第 ${rt.wakeProofAttempts}/${AnchorStateMachine.MAX_WAKE_PROOF_ATTEMPTS} 次提醒）",
+                        attempt = rt.wakeProofAttempts,
+                        downshifted = rt.missedSlotsToday > 0,
+                        durationMin = remMin,
+                    )
+                    GovernanceBrainExecutor.launchPopupActivity(this, modal)
+                }
+            }
             AnchorAction.SCHEDULE_RETRY_SILENCE_15M -> {
                 KeepAliveWatchdog.scheduleRetrySilenceAlarm(this, nowWall + cfg.retrySilenceDelayMin * 60_000L)
                 launchLockScreen(this, "", out.reason)
@@ -356,7 +373,22 @@ class AnchorKeeperService : Service() {
                 pulseHaptic(120L)
                 Toast.makeText(this, "已在相机/相册停留超 90 秒，请尽快回到 Gemini 交图或拿回执", Toast.LENGTH_LONG).show()
             }
-            AnchorAction.NONE -> Unit
+            AnchorAction.NONE -> {
+                if (cfg.autopilotScheduleEnabled && rt.state == AnchorState.IDLE_STANDBY && signals.screenOn) {
+                    val playbooks = runCatching { AnchorStore.db(this).listPlaybooks() }.getOrElse { GovernanceProtocol.DEFAULT_PLAYBOOKS }
+                    val trigger = AutopilotSchedulePolicy.evaluateScheduledSlot(
+                        playbooks = playbooks,
+                        config = cfg,
+                        runtime = rt,
+                        minuteOfDay = AnchorStore.minuteOfDay(nowWall),
+                        nowElapsedMs = nowElapsed,
+                    )
+                    if (trigger != null) {
+                        pulseHaptic(110L)
+                        GovernanceBrainExecutor.triggerAutopilotSlot(this, trigger)
+                    }
+                }
+            }
         }
 
         if (nowElapsed - lastLedgerFlushElapsedMs >= 20_000L) {
