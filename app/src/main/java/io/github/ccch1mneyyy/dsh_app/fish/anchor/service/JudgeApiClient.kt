@@ -134,6 +134,8 @@ object JudgeApiClient {
         requestedMin: Int,
         purpose: String,
         currentBlockTitle: String,
+        todayPkgUsedMin: Int = 0,
+        todayGrayAndEntMin: Int = 0,
         onResult: (ok: Boolean, result: JudgePermitResult?, errorMsg: String) -> Unit,
     ) {
         val userPrompt = JudgePromptBuilder.buildPermitUserPrompt(
@@ -142,6 +144,8 @@ object JudgeApiClient {
             requestedMin = requestedMin,
             purpose = purpose,
             currentBlockTitle = currentBlockTitle,
+            todayPkgUsedMin = todayPkgUsedMin,
+            todayGrayAndEntMin = todayGrayAndEntMin,
         )
         val messages = listOf(
             linkedMapOf("role" to "system", "content" to JudgePromptBuilder.PERMIT_SYSTEM_PROMPT),

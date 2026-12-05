@@ -164,6 +164,7 @@ object ClipboardProtocol {
         planQueue: PlanQueueState,
         openFragments: List<FragmentItem>,
         focusTracks: List<PracticeTrack> = emptyList(),
+        usageSummary: String = "",
         tz: TimeZone = TimeZone.getTimeZone("Asia/Shanghai"),
     ): String {
         val timeFmt = SimpleDateFormat("HH:mm", Locale.US).apply { timeZone = tz }
@@ -175,13 +176,16 @@ object ClipboardProtocol {
             appendLine("【DFY_BRIEF · 定计划模式】")
             appendLine("TIME: $day ${timeFmt.format(Date(nowWall))}")
             appendLine("TODAY_AUDIT: 过关${st.passedCount}次(+${st.rewardGrantedMin}m) | 空手${st.emptyHandedCount}次 | 救急${st.emergencyCount}次")
+            if (usageSummary.isNotBlank()) {
+                appendLine("PHONE_USAGE_TODAY: $usageSummary")
+            }
             if (bp.isNotBlank()) {
                 appendLine("LAST_BREAKPOINT（上次断点，务必衔接）: $bp")
             }
             if (focusTracks.isNotEmpty()) {
                 appendLine("LONG_TERM_PRACTICE（长期主线与今日唤醒，请从中拉取1–2个推进下一步）:")
                 focusTracks.forEachIndexed { i, t ->
-                    appendLine("${i + 1}. [${t.domain}] ${t.title} -> 下一步: ${t.nextAction}")
+                    appendLine("${i + 1}. [${t.domain}] ${t.title} (强度${t.strengthScore}% | 累计${t.totalInvestedMin}m) -> 下一步: ${t.nextAction}")
                 }
             }
             if (packed.bulletText.isNotBlank()) {
@@ -205,6 +209,7 @@ object ClipboardProtocol {
         ledger: AnchorLedger,
         planQueue: PlanQueueState,
         openFragments: List<FragmentItem>,
+        usageSummary: String = "",
         tz: TimeZone = TimeZone.getTimeZone("Asia/Shanghai"),
     ): String {
         val timeFmt = SimpleDateFormat("HH:mm", Locale.US).apply { timeZone = tz }
@@ -220,6 +225,9 @@ object ClipboardProtocol {
             appendLine("【DFY_BRIEF · 交货验收模式】")
             appendLine("TIME: $day ${timeFmt.format(Date(nowWall))} | CODE: $nonce")
             appendLine("TODAY_AUDIT: 过关${st.passedCount}次(+${st.rewardGrantedMin}m) | Live ${AnchorLedger.formatDuration(st.liveEffectiveSec)} | 空手${st.emptyHandedCount}次 | 救急${st.emergencyCount}次")
+            if (usageSummary.isNotBlank()) {
+                appendLine("PHONE_USAGE_TODAY: $usageSummary")
+            }
             if (curBlock != null) {
                 appendLine("CURRENT_BLOCK: ${curBlock.title}（${curBlock.durationMin}m | 建议奖励 ${curBlock.rewardMin}m）")
                 appendLine("REQUIRED_DELIVERABLE: ${curBlock.deliverable}")
@@ -370,8 +378,8 @@ object ClipboardProtocol {
             return PermitParseResult.Rejected("invalid_code", "特批码 $code 无效或已过期。")
         }
         val pkg = (fields["PKG"] ?: fields["PACKAGE"] ?: fields["APP"] ?: "").trim()
-        if (!PackageFreezePolicy.isGrayZoneEligibleForPermit(pkg, config)) {
-            return PermitParseResult.Rejected("not_gray_zone", "应用 $pkg 不在 L3 灰区池或属 L1 死锁名单，禁止特批。")
+        if (!PackageFreezePolicy.isPermitEligible(pkg, config)) {
+            return PermitParseResult.Rejected("not_permit_eligible", "应用 $pkg 属于 L1 死锁名单或系统保护包，禁止特批。")
         }
         val min = (Regex("\\d+").find(fields["MIN"] ?: fields["MINUTES"] ?: "10")?.value?.toIntOrNull() ?: 10)
             .coerceIn(1, config.permitMaxMin)

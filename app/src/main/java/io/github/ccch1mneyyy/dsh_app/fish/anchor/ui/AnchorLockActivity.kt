@@ -21,15 +21,23 @@ import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import android.content.pm.PackageManager
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.a11y.GeminiLauncher
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorState
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorStateMachine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DailyUsageSnapshot
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.OfflineSeedBank
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PackageFreezePolicy
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PopupCardType
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PopupDecision
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PracticeTrack
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactivePopupDeck
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RandomPulsePolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.AnchorStore
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.ClipboardCheckOutcome
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.ClipboardVerifier
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorKeeperService
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.DailyUsageStatsCollector
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.KeepAliveWatchdog
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.ShizukuFreezeController
 
@@ -46,6 +54,7 @@ class AnchorLockActivity : Activity() {
     private var quizLockButtons: Boolean = false
     private var silenceTransitionHandled: Boolean = false
     private var focusVerifyTransitionHandled: Boolean = false
+    private var popupCardSkippedThisVisit: Boolean = false
 
     // Dynamic views refreshed on ticker
     private var silenceCountdownView: TextView? = null
@@ -193,6 +202,8 @@ class AnchorLockActivity : Activity() {
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
         setIntent(intent)
+        popupCardSkippedThisVisit = false
+        renderedState = null
         renderForState(animateFlip = false)
     }
 
@@ -354,7 +365,12 @@ class AnchorLockActivity : Activity() {
         val st = ledger.statsFor(day)
         val rt = AnchorStore.runtime
         val nowElapsed = SystemClock.elapsedRealtime()
+        val nowWall = System.currentTimeMillis()
         val blockedPkg = intent?.getStringExtra("blockedPackage").orEmpty().ifBlank { AnchorStore.lastBlockedPackage }
+        val usageSnap = DailyUsageStatsCollector.refreshIfStale(this, maxAgeMs = 60_000L)
+            ?: AnchorStore.usageHistory(this).snapshotFor(day)
+        val openFrags = AnchorStore.openFragmentsSorted(this)
+        val practiceState = AnchorStore.practices(this)
 
         val scroll = ScrollView(this).apply {
             setBackgroundColor(ClaudeTheme.bgColor(dark))
@@ -395,10 +411,29 @@ class AnchorLockActivity : Activity() {
             bottomMargin = dp(12)
         })
 
+        // Proactive Micro-Submit Popup Deck (renders Long-Term Practice, Usage Audit, or Inbox Triage above hero card when due/selected)
+        if (!popupCardSkippedThisVisit) {
+            val deckDecision = ProactivePopupDeck.choosePopupCard(
+                planQueue = queue,
+                practiceState = practiceState,
+                usageToday = usageSnap,
+                openFragments = openFrags,
+                dayKey = day,
+                minuteOfDay = AnchorStore.minuteOfDay(nowWall),
+                nowWall = nowWall,
+                roll = AnchorStore.flipRollSeed + st.silenceFlipCount + st.lockInterceptCount,
+                lastUsageAuditDay = AnchorStore.lastUsageAuditDay,
+                lastPracticePromptDay = AnchorStore.lastPracticePromptDay,
+            )
+            if (deckDecision.type != PopupCardType.TASK_FOCUS) {
+                wrap.addView(buildProactiveMicroCard(dark, dp, deckDecision, day, usageSnap))
+            }
+        }
+
         // Single-task scheduler focus card
         val target = RandomPulsePolicy.pickFocusTarget(
             planQueue = queue,
-            openFragments = AnchorStore.openFragmentsSorted(this),
+            openFragments = openFrags,
             roll = AnchorStore.flipRollSeed + st.silenceFlipCount + st.lockInterceptCount,
         )
         val heroCard = ClaudeTheme.makeCard(this, dark)
@@ -464,6 +499,24 @@ class AnchorLockActivity : Activity() {
             bottomMargin = dp(12)
         })
 
+        // Contextual high-friction permit shortcut for the exact just-blocked non-L1 app
+        if (blockedPkg.isNotBlank() && PackageFreezePolicy.isPermitEligible(blockedPkg, cfg, packageName)) {
+            val friendlyName = resolveAppLabel(blockedPkg)
+            wrap.addView(
+                ClaudeTheme.makeInkButton(this, dark, "🎟 特批临时使用「$friendlyName」（写明用途 + 结合已用时长审批）").apply {
+                    setOnClickListener {
+                        startActivity(Intent(this@AnchorLockActivity, VerifySubmissionActivity::class.java).apply {
+                            putExtra(VerifySubmissionActivity.EXTRA_MODE, VerifySubmissionActivity.MODE_PERMIT)
+                            putExtra(VerifySubmissionActivity.EXTRA_TARGET_PKG, blockedPkg)
+                        })
+                    }
+                },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(10)
+                },
+            )
+        }
+
         // Primary action 1: Direct Dual-Verification Submission Activity (never needs trapping into entertainment apps)
         val verifyBtn = ClaudeTheme.makeTerracottaButton(this, "📋 提交双重验收（现场拍照 + 独立冷血 API 盲测）").apply {
             setOnClickListener {
@@ -521,7 +574,7 @@ class AnchorLockActivity : Activity() {
             )
         }
         auxRow.addView(
-            ClaudeTheme.makeStoneButton(this, dark, "🎟 灰区特批").apply {
+            ClaudeTheme.makeStoneButton(this, dark, "🎟 特批用App").apply {
                 setOnClickListener {
                     startActivity(Intent(this@AnchorLockActivity, VerifySubmissionActivity::class.java).apply {
                         putExtra(VerifySubmissionActivity.EXTRA_MODE, VerifySubmissionActivity.MODE_PERMIT)
@@ -875,6 +928,182 @@ class AnchorLockActivity : Activity() {
         )
         Toast.makeText(this, "已临时解冻并放行 ${cfg.emergencyDurationMin} 分钟（已记入账本）", Toast.LENGTH_LONG).show()
         finish()
+    }
+
+    private fun resolveAppLabel(pkg: String): String = runCatching {
+        val pm = packageManager
+        val ai = if (Build.VERSION.SDK_INT >= 33) pm.getApplicationInfo(pkg, PackageManager.ApplicationInfoFlags.of(0))
+        else @Suppress("DEPRECATION") pm.getApplicationInfo(pkg, 0)
+        pm.getApplicationLabel(ai).toString()
+    }.getOrNull().orEmpty().ifBlank { pkg.substringAfterLast('.') }
+
+    private fun buildProactiveMicroCard(
+        dark: Boolean,
+        dp: (Int) -> Int,
+        decision: PopupDecision,
+        day: String,
+        usageSnap: DailyUsageSnapshot?,
+    ): View {
+        val card = ClaudeTheme.makeCard(this, dark)
+        when (decision.type) {
+            PopupCardType.LONG_TERM_PRACTICE -> {
+                card.addView(ClaudeTheme.makePillBadge(this, dark, "🧭 主动弹窗 · 补一条长期主线", ClaudeTheme.terracotta()).apply {
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                        bottomMargin = dp(8)
+                    }
+                })
+                card.addView(ClaudeTheme.makeMutedText(this, dark, "避免只顾着眼前几十分钟而丢掉长期大目标，花 20 秒写下一条主线：", 12.5f).apply {
+                    setPadding(0, 0, 0, dp(8))
+                })
+                val domEdit = ClaudeTheme.makeEditText(this, dark, "领域（如：公考 / 编程 / 家务）")
+                val titleEdit = ClaudeTheme.makeEditText(this, dark, "长期主线标题（如：攻克资料分析速算）")
+                val nextEdit = ClaudeTheme.makeEditText(this, dark, "下一步物理动作（如：复盘上周错题 15 道）")
+                val wakeEdit = ClaudeTheme.makeEditText(this, dark, "可选：挂起唤醒日 yyyy-MM-dd（留空=立即激活）")
+                card.addView(domEdit, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) })
+                card.addView(titleEdit, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) })
+                card.addView(nextEdit, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) })
+                card.addView(wakeEdit, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
+                card.addView(
+                    ClaudeTheme.makeTerracottaButton(this, "💾 立即写入长期主线").apply {
+                        setOnClickListener {
+                            val t = titleEdit.text.toString().trim()
+                            if (t.isEmpty()) {
+                                Toast.makeText(this@AnchorLockActivity, "请先填主线标题", Toast.LENGTH_SHORT).show()
+                                return@setOnClickListener
+                            }
+                            val nowW = System.currentTimeMillis()
+                            val wake = wakeEdit.text.toString().trim()
+                            AnchorStore.updatePractices(this@AnchorLockActivity) { s ->
+                                s.upsert(
+                                    PracticeTrack(
+                                        id = "prac_${nowW.toString(36)}",
+                                        domain = domEdit.text.toString().trim().ifBlank { "主线" },
+                                        title = t,
+                                        nextAction = nextEdit.text.toString().trim().ifBlank { t },
+                                        status = if (wake.isNotBlank()) PracticeTrack.STATUS_PARKED else PracticeTrack.STATUS_ACTIVE,
+                                        wakeDate = wake,
+                                        updatedAtWall = nowW,
+                                    ),
+                                )
+                            }
+                            AnchorStore.lastPracticePromptDay = day
+                            AnchorStore.persistRuntimeNow(this@AnchorLockActivity)
+                            popupCardSkippedThisVisit = true
+                            renderedState = null
+                            Toast.makeText(this@AnchorLockActivity, "✓ 已写入长期主线并接入调度器", Toast.LENGTH_SHORT).show()
+                            renderForState(animateFlip = false)
+                        }
+                    },
+                    LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) },
+                )
+            }
+
+            PopupCardType.USAGE_AUDIT -> {
+                card.addView(ClaudeTheme.makePillBadge(this, dark, "📊 主动弹窗 · 今日手机时长对账", ClaudeTheme.terracotta()).apply {
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                        bottomMargin = dp(8)
+                    }
+                })
+                val s = usageSnap
+                if (s != null) {
+                    val topStr = s.topApps.take(5).joinToString("\n") { "• ${it.label} [${it.tier}]：${it.minutes}m" }
+                    card.addView(
+                        ClaudeTheme.makeBodyText(
+                            this,
+                            dark,
+                            "**今日总亮屏 ${s.totalScreenMin}m**（🟢工具 ${s.studyMin}m / 🟡灰区 ${s.grayMin}m / 🔴娱乐 ${s.entertainmentMin}m）\n$topStr",
+                            13f,
+                        ).apply { setPadding(0, 0, 0, dp(8)) },
+                    )
+                }
+                val attrRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                fun attrBtn(label: String, tag: String) = ClaudeTheme.makeStoneButton(this, dark, label).apply {
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    setOnClickListener {
+                        AnchorStore.updateUsageHistory(this@AnchorLockActivity) { h -> h.recordAttribution(day, tag) }
+                        AnchorStore.lastUsageAuditDay = day
+                        AnchorStore.persistRuntimeNow(this@AnchorLockActivity)
+                        popupCardSkippedThisVisit = true
+                        renderedState = null
+                        Toast.makeText(this@AnchorLockActivity, "已记入今日时间损益：$tag", Toast.LENGTH_SHORT).show()
+                        renderForState(animateFlip = false)
+                    }
+                }
+                attrRow.addView(attrBtn("🟢正常放风", "正常放风"), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(4) })
+                attrRow.addView(attrBtn("🟡查资料超时", "查资料超时"), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(4) })
+                attrRow.addView(attrBtn("🔴失控刷屏", "失控刷屏"), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                card.addView(attrRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) })
+            }
+
+            PopupCardType.INBOX_TRIAGE -> {
+                val item = decision.inboxTarget
+                card.addView(ClaudeTheme.makePillBadge(this, dark, "📥 主动弹窗 · 10秒消化积压碎片", ClaudeTheme.terracotta()).apply {
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                        bottomMargin = dp(8)
+                    }
+                })
+                if (item != null) {
+                    card.addView(ClaudeTheme.makeDisplayTitle(this, dark, item.text, 17f).apply { setPadding(0, 0, 0, dp(8)) })
+                    val ops = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                    ops.addView(
+                        ClaudeTheme.makeStoneButton(this, dark, "升为长期主线").apply {
+                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                            setOnClickListener {
+                                val nowW = System.currentTimeMillis()
+                                AnchorStore.updatePractices(this@AnchorLockActivity) { s ->
+                                    s.upsert(PracticeTrack("prac_${nowW.toString(36)}", "碎片升级", item.text.take(40), item.text, PracticeTrack.STATUS_ACTIVE, updatedAtWall = nowW))
+                                }
+                                AnchorStore.markFragmentDone(this@AnchorLockActivity, item.id, true)
+                                popupCardSkippedThisVisit = true
+                                renderedState = null
+                                Toast.makeText(this@AnchorLockActivity, "已升格入长期主线", Toast.LENGTH_SHORT).show()
+                                renderForState(animateFlip = false)
+                            }
+                        },
+                        LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(4) },
+                    )
+                    ops.addView(
+                        ClaudeTheme.makeStoneButton(this, dark, "去Gemini拆块").apply {
+                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                            setOnClickListener {
+                                GeminiLauncher.launchPlanPass(this@AnchorLockActivity) { ok -> if (ok) finish() }
+                            }
+                        },
+                        LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(4) },
+                    )
+                    ops.addView(
+                        ClaudeTheme.makeStoneButton(this, dark, "划掉清理").apply {
+                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                            setOnClickListener {
+                                AnchorStore.markFragmentDone(this@AnchorLockActivity, item.id, true)
+                                popupCardSkippedThisVisit = true
+                                renderedState = null
+                                renderForState(animateFlip = false)
+                            }
+                        },
+                        LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+                    )
+                    card.addView(ops, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) })
+                }
+            }
+
+            PopupCardType.TASK_FOCUS -> Unit
+        }
+
+        card.addView(TextView(this).apply {
+            text = "先跳过本卡，直接回任务 ›"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            typeface = ClaudeTheme.thickBodyTypeface()
+            setTextColor(ClaudeTheme.inkMuted(dark))
+            gravity = Gravity.END
+            setPadding(dp(4), dp(4), dp(4), dp(2))
+            setOnClickListener {
+                popupCardSkippedThisVisit = true
+                renderedState = null
+                renderForState(animateFlip = false)
+            }
+        })
+        return card
     }
 
     private fun checkClipboardReceipt(manual: Boolean) {

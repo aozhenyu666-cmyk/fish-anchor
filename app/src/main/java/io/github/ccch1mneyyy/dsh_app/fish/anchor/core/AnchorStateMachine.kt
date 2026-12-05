@@ -279,8 +279,8 @@ object AnchorStateMachine {
         config: AnchorConfig,
     ): Pair<Boolean, String> {
         val norm = config.normalized()
-        if (!PackageFreezePolicy.isGrayZoneEligibleForPermit(pkg, norm)) {
-            return false to "$pkg 属于 L1 死锁名单或不在 L3 灰区池，严禁特批"
+        if (!PackageFreezePolicy.isPermitEligible(pkg, norm)) {
+            return false to "$pkg 属于 L1 死锁黑名单或受保护系统包，禁止特批"
         }
         val used = if (runtime.permitsUsedDay == dayKey) runtime.permitsUsedToday else 0
         if (used >= norm.permitDailyCap) {

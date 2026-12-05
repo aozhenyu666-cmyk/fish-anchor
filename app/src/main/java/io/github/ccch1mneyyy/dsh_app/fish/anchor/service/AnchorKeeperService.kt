@@ -145,6 +145,9 @@ class AnchorKeeperService : Service() {
         val cfg = AnchorStore.config(this)
         val signals = LiveSignalEngine.probe(this, cfg.mutedPauseSec)
         AnchorStore.latestSignals = signals
+        if (signals.screenOn) {
+            DailyUsageStatsCollector.refreshIfStale(this, maxAgeMs = 120_000L)
+        }
 
         // Periodic Shizuku Accessibility self-heal if accessibility drops while lock & Shizuku active
         if (cfg.lockEnabled && cfg.shizukuFreezeEnabled && !AnchorA11yService.isConnected(this) && nowElapsed - lastA11yHealElapsedMs >= 45_000L) {

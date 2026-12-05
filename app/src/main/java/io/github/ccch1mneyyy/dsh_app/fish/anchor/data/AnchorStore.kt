@@ -20,6 +20,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NoncePoolState
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PlanQueueState
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PracticeState
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RandomPulsePolicy
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UsageHistoryState
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -40,6 +41,7 @@ object AnchorStore {
     @Volatile private var cachedLedger = AnchorLedger()
     @Volatile private var cachedQueue = PlanQueueState()
     @Volatile private var cachedPractices = PracticeState()
+    @Volatile private var cachedUsageHistory = UsageHistoryState()
     @Volatile private var cachedFragments = emptyList<FragmentItem>()
     @Volatile private var cachedTemplates = BriefTemplate.DEFAULTS
     @Volatile private var cachedNonces = NoncePoolState()
@@ -61,6 +63,8 @@ object AnchorStore {
     @Volatile var activeScalpelIndex: Int = 2
     @Volatile var activeCueFragIndex: Int = 0
     @Volatile var flipRollSeed: Int = 0
+    @Volatile var lastUsageAuditDay: String = ""
+    @Volatile var lastPracticePromptDay: String = ""
 
     fun init(context: Context) {
         if (initialized) return
@@ -72,6 +76,7 @@ object AnchorStore {
             cachedLedger = AnchorLedger.fromJson(readFile("ledger.json"))
             cachedQueue = PlanQueueState.fromJson(readFile("queue.json"))
             cachedPractices = PracticeState.fromJson(readFile("practices.json"))
+            cachedUsageHistory = UsageHistoryState.fromJson(readFile("usage_history.json"))
             cachedFragments = FragmentItem.decodeList(readFile("fragments.json"))
             cachedTemplates = BriefTemplate.decodeList(readFile("templates.json"))
             cachedNonces = NoncePoolState.fromJson(readFile("nonces.json")).pruned(System.currentTimeMillis())
@@ -110,6 +115,8 @@ object AnchorStore {
                 val permitPkg = if (!rebooted && permitRemMs > 0L) (m["activePermitPkg"] as? String).orEmpty() else ""
                 val permitEndsAt = if (permitPkg.isNotBlank()) nowElapsed + permitRemMs else 0L
                 val winStart = if (!rebooted && dwellElapsed > 0L) (nowElapsed - dwellElapsed).coerceAtLeast(1L) else 0L
+                lastUsageAuditDay = (m["lastUsageAuditDay"] as? String).orEmpty()
+                lastPracticePromptDay = (m["lastPracticePromptDay"] as? String).orEmpty()
                 AnchorRuntimeState(
                     state = restoredState,
                     stateEndsElapsedMs = endsAt,
@@ -157,6 +164,8 @@ object AnchorStore {
                 "permitRemainingMs" to (rt.activePermitEndsElapsedMs - nowElapsed).coerceAtLeast(0L),
                 "permitsUsedDay" to rt.permitsUsedDay,
                 "permitsUsedToday" to rt.permitsUsedToday,
+                "lastUsageAuditDay" to lastUsageAuditDay,
+                "lastPracticePromptDay" to lastPracticePromptDay,
                 "lastReason" to rt.lastReason,
             )
             writeFile("state_runtime.json", AnchorJson.encode(map))
@@ -237,6 +246,23 @@ object AnchorStore {
             val updated = transform(cachedPractices)
             cachedPractices = updated
             writeFile("practices.json", updated.toJson())
+            updated
+        }
+        notifyChanged()
+        return next
+    }
+
+    fun usageHistory(context: Context): UsageHistoryState {
+        init(context)
+        return cachedUsageHistory
+    }
+
+    fun updateUsageHistory(context: Context, transform: (UsageHistoryState) -> UsageHistoryState): UsageHistoryState {
+        init(context)
+        val next = synchronized(lock) {
+            val updated = transform(cachedUsageHistory)
+            cachedUsageHistory = updated
+            writeFile("usage_history.json", updated.toJson())
             updated
         }
         notifyChanged()
@@ -393,6 +419,7 @@ object AnchorStore {
             planQueue = queue(context),
             openFragments = openFragmentsSorted(context),
             focusTracks = practices(context).visibleFocusTracks(day),
+            usageSummary = usageHistory(context).toBriefSummary(day),
         )
     }
 
@@ -407,6 +434,7 @@ object AnchorStore {
             ledger = ledger(context),
             planQueue = queue(context),
             openFragments = openFragmentsSorted(context),
+            usageSummary = usageHistory(context).toBriefSummary(day),
         )
         return code to brief
     }

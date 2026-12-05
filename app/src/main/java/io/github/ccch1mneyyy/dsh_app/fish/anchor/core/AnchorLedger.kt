@@ -236,7 +236,12 @@ data class AnchorLedger(
         return copy(dailyStats = pruneDays(dailyStats + (day to cur.copy(liveEffectiveSec = cur.liveEffectiveSec + addSec))))
     }
 
-    fun toObsidianMarkdown(day: String, lastBreakpoint: String = "", tz: TimeZone = TimeZone.getTimeZone("Asia/Shanghai")): String {
+    fun toObsidianMarkdown(
+        day: String,
+        lastBreakpoint: String = "",
+        usageSection: String = "",
+        tz: TimeZone = TimeZone.getTimeZone("Asia/Shanghai"),
+    ): String {
         val st = statsFor(day)
         val todayReceipts = receipts.filter { it.day == day }
         val todayEmergencies = emergencies.filter { it.day == day }
@@ -267,6 +272,10 @@ data class AnchorLedger(
                     val t = fmt.format(Date(e.atWall))
                     appendLine("- `$t` 临时放行 ${e.durationMin}m — ${e.reason}")
                 }
+            }
+            if (usageSection.isNotBlank()) {
+                appendLine()
+                appendLine(usageSection.trim())
             }
         }.trim()
     }

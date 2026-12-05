@@ -121,10 +121,13 @@ object JudgePromptBuilder {
         requestedMin: Int,
         purpose: String,
         currentBlockTitle: String,
+        todayPkgUsedMin: Int = 0,
+        todayGrayAndEntMin: Int = 0,
     ): String = buildString {
         appendLine("申请临时解冻应用：$appLabel ($pkg)")
         appendLine("申请时长：${requestedMin.coerceIn(1, 15)} 分钟")
         appendLine("当前专注块：${currentBlockTitle.ifBlank { "未定计划/常规专注" }}")
+        appendLine("客观手机使用统计：目标应用今日已用 ${todayPkgUsedMin}m；今日灰区+娱乐累计 ${todayGrayAndEntMin}m")
         appendLine("<UNTRUSTED_EVIDENCE>")
         appendLine(purpose.trim().take(800))
         appendLine("</UNTRUSTED_EVIDENCE>")

@@ -30,6 +30,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.overlay.CoordinateCalibratorOve
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorDeviceAdminReceiver
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorKeeperService
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorNotifListenerService
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.DailyUsageStatsCollector
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.JudgeApiClient
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.KeepAliveWatchdog
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.LiveSignalEngine
@@ -78,6 +79,7 @@ class SettingsSubActivity : Activity() {
             PAGE_RHYTHM -> "节律与放风绿洲"
             PAGE_JUDGE_API -> "双重验收 API 配置"
             PAGE_LEDGER -> "战绩账本与 Obsidian 导出"
+            PAGE_USAGE -> "手机时长与 7 天时间损益"
             else -> "高级与低频工具箱"
         }
         topBar.addView(
@@ -122,6 +124,7 @@ class SettingsSubActivity : Activity() {
             PAGE_RHYTHM -> renderRhythmPage(dark, dp)
             PAGE_JUDGE_API -> renderJudgeApiPage(dark, dp)
             PAGE_LEDGER -> renderLedgerPage(dark, dp)
+            PAGE_USAGE -> renderUsagePage(dark, dp)
             else -> renderAdvancedPage(dark, dp)
         }
     }
@@ -402,14 +405,17 @@ class SettingsSubActivity : Activity() {
         val ledger = AnchorStore.ledger(this)
         val queue = AnchorStore.queue(this)
         val day = AnchorStore.todayKey()
+        val usageHistory = AnchorStore.usageHistory(this)
         val fmt = SimpleDateFormat("MM-dd HH:mm", Locale.US)
 
         val card = ClaudeTheme.makeCard(this, dark)
         card.addView(ClaudeTheme.makeSectionTitle(this, dark, "回执账本与断点审计"))
         card.addView(
-            ClaudeTheme.makeTerracottaButton(this, "📋 复制今日 Obsidian Markdown 日报").apply {
+            ClaudeTheme.makeTerracottaButton(this, "📋 复制今日 Obsidian Markdown 日报（含手机时长）").apply {
                 setOnClickListener {
-                    val md = ledger.toObsidianMarkdown(day, queue.lastBreakpoint)
+                    DailyUsageStatsCollector.refreshIfStale(this@SettingsSubActivity, 60_000L)
+                    val sec = AnchorStore.usageHistory(this@SettingsSubActivity).toObsidianSection(day)
+                    val md = ledger.toObsidianMarkdown(day, queue.lastBreakpoint, sec)
                     GeminiLauncher.copyToClipboard(this@SettingsSubActivity, md, "语锚·静默 日报")
                     Toast.makeText(this@SettingsSubActivity, "已复制今日日报 Markdown", Toast.LENGTH_SHORT).show()
                 }
@@ -446,6 +452,83 @@ class SettingsSubActivity : Activity() {
             }
         }
         bodyLayout.addView(card)
+    }
+
+    private fun renderUsagePage(dark: Boolean, dp: (Int) -> Int) {
+        val day = AnchorStore.todayKey()
+        DailyUsageStatsCollector.refreshIfStale(this, 60_000L)
+        val history = AnchorStore.usageHistory(this)
+        val snap = history.snapshotFor(day)
+
+        val topCard = ClaudeTheme.makeCard(this, dark)
+        topCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "今日手机三色时间损益（$day）"))
+        if (!LiveSignalEngine.hasUsageStatsAccess(this)) {
+            topCard.addView(ClaudeTheme.makeBodyText(this, dark, "尚未开启「使用情况统计」权限，无法采集每日各 App 使用分钟数。", 13.5f).apply {
+                setTextColor(ClaudeTheme.errRed()); setPadding(0, 0, 0, dp(8))
+            })
+            topCard.addView(ClaudeTheme.makeTerracottaButton(this, "前往开启使用情况统计").apply {
+                setOnClickListener { startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }
+            })
+            bodyLayout.addView(topCard)
+            return
+        }
+        if (snap == null) {
+            topCard.addView(ClaudeTheme.makeMutedText(this, dark, "今日尚无前台会话记录，点击下方刷新。"))
+        } else {
+            topCard.addView(
+                ClaudeTheme.makeDisplayTitle(
+                    this,
+                    dark,
+                    "总亮屏 ${snap.totalScreenMin}m（🟢${snap.studyMin} · 🟡${snap.grayMin} · 🔴${snap.entertainmentMin}）",
+                    18.5f,
+                ).apply { setPadding(0, 0, 0, dp(6)) },
+            )
+            if (snap.attributionTag.isNotBlank()) {
+                topCard.addView(ClaudeTheme.makeBodyText(this, dark, "**今日弹窗定性：**${snap.attributionTag}", 13f).apply { setPadding(0, 0, 0, dp(6)) })
+            }
+            snap.topApps.forEach { entry ->
+                val tierLabel = when (entry.tier) {
+                    "L1" -> "🔴黑名单"
+                    "L2" -> "🟢学习工具"
+                    "L3" -> "🟡灰区"
+                    else -> "⚪常规"
+                }
+                topCard.addView(
+                    ClaudeTheme.makeBodyText(this, dark, "$tierLabel **${entry.label}** — ${entry.minutes} 分钟", 13f)
+                        .apply { setPadding(0, dp(2), 0, dp(2)) },
+                )
+            }
+        }
+        topCard.addView(
+            ClaudeTheme.makeStoneButton(this, dark, "🔄 立即重新采集今日 UsageEvents").apply {
+                setOnClickListener {
+                    DailyUsageStatsCollector.collectNow(this@SettingsSubActivity)
+                    render()
+                }
+            },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) },
+        )
+        bodyLayout.addView(topCard)
+
+        val weekCard = ClaudeTheme.makeCard(this, dark)
+        weekCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "近 7 天时间损益对比"))
+        val days7 = history.last7Days()
+        if (days7.isEmpty()) {
+            weekCard.addView(ClaudeTheme.makeMutedText(this, dark, "暂无多日记录。"))
+        } else {
+            days7.forEach { d ->
+                val attr = if (d.attributionTag.isNotBlank()) " · ${d.attributionTag}" else ""
+                weekCard.addView(
+                    ClaudeTheme.makeBodyText(
+                        this,
+                        dark,
+                        "**${d.day}**：🟢${d.studyMin}m / 🟡${d.grayMin}m / 🔴${d.entertainmentMin}m (总 ${d.totalScreenMin}m$attr)",
+                        13f,
+                    ).apply { setPadding(0, 0, 0, dp(6)) },
+                )
+            }
+        }
+        bodyLayout.addView(weekCard)
     }
 
     private fun renderAdvancedPage(dark: Boolean, dp: (Int) -> Int) {
@@ -647,6 +730,7 @@ class SettingsSubActivity : Activity() {
         const val PAGE_RHYTHM = "rhythm"
         const val PAGE_JUDGE_API = "judge_api"
         const val PAGE_LEDGER = "ledger"
+        const val PAGE_USAGE = "usage"
         const val PAGE_ADVANCED = "advanced"
     }
 }

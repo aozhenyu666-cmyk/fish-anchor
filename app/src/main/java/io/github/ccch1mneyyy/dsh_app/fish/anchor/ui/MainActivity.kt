@@ -28,6 +28,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.AnchorStore
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.ClipboardCheckOutcome
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.ClipboardVerifier
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorKeeperService
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.DailyUsageStatsCollector
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.KeepAliveWatchdog
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.LiveSignalEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.ShizukuFreezeController
@@ -229,6 +230,25 @@ class MainActivity : Activity() {
             }
         }
         rhythmCard.addView(ClaudeTheme.makeBodyText(this, dark, rhythmLine, 13f))
+        val usageToday = DailyUsageStatsCollector.refreshIfStale(this, maxAgeMs = 60_000L)
+            ?: AnchorStore.usageHistory(this).snapshotFor(day)
+        if (usageToday != null) {
+            rhythmCard.addView(
+                ClaudeTheme.makeMutedText(
+                    this,
+                    dark,
+                    "📊 今日时长损益：🟢工具 ${usageToday.studyMin}m · 🟡灰区 ${usageToday.grayMin}m · 🔴娱乐 ${usageToday.entertainmentMin}m（点此查看 7 天明细 ›）",
+                    12f,
+                ).apply {
+                    setPadding(0, dp(6), 0, 0)
+                    setOnClickListener {
+                        startActivity(Intent(this@MainActivity, SettingsSubActivity::class.java).apply {
+                            putExtra(SettingsSubActivity.EXTRA_PAGE, SettingsSubActivity.PAGE_USAGE)
+                        })
+                    }
+                },
+            )
+        }
         val activePermit = AnchorStateMachine.effectiveActivePermitPkg(rt, nowElapsed)
         if (activePermit.isNotBlank()) {
             val permLeft = ((rt.activePermitEndsElapsedMs - nowElapsed) / 1000L).toInt().coerceAtLeast(0)
@@ -325,7 +345,7 @@ class MainActivity : Activity() {
 
         val rowBottom = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         rowBottom.addView(
-            ClaudeTheme.makeStoneButton(this, dark, "🎟 灰区特批").apply {
+            ClaudeTheme.makeStoneButton(this, dark, "🎟 特批用App").apply {
                 setOnClickListener {
                     startActivity(Intent(this@MainActivity, VerifySubmissionActivity::class.java).apply {
                         putExtra(VerifySubmissionActivity.EXTRA_MODE, VerifySubmissionActivity.MODE_PERMIT)
@@ -477,7 +497,7 @@ class MainActivity : Activity() {
                     else -> "✓ 已完结"
                 }
                 row.addView(ClaudeTheme.makeBodyText(this, dark, "**[${t.domain}] ${t.title}** · $stBadge", 13.5f))
-                row.addView(ClaudeTheme.makeMutedText(this, dark, "下一步：${t.nextAction}", 12.5f).apply { setPadding(0, dp(4), 0, dp(8)) })
+                row.addView(ClaudeTheme.makeMutedText(this, dark, "下一步：${t.nextAction}\n习惯强度 ${t.strengthScore}% ｜ 累计投入 ${t.totalInvestedMin}m / 周目标 ${t.weeklyTargetMin}m", 12.5f).apply { setPadding(0, dp(4), 0, dp(8)) })
                 val ops = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
                 ops.addView(
                     ClaudeTheme.makeStoneButton(this, dark, if (t.status == PracticeTrack.STATUS_ACTIVE) "挂起" else "激活").apply {
@@ -587,6 +607,11 @@ class MainActivity : Activity() {
             tabBody.addView(c)
         }
 
+        navCard(
+            "📊 手机使用时长与 7 天损益",
+            "自动统计今日三色亮屏分钟数与 Top 应用耗时，并与长期主线和 Obsidian 日报联动",
+            SettingsSubActivity.PAGE_USAGE,
+        )
         navCard(
             "🤖 双重验收 Judge API",
             if (apiOk) "已配置 ${cfg.judgeApiModel} ｜ 盲测防伪造 ${if (cfg.judgeStrictDoubleCheck) "开启" else "关闭"}"

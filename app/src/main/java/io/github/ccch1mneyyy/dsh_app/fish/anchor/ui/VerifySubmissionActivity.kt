@@ -1,6 +1,7 @@
 package io.github.ccch1mneyyy.dsh_app.fish.anchor.ui
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.ClipboardManager
 import android.content.ContentValues
 import android.content.Context
@@ -18,8 +19,6 @@ import android.provider.MediaStore
 import android.util.Base64
 import android.util.TypedValue
 import android.view.Gravity
-import android.view.View
-import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -35,6 +34,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ReceiptRecord
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.AnchorStore
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.ClipboardCheckOutcome
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.ClipboardVerifier
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.DailyUsageStatsCollector
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.JudgeApiClient
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.KeepAliveWatchdog
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.ShizukuFreezeController
@@ -42,9 +42,10 @@ import java.io.ByteArrayOutputStream
 
 /**
  * Dedicated 2nd-level Activity for:
- * 1) `MODE_VERIFY`: Dual-Verification via stateless OpenAI-Compatible Judge API + fresh camera proof + 1-question blind test.
- *    Supports PASS (>=60), PIVOT (halved reward), PARTIAL (30..59, 5m breather + breakpoint), REJECT (<30 / injection -> keep CODE).
- * 2) `MODE_PERMIT`: High-friction application to temporarily unfreeze 1 L3 Gray-Zone app (Bilibili, Xianyu, WeChat, Browser).
+ * 1) `MODE_VERIFY`: Stateless OpenAI Judge API Dual Verification + fresh camera capture + 1-question blind test,
+ *    and automatic Practice strength investment on success.
+ * 2) `MODE_PERMIT`: Universal High-Friction App Approval for ANY non-L1 installed app, with real today usage
+ *    injected into Judge API OR a 60s calm-down offline channel, plus automatic app launch upon approval.
  */
 class VerifySubmissionActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
@@ -65,18 +66,23 @@ class VerifySubmissionActivity : Activity() {
     private var statusError: Boolean = false
 
     // Permit state
-    private var selectedGrayIndex: Int = 0
+    private var selectedPermitPkg: String = ""
     private var permitDurationMin: Int = 10
+    private var calmWaitEndElapsedMs: Long = 0L
+    private var calmWaitTargetPkg: String = ""
+    private var calmWaitPurpose: String = ""
 
     private var evidenceEdit: EditText? = null
     private var answerEdit: EditText? = null
     private var purposeEdit: EditText? = null
     private var challengeCountdownTv: TextView? = null
+    private var calmWaitTv: TextView? = null
 
     private val countdownTick = object : Runnable {
         override fun run() {
+            val nowEl = SystemClock.elapsedRealtime()
             if (challengeQuestion.isNotBlank() && challengeDeadlineElapsedMs > 0L) {
-                val remSec = ((challengeDeadlineElapsedMs - SystemClock.elapsedRealtime()).coerceAtLeast(0L) / 1000L).toInt()
+                val remSec = ((challengeDeadlineElapsedMs - nowEl).coerceAtLeast(0L) / 1000L).toInt()
                 challengeCountdownTv?.text = "盲测作答倒计时：%02d:%02d（超时作废需重审）".format(remSec / 60, remSec % 60)
                 if (remSec == 0) {
                     challengeQuestion = ""
@@ -84,6 +90,17 @@ class VerifySubmissionActivity : Activity() {
                     statusError = true
                     statusMessage = "盲测作答超时（90s），请重新提交证据并生成新盲测题。"
                     render()
+                    return
+                }
+            }
+            if (calmWaitEndElapsedMs > 0L) {
+                val remSec = ((calmWaitEndElapsedMs - nowEl).coerceAtLeast(0L) / 1000L).toInt()
+                calmWaitTv?.text = "⏳ 冷静等待确认中：还剩 ${remSec}s（若只是冲动刷屏请点返回放弃）"
+                if (remSec == 0) {
+                    val pkg = calmWaitTargetPkg
+                    val pur = calmWaitPurpose
+                    calmWaitEndElapsedMs = 0L
+                    grantPermitAndLaunchApp(pkg, permitDurationMin, "冷静60s自批: ${pur.take(32)}")
                     return
                 }
             }
@@ -96,9 +113,16 @@ class VerifySubmissionActivity : Activity() {
         AnchorStore.init(this)
         mode = intent?.getStringExtra(EXTRA_MODE)?.takeIf { it == MODE_PERMIT } ?: MODE_VERIFY
         draftEvidence = intent?.getStringExtra(EXTRA_DRAFT_EVIDENCE).orEmpty()
+        selectedPermitPkg = intent?.getStringExtra(EXTRA_TARGET_PKG).orEmpty().trim()
+        val cfg = AnchorStore.config(this)
+        if (selectedPermitPkg.isBlank() || !PackageFreezePolicy.isPermitEligible(selectedPermitPkg, cfg, packageName)) {
+            selectedPermitPkg = cfg.grayZonePackages.firstOrNull { PackageFreezePolicy.isPermitEligible(it, cfg, packageName) }
+                ?: PackageFreezePolicy.DEFAULT_GRAY_ZONE_PACKAGES.first()
+        }
         activeCode = AnchorStore.runtime.activeWindowCode.ifBlank {
             AnchorStore.issueOrReuseNonceForWindow(this)
         }
+        DailyUsageStatsCollector.refreshIfStale(this, maxAgeMs = 60_000L)
 
         val dark = ClaudeTheme.isDark(this)
         ClaudeTheme.applyEdgeBars(window, dark)
@@ -108,7 +132,6 @@ class VerifySubmissionActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(ClaudeTheme.bgColor(dark))
         }
-        // Header bar with back button
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -117,18 +140,19 @@ class VerifySubmissionActivity : Activity() {
         topBar.addView(
             ClaudeTheme.makeStoneButton(this, dark, "← 返回").apply {
                 setPadding(dp(12), dp(6), dp(12), dp(6))
-                setOnClickListener { finish() }
+                setOnClickListener {
+                    calmWaitEndElapsedMs = 0L
+                    finish()
+                }
             },
         )
         topBar.addView(
-            ClaudeTheme.makeSectionTitle(this, dark, if (mode == MODE_PERMIT) "高危灰区特批申请" else "独立双重冷血验收").apply {
+            ClaudeTheme.makeSectionTitle(this, dark, if (mode == MODE_PERMIT) "特定应用高摩擦批准" else "独立双重冷血验收").apply {
                 setPadding(dp(12), 0, 0, 0)
             },
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
         )
-        topBar.addView(
-            ClaudeTheme.makePillBadge(this, dark, "CODE: $activeCode", ClaudeTheme.okGreen()),
-        )
+        topBar.addView(ClaudeTheme.makePillBadge(this, dark, "CODE: $activeCode", ClaudeTheme.okGreen()))
         root.addView(topBar)
 
         val scroll = ScrollView(this).apply { isFillViewport = true }
@@ -252,14 +276,9 @@ class VerifySubmissionActivity : Activity() {
         val photoAgeSec = if (photoCapturedAtWallMs > 0L) ((nowWall - photoCapturedAtWallMs) / 1000L).toInt() else -1
         val hasFreshPhoto = photoBase64 != null && photoAgeSec in 0..180
 
-        // Target context card
         val infoCard = ClaudeTheme.makeCard(this, dark)
         infoCard.addView(ClaudeTheme.makeMutedText(this, dark, if (curBlock != null) "当前验收执行块" else "自由学习/无队列块验收", 12f))
-        infoCard.addView(
-            ClaudeTheme.makeDisplayTitle(this, dark, curBlock?.title ?: "当前学习/工作任务", 19f).apply {
-                setPadding(0, dp(4), 0, dp(6))
-            },
-        )
+        infoCard.addView(ClaudeTheme.makeDisplayTitle(this, dark, curBlock?.title ?: "当前学习/工作任务", 19f).apply { setPadding(0, dp(4), 0, dp(6)) })
         infoCard.addView(
             ClaudeTheme.makeBodyText(
                 this,
@@ -273,14 +292,7 @@ class VerifySubmissionActivity : Activity() {
         if (cfg.judgeApiKey.isBlank()) {
             val noKeyCard = ClaudeTheme.makeCard(this, dark)
             noKeyCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "尚未配置 OpenAI 兼容 Judge API Key"))
-            noKeyCard.addView(
-                ClaudeTheme.makeBodyText(
-                    this,
-                    dark,
-                    "当前未填入 API Key，暂无法启动无状态冷血 API 盲测。你可以先去填 Key，或点下方直接核验剪贴板回执。",
-                    13.5f,
-                ).apply { setPadding(0, 0, 0, dp(10)) },
-            )
+            noKeyCard.addView(ClaudeTheme.makeBodyText(this, dark, "未填 API Key 时可前往填写，或直接粘贴【DFY_PASS】回执。", 13.5f).apply { setPadding(0, 0, 0, dp(10)) })
             noKeyCard.addView(
                 ClaudeTheme.makeTerracottaButton(this, "前往配置 Judge API Key").apply {
                     setOnClickListener {
@@ -296,12 +308,8 @@ class VerifySubmissionActivity : Activity() {
                     setOnClickListener {
                         when (val out = ClipboardVerifier.checkAndApply(this@VerifySubmissionActivity, manual = true)) {
                             ClipboardCheckOutcome.Skipped -> Unit
-                            is ClipboardCheckOutcome.Error -> {
-                                statusError = true; statusMessage = out.message; render()
-                            }
-                            is ClipboardCheckOutcome.NeedsApiDoubleCheck -> {
-                                evidenceEdit?.setText(out.draftEvidence)
-                            }
+                            is ClipboardCheckOutcome.Error -> { statusError = true; statusMessage = out.message; render() }
+                            is ClipboardCheckOutcome.NeedsApiDoubleCheck -> evidenceEdit?.setText(out.draftEvidence)
                             is ClipboardCheckOutcome.Success -> {
                                 Toast.makeText(this@VerifySubmissionActivity, out.message, Toast.LENGTH_LONG).show()
                                 finish()
@@ -313,10 +321,8 @@ class VerifySubmissionActivity : Activity() {
             bodyLayout.addView(noKeyCard)
         }
 
-        // Step 1 Card: Evidence & Fresh Camera
         val step1Card = ClaudeTheme.makeCard(this, dark)
         step1Card.addView(ClaudeTheme.makeSectionTitle(this, dark, "第 1 步 · 提交现场证据"))
-
         val camStatus = when {
             hasFreshPhoto -> "✓ 已附加现场照片（${photoAgeSec}s 前拍摄 · ${if (cfg.judgeSupportsVision) "将随审图上传" else "当前模型未开视觉"}）"
             photoBase64 != null -> "⚠ 照片已超过 180 秒，请重新现拍防翻旧图"
@@ -339,35 +345,22 @@ class VerifySubmissionActivity : Activity() {
                     val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                     val txt = cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)
                         ?.coerceToText(this@VerifySubmissionActivity)?.toString().orEmpty().trim()
-                    if (txt.isEmpty()) {
-                        Toast.makeText(this@VerifySubmissionActivity, "剪贴板为空", Toast.LENGTH_SHORT).show()
-                    } else {
-                        draftEvidence = txt
-                        evidenceEdit?.setText(txt)
-                    }
+                    if (txt.isEmpty()) Toast.makeText(this@VerifySubmissionActivity, "剪贴板为空", Toast.LENGTH_SHORT).show()
+                    else { draftEvidence = txt; evidenceEdit?.setText(txt) }
                 }
             },
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
         )
-        step1Card.addView(camRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-            bottomMargin = dp(10)
-        })
+        step1Card.addView(camRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) })
 
         val evInput = ClaudeTheme.makeEditText(this, dark, "客观写出你做了什么、关键结论/错题原因或半成品进度（≥20字）").apply {
-            minLines = 3
-            maxLines = 7
-            setText(draftEvidence)
+            minLines = 3; maxLines = 7; setText(draftEvidence)
         }
         evidenceEdit = evInput
-        step1Card.addView(evInput, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-            bottomMargin = dp(10)
-        })
+        step1Card.addView(evInput, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) })
 
-        // Pivot switch
         val pivotRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(2), 0, dp(8))
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(2), 0, dp(8))
         }
         pivotRow.addView(ClaudeTheme.makeBodyText(this, dark, "中途换轨学习（Pivot · 过关奖励强制减半）", 13f), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         pivotRow.addView(Switch(this).apply {
@@ -386,15 +379,10 @@ class VerifySubmissionActivity : Activity() {
                 val txt = evidenceEdit?.text?.toString()?.trim().orEmpty()
                 draftEvidence = txt
                 if (txt.length < 20 && !hasFreshPhoto) {
-                    statusError = true
-                    statusMessage = "请至少填写 20 字具体产出内容，或现场拍一张包含成品与 CODE 的照片。"
-                    render()
-                    return@setOnClickListener
+                    statusError = true; statusMessage = "请至少填写 20 字具体产出内容，或现场拍一张包含成品与 CODE 的照片。"
+                    render(); return@setOnClickListener
                 }
-                inFlight = true
-                statusError = false
-                statusMessage = "已发往独立冷血 Judge API，严审中…"
-                render()
+                inFlight = true; statusError = false; statusMessage = "已发往独立冷血 Judge API，严审中…"; render()
                 val imgB64 = if (hasFreshPhoto && cfg.judgeSupportsVision) photoBase64 else null
                 JudgeApiClient.requestChallenge(
                     config = cfg,
@@ -407,21 +395,13 @@ class VerifySubmissionActivity : Activity() {
                     isPivot = isPivot,
                 ) { ok, res, err ->
                     inFlight = false
-                    if (!ok || res == null) {
-                        statusError = true
-                        statusMessage = err
-                        render()
-                        return@requestChallenge
-                    }
+                    if (!ok || res == null) { statusError = true; statusMessage = err; render(); return@requestChallenge }
                     when (res) {
-                        is JudgeChallengeResult.ParseError -> {
-                            statusError = true; statusMessage = res.message
-                        }
+                        is JudgeChallengeResult.ParseError -> { statusError = true; statusMessage = res.message }
                         is JudgeChallengeResult.ImmediateReject -> {
                             statusError = true
                             statusMessage = "❌ 初审拒绝（${res.score}分）：${res.reason}\n（当前 CODE 仍保留，请提交真实证据）"
-                            challengeQuestion = ""
-                            challengeDeadlineElapsedMs = 0L
+                            challengeQuestion = ""; challengeDeadlineElapsedMs = 0L
                         }
                         is JudgeChallengeResult.AskChallenge -> {
                             statusError = false
@@ -437,44 +417,28 @@ class VerifySubmissionActivity : Activity() {
         step1Card.addView(submitBtn)
         bodyLayout.addView(step1Card)
 
-        // Step 2 Card: Blind Test Challenge (only shown when Round 1 passed)
         if (challengeQuestion.isNotBlank()) {
             val chCard = ClaudeTheme.makeCard(this, dark)
             chCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "第 2 步 · 随机细节盲测（防照搬造假）"))
             val remSec = ((challengeDeadlineElapsedMs - SystemClock.elapsedRealtime()).coerceAtLeast(0L) / 1000L).toInt()
             val ctv = TextView(this).apply {
                 text = "盲测作答倒计时：%02d:%02d（超时作废需重审）".format(remSec / 60, remSec % 60)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                typeface = ClaudeTheme.monoBoldTypeface()
-                setTextColor(ClaudeTheme.terracotta())
-                setPadding(0, 0, 0, dp(8))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f); typeface = ClaudeTheme.monoBoldTypeface()
+                setTextColor(ClaudeTheme.terracotta()); setPadding(0, 0, 0, dp(8))
             }
             challengeCountdownTv = ctv
             chCard.addView(ctv)
             chCard.addView(ClaudeTheme.makeDisplayTitle(this, dark, challengeQuestion, 17f).apply { setPadding(0, 0, 0, dp(10)) })
-
-            val ansInput = ClaudeTheme.makeEditText(this, dark, "凭记忆直接回答上述细节问题（禁止切出去抄）").apply {
-                minLines = 2
-                maxLines = 5
-            }
+            val ansInput = ClaudeTheme.makeEditText(this, dark, "凭记忆直接回答上述细节问题（禁止切出去抄）").apply { minLines = 2; maxLines = 5 }
             answerEdit = ansInput
-            chCard.addView(ansInput, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = dp(10)
-            })
-
+            chCard.addView(ansInput, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) })
             chCard.addView(
                 ClaudeTheme.makeTerracottaButton(this, if (inFlight) "终审裁决中…" else "✅ 提交盲测答案并解锁").apply {
                     isEnabled = !inFlight
                     setOnClickListener {
                         val ans = ansInput.text.toString().trim()
-                        if (ans.length < 4) {
-                            Toast.makeText(this@VerifySubmissionActivity, "请认真作答（≥4字）", Toast.LENGTH_SHORT).show()
-                            return@setOnClickListener
-                        }
-                        inFlight = true
-                        statusError = false
-                        statusMessage = "正在进行终审裁决…"
-                        render()
+                        if (ans.length < 4) { Toast.makeText(this@VerifySubmissionActivity, "请认真作答（≥4字）", Toast.LENGTH_SHORT).show(); return@setOnClickListener }
+                        inFlight = true; statusError = false; statusMessage = "正在进行终审裁决…"; render()
                         val day = AnchorStore.todayKey()
                         val todayGranted = AnchorStore.ledger(this@VerifySubmissionActivity).statsFor(day).rewardGrantedMin
                         JudgeApiClient.evaluateChallenge(
@@ -488,13 +452,9 @@ class VerifySubmissionActivity : Activity() {
                             todayGrantedMin = todayGranted,
                         ) { ok, vRes, err ->
                             inFlight = false
-                            if (!ok || vRes == null) {
-                                statusError = true; statusMessage = err; render(); return@evaluateChallenge
-                            }
+                            if (!ok || vRes == null) { statusError = true; statusMessage = err; render(); return@evaluateChallenge }
                             when (vRes) {
-                                is JudgeVerdictResult.ParseError -> {
-                                    statusError = true; statusMessage = vRes.message; render()
-                                }
+                                is JudgeVerdictResult.ParseError -> { statusError = true; statusMessage = vRes.message; render() }
                                 is JudgeVerdictResult.Decided -> applyFinalVerdict(vRes)
                             }
                         }
@@ -507,38 +467,33 @@ class VerifySubmissionActivity : Activity() {
 
     private fun applyFinalVerdict(v: JudgeVerdictResult.Decided) {
         if (v.verdict == "REJECT") {
-            challengeQuestion = ""
-            challengeDeadlineElapsedMs = 0L
+            challengeQuestion = ""; challengeDeadlineElapsedMs = 0L
             statusError = true
             statusMessage = "❌ 终审未通过（${v.score}分）：${v.reason}\n当前 CODE 仍保留，请补强真实产出后重交。"
-            render()
-            return
+            render(); return
         }
 
         val nowWall = System.currentTimeMillis()
         val nowElapsed = SystemClock.elapsedRealtime()
         val day = AnchorStore.todayKey(nowWall)
-        val curTitle = AnchorStore.queue(this).currentBlock()?.title.orEmpty().ifBlank { v.did }
+        val curBlock = AnchorStore.queue(this).currentBlock()
+        val curTitle = curBlock?.title.orEmpty().ifBlank { v.did }
 
-        // Only consume CODE on PASS / PIVOT / PARTIAL accepted!
         AnchorStore.updateNonces(this, AnchorStore.nonces(this).consume(activeCode))
         AnchorStore.updateQueue(this) { q ->
             if (v.completesBlock) q.completeCurrentBlock(v.breakpoint, nowWall)
             else q.updateBreakpoint(v.breakpoint, nowWall)
         }
+        // Automatically credit invested focus time & exponential strength onto Long-Term Practice!
+        AnchorStore.updatePractices(this) { p ->
+            p.recordProgress(curBlock?.practiceId.orEmpty(), curBlock?.durationMin ?: 25, day, nowWall)
+        }
         AnchorStore.updateLedger(this) { ld ->
             ld.recordReceipt(
                 ReceiptRecord(
-                    atWall = nowWall,
-                    day = day,
-                    code = activeCode,
-                    result = v.verdict,
-                    task = curTitle,
-                    did = v.did,
-                    score = v.score,
-                    breakpoint = v.breakpoint,
-                    rewardMin = v.grantedRewardMin,
-                    nextTask = v.breakpoint,
+                    atWall = nowWall, day = day, code = activeCode, result = v.verdict,
+                    task = curTitle, did = v.did, score = v.score,
+                    breakpoint = v.breakpoint, rewardMin = v.grantedRewardMin, nextTask = v.breakpoint,
                 ),
                 day = day,
             )
@@ -560,7 +515,7 @@ class VerifySubmissionActivity : Activity() {
         }
 
         val verdictTag = when (v.verdict) {
-            "PARTIAL" -> "残血结转（不计空手 · 断点已存）"
+            "PARTIAL" -> "残血结转（不计空手 · 断点与主线强度已记）"
             "PIVOT" -> "换轨通过（奖励已砍半）"
             else -> "盲测终审通过"
         }
@@ -568,122 +523,199 @@ class VerifySubmissionActivity : Activity() {
         finish()
     }
 
+    private fun resolveAppLabel(pkg: String): String = runCatching {
+        val pm = packageManager
+        val ai = if (Build.VERSION.SDK_INT >= 33) pm.getApplicationInfo(pkg, PackageManager.ApplicationInfoFlags.of(0))
+        else @Suppress("DEPRECATION") pm.getApplicationInfo(pkg, 0)
+        pm.getApplicationLabel(ai).toString()
+    }.getOrNull().orEmpty().ifBlank { pkg.substringAfterLast('.') }
+
+    private fun showPermitAppPicker() {
+        val cfg = AnchorStore.config(this)
+        val day = AnchorStore.todayKey()
+        val usage = AnchorStore.usageHistory(this)
+        val pm = packageManager
+        val mainIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        @Suppress("DEPRECATION")
+        val installed = runCatching { pm.queryIntentActivities(mainIntent, 0) }.getOrDefault(emptyList())
+            .mapNotNull { ri ->
+                val pkg = ri.activityInfo?.packageName?.trim().orEmpty()
+                if (!PackageFreezePolicy.isPermitEligible(pkg, cfg, packageName)) null
+                else pkg to ri.loadLabel(pm).toString()
+            }.toMap()
+
+        val allPkgs = (cfg.grayZonePackages + installed.keys)
+            .distinct()
+            .filter { PackageFreezePolicy.isPermitEligible(it, cfg, packageName) }
+            .sortedWith(
+                compareByDescending<String> { it in cfg.grayZonePackages }
+                    .thenByDescending { usage.minutesForPkg(day, it) }
+                    .thenBy { installed[it] ?: it },
+            )
+        val labels = allPkgs.map { pkg ->
+            val tag = if (pkg in cfg.grayZonePackages) "[L3灰区]" else "[常规]"
+            val mins = usage.minutesForPkg(day, pkg)
+            val usedStr = if (mins > 0) " · 今日${mins}m" else ""
+            "$tag ${installed[pkg] ?: pkg.substringAfterLast('.')}$usedStr"
+        }.toTypedArray()
+
+        AlertDialog.Builder(this)
+            .setTitle("选择要临时特批的应用（自动屏蔽 L1 死锁黑名单）")
+            .setItems(labels) { _, which ->
+                selectedPermitPkg = allPkgs[which]
+                calmWaitEndElapsedMs = 0L
+                render()
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
     private fun renderPermitMode(dark: Boolean, dp: (Int) -> Int) {
         val cfg = AnchorStore.config(this)
-        val pm = packageManager
-        val grayList = cfg.grayZonePackages.filterNot { it in cfg.freezeBlacklistPackages }
-        val appLabels = grayList.map { pkg ->
-            val label = runCatching {
-                val ai = if (Build.VERSION.SDK_INT >= 33) pm.getApplicationInfo(pkg, PackageManager.ApplicationInfoFlags.of(0))
-                else @Suppress("DEPRECATION") pm.getApplicationInfo(pkg, 0)
-                pm.getApplicationLabel(ai).toString()
-            }.getOrNull()
-            if (label != null) "$label ($pkg)" else pkg
-        }
-
-        val card = ClaudeTheme.makeCard(this, dark)
-        card.addView(ClaudeTheme.makeSectionTitle(this, dark, "高危混合 App 高摩擦特批（L3 灰区池）"))
         val day = AnchorStore.todayKey()
         val rt = AnchorStore.runtime
         val used = if (rt.permitsUsedDay == day) rt.permitsUsedToday else 0
+        val usageSnap = AnchorStore.usageHistory(this).snapshotFor(day)
+        val pkgUsedMin = usageSnap?.minutesForPkg(selectedPermitPkg) ?: 0
+        val entGrayMin = (usageSnap?.entertainmentMin ?: 0) + (usageSnap?.grayMin ?: 0)
+        val selLabel = resolveAppLabel(selectedPermitPkg)
+
+        val card = ClaudeTheme.makeCard(this, dark)
+        card.addView(ClaudeTheme.makeSectionTitle(this, dark, "特定应用限时特批（结合今日真实时长审核）"))
         card.addView(
             ClaudeTheme.makeBodyText(
                 this,
                 dark,
-                "今日特批额度：**$used / ${cfg.permitDailyCap} 次** ｜ 单次上限：**${cfg.permitMaxMin} 分钟** ｜ 同 App 用完强制冷却 **${cfg.permitSameAppCooldownMin} 分钟**\nL1 死锁黑名单永久禁批。",
+                "今日特批额度：**$used / ${cfg.permitDailyCap} 次** ｜ 单次上限：**${cfg.permitMaxMin} 分钟** ｜ 同 App 冷却 **${cfg.permitSameAppCooldownMin} 分钟**\n**客观参考：**$selLabel 今日已用 **${pkgUsedMin}m** ｜ 今日灰区+娱乐合计 **${entGrayMin}m**",
                 13f,
             ).apply { setPadding(0, 0, 0, dp(10)) },
         )
 
-        if (grayList.isEmpty()) {
-            card.addView(ClaudeTheme.makeMutedText(this, dark, "当前 L3 灰区池为空，请先到「控制中心 → 锁机与三层应用管控」添加 B站/闲鱼/微信等混合应用。"))
-            bodyLayout.addView(card)
-            return
-        }
-
-        if (selectedGrayIndex >= grayList.size) selectedGrayIndex = 0
-        val selPkg = grayList[selectedGrayIndex]
-        val selLabel = appLabels[selectedGrayIndex]
-
         card.addView(
-            ClaudeTheme.makeStoneButton(this, dark, "选择目标应用：$selLabel（点击切换）").apply {
-                setOnClickListener {
-                    selectedGrayIndex = (selectedGrayIndex + 1) % grayList.size
-                    render()
-                }
+            ClaudeTheme.makeInkButton(this, dark, "选择目标应用：$selLabel（今日 ${pkgUsedMin}m · 点击切换）").apply {
+                isEnabled = !inFlight && calmWaitEndElapsedMs == 0L
+                setOnClickListener { showPermitAppPicker() }
             },
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) },
         )
 
         val durRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        listOf(5, 10, 15).filter { it <= cfg.permitMaxMin }.forEachIndexed { idx, minVal ->
+        val durChoices = listOf(5, 10, 15).filter { it <= cfg.permitMaxMin }
+        durChoices.forEachIndexed { idx, minVal ->
             val btn = if (permitDurationMin == minVal) ClaudeTheme.makeInkButton(this, dark, "${minVal} 分钟") else ClaudeTheme.makeStoneButton(this, dark, "${minVal} 分钟")
             btn.setOnClickListener { permitDurationMin = minVal; render() }
             durRow.addView(
                 btn,
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    if (idx < 2) marginEnd = dp(6)
+                    if (idx < durChoices.lastIndex) marginEnd = dp(6)
                 },
             )
         }
         card.addView(durRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) })
 
-        val purInput = ClaudeTheme.makeEditText(this, dark, "说明具体目的、看哪一集/查哪条信息，以及结束后交付什么（≥10字）").apply {
-            minLines = 3
-            maxLines = 5
+        val purInput = ClaudeTheme.makeEditText(this, dark, "必须写清具体用处与结束产出（如：打开支付宝缴电费 / 打开B站看高数第4讲例题，≥10字）").apply {
+            minLines = 3; maxLines = 5
+            setText(purposeEdit?.text?.toString().orEmpty())
         }
         purposeEdit = purInput
         card.addView(purInput, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) })
 
-        card.addView(
-            ClaudeTheme.makeTerracottaButton(this, if (inFlight) "冷血审计审批中…" else "提交 Judge API 审批特批").apply {
-                isEnabled = !inFlight
-                setOnClickListener {
-                    val purpose = purposeEdit?.text?.toString()?.trim().orEmpty()
-                    val (canGrant, gateMsg) = AnchorStateMachine.canGrantPermit(AnchorStore.runtime, selPkg, AnchorStore.todayKey(), SystemClock.elapsedRealtime(), cfg)
-                    if (!canGrant) {
-                        statusError = true; statusMessage = gateMsg; render(); return@setOnClickListener
-                    }
-                    if (purpose.length < 10) {
-                        statusError = true; statusMessage = "请写清楚具体目的与产出物（至少 10 字）。"; render(); return@setOnClickListener
-                    }
-                    if (cfg.judgeApiKey.isBlank()) {
-                        statusError = true; statusMessage = "特批需要配置 Judge API Key，或通过 Gemini 吐出 【DFY_PERMIT】 后粘贴识别。"; render(); return@setOnClickListener
-                    }
-                    inFlight = true; statusError = false; statusMessage = "正由冷血审计官核验特批理由…"; render()
-                    val curTitle = AnchorStore.queue(this@VerifySubmissionActivity).currentBlock()?.title.orEmpty()
-                    JudgeApiClient.requestPermitApproval(cfg, selLabel, selPkg, permitDurationMin, purpose, curTitle) { ok, res, err ->
-                        inFlight = false
-                        if (!ok || res == null) {
-                            statusError = true; statusMessage = err; render(); return@requestPermitApproval
-                        }
-                        when (res) {
-                            is JudgePermitResult.ParseError -> {
-                                statusError = true; statusMessage = res.message; render()
-                            }
-                            is JudgePermitResult.Decided -> {
-                                if (!res.approved) {
-                                    statusError = true
-                                    statusMessage = "❌ 特批驳回：${res.reason}"
-                                    render()
-                                } else {
-                                    val nowWall = System.currentTimeMillis()
-                                    val nowEl = SystemClock.elapsedRealtime()
-                                    AnchorStore.updateRuntime(this@VerifySubmissionActivity) { rt ->
-                                        AnchorStateMachine.enterPermit(rt, selPkg, res.minutes, AnchorStore.todayKey(nowWall), nowEl, cfg)
+        if (calmWaitEndElapsedMs > 0L) {
+            val remSec = ((calmWaitEndElapsedMs - SystemClock.elapsedRealtime()).coerceAtLeast(0L) / 1000L).toInt()
+            val ctv = TextView(this).apply {
+                text = "⏳ 冷静等待确认中：还剩 ${remSec}s（若只是冲动刷屏请点返回放弃）"
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                typeface = ClaudeTheme.monoBoldTypeface()
+                setTextColor(ClaudeTheme.terracotta())
+                setPadding(0, dp(4), 0, dp(8))
+            }
+            calmWaitTv = ctv
+            card.addView(ctv)
+        }
+
+        if (cfg.judgeApiKey.isNotBlank()) {
+            card.addView(
+                ClaudeTheme.makeTerracottaButton(this, if (inFlight) "冷血审计结合使用时长审核中…" else "⚡ 提交 Judge API 审批并直达打开").apply {
+                    isEnabled = !inFlight && calmWaitEndElapsedMs == 0L
+                    setOnClickListener {
+                        val purpose = purposeEdit?.text?.toString()?.trim().orEmpty()
+                        val (canGrant, gateMsg) = AnchorStateMachine.canGrantPermit(AnchorStore.runtime, selectedPermitPkg, AnchorStore.todayKey(), SystemClock.elapsedRealtime(), cfg)
+                        if (!canGrant) { statusError = true; statusMessage = gateMsg; render(); return@setOnClickListener }
+                        if (purpose.length < 10) { statusError = true; statusMessage = "请写清楚具体用途与产出（至少 10 字）。"; render(); return@setOnClickListener }
+                        inFlight = true; statusError = false; statusMessage = "正结合今日已用时长(${pkgUsedMin}m)由冷血 API 审核…"; render()
+                        val curTitle = AnchorStore.queue(this@VerifySubmissionActivity).currentBlock()?.title.orEmpty()
+                        JudgeApiClient.requestPermitApproval(
+                            config = cfg,
+                            appLabel = selLabel,
+                            pkg = selectedPermitPkg,
+                            requestedMin = permitDurationMin,
+                            purpose = purpose,
+                            currentBlockTitle = curTitle,
+                            todayPkgUsedMin = pkgUsedMin,
+                            todayGrayAndEntMin = entGrayMin,
+                        ) { ok, res, err ->
+                            inFlight = false
+                            if (!ok || res == null) { statusError = true; statusMessage = err; render(); return@requestPermitApproval }
+                            when (res) {
+                                is JudgePermitResult.ParseError -> { statusError = true; statusMessage = res.message; render() }
+                                is JudgePermitResult.Decided -> {
+                                    if (!res.approved) {
+                                        statusError = true; statusMessage = "❌ 特批驳回：${res.reason}"; render()
+                                    } else {
+                                        grantPermitAndLaunchApp(selectedPermitPkg, res.minutes, res.reason)
                                     }
-                                    ShizukuFreezeController.unfreezeSingle(this@VerifySubmissionActivity, selPkg, "api_permit")
-                                    KeepAliveWatchdog.schedulePermitExpireAlarm(this@VerifySubmissionActivity, selPkg, nowWall + res.minutes * 60_000L)
-                                    Toast.makeText(this@VerifySubmissionActivity, "🎟 已特批解冻 ${selPkg.substringAfterLast('.')} ${res.minutes}m（${res.reason}）", Toast.LENGTH_LONG).show()
-                                    finish()
                                 }
                             }
                         }
                     }
+                },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) },
+            )
+        }
+
+        // Offline / No-Key 60s calm-down high-friction permit channel
+        card.addView(
+            ClaudeTheme.makeStoneButton(
+                this,
+                dark,
+                if (calmWaitEndElapsedMs > 0L) "正在进行 60 秒冷静等待…" else "⏳ 离线 / 无 Key 高摩擦特批（写明用途后冷静等 60 秒）",
+            ).apply {
+                isEnabled = !inFlight && calmWaitEndElapsedMs == 0L
+                setOnClickListener {
+                    val purpose = purposeEdit?.text?.toString()?.trim().orEmpty()
+                    val (canGrant, gateMsg) = AnchorStateMachine.canGrantPermit(AnchorStore.runtime, selectedPermitPkg, AnchorStore.todayKey(), SystemClock.elapsedRealtime(), cfg)
+                    if (!canGrant) { statusError = true; statusMessage = gateMsg; render(); return@setOnClickListener }
+                    if (purpose.length < 12) { statusError = true; statusMessage = "无 API 通道需填满至少 12 字具体用途与截止动作。"; render(); return@setOnClickListener }
+                    calmWaitTargetPkg = selectedPermitPkg
+                    calmWaitPurpose = purpose
+                    calmWaitEndElapsedMs = SystemClock.elapsedRealtime() + 60_000L
+                    statusError = false
+                    statusMessage = "已开启 60 秒冷静倒计时，请勿切出，倒计时结束自动解冻并打开 $selLabel。"
+                    render()
                 }
             },
         )
         bodyLayout.addView(card)
+    }
+
+    private fun grantPermitAndLaunchApp(pkg: String, minutes: Int, reason: String) {
+        val cfg = AnchorStore.config(this)
+        val nowWall = System.currentTimeMillis()
+        val nowEl = SystemClock.elapsedRealtime()
+        AnchorStore.updateRuntime(this) { rt ->
+            AnchorStateMachine.enterPermit(rt, pkg, minutes, AnchorStore.todayKey(nowWall), nowEl, cfg)
+        }
+        ShizukuFreezeController.unfreezeSingle(this, pkg, "permit_granted") { _, _ ->
+            main.post {
+                val launch = packageManager.getLaunchIntentForPackage(pkg)?.apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                if (launch != null) runCatching { startActivity(launch) }
+            }
+        }
+        KeepAliveWatchdog.schedulePermitExpireAlarm(this, pkg, nowWall + minutes * 60_000L)
+        Toast.makeText(this, "🎟 已特批 ${resolveAppLabel(pkg)} ${minutes} 分钟（${reason.take(40)}）", Toast.LENGTH_LONG).show()
+        finish()
     }
 
     companion object {
@@ -691,6 +723,7 @@ class VerifySubmissionActivity : Activity() {
         const val MODE_VERIFY = "verify"
         const val MODE_PERMIT = "permit"
         const val EXTRA_DRAFT_EVIDENCE = "draftEvidence"
+        const val EXTRA_TARGET_PKG = "targetPkg"
         private const val REQ_CAMERA_CAPTURE = 9101
     }
 }

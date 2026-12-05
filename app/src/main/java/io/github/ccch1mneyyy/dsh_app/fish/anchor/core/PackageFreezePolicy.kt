@@ -131,6 +131,24 @@ object PackageFreezePolicy {
         return p in config.grayZonePackages
     }
 
+    /**
+     * Universal high-friction permit eligibility:
+     * Any non-system app that is NOT inside L1 Dead-Lock Blacklist (i.e. both L3 gray-zone AND
+     * unlisted necessary utility/errand apps like Alipay, Meituan, 12306, WPS, QQ) can be
+     * temporarily approved with purpose + today's usage review.
+     */
+    fun isPermitEligible(
+        pkg: String?,
+        config: AnchorConfig,
+        ownPackage: String = SafeForegroundPolicy.OWN_PACKAGES.first(),
+    ): Boolean {
+        val p = pkg?.trim().orEmpty()
+        if (p.isEmpty() || !VALID_PKG_RE.matches(p)) return false
+        if (p in config.freezeBlacklistPackages) return false
+        if (isNeverSuspendProtected(p, ownPackage)) return false
+        return true
+    }
+
     fun buildSuspendShellCmd(pkgs: List<String>): String {
         if (pkgs.isEmpty()) return "echo NO_TARGETS"
         val joined = pkgs.joinToString(" ")
