@@ -12,6 +12,7 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.text.InputType
 import android.view.Gravity
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Switch
@@ -20,6 +21,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.a11y.AnchorA11yService
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.a11y.GeminiLauncher
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorConfig
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorState
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ApiProviderPresets
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DepartmentId
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DynamicModalSpec
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LiveCheckMode
@@ -54,6 +56,9 @@ class SettingsSubActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
     private lateinit var bodyLayout: LinearLayout
     private var page: String = PAGE_APPS
+    private var renderedOnce: Boolean = false
+    private var showEscalationSection: Boolean = false
+    private var showKeyPlain: Boolean = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -103,12 +108,15 @@ class SettingsSubActivity : Activity() {
         root.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)
         render()
+        renderedOnce = true
     }
 
     override fun onResume() {
         super.onResume()
         AnchorStore.ownUiResumed = true
-        render()
+        if (renderedOnce && page != PAGE_JUDGE_API && page != PAGE_RHYTHM) {
+            render()
+        }
     }
 
     override fun onPause() {
@@ -416,34 +424,94 @@ class SettingsSubActivity : Activity() {
         bodyLayout.addView(climbCard)
     }
 
+    private fun showModelPickerDialog(title: String, baseUrl: String, models: List<String>, onPick: (String) -> Unit) {
+        val list = models.ifEmpty { ApiProviderPresets.suggestedModelsFor(baseUrl) }.distinct()
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setItems(list.toTypedArray()) { _, which -> onPick(list[which]) }
+            .setNegativeButton("手动输入", null)
+            .show()
+    }
+
     private fun renderJudgeApiPage(dark: Boolean, dp: (Int) -> Int) {
         val canEdit = addMaintenanceBanner(dark, dp)
         val cfg = AnchorStore.config(this)
 
         val apiCard = ClaudeTheme.makeCard(this, dark)
-        apiCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "OpenAI 兼容无状态 Judge API"))
-        apiCard.addView(ClaudeTheme.makeBodyText(this, dark, "冷血审题/盲测终审在独立 HTTP 接口完成，彻底阻断 Gemini 对话顺从造假。", 13f).apply {
-            setPadding(0, 0, 0, dp(10))
+        apiCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "一键选择服务商（OpenAI 兼容）"))
+        apiCard.addView(ClaudeTheme.makeMutedText(this, dark, "仿 CherryStudio / ChatBox：先点服务商自动填好地址，填 Key 后即可在线拉取并自选模型。", 12f).apply {
+            setPadding(0, 0, 0, dp(8))
         })
 
-        apiCard.addView(ClaudeTheme.makeMutedText(this, dark, "Base URL（自动拼接 /chat/completions）：", 12f))
         val urlEdit = ClaudeTheme.makeEditText(this, dark, "https://api.deepseek.com/v1").apply {
             setText(cfg.judgeApiBaseUrl)
         }
-        apiCard.addView(urlEdit, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
-
-        apiCard.addView(ClaudeTheme.makeMutedText(this, dark, "API Key（仅保存在本机 `config.json`）：", 12f))
         val keyEdit = ClaudeTheme.makeEditText(this, dark, "sk-...").apply {
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            inputType = if (showKeyPlain) InputType.TYPE_CLASS_TEXT else (InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
             setText(cfg.judgeApiKey)
         }
-        apiCard.addView(keyEdit, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
-
-        apiCard.addView(ClaudeTheme.makeMutedText(this, dark, "模型名（支持文本如 deepseek-chat / 或多模态 gpt-4o-mini）：", 12f))
         val modelEdit = ClaudeTheme.makeEditText(this, dark, "deepseek-chat").apply {
             setText(cfg.judgeApiModel)
         }
-        apiCard.addView(modelEdit, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
+
+        val presetScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+        val presetRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val matchedPreset = ApiProviderPresets.findByBaseUrl(cfg.judgeApiBaseUrl)
+        for (p in ApiProviderPresets.PRESETS) {
+            val selected = matchedPreset?.id == p.id
+            val btn = if (selected) ClaudeTheme.makeInkButton(this, dark, p.name) else ClaudeTheme.makeStoneButton(this, dark, p.name)
+            btn.setPadding(dp(12), dp(7), dp(12), dp(7))
+            btn.setOnClickListener {
+                urlEdit.setText(p.baseUrl)
+                modelEdit.setText(p.defaultModel)
+                Toast.makeText(this@SettingsSubActivity, "已切换为 ${p.name}（默认 ${p.defaultModel}）", Toast.LENGTH_SHORT).show()
+            }
+            presetRow.addView(btn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(8) })
+        }
+        presetScroll.addView(presetRow)
+        apiCard.addView(presetScroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) })
+
+        apiCard.addView(ClaudeTheme.makeMutedText(this, dark, "Base URL：", 12f))
+        apiCard.addView(urlEdit, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
+
+        val keyHead = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        keyHead.addView(ClaudeTheme.makeMutedText(this, dark, "API Key（仅存本机）：", 12f), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        keyHead.addView(ClaudeTheme.makeMutedText(this, dark, if (showKeyPlain) "隐藏明文" else "显示明文", 12f).apply {
+            setTextColor(ClaudeTheme.terracotta())
+            setPadding(dp(8), dp(2), dp(4), dp(2))
+            setOnClickListener {
+                showKeyPlain = !showKeyPlain
+                keyEdit.inputType = if (showKeyPlain) InputType.TYPE_CLASS_TEXT else (InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
+                text = if (showKeyPlain) "隐藏明文" else "显示明文"
+            }
+        })
+        apiCard.addView(keyHead)
+        apiCard.addView(keyEdit, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
+
+        apiCard.addView(ClaudeTheme.makeMutedText(this, dark, "当前使用模型（可手填或点击右侧拉取列表）：", 12f))
+        val modelRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        modelRow.addView(modelEdit, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) })
+        modelRow.addView(
+            ClaudeTheme.makeInkButton(this, dark, "拉取自选").apply {
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                setOnClickListener {
+                    val u = urlEdit.text.toString().trim()
+                    val k = keyEdit.text.toString().trim()
+                    if (k.isBlank()) {
+                        showModelPickerDialog("常用推荐模型（填 Key 后可拉取在线列表）", u, ApiProviderPresets.suggestedModelsFor(u)) { picked ->
+                            modelEdit.setText(picked)
+                        }
+                        return@setOnClickListener
+                    }
+                    Toast.makeText(this@SettingsSubActivity, "正在拉取在线模型列表…", Toast.LENGTH_SHORT).show()
+                    JudgeApiClient.fetchModels(u, k) { ok, list, err ->
+                        val title = if (ok) "在线模型（共 ${list.size} 个，点击选中）" else "选取模型（$err）"
+                        showModelPickerDialog(title, u, list) { picked -> modelEdit.setText(picked) }
+                    }
+                }
+            },
+        )
+        apiCard.addView(modelRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
 
         var visionFlag = cfg.judgeSupportsVision
         apiCard.addView(makeSwitchRow(dark, "模型支持图片输入（随盲测上传现场直拍照片）", visionFlag) { on ->
@@ -454,20 +522,43 @@ class SettingsSubActivity : Activity() {
             if (blocked) { Toast.makeText(this, "维护窗外禁止关闭严格双审", Toast.LENGTH_SHORT).show(); render() }
         })
 
-        apiCard.addView(
-            ClaudeTheme.makeMutedText(this, dark, "可选 · C线外援独立模型配置（留空则自动复用上方主接口）：", 12f).apply {
-                setPadding(0, dp(10), 0, dp(4))
-            },
-        )
-        val escUrlEdit = ClaudeTheme.makeEditText(this, dark, "外援 Base URL（留空复用）").apply { setText(cfg.escalationApiBaseUrl) }
+        val escWrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = if (showEscalationSection || cfg.escalationApiKey.isNotBlank()) android.view.View.VISIBLE else android.view.View.GONE
+        }
+        val escUrlEdit = ClaudeTheme.makeEditText(this, dark, "外援 Base URL（留空复用主配置）").apply { setText(cfg.escalationApiBaseUrl) }
         val escKeyEdit = ClaudeTheme.makeEditText(this, dark, "外援 API Key（留空复用）").apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             setText(cfg.escalationApiKey)
         }
-        val escModelEdit = ClaudeTheme.makeEditText(this, dark, "外援模型名（如 deepseek-reasoner / gemini-2.5-pro）").apply { setText(cfg.escalationApiModel) }
-        apiCard.addView(escUrlEdit, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) })
-        apiCard.addView(escKeyEdit, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) })
-        apiCard.addView(escModelEdit, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
+        val escModelEdit = ClaudeTheme.makeEditText(this, dark, "deepseek-reasoner").apply { setText(cfg.escalationApiModel) }
+        escWrap.addView(escUrlEdit, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) })
+        escWrap.addView(escKeyEdit, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) })
+        val escModelRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        escModelRow.addView(escModelEdit, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) })
+        escModelRow.addView(ClaudeTheme.makeStoneButton(this, dark, "选模型").apply {
+            setOnClickListener {
+                val u = escUrlEdit.text.toString().trim().ifBlank { urlEdit.text.toString().trim() }
+                val k = escKeyEdit.text.toString().trim().ifBlank { keyEdit.text.toString().trim() }
+                JudgeApiClient.fetchModels(u, k) { ok, list, err ->
+                    showModelPickerDialog(if (ok) "C线外援模型" else "推荐模型（$err）", u, list) { picked -> escModelEdit.setText(picked) }
+                }
+            }
+        })
+        escWrap.addView(escModelRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
+
+        apiCard.addView(
+            ClaudeTheme.makeMutedText(this, dark, if (escWrap.visibility == android.view.View.VISIBLE) "▾ 收起：可选 C 线外援独立模型" else "▸ 展开可选：单独配置 C 线外援强推理模型", 12.5f).apply {
+                setTextColor(ClaudeTheme.terracotta())
+                setPadding(0, dp(6), 0, dp(6))
+                setOnClickListener {
+                    showEscalationSection = escWrap.visibility != android.view.View.VISIBLE
+                    escWrap.visibility = if (showEscalationSection) android.view.View.VISIBLE else android.view.View.GONE
+                    text = if (showEscalationSection) "▾ 收起：可选 C 线外援独立模型" else "▸ 展开可选：单独配置 C 线外援强推理模型"
+                }
+            },
+        )
+        apiCard.addView(escWrap)
 
         apiCard.addView(
             ClaudeTheme.makeTerracottaButton(this, "保存 API 配置").apply {
@@ -483,8 +574,7 @@ class SettingsSubActivity : Activity() {
                             escalationApiModel = escModelEdit.text.toString().trim(),
                         )
                     }
-                    Toast.makeText(this@SettingsSubActivity, "已保存 Judge & 外援 API 配置", Toast.LENGTH_SHORT).show()
-                    render()
+                    Toast.makeText(this@SettingsSubActivity, "已保存：${modelEdit.text.toString().trim()}", Toast.LENGTH_SHORT).show()
                 }
             },
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
@@ -492,14 +582,14 @@ class SettingsSubActivity : Activity() {
             },
         )
         apiCard.addView(
-            ClaudeTheme.makeInkButton(this, dark, "🔌 测试 API 连通性").apply {
+            ClaudeTheme.makeInkButton(this, dark, "🔌 测试当前模型连通性").apply {
                 setOnClickListener {
                     val tempCfg = AnchorStore.config(this@SettingsSubActivity).copy(
                         judgeApiBaseUrl = urlEdit.text.toString().trim(),
                         judgeApiKey = keyEdit.text.toString().trim(),
                         judgeApiModel = modelEdit.text.toString().trim(),
                     ).normalized()
-                    Toast.makeText(this@SettingsSubActivity, "正在探测 ${tempCfg.judgeApiModel}...", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@SettingsSubActivity, "正在探测 ${tempCfg.judgeApiModel}…", Toast.LENGTH_SHORT).show()
                     JudgeApiClient.testConnection(tempCfg) { ok, msg ->
                         Toast.makeText(this@SettingsSubActivity, (if (ok) "✓ " else "✗ ") + msg, Toast.LENGTH_LONG).show()
                     }
@@ -518,12 +608,12 @@ class SettingsSubActivity : Activity() {
 
         val counts = AnchorStore.db(this).tableCounts()
         val card = ClaudeTheme.makeCard(this, dark)
-        card.addView(ClaudeTheme.makeSectionTitle(this, dark, "SQLite 5表数据库 & 回执账本"))
+        card.addView(ClaudeTheme.makeSectionTitle(this, dark, "SQLite 6表数据库 & 回执账本"))
         card.addView(
             ClaudeTheme.makeMutedText(
                 this,
                 dark,
-                "SQLite 实存：歌单=${counts["playbooks"] ?: 0} · 考场=${counts["exam_sessions"] ?: 0} · 遥测=${counts["usage_telemetry"] ?: 0} · 部门=${counts["dept_audits"] ?: 0} · 记忆=${counts["agent_memory"] ?: 0}",
+                "SQLite 实存：模板=${counts["playbooks"] ?: 0} · 对话=${counts["brain_messages"] ?: 0} · 考场=${counts["exam_sessions"] ?: 0} · 遥测=${counts["usage_telemetry"] ?: 0} · 部门=${counts["dept_audits"] ?: 0} · 记忆=${counts["agent_memory"] ?: 0}",
                 12f,
             ).apply { setPadding(0, 0, 0, dp(10)) },
         )

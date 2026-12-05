@@ -10,6 +10,10 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.View
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -19,7 +23,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.a11y.GeminiLauncher
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorLedger
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorState
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorStateMachine
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ClipboardProtocol
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ApiProviderPresets
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DagScheduler
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.FreeWindowPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GovernanceProtocol
@@ -35,30 +39,42 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.GovernanceBrainExecutor
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.KeepAliveWatchdog
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.LiveSignalEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.ShizukuFreezeController
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
- * V5.5 Minimal Editorial 3-Tab Hub:
- * - Clean whitespace, hairline grouped navigation lists, reduced visual noise.
- * - Quiet Four-Department Supervision entry tucked into Control Center Group 2.
+ * V6.1 Full-Screen Spacious AI Cockpit + Template Library + Control Center:
+ * - Tab 0 (`主控台`): Compact horizontal functional badge strip (`功能简略标识`),
+ *   full-height cumulative SQLite chat stream with automatic proactive check-in,
+ *   and fixed bottom composer bar.
+ * - Tab 1 (`模板与库`): Presets (`预设模板`), DAG Execution Queue, Long-Term Practices, Inbox & Memories.
+ * - Tab 2 (`控制中心`): Fast non-blocking settings & Cherry-Studio style API/Model picker.
  */
 class MainActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
-    private var activeTab = 0 // 0=当下, 1=轨道, 2=控制中心
-    private var trackSubTab = 0 // 0=执行轨, 1=长期主线, 2=碎片仓
+    private var activeTab = 0 // 0=主控台, 1=模板与库, 2=控制中心
+    private var trackSubTab = 0 // 0=预设模板, 1=执行轨, 2=长期主线, 3=碎片/记忆
 
     private lateinit var rootLayout: LinearLayout
-    private lateinit var tabBody: LinearLayout
+    private lateinit var contentHost: FrameLayout
     private lateinit var tabBar: LinearLayout
     private lateinit var headerBadge: TextView
-    private var lastFeedbackMsg: String = ""
-    private var lastFeedbackErr: Boolean = false
+
+    // Tab 0 persistent references so sending messages never destroys the bottom EditText
+    private var chatListContainer: LinearLayout? = null
+    private var chatScrollView: ScrollView? = null
+    private var badgeStripRow: LinearLayout? = null
+    private var cockpitInputEdit: EditText? = null
+    private var sendBtnRef: TextView? = null
     private var brainInFlight: Boolean = false
-    private var brainBadges: List<String> = emptyList()
+    private val msgTimeFmt = SimpleDateFormat("HH:mm", Locale.US)
 
     private val storeListener: () -> Unit = {
         main.post {
             if (!isFinishing && AnchorStore.ownUiResumed) {
                 refreshHeaderBadge()
+                if (activeTab == 0) refreshBadgeStrip()
             }
         }
     }
@@ -81,29 +97,24 @@ class MainActivity : Activity() {
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(22), dp(24), dp(22), dp(14))
+            setPadding(dp(18), dp(12), dp(18), dp(8))
         }
-        val titleCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        titleCol.addView(ClaudeTheme.makeDisplayTitle(this, dark, "语锚 · 静默", 24f))
-        header.addView(titleCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-
-        headerBadge = ClaudeTheme.makePillBadge(this, dark, "底网硬锁", ClaudeTheme.terracotta())
+        header.addView(
+            ClaudeTheme.makeDisplayTitle(this, dark, "语锚中枢", 20f),
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        headerBadge = ClaudeTheme.makePillBadge(this, dark, "待命", ClaudeTheme.terracotta())
         header.addView(headerBadge)
         rootLayout.addView(header)
 
         tabBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(20), 0, dp(20), dp(14))
+            setPadding(dp(16), 0, dp(16), dp(8))
         }
         rootLayout.addView(tabBar)
 
-        val scroll = ScrollView(this).apply { isFillViewport = true }
-        tabBody = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(4), dp(20), dp(36))
-        }
-        scroll.addView(tabBody)
-        rootLayout.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        contentHost = FrameLayout(this)
+        rootLayout.addView(contentHost, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
 
         setContentView(rootLayout)
         renderTabs()
@@ -114,7 +125,12 @@ class MainActivity : Activity() {
         AnchorStore.ownUiResumed = true
         AnchorStore.addListener(storeListener)
         refreshHeaderBadge()
-        renderTabs()
+        if (activeTab == 0 && chatListContainer != null) {
+            refreshBadgeStrip()
+            refreshChatMessages()
+        } else {
+            renderTabs()
+        }
     }
 
     override fun onPause() {
@@ -163,13 +179,13 @@ class MainActivity : Activity() {
         val dark = ClaudeTheme.isDark(this)
         val dp = { v: Int -> ClaudeTheme.dp(this, v) }
         tabBar.removeAllViews()
-        val titles = listOf("中枢", "歌单与库", "控制中心")
+        val titles = listOf("主控台", "模板与库", "控制中心")
         titles.forEachIndexed { idx, name ->
             val selected = idx == activeTab
             val btn = if (selected) ClaudeTheme.makeInkButton(this, dark, name) else ClaudeTheme.makeStoneButton(this, dark, name)
             btn.apply {
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-                setPadding(dp(10), dp(8), dp(10), dp(8))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                setPadding(dp(8), dp(7), dp(8), dp(7))
                 setOnClickListener { activeTab = idx; renderTabs() }
             }
             tabBar.addView(
@@ -180,261 +196,403 @@ class MainActivity : Activity() {
             )
         }
 
-        tabBody.removeAllViews()
-        when (activeTab) {
-            0 -> renderNowTab(dark, dp)
-            1 -> renderTracksTab(dark, dp)
-            else -> renderHubTab(dark, dp)
+        contentHost.removeAllViews()
+        chatListContainer = null
+        chatScrollView = null
+        badgeStripRow = null
+        cockpitInputEdit = null
+        sendBtnRef = null
+
+        if (activeTab == 0) {
+            renderCockpitTab(dark, dp)
+        } else {
+            val scroll = ScrollView(this).apply { isFillViewport = true }
+            val body = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(18), dp(4), dp(18), dp(36))
+            }
+            if (activeTab == 1) {
+                renderTracksTab(body, dark, dp)
+            } else {
+                renderHubTab(body, dark, dp)
+            }
+            scroll.addView(body)
+            contentHost.addView(scroll, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         }
         refreshHeaderBadge()
     }
 
-    private fun renderNowTab(dark: Boolean, dp: (Int) -> Int) {
+    // ==================== Tab 0: Full-Screen Spacious AI Cockpit ====================
+
+    private fun renderCockpitTab(dark: Boolean, dp: (Int) -> Int) {
+        val rootCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+
+        // Optional compact permissions bar if missing
+        val cfg = AnchorStore.config(this)
+        val a11yOk = AnchorA11yService.isConnected(this)
+        val shizukuOk = LiveSignalEngine.isShizukuPermissionGranted()
+        if (!a11yOk || (cfg.shizukuFreezeEnabled && !shizukuOk)) {
+            val permBar = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setBackgroundColor(ClaudeTheme.softPillColor(dark))
+                setPadding(dp(16), dp(6), dp(16), dp(6))
+            }
+            val missingTxt = buildString {
+                if (!a11yOk) append("无障碍未开 ")
+                if (cfg.shizukuFreezeEnabled && !shizukuOk) append("Shizuku未授权")
+            }.trim()
+            permBar.addView(
+                ClaudeTheme.makeMutedText(this, dark, "⚠ 权限待补：$missingTxt", 12f).apply { setTextColor(ClaudeTheme.errRed()) },
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+            )
+            permBar.addView(
+                ClaudeTheme.makeMutedText(this, dark, "去开启 ›", 12f).apply {
+                    setTextColor(ClaudeTheme.terracotta())
+                    setOnClickListener {
+                        if (!a11yOk) runCatching { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                        else LiveSignalEngine.requestShizukuPermission()
+                    }
+                },
+            )
+            rootCol.addView(permBar)
+        }
+
+        // 1. Compact Functional Badge Strip (`功能简略标识`)
+        val stripScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            setPadding(dp(14), dp(2), dp(14), dp(8))
+        }
+        val stripRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        badgeStripRow = stripRow
+        stripScroll.addView(stripRow)
+        rootCol.addView(stripScroll)
+        refreshBadgeStrip()
+        rootCol.addView(ClaudeTheme.makeHairlineDivider(this, dark))
+
+        // 2. Expansive Cumulative Chat Stream (fills middle screen!)
+        val cScroll = ScrollView(this).apply {
+            isFillViewport = true
+        }
+        val cList = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(12), dp(16), dp(16))
+        }
+        cScroll.addView(cList)
+        chatScrollView = cScroll
+        chatListContainer = cList
+        rootCol.addView(cScroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+
+        // Ensure automatic proactive check-in exists whenever idle
+        GovernanceBrainExecutor.ensureProactiveHubCheckIn(this)
+        refreshChatMessages()
+
+        // 3. Pinned Bottom Composer Bar
+        rootCol.addView(ClaudeTheme.makeHairlineDivider(this, dark))
+        val composer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(ClaudeTheme.cardColor(dark))
+            setPadding(dp(14), dp(10), dp(14), dp(12))
+        }
+        val inputEd = ClaudeTheme.makeEditText(this, dark, "对中枢说话：报现状、加任务、申请放行、交汇报…").apply {
+            minLines = 1
+            maxLines = 4
+        }
+        cockpitInputEdit = inputEd
+        composer.addView(inputEd, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(8)
+        })
+
+        val actionBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val sendBtn = ClaudeTheme.makeTerracottaButton(this, if (brainInFlight) "调度中…" else "发送执行").apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            isEnabled = !brainInFlight
+            setOnClickListener {
+                val txt = inputEd.text.toString().trim()
+                if (txt.isEmpty()) {
+                    Toast.makeText(this@MainActivity, "先写一句话，或点上方快捷标识", Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
+                inputEd.setText("")
+                dispatchToBrain(txt, forceAppGemini = false)
+            }
+        }
+        sendBtnRef = sendBtn
+        actionBar.addView(sendBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.15f).apply { marginEnd = dp(8) })
+
+        actionBar.addView(
+            ClaudeTheme.makeInkButton(this, dark, "C线 Gemini").apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                setPadding(dp(10), dp(8), dp(10), dp(8))
+                setOnClickListener {
+                    val txt = inputEd.text.toString().trim().ifBlank { "结合我今日状态与数据库，给我下一步最小微动作与盲点预警。" }
+                    inputEd.setText("")
+                    dispatchToBrain(txt, forceAppGemini = true)
+                }
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.95f).apply { marginEnd = dp(8) },
+        )
+
+        actionBar.addView(
+            ClaudeTheme.makeStoneButton(this, dark, "粘协议").apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                setPadding(dp(10), dp(8), dp(10), dp(8))
+                setOnClickListener { verifyClipboard(manual = true) }
+            },
+        )
+        composer.addView(actionBar)
+        rootCol.addView(composer)
+
+        contentHost.addView(rootCol, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+    }
+
+    private fun refreshBadgeStrip() {
+        val row = badgeStripRow ?: return
+        val dark = ClaudeTheme.isDark(this)
+        val dp = { v: Int -> ClaudeTheme.dp(this, v) }
         val cfg = AnchorStore.config(this)
         val rt = AnchorStore.runtime
         val day = AnchorStore.todayKey()
-        val nowWall = System.currentTimeMillis()
-        val minOfDay = AnchorStore.minuteOfDay(nowWall)
-        val ledger = AnchorStore.ledger(this)
-        val queue = AnchorStore.queue(this)
-        val st = ledger.statsFor(day)
         val nowElapsed = SystemClock.elapsedRealtime()
-        val shizukuOk = LiveSignalEngine.isShizukuPermissionGranted()
-
-        if (!AnchorA11yService.isConnected(this) || (cfg.shizukuFreezeEnabled && !shizukuOk)) {
-            val warnCard = ClaudeTheme.makeCard(this, dark)
-            warnCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "权限未就绪"))
-            if (!AnchorA11yService.isConnected(this)) {
-                warnCard.addView(
-                    ClaudeTheme.makeTerracottaButton(this, "开启无障碍拦截").apply {
-                        setOnClickListener { runCatching { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) } }
-                    },
-                    LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) },
-                )
-            }
-            if (cfg.shizukuFreezeEnabled && !shizukuOk) {
-                warnCard.addView(ClaudeTheme.makeInkButton(this, dark, "授权 Shizuku 硬冻结").apply {
-                    setOnClickListener {
-                        val sent = LiveSignalEngine.requestShizukuPermission()
-                        Toast.makeText(this@MainActivity, if (sent) "请在弹窗点允许" else "请先启动 Shizuku", Toast.LENGTH_SHORT).show()
-                    }
-                })
-            }
-            tabBody.addView(warnCard)
-        }
-
-        // 1. Top Unique Status Pod (Exam / Defense / Current Task + 1-Tap Presets)
-        val statusCard = ClaudeTheme.makeCard(this, dark)
-        val activeFree = FreeWindowPolicy.activeFreeWindow(minOfDay, cfg)
-        val inNight = FreeWindowPolicy.isInNightHardLock(minOfDay, cfg)
-        val authorityTag = DeviceAuthorityController.authorityBadge(this)
-        val rhythmLine = when {
-            rt.state == AnchorState.EXAM_SESSION -> {
-                val remSec = AnchorStateMachine.stateRemainingSec(rt, nowElapsed)
-                "考场封场中 · 剩余 **${AnchorLedger.formatDuration(remSec)}** · 权限 [$authorityTag]"
-            }
-            rt.state == AnchorState.DEFENSE_AUDIT -> "汇报答辩席待交卷 · 权限 [$authorityTag]"
-            activeFree != null -> "放风绿洲（${activeFree.format()}）· 剩 ${FreeWindowPolicy.remainingMinutesInFreeWindow(minOfDay, cfg)}m"
-            inNight -> "夜间硬死锁（${TimeWindowRange(cfg.nightHardLockStartMin, cfg.nightHardLockEndMin).format()}）"
-            else -> {
-                val nextFreeMin = FreeWindowPolicy.minutesUntilNextFreeWindow(minOfDay, cfg)
-                if (nextFreeMin >= 0) "待命[$authorityTag] · 距下次放风 **${nextFreeMin} 分钟**" else "待命[$authorityTag]"
-            }
-        }
-        statusCard.addView(ClaudeTheme.makeMutedText(this, dark, rhythmLine, 12f))
-
-        val curBlock = queue.currentBlock()
-        val heroTitle = when {
-            rt.state == AnchorState.EXAM_SESSION -> rt.examTitle.ifBlank { "2h 考场封场推进" }
-            rt.state == AnchorState.DEFENSE_AUDIT -> "等待交卷：${rt.examTitle.ifBlank { curBlock?.title ?: "汇报答辩" }}"
-            curBlock != null -> curBlock.title
-            else -> AnchorStore.openFragmentsSorted(this).firstOrNull()?.text ?: "无计划？点下方一键开考或直接向中枢开口"
-        }
-        statusCard.addView(ClaudeTheme.makeDisplayTitle(this, dark, heroTitle, 20f).apply { setPadding(0, dp(6), 0, dp(8)) })
-
-        val activePermit = AnchorStateMachine.effectiveActivePermitPkg(rt, nowElapsed)
-        if (activePermit.isNotBlank()) {
-            val permLeft = ((rt.activePermitEndsElapsedMs - nowElapsed) / 1000L).toInt().coerceAtLeast(0)
-            statusCard.addView(
-                ClaudeTheme.makeBodyText(this, dark, "特批放行：${activePermit.substringAfterLast('.')} 剩 ${AnchorLedger.formatDuration(permLeft)}", 13f)
-                    .apply { setTextColor(ClaudeTheme.terracotta()); setPadding(0, 0, 0, dp(4)) },
-            )
-        }
         val usageToday = DailyUsageStatsCollector.refreshIfStale(this, maxAgeMs = 60_000L)
             ?: AnchorStore.usageHistory(this).snapshotFor(day)
-        val usageText = if (usageToday != null) {
-            "今日屏幕：工具 ${usageToday.studyMin}m · 灰区 ${usageToday.grayMin}m · 娱乐 ${usageToday.entertainmentMin}m ｜ 过关 ${st.passedCount}次"
-        } else {
-            "今日过关 ${st.passedCount} 次（+${st.rewardGrantedMin}m）"
-        }
-        statusCard.addView(
-            ClaudeTheme.makeMutedText(this, dark, "$usageText  ›", 12f).apply {
-                setPadding(0, dp(2), 0, dp(10))
-                setOnClickListener {
-                    startActivity(Intent(this@MainActivity, SettingsSubActivity::class.java).apply {
-                        putExtra(SettingsSubActivity.EXTRA_PAGE, SettingsSubActivity.PAGE_USAGE)
-                    })
-                }
-            },
-        )
+        val presets = AnchorStore.db(this).listPlaybooks()
+        val auth = DeviceAuthorityController.authorityBadge(this)
 
-        if (rt.state == AnchorState.EXAM_SESSION || rt.state == AnchorState.DEFENSE_AUDIT) {
-            statusCard.addView(
-                ClaudeTheme.makeTerracottaButton(
-                    this,
-                    if (rt.state == AnchorState.EXAM_SESSION) "📋 提前交卷 · 进入汇报答辩" else "🎓 立即进入汇报答辩席",
-                ).apply {
-                    setOnClickListener {
-                        if (rt.state == AnchorState.EXAM_SESSION) {
-                            AnchorStore.updateRuntime(this@MainActivity) { cur ->
-                                AnchorStateMachine.enterDefenseAudit(cur, SystemClock.elapsedRealtime(), "manual_early_defense")
-                            }
-                        }
-                        startActivity(Intent(this@MainActivity, VerifySubmissionActivity::class.java).apply {
-                            putExtra(VerifySubmissionActivity.EXTRA_MODE, VerifySubmissionActivity.MODE_DEFENSE_AUDIT)
-                        })
-                    }
-                },
-            )
-        } else {
-            val presets = AnchorStore.db(this).listPlaybooks()
-            val presetRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            val labels = listOf("开考 2h", "残血 15m", "杂事 20m")
-            labels.forEachIndexed { idx, lbl ->
-                val p = presets.getOrNull(idx) ?: GovernanceProtocol.DEFAULT_PLAYBOOKS[idx]
-                presetRow.addView(
-                    ClaudeTheme.makeStoneButton(this, dark, lbl).apply {
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-                        setPadding(dp(6), dp(9), dp(6), dp(9))
-                        setOnClickListener {
-                            val msg = GovernanceBrainExecutor.startPlaybookPreset(this@MainActivity, p)
-                            lastFeedbackErr = false
-                            lastFeedbackMsg = msg
-                            renderTabs()
-                        }
-                    },
-                    LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                        if (idx < labels.lastIndex) marginEnd = dp(6)
-                    },
-                )
+        row.removeAllViews()
+        fun addBadge(label: String, accentColor: Int? = null, onClick: () -> Unit) {
+            val tv = ClaudeTheme.makePillBadge(
+                this,
+                dark,
+                label,
+                accentColor ?: ClaudeTheme.inkPrimary(dark),
+            ).apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                setPadding(dp(10), dp(5), dp(10), dp(5))
+                isClickable = true
+                setOnClickListener { onClick() }
             }
-            statusCard.addView(presetRow)
+            row.addView(tv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                marginEnd = dp(7)
+            })
         }
-        tabBody.addView(statusCard)
 
-        if (lastFeedbackMsg.isNotBlank()) {
-            val fbCard = ClaudeTheme.makeCard(this, dark)
-            fbCard.addView(
-                ClaudeTheme.makeBodyText(this, dark, lastFeedbackMsg, 13.5f).apply {
-                    setTextColor(if (lastFeedbackErr) ClaudeTheme.errRed() else ClaudeTheme.inkPrimary(dark))
+        val stateBadge = when (rt.state) {
+            AnchorState.EXAM_SESSION -> "🎯 考场 ${AnchorLedger.formatDuration(AnchorStateMachine.stateRemainingSec(rt, nowElapsed))}"
+            AnchorState.DEFENSE_AUDIT -> "🎓 待汇报答辩"
+            AnchorState.FREE_WINDOW -> "🟢 放风绿洲"
+            else -> "🔒 ${rt.state.label}"
+        }
+        addBadge(stateBadge, ClaudeTheme.terracotta()) {
+            if (rt.state == AnchorState.EXAM_SESSION || rt.state == AnchorState.DEFENSE_AUDIT) {
+                startActivity(Intent(this, VerifySubmissionActivity::class.java).apply {
+                    putExtra(VerifySubmissionActivity.EXTRA_MODE, VerifySubmissionActivity.MODE_DEFENSE_AUDIT)
+                })
+            } else {
+                startActivity(Intent(this, AnchorLockActivity::class.java))
+            }
+        }
+
+        addBadge("⚡ $auth", if (auth == "Device Owner") ClaudeTheme.okGreen() else null) {
+            startActivity(Intent(this, SettingsSubActivity::class.java).apply {
+                putExtra(SettingsSubActivity.EXTRA_PAGE, SettingsSubActivity.PAGE_APPS)
+            })
+        }
+
+        val apiLabel = if (cfg.judgeApiKey.isNotBlank()) "🤖 ${cfg.judgeApiModel.take(14)}" else "🤖 待配API"
+        addBadge(apiLabel, if (cfg.judgeApiKey.isBlank()) ClaudeTheme.warnAmber() else null) {
+            startActivity(Intent(this, SettingsSubActivity::class.java).apply {
+                putExtra(SettingsSubActivity.EXTRA_PAGE, SettingsSubActivity.PAGE_JUDGE_API)
+            })
+        }
+
+        addBadge("🔍 主动巡检", ClaudeTheme.terracotta()) {
+            Toast.makeText(this, "中枢正在分析数据库并推送建议…", Toast.LENGTH_SHORT).show()
+            GovernanceBrainExecutor.runAutonomousPatrol(this, openFloatingModal = false) {
+                main.post { refreshChatMessages() }
+            }
+        }
+
+        addBadge("🎯 开考2h") {
+            val p = presets.getOrNull(0) ?: GovernanceProtocol.DEFAULT_PLAYBOOKS[0]
+            GovernanceBrainExecutor.startPlaybookPreset(this, p)
+            refreshBadgeStrip(); refreshChatMessages(); refreshHeaderBadge()
+        }
+        addBadge("🔥 残血15m") {
+            val p = presets.getOrNull(1) ?: GovernanceProtocol.DEFAULT_PLAYBOOKS[1]
+            GovernanceBrainExecutor.startPlaybookPreset(this, p)
+            refreshBadgeStrip(); refreshChatMessages(); refreshHeaderBadge()
+        }
+        addBadge("🧹 杂事20m") {
+            val p = presets.getOrNull(2) ?: GovernanceProtocol.DEFAULT_PLAYBOOKS[2]
+            GovernanceBrainExecutor.startPlaybookPreset(this, p)
+            refreshBadgeStrip(); refreshChatMessages(); refreshHeaderBadge()
+        }
+        addBadge("📋 验收") {
+            val mode = if (rt.state == AnchorState.EXAM_SESSION || rt.state == AnchorState.DEFENSE_AUDIT) {
+                VerifySubmissionActivity.MODE_DEFENSE_AUDIT
+            } else VerifySubmissionActivity.MODE_VERIFY
+            startActivity(Intent(this, VerifySubmissionActivity::class.java).apply {
+                putExtra(VerifySubmissionActivity.EXTRA_MODE, mode)
+            })
+        }
+        addBadge("🔑 特批应用") {
+            startActivity(Intent(this, VerifySubmissionActivity::class.java).apply {
+                putExtra(VerifySubmissionActivity.EXTRA_MODE, VerifySubmissionActivity.MODE_PERMIT)
+            })
+        }
+        addBadge("🏛 四部门") {
+            startActivity(Intent(this, SettingsSubActivity::class.java).apply {
+                putExtra(SettingsSubActivity.EXTRA_PAGE, SettingsSubActivity.PAGE_DEPARTMENTS)
+            })
+        }
+        val usageStr = if (usageToday != null) "📊 工具${usageToday.studyMin}m·娱${usageToday.entertainmentMin}m" else "📊 时长"
+        addBadge(usageStr) {
+            startActivity(Intent(this, SettingsSubActivity::class.java).apply {
+                putExtra(SettingsSubActivity.EXTRA_PAGE, SettingsSubActivity.PAGE_USAGE)
+            })
+        }
+    }
+
+    private fun dispatchToBrain(userInput: String, forceAppGemini: Boolean) {
+        if (brainInFlight) return
+        brainInFlight = true
+        sendBtnRef?.isEnabled = false
+        sendBtnRef?.text = "思考中…"
+        refreshChatMessages()
+        GovernanceBrainExecutor.submitToBrain(this, userInput, forceAppGemini = forceAppGemini) { _, _, err ->
+            main.post {
+                brainInFlight = false
+                sendBtnRef?.isEnabled = true
+                sendBtnRef?.text = "发送执行"
+                if (err.isNotBlank()) Toast.makeText(this, err, Toast.LENGTH_SHORT).show()
+                refreshBadgeStrip()
+                refreshChatMessages()
+                refreshHeaderBadge()
+            }
+        }
+    }
+
+    private fun refreshChatMessages() {
+        val list = chatListContainer ?: return
+        val dark = ClaudeTheme.isDark(this)
+        val dp = { v: Int -> ClaudeTheme.dp(this, v) }
+        val msgs = AnchorStore.db(this).recentBrainMessages(45)
+
+        list.removeAllViews()
+        msgs.forEachIndexed { idx, m ->
+            val isUser = m.role == "user"
+            val bubble = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = if (isUser) ClaudeTheme.softCardDrawable(context, dark, 16) else ClaudeTheme.cardDrawable(context, dark, 18)
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+            }
+
+            val roleName = when (m.role) {
+                "user" -> "我"
+                "proactive" -> "语锚主动巡检"
+                else -> "语锚中枢"
+            }
+            val meta = "$roleName · ${msgTimeFmt.format(Date(m.createdAt))}"
+            bubble.addView(
+                ClaudeTheme.makeMutedText(this, dark, meta, 11f).apply {
+                    if (m.role == "proactive") setTextColor(ClaudeTheme.terracotta())
+                    setPadding(0, 0, 0, dp(4))
                 },
             )
-            if (brainBadges.isNotEmpty()) {
-                fbCard.addView(
-                    ClaudeTheme.makeMutedText(this, dark, brainBadges.joinToString("\n"), 12f).apply {
+            bubble.addView(ClaudeTheme.makeBodyText(this, dark, m.content, 14f))
+
+            if (m.badges.isNotEmpty()) {
+                bubble.addView(
+                    ClaudeTheme.makeMutedText(this, dark, m.badges.joinToString("  "), 11.5f).apply {
                         setTextColor(ClaudeTheme.okGreen())
                         setPadding(0, dp(6), 0, 0)
                     },
                 )
             }
-            tabBody.addView(fbCard)
-        }
 
-        // 2. Bottom Unique Governance Brain Command / Input Port
-        val brainCard = ClaudeTheme.makeCard(this, dark)
-        brainCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "唯一中枢指令口"))
-        brainCard.addView(
-            ClaudeTheme.makeMutedText(
-                this,
-                dark,
-                "发现状/卡点/突发杂事，中枢自主决定锁机、放行或开考；复杂难题走 C 线转交 Gemini 分析后推回给你。",
-                12f,
-            ).apply { setPadding(0, 0, 0, dp(8)) },
-        )
-        val brainEdit = ClaudeTheme.makeEditText(this, dark, "例：刚回家很分心先锁10m / 要用微信查社保10m / 帮我拆下这道难题…").apply {
-            minLines = 2
-            maxLines = 4
-        }
-        brainCard.addView(brainEdit, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) })
-
-        val cmdRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        cmdRow.addView(
-            ClaudeTheme.makeTerracottaButton(this, if (brainInFlight) "中枢执行中…" else "发给中枢自主执行").apply {
-                isEnabled = !brainInFlight
-                setOnClickListener {
-                    val txt = brainEdit.text.toString().trim()
-                    if (txt.isEmpty()) {
-                        Toast.makeText(this@MainActivity, "先写一句话告诉中枢现状或指令", Toast.LENGTH_SHORT).show()
-                        return@setOnClickListener
-                    }
-                    brainInFlight = true
-                    renderTabs()
-                    GovernanceBrainExecutor.submitToBrain(this@MainActivity, txt) { reply, badges, err ->
-                        main.post {
-                            brainInFlight = false
-                            lastFeedbackErr = err.isNotBlank() && badges.isEmpty()
-                            lastFeedbackMsg = if (err.isNotBlank()) "$reply\n($err)" else reply
-                            brainBadges = badges
-                            renderTabs()
-                        }
-                    }
+            if (idx == msgs.lastIndex && !isUser && m.quickActions.isNotEmpty()) {
+                val qScroll = HorizontalScrollView(this).apply {
+                    isHorizontalScrollBarEnabled = false
+                    setPadding(0, dp(8), 0, 0)
                 }
-            },
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.2f).apply { marginEnd = dp(8) },
-        )
-        cmdRow.addView(
-            ClaudeTheme.makeInkButton(this, dark, "C线交 Gemini").apply {
-                isEnabled = !brainInFlight
-                setOnClickListener {
-                    val txt = brainEdit.text.toString().trim().ifBlank { "结合我今日状态与数据库，给我最直接的下一步动作与盲点预警。" }
-                    GovernanceBrainExecutor.submitToBrain(this@MainActivity, txt, forceAppGemini = true) { reply, badges, err ->
-                        main.post {
-                            lastFeedbackErr = err.isNotBlank()
-                            lastFeedbackMsg = reply
-                            brainBadges = badges
-                            renderTabs()
-                        }
-                    }
+                val qRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                for (qLabel in m.quickActions) {
+                    qRow.addView(
+                        ClaudeTheme.makeStoneButton(this, dark, qLabel).apply {
+                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                            setPadding(dp(10), dp(5), dp(10), dp(5))
+                            setOnClickListener { handleQuickChip(qLabel) }
+                        },
+                        LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                            marginEnd = dp(6)
+                        },
+                    )
                 }
-            },
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.9f),
-        )
-        brainCard.addView(cmdRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) })
+                qScroll.addView(qRow)
+                bubble.addView(qScroll)
+            }
 
-        val auxRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        fun auxBtn(label: String, onClick: () -> Unit) = ClaudeTheme.makeStoneButton(this, dark, label).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            setPadding(dp(6), dp(8), dp(6), dp(8))
-            setOnClickListener { onClick() }
+            val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(10)
+                if (isUser) marginStart = dp(36) else marginEnd = dp(20)
+            }
+            list.addView(bubble, lp)
         }
-        auxRow.addView(
-            auxBtn("拍照/双重验收") {
-                startActivity(Intent(this@MainActivity, VerifySubmissionActivity::class.java).apply {
-                    putExtra(VerifySubmissionActivity.EXTRA_MODE, VerifySubmissionActivity.MODE_VERIFY)
-                })
-            },
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) },
-        )
-        auxRow.addView(
-            auxBtn("特批单应用") {
-                startActivity(Intent(this@MainActivity, VerifySubmissionActivity::class.java).apply {
-                    putExtra(VerifySubmissionActivity.EXTRA_MODE, VerifySubmissionActivity.MODE_PERMIT)
-                })
-            },
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) },
-        )
-        auxRow.addView(
-            auxBtn("粘协议") { verifyClipboard(manual = true) },
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.8f),
-        )
-        brainCard.addView(auxRow)
-        tabBody.addView(brainCard)
+
+        chatScrollView?.post {
+            chatScrollView?.fullScroll(View.FOCUS_DOWN)
+        }
     }
 
-    private fun renderTracksTab(dark: Boolean, dp: (Int) -> Int) {
+    private fun handleQuickChip(label: String) {
+        val presets = AnchorStore.db(this).listPlaybooks()
+        when {
+            label.contains("考") || label.contains("2h") -> {
+                val p = presets.getOrNull(0) ?: GovernanceProtocol.DEFAULT_PLAYBOOKS[0]
+                GovernanceBrainExecutor.startPlaybookPreset(this, p)
+                refreshBadgeStrip(); refreshChatMessages(); refreshHeaderBadge()
+            }
+            label.contains("残血") || label.contains("15m") -> {
+                val p = presets.getOrNull(1) ?: GovernanceProtocol.DEFAULT_PLAYBOOKS[1]
+                GovernanceBrainExecutor.startPlaybookPreset(this, p)
+                refreshBadgeStrip(); refreshChatMessages(); refreshHeaderBadge()
+            }
+            label.contains("杂事") || label.contains("20m") -> {
+                val p = presets.getOrNull(2) ?: GovernanceProtocol.DEFAULT_PLAYBOOKS[2]
+                GovernanceBrainExecutor.startPlaybookPreset(this, p)
+                refreshBadgeStrip(); refreshChatMessages(); refreshHeaderBadge()
+            }
+            label.contains("巡检") -> {
+                GovernanceBrainExecutor.runAutonomousPatrol(this, openFloatingModal = false) {
+                    main.post { refreshChatMessages() }
+                }
+            }
+            label.contains("答辩") || label.contains("交卷") -> {
+                startActivity(Intent(this, VerifySubmissionActivity::class.java).apply {
+                    putExtra(VerifySubmissionActivity.EXTRA_MODE, VerifySubmissionActivity.MODE_DEFENSE_AUDIT)
+                })
+            }
+            label.contains("导入") -> verifyClipboard(manual = true)
+            else -> dispatchToBrain(label, forceAppGemini = false)
+        }
+    }
+
+    // ==================== Tab 1: Templates & Library ====================
+
+    private fun renderTracksTab(body: LinearLayout, dark: Boolean, dp: (Int) -> Int) {
         val cfg = AnchorStore.config(this)
         val subRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val subTitles = if (cfg.showPracticeTab) listOf("通用歌单", "执行轨", "长期主线", "碎片/记忆") else listOf("通用歌单", "执行轨", "碎片/记忆")
+        val subTitles = if (cfg.showPracticeTab) listOf("预设模板", "执行轨", "长期主线", "碎片/记忆") else listOf("预设模板", "执行轨", "碎片/记忆")
         if (trackSubTab >= subTitles.size) trackSubTab = 0
         subTitles.forEachIndexed { i, title ->
             val btn = if (trackSubTab == i) ClaudeTheme.makeInkButton(this, dark, title) else ClaudeTheme.makeStoneButton(this, dark, title)
@@ -445,24 +603,24 @@ class MainActivity : Activity() {
                 if (i < subTitles.lastIndex) marginEnd = dp(6)
             })
         }
-        tabBody.addView(subRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(14) })
+        body.addView(subRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(14) })
 
         when {
-            trackSubTab == 0 -> renderPlaybooksSection(dark, dp)
-            trackSubTab == 1 -> renderDagQueueSection(dark, dp)
-            cfg.showPracticeTab && trackSubTab == 2 -> renderPracticeSection(dark, dp)
-            else -> renderInboxSection(dark, dp)
+            trackSubTab == 0 -> renderPlaybooksSection(body, dark, dp)
+            trackSubTab == 1 -> renderDagQueueSection(body, dark, dp)
+            cfg.showPracticeTab && trackSubTab == 2 -> renderPracticeSection(body, dark, dp)
+            else -> renderInboxSection(body, dark, dp)
         }
     }
 
-    private fun renderPlaybooksSection(dark: Boolean, dp: (Int) -> Int) {
+    private fun renderPlaybooksSection(body: LinearLayout, dark: Boolean, dp: (Int) -> Int) {
         val presets = AnchorStore.db(this).listPlaybooks()
         val toolRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         toolRow.addView(
-            ClaudeTheme.makeTerracottaButton(this, "复制 Gemini 歌单生成词").apply {
+            ClaudeTheme.makeTerracottaButton(this, "复制 Gemini 模板生成词").apply {
                 setOnClickListener {
                     GeminiLauncher.copyToClipboard(this@MainActivity, GovernanceProtocol.buildGeminiPresetPrompt(), "语锚【DFY_PRESET】提示词")
-                    Toast.makeText(this@MainActivity, "已复制提示词，发给 Gemini 生成后回点「导入歌单」", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this@MainActivity, "已复制提示词，发给 Gemini 生成后回点「导入模板」", Toast.LENGTH_LONG).show()
                 }
             },
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) },
@@ -473,17 +631,17 @@ class MainActivity : Activity() {
                     val clip = ClipboardVerifier.readClipboardText(this@MainActivity)
                     val imported = GovernanceProtocol.parseGeminiPresetProtocol(clip)
                     if (imported.isEmpty()) {
-                        Toast.makeText(this@MainActivity, "剪贴板未检测到有效【DFY_PRESET】歌单", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this@MainActivity, "剪贴板未检测到有效【DFY_PRESET】预设模板", Toast.LENGTH_SHORT).show()
                     } else {
                         imported.forEach { AnchorStore.db(this@MainActivity).upsertPlaybook(it, isDefault = false) }
-                        Toast.makeText(this@MainActivity, "已导入 ${imported.size} 套通用歌单并写入 SQLite", Toast.LENGTH_LONG).show()
+                        Toast.makeText(this@MainActivity, "已导入 ${imported.size} 套通用模板并写入 SQLite", Toast.LENGTH_LONG).show()
                         renderTabs()
                     }
                 }
             },
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.9f),
         )
-        tabBody.addView(toolRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(14) })
+        body.addView(toolRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(14) })
 
         for (p in presets) {
             val c = ClaudeTheme.makeCard(this, dark)
@@ -496,19 +654,17 @@ class MainActivity : Activity() {
                 ClaudeTheme.makeInkButton(this, dark, "一键按此模式启动").apply {
                     setOnClickListener {
                         val msg = GovernanceBrainExecutor.startPlaybookPreset(this@MainActivity, p)
-                        lastFeedbackErr = false
-                        lastFeedbackMsg = msg
-                        brainBadges = emptyList()
+                        Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
                         activeTab = 0
                         renderTabs()
                     }
                 },
             )
-            tabBody.addView(c)
+            body.addView(c)
         }
     }
 
-    private fun renderDagQueueSection(dark: Boolean, dp: (Int) -> Int) {
+    private fun renderDagQueueSection(body: LinearLayout, dark: Boolean, dp: (Int) -> Int) {
         val queue = AnchorStore.queue(this)
         val btnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         btnRow.addView(
@@ -527,14 +683,14 @@ class MainActivity : Activity() {
             },
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
         )
-        tabBody.addView(btnRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(14) })
+        body.addView(btnRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(14) })
 
         val ready = queue.readyBlocks()
         val waiting = queue.waitingBlocks()
         val listCard = ClaudeTheme.makeCard(this, dark)
         listCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "可执行 Ready（${ready.size}）"))
         if (ready.isEmpty()) {
-            listCard.addView(ClaudeTheme.makeMutedText(this, dark, "暂无排期块，点「复制计划简报」让 Gemini 拆出 1–6 个有向任务。"))
+            listCard.addView(ClaudeTheme.makeMutedText(this, dark, "暂无排期块，可在主控台直接对中枢说「加任务…」或点「复制计划简报」。"))
         } else {
             ready.forEach { b ->
                 val unlocks = DagScheduler.unlocksCount(b.id, queue.blocks)
@@ -568,13 +724,13 @@ class MainActivity : Activity() {
                 })
             }
         }
-        tabBody.addView(listCard)
+        body.addView(listCard)
     }
 
-    private fun renderPracticeSection(dark: Boolean, dp: (Int) -> Int) {
+    private fun renderPracticeSection(body: LinearLayout, dark: Boolean, dp: (Int) -> Int) {
         val day = AnchorStore.todayKey()
         val pState = AnchorStore.practices(this)
-        tabBody.addView(
+        body.addView(
             ClaudeTheme.makeTerracottaButton(this, "+ 新建长期主线或挂起备忘").apply {
                 setOnClickListener { showAddPracticeDialog() }
             },
@@ -584,7 +740,7 @@ class MainActivity : Activity() {
         val listCard = ClaudeTheme.makeCard(this, dark)
         val tracks = pState.tracks
         if (tracks.isEmpty()) {
-            listCard.addView(ClaudeTheme.makeMutedText(this, dark, "暂无长期主线，可点上方按钮添加或等主动浮窗唤醒。"))
+            listCard.addView(ClaudeTheme.makeMutedText(this, dark, "暂无长期主线，可点上方按钮添加，或在主控台对中枢口述。"))
         } else {
             tracks.forEach { t ->
                 val row = LinearLayout(this).apply {
@@ -634,10 +790,10 @@ class MainActivity : Activity() {
                 listCard.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) })
             }
         }
-        tabBody.addView(listCard)
+        body.addView(listCard)
     }
 
-    private fun renderInboxSection(dark: Boolean, dp: (Int) -> Int) {
+    private fun renderInboxSection(body: LinearLayout, dark: Boolean, dp: (Int) -> Int) {
         val addCard = ClaudeTheme.makeCard(this, dark)
         val input = ClaudeTheme.makeEditText(this, dark, "随手记一条碎片靶子...").apply { minLines = 2; maxLines = 4 }
         addCard.addView(input, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
@@ -651,7 +807,20 @@ class MainActivity : Activity() {
                 renderTabs()
             }
         })
-        tabBody.addView(addCard)
+        body.addView(addCard)
+
+        val mems = AnchorStore.db(this).listMemories(10)
+        if (mems.isNotEmpty()) {
+            val memCard = ClaudeTheme.makeCard(this, dark)
+            memCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "SQLite 中枢记忆与风险预警（${mems.size}）"))
+            mems.forEach { m ->
+                val due = if (m.dueDate.isNotBlank()) " · 截止 ${m.dueDate}" else ""
+                memCard.addView(ClaudeTheme.makeBodyText(this, dark, "**[${m.category}] ${m.title}$due**：${m.content}", 13f).apply {
+                    setPadding(0, 0, 0, dp(6))
+                })
+            }
+            body.addView(memCard)
+        }
 
         val frags = AnchorStore.openFragmentsSorted(this)
         val fragCard = ClaudeTheme.makeCard(this, dark)
@@ -683,16 +852,19 @@ class MainActivity : Activity() {
                 fragCard.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
             }
         }
-        tabBody.addView(fragCard)
+        body.addView(fragCard)
     }
 
-    private fun renderHubTab(dark: Boolean, dp: (Int) -> Int) {
+    // ==================== Tab 2: Control Center ====================
+
+    private fun renderHubTab(body: LinearLayout, dark: Boolean, dp: (Int) -> Int) {
         val cfg = AnchorStore.config(this)
         val ledger = AnchorStore.ledger(this)
         val deptState = AnchorStore.departments(this)
         val day = AnchorStore.todayKey()
         val st = ledger.statsFor(day)
         val apiOk = cfg.judgeApiKey.isNotBlank()
+        val presetName = ApiProviderPresets.findByBaseUrl(cfg.judgeApiBaseUrl)?.name ?: "自定义接口"
 
         fun openSub(page: String) {
             startActivity(Intent(this, SettingsSubActivity::class.java).apply {
@@ -700,7 +872,7 @@ class MainActivity : Activity() {
             })
         }
 
-        tabBody.addView(ClaudeTheme.makeEyebrow(this, dark, "核心管控与审核"))
+        body.addView(ClaudeTheme.makeEyebrow(this, dark, "核心管控与模型接口"))
         val coreGroup = ClaudeTheme.makeCard(this, dark).apply {
             setPadding(dp(16), dp(6), dp(16), dp(6))
         }
@@ -708,8 +880,8 @@ class MainActivity : Activity() {
             ClaudeTheme.makeActionRowItem(
                 this,
                 dark,
-                "双重验收 Judge API",
-                if (apiOk) "${cfg.judgeApiModel} · 盲测${if (cfg.judgeStrictDoubleCheck) "开启" else "关闭"}" else "未填写 OpenAI Key",
+                "AI 服务商与自选模型（Judge API）",
+                if (apiOk) "$presetName · ${cfg.judgeApiModel}" else "点击一键选服务商并拉取模型列表",
                 if (apiOk) "已连接" else "待配",
             ) { openSub(SettingsSubActivity.PAGE_JUDGE_API) },
         )
@@ -718,8 +890,8 @@ class MainActivity : Activity() {
             ClaudeTheme.makeActionRowItem(
                 this,
                 dark,
-                "锁机与三层应用管控",
-                "L1 死锁 ${cfg.freezeBlacklistPackages.size} · L2 工具 ${cfg.toolWhitelistPackages.size} · L3 灰区 ${cfg.grayZonePackages.size}",
+                "最高权限、防卸载与三层应用管控",
+                "当前权限 ${DeviceAuthorityController.authorityBadge(this)} · 白名单全冻${if (cfg.whitelistOnlyFreezeMode) "开" else "关"}",
             ) { openSub(SettingsSubActivity.PAGE_APPS) },
         )
         coreGroup.addView(ClaudeTheme.makeHairlineDivider(this, dark))
@@ -731,9 +903,9 @@ class MainActivity : Activity() {
                 "放风 ${TimeWindowRange.formatList(cfg.freeWindows)} · 非锁机弹窗${if (cfg.proactivePopupEnabled) "开" else "关"}",
             ) { openSub(SettingsSubActivity.PAGE_RHYTHM) },
         )
-        tabBody.addView(coreGroup)
+        body.addView(coreGroup)
 
-        tabBody.addView(ClaudeTheme.makeEyebrow(this, dark, "数据统计与过程监督"))
+        body.addView(ClaudeTheme.makeEyebrow(this, dark, "数据统计与过程监督"))
         val dataGroup = ClaudeTheme.makeCard(this, dark).apply {
             setPadding(dp(16), dp(6), dp(16), dp(6))
         }
@@ -742,7 +914,7 @@ class MainActivity : Activity() {
                 this,
                 dark,
                 "手机时长与 7 天时间损益",
-                "自动采集 UsageEvents 前台会话并联动主线",
+                "自动异步采集 UsageEvents 前台会话并联动主线",
             ) { openSub(SettingsSubActivity.PAGE_USAGE) },
         )
         dataGroup.addView(ClaudeTheme.makeHairlineDivider(this, dark))
@@ -751,7 +923,7 @@ class MainActivity : Activity() {
                 this,
                 dark,
                 "四部门监督库",
-                "信息收集 · 模块思考 · 统筹规划 · 行为管理（累计 ${deptState.records.size} 条过程验收）",
+                "信息收集 · 模块思考 · 统筹规划 · 行为管理（累计 ${deptState.records.size} 条）",
             ) { openSub(SettingsSubActivity.PAGE_DEPARTMENTS) },
         )
         dataGroup.addView(ClaudeTheme.makeHairlineDivider(this, dark))
@@ -759,7 +931,7 @@ class MainActivity : Activity() {
             ClaudeTheme.makeActionRowItem(
                 this,
                 dark,
-                "战绩账本与 Obsidian 日报",
+                "SQLite 6表账本与 Obsidian 日报",
                 "今日过关 ${st.passedCount} 次 (+${st.rewardGrantedMin}m) · 救急 ${st.emergencyCount} 次",
             ) { openSub(SettingsSubActivity.PAGE_LEDGER) },
         )
@@ -772,7 +944,7 @@ class MainActivity : Activity() {
                 "权限体检、Shizuku 自愈、Live 坐标标定、Tailscale 预留",
             ) { openSub(SettingsSubActivity.PAGE_ADVANCED) },
         )
-        tabBody.addView(dataGroup)
+        body.addView(dataGroup)
     }
 
     private fun showAddPracticeDialog() {
@@ -816,9 +988,8 @@ class MainActivity : Activity() {
         when (val outcome = ClipboardVerifier.checkAndApply(this, manual)) {
             ClipboardCheckOutcome.Skipped -> Unit
             is ClipboardCheckOutcome.Error -> {
-                lastFeedbackErr = true
-                lastFeedbackMsg = outcome.message
-                renderTabs()
+                AnchorStore.db(this).appendBrainMessage(AnchorStore.todayKey(), "assistant", "⚠ 协议导入失败：${outcome.message}")
+                if (activeTab == 0) refreshChatMessages() else Toast.makeText(this, outcome.message, Toast.LENGTH_LONG).show()
             }
             is ClipboardCheckOutcome.NeedsApiDoubleCheck -> {
                 startActivity(Intent(this, VerifySubmissionActivity::class.java).apply {
@@ -827,9 +998,12 @@ class MainActivity : Activity() {
                 })
             }
             is ClipboardCheckOutcome.Success -> {
-                lastFeedbackErr = false
-                lastFeedbackMsg = outcome.message
-                renderTabs()
+                AnchorStore.db(this).appendBrainMessage(AnchorStore.todayKey(), "assistant", "✓ ${outcome.message}", badges = listOf("协议已生效"))
+                if (activeTab == 0) {
+                    refreshBadgeStrip(); refreshChatMessages(); refreshHeaderBadge()
+                } else {
+                    renderTabs()
+                }
             }
         }
     }

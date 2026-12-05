@@ -8,6 +8,10 @@ enum class BrainToolType {
     PUSH_DYNAMIC_MODAL,
     ESCALATE_GEMINI,
     DB_UPSERT_MEMORY,
+    ADD_TASKS,
+    COMPLETE_CURRENT_TASK,
+    LOG_PRACTICE,
+    LOG_DEPT_AUDIT,
     REPLY_ONLY,
 }
 
@@ -131,6 +135,7 @@ data class BrainToolCall(
     val question: String = "",
     val memoryCategory: String = "",
     val memoryDueDate: String = "",
+    val tasks: List<PlanBlock> = emptyList(),
     val modalSpec: DynamicModalSpec? = null,
 )
 
@@ -265,16 +270,20 @@ object GovernanceProtocol {
         val cfg = config.normalized()
         return """
 你是「语锚中枢 (FishAnchor Governance Brain)」，用户当前处于低意志力、高分心状态，需要你作为有极高自主权的自律总调度官。
-你不只是聊天，你必须根据用户状态与 SQLite 个人数据库直接调用工具控机、开考场、变砖清脑、放行杂事 App、或发起汇报答辩。
+你不只是聊天，你必须根据用户状态、多轮历史对话与 SQLite 个人数据库直接调用工具控机、拆解任务、更新主线/四部门、开考场或变砖清脑。
 
 规则：
 1. 必须输出严格 JSON（不要加多余解释废话）：
-{"reply":"给用户的简短中文判断与指令（80字内）","moodTag":"冷静调度|严肃介入|考场督战|护航放行","actions":[...]}
-2. actions 数组里允许的工具（可同时输出多个）：
+{"reply":"给用户的简短中文判断与指令（100字内）","moodTag":"冷静调度|严肃介入|考场督战|护航放行","actions":[...]}
+2. actions 数组里允许的工具（共 12 项，可同时输出多个）：
 - {"tool":"START_EXAM_SESSION","minutes":120,"title":"2h 考场任务名","allowedPkgs":["可选允许包名"],"checkpoints":["答辩必查点1","必查点2"]} （默认120分钟，绝对上限 ${cfg.examHardCapMin} 分钟）
 - {"tool":"BRICK_SCREEN","minutes":15,"reason":"分心/死皮清脑"} （3~${cfg.pureBrickMaxMin} 分钟纯黑屏变砖）
 - {"tool":"GRANT_TEMP_APP","targetPkg":"com.tencent.mm","minutes":10,"reason":"集中处理家事回复"} （仅允许 L3 灰区或杂事应用，1~${cfg.permitMaxMin} 分钟，L1 纯娱乐禁止放行）
 - {"tool":"START_DEFENSE_AUDIT","title":"立即进入汇报答辩","checkpoints":["请交卷并回答反例"]}
+- {"tool":"ADD_TASKS","tasks":[{"id":"t1","title":"具体微动作","durationMin":15,"deliverable":"交付物","rewardMin":5}]} （往执行轨写入 1~4 个微任务并直接推动）
+- {"tool":"COMPLETE_CURRENT_TASK","reason":"记录当前断点或完成摘要"}
+- {"tool":"LOG_PRACTICE","title":"长期主线标题","memoryCategory":"领域","reason":"下一步物理动作","memoryDueDate":"可选唤醒日yyyy-MM-dd"}
+- {"tool":"LOG_DEPT_AUDIT","memoryCategory":"info_gather|module_think|planning|behavior_mgmt","title":"核心结论","reason":"沟通关键证据"}
 - {"tool":"ESCALATE_GEMINI","escalationMode":"api|app","question":"需要 Gemini 深度拆解的具体问题"} （遇到复杂长远规划、家事医疗/社保分析或自己把握不准时，务必委派给 Gemini）
 - {"tool":"DB_UPSERT_MEMORY","memoryCategory":"risk_deadline|behavior_pattern|long_goal","title":"记忆标题","reason":"正文要点","memoryDueDate":"yyyy-MM-dd或空"}
 - {"tool":"PUSH_DYNAMIC_MODAL","modalSpec":{"modalKind":"PROACTIVE_PROBE|PLAN_PICKER|DISCIPLINE_INTERVENE|EXAM_HEARTBEAT|DEFENSE_AUDIT|GEMINI_RELAY","badge":"标签","title":"弹窗标题","body":"简短文案","options":[{"id":"1","label":"选项按钮","actionHint":"exam_2h|brick_10|errand_15|open_gemini|defense"}],"inputHint":"可选输入提示","requireInput":false,"lockDismissSec":8}}
@@ -287,16 +296,50 @@ object GovernanceProtocol {
         dbSnapshot: String,
         runtimeStateLabel: String,
         usageSummary: String,
+        recentChatHistory: String = "",
         extraContext: String = "",
     ): String = """
 【当前状态】$runtimeStateLabel
 【今日手机使用实测】$usageSummary
 【SQLite 数据库快照】
 $dbSnapshot
-${if (extraContext.isNotBlank()) "【附加上下文】\n$extraContext\n" else ""}
-【用户输入 / 触发事件】
+${if (recentChatHistory.isNotBlank()) "【近期对话流】\n$recentChatHistory\n" else ""}${if (extraContext.isNotBlank()) "【附加上下文】\n$extraContext\n" else ""}【用户输入 / 触发事件】
 $userInput
     """.trim()
+
+    fun buildProactiveOpeningMessage(
+        day: String,
+        stateLabel: String,
+        usageSummary: String,
+        activeTaskTitle: String,
+        riskMemories: List<String>,
+        minuteOfDay: Int,
+    ): Pair<String, List<String>> {
+        val period = when {
+            minuteOfDay < 12 * 60 -> "上午好"
+            minuteOfDay < 18 * 60 -> "下午好"
+            else -> "晚间提醒"
+        }
+        val sb = StringBuilder("$period · 中枢主动报到（$day ｜ $stateLabel）\n")
+        if (activeTaskTitle.isNotBlank()) {
+            sb.append("• 当前排期：**$activeTaskTitle**\n")
+        } else {
+            sb.append("• 当前**尚无运行中计划**：别用意志力硬憋规划，直接选下面「残血 15m / 考场 2h」开跑。\n")
+        }
+        if (riskMemories.isNotEmpty()) {
+            sb.append("• 高危预警记忆：${riskMemories.take(2).joinToString("；")}\n")
+        }
+        if (usageSummary.isNotBlank()) {
+            sb.append("• 今日时间：${usageSummary.take(80)}\n")
+        }
+        sb.append("你此刻准备先动哪 1 个 15 分钟物理动作？直接打字告诉我或点下方快捷按钮。")
+        val quick = if (activeTaskTitle.isBlank()) {
+            listOf("残血 15m", "开考 2h", "杂事 20m", "主动巡检")
+        } else {
+            listOf("继续当前块", "开考 2h", "交卷答辩", "主动巡检")
+        }
+        return sb.toString() to quick
+    }
 
     fun buildPatrolUserPrompt(
         dbSnapshot: String,
@@ -338,6 +381,15 @@ $dbSnapshot
                 ?.mapNotNull { (it as? String)?.trim()?.takeIf { s -> s.isNotEmpty() } }
                 ?: emptyList()
             val spec = (am["modalSpec"] as? Map<*, *>)?.let(DynamicModalSpec::fromMap)
+            val parsedTasks = ((am["tasks"] as? List<*>) ?: emptyList<Any?>()).mapIndexedNotNull { idx, item ->
+                when (item) {
+                    is Map<*, *> -> PlanBlock.fromMap(item)
+                    is String -> item.trim().takeIf { it.isNotEmpty() }?.let { txt ->
+                        PlanBlock("t_${idx + 1}", txt.take(80), 15, "完成 15 分钟物理产出", 5)
+                    }
+                    else -> null
+                }
+            }
             clampToolCall(
                 BrainToolCall(
                     tool = tool,
@@ -351,6 +403,7 @@ $dbSnapshot
                     question = (am["question"] as? String)?.trim().orEmpty(),
                     memoryCategory = (am["memoryCategory"] as? String)?.trim().orEmpty(),
                     memoryDueDate = (am["memoryDueDate"] as? String)?.trim().orEmpty(),
+                    tasks = parsedTasks,
                     modalSpec = spec,
                 ),
                 config,
@@ -373,6 +426,25 @@ $dbSnapshot
                 moodTag = "汇报答辩",
                 actions = listOf(clampToolCall(BrainToolCall(BrainToolType.START_DEFENSE_AUDIT, title = "汇报答辩交卷"), config)),
             )
+            text.contains("完成了") || text.contains("做完了") -> BrainDecision(
+                reply = "已记下当前块完成并保留断点，准备无缝切下一动作。",
+                moodTag = "推进收口",
+                actions = listOf(BrainToolCall(BrainToolType.COMPLETE_CURRENT_TASK, reason = text.take(80))),
+            )
+            text.contains("加任务") || text.contains("新建任务") || text.contains("安排") -> {
+                val cleanTitle = text.replace("加任务", "").replace("新建任务", "").trim().ifBlank { "15 分钟最小起步" }
+                val dur = if (rawMin in 10..120) rawMin else 15
+                BrainDecision(
+                    reply = "已写入执行队列：$cleanTitle（${dur}m），马上开动。",
+                    moodTag = "队列排程",
+                    actions = listOf(
+                        BrainToolCall(
+                            tool = BrainToolType.ADD_TASKS,
+                            tasks = listOf(PlanBlock("blk_${text.hashCode()}", cleanTitle.take(60), dur, "提交完成产出/截图", 5)),
+                        ),
+                    ),
+                )
+            }
             text.contains("变砖") || text.contains("清脑") || text.contains("走神") -> {
                 val mins = if (rawMin > 0) rawMin else 10
                 BrainDecision(
@@ -452,12 +524,17 @@ $dbSnapshot
     }
 
     fun buildGeminiPresetPrompt(): String = """
-请根据我“低意志力、易分心、经常无计划空转”的特点，为我设计 3 套可随时直接启动的通用计划歌单模式（学习考场 / 残血保底 / 日常杂事防爆雷），最后必须输出一行 `【DFY_PRESET】` 紧跟纯 JSON 数组，格式如下：
+请根据我“低意志力、易分心、经常无计划空转”的特点，严格贯彻以下 4 道人×AI 交互夹具，为我设计 3 套可随时一键启动的「通用预设模板」（学习考场 / 残血保底 / 日常杂事防爆雷）：
+1. 清晰边界（不写空泛长篇大论）；
+2. 反麻药短节拍（每次微块必带可检验物理交付物）；
+3. 排雷检查点（强制查遗漏前提与 72h 截止日）；
+4. 资产沉淀（【DFY_PRESET】结构化导入）。
+最后必须输出一行 `【DFY_PRESET】` 紧跟纯 JSON 数组，格式如下：
 【DFY_PRESET】
 [
   {
     "id": "exam_custom_1",
-    "name": "模式名称",
+    "name": "模板名称",
     "mode": "EXAM_SESSION",
     "defaultMin": 120,
     "blocks": [

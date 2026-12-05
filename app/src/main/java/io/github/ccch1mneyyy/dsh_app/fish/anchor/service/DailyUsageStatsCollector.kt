@@ -11,12 +11,18 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UsageSessionAggregator
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.AnchorStore
 import java.util.Calendar
 import java.util.TimeZone
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Pure local Android UsageEvents collector using existing `PACKAGE_USAGE_STATS` permission.
- * Aggregates daily per-app foreground sessions and persists 3-color Time P&L into `AnchorStore`.
+ * Aggregates daily per-app foreground sessions off the main thread and persists 3-color Time P&L into `AnchorStore`.
  */
 object DailyUsageStatsCollector {
+    private val usageExec = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "AnchorUsageStats").apply { isDaemon = true }
+    }
+    private val refreshing = AtomicBoolean(false)
     @Volatile private var lastRefreshWallMs: Long = 0L
 
     fun refreshIfStale(context: Context, maxAgeMs: Long = 60_000L): DailyUsageSnapshot? {
@@ -25,10 +31,16 @@ object DailyUsageStatsCollector {
         val nowWall = System.currentTimeMillis()
         val day = AnchorStore.todayKey(nowWall)
         val cached = AnchorStore.usageHistory(app).snapshotFor(day)
-        if (cached != null && nowWall - lastRefreshWallMs < maxAgeMs && maxAgeMs > 0L) {
-            return cached
+        if ((cached == null || nowWall - lastRefreshWallMs >= maxAgeMs || maxAgeMs <= 0L) && refreshing.compareAndSet(false, true)) {
+            usageExec.execute {
+                try {
+                    collectNow(app, System.currentTimeMillis())
+                } finally {
+                    refreshing.set(false)
+                }
+            }
         }
-        return collectNow(app, nowWall)
+        return cached
     }
 
     fun collectNow(context: Context, nowWall: Long = System.currentTimeMillis()): DailyUsageSnapshot? {

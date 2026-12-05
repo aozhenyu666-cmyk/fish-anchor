@@ -4,9 +4,20 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorJson
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GovernanceProtocol
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PlanBlock
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PlaybookPreset
+
+data class DbBrainMessageRow(
+    val id: Long,
+    val day: String,
+    val role: String, // "user" | "assistant" | "proactive"
+    val content: String,
+    val badges: List<String>,
+    val quickActions: List<String>,
+    val createdAt: Long,
+)
 
 data class DbExamSessionRow(
     val id: String,
@@ -107,6 +118,19 @@ class AnchorDbHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, null
                 due_date TEXT NOT NULL DEFAULT '',
                 importance INTEGER NOT NULL DEFAULT 3,
                 updated_at INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS brain_messages (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                day TEXT NOT NULL,
+                role TEXT NOT NULL,
+                content TEXT NOT NULL,
+                badges_json TEXT NOT NULL DEFAULT '[]',
+                quick_actions_json TEXT NOT NULL DEFAULT '[]',
+                created_at INTEGER NOT NULL
             )
             """.trimIndent(),
         )
@@ -325,8 +349,67 @@ class AnchorDbHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, null
         return out
     }
 
+    fun appendBrainMessage(
+        day: String,
+        role: String,
+        content: String,
+        badges: List<String> = emptyList(),
+        quickActions: List<String> = emptyList(),
+        createdAt: Long = System.currentTimeMillis(),
+    ): Long {
+        val cv = ContentValues().apply {
+            put("day", day)
+            put("role", role.take(24))
+            put("content", content.take(2000))
+            put("badges_json", AnchorJson.encode(badges))
+            put("quick_actions_json", AnchorJson.encode(quickActions))
+            put("created_at", createdAt)
+        }
+        return writableDatabase.insert("brain_messages", null, cv)
+    }
+
+    fun recentBrainMessages(limit: Int = 50): List<DbBrainMessageRow> {
+        val desc = ArrayList<DbBrainMessageRow>()
+        readableDatabase.rawQuery(
+            "SELECT id, day, role, content, badges_json, quick_actions_json, created_at FROM brain_messages ORDER BY id DESC LIMIT ?",
+            arrayOf(limit.toString()),
+        ).use { c ->
+            while (c.moveToNext()) {
+                val badges = (runCatching { AnchorJson.parse(c.getString(4)) as? List<*> }.getOrNull() ?: emptyList<Any?>())
+                    .mapNotNull { (it as? String)?.trim()?.takeIf { s -> s.isNotEmpty() } }
+                val actions = (runCatching { AnchorJson.parse(c.getString(5)) as? List<*> }.getOrNull() ?: emptyList<Any?>())
+                    .mapNotNull { (it as? String)?.trim()?.takeIf { s -> s.isNotEmpty() } }
+                desc.add(
+                    DbBrainMessageRow(
+                        id = c.getLong(0),
+                        day = c.getString(1),
+                        role = c.getString(2),
+                        content = c.getString(3),
+                        badges = badges,
+                        quickActions = actions,
+                        createdAt = c.getLong(6),
+                    ),
+                )
+            }
+        }
+        return desc.reversed()
+    }
+
+    fun latestBrainMessageWallMs(): Long {
+        readableDatabase.rawQuery(
+            "SELECT created_at FROM brain_messages ORDER BY id DESC LIMIT 1",
+            null,
+        ).use { c ->
+            return if (c.moveToFirst()) c.getLong(0) else 0L
+        }
+    }
+
+    fun clearTodayBrainMessages(day: String) {
+        writableDatabase.delete("brain_messages", "day = ?", arrayOf(day))
+    }
+
     fun tableCounts(): Map<String, Int> {
-        val tables = listOf("playbooks", "exam_sessions", "usage_telemetry", "dept_audits", "agent_memory")
+        val tables = listOf("playbooks", "brain_messages", "exam_sessions", "usage_telemetry", "dept_audits", "agent_memory")
         val db = readableDatabase
         val out = LinkedHashMap<String, Int>()
         for (t in tables) {
@@ -368,7 +451,7 @@ class AnchorDbHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, null
         val mems = listMemories(10)
         val sb = StringBuilder()
         sb.append("## 语锚中枢 SQLite 档案 ($day)\n")
-        sb.append("- 5 表计数: ${counts.entries.joinToString(" / ") { "${it.key}=${it.value}" }}\n")
+        sb.append("- 6 表计数（含累计对话与预设模板）: ${counts.entries.joinToString(" / ") { "${it.key}=${it.value}" }}\n")
         if (sessions.isNotEmpty()) {
             sb.append("### 今日考场与答辩\n")
             for (s in sessions) {
@@ -386,6 +469,6 @@ class AnchorDbHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, null
 
     companion object {
         private const val DB_NAME = "fish_anchor_v6.db"
-        private const val DB_VERSION = 1
+        private const val DB_VERSION = 2
     }
 }

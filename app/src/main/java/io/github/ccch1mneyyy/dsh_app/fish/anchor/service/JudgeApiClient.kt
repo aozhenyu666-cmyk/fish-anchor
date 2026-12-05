@@ -4,6 +4,7 @@ import android.os.Handler
 import android.os.Looper
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorConfig
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorJson
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ApiProviderPresets
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.BrainDecision
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DepartmentId
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GovernanceProtocol
@@ -269,9 +270,13 @@ object JudgeApiClient {
         val apiKey = config.escalationApiKey.ifBlank { config.judgeApiKey }
         val model = config.escalationApiModel.ifBlank { config.judgeApiModel }
         val sys = """
-你是用户的外置强推理参谋（代表 Gemini 深度脑）。用户当前意志力较低，不能看长报告。
-请结合提供的数据库上下文与难题，输出严格 JSON：
-{"summary":"不超过120字的核心局势定性与盲点预警","tasks":["可直接执行的15分钟物理微动作1","微动作2","微动作3"]}
+你是用户的外置强推理参谋（代表 Gemini 深度脑），兼任「人 × AI 交互防火墙」。用户意志力偏低且不愿看长报告，必须严格执行 4 道交互夹具：
+1. 前端边界：先用 1 句话把问题钉死在具体条件内；
+2. 过程抗退化：不给喂饭长文，核心判断 ≤120字，并指出 1 个用户先盲猜的验证角度；
+3. 后端排雷：直接点破最容易被 AI 顺从话术掩盖的 1 个隐藏前提/雷区；
+4. 全局蒸馏：只输出可执行 15 分钟物理微动作 + 1 条 IF-THEN 规避规则。
+严格输出 JSON：
+{"summary":"局势定性+关键排雷盲点+反问（120字内）","tasks":["15分钟物理微动作1","微动作2","IF 触发条件 -> THEN 动作规则"]}
         """.trim()
         val userMsg = "【当前系统快照】\n$contextBrief\n\n【待拆解复杂难题】\n$question"
         callChatCustomAsync(
@@ -298,6 +303,50 @@ object JudgeApiClient {
                     ?.take(5)
                     ?: emptyList()
                 onResult(true, summary, tasks, "")
+            }
+        }
+    }
+
+    fun fetchModels(
+        baseUrl: String,
+        apiKey: String,
+        onResult: (ok: Boolean, models: List<String>, errorMsg: String) -> Unit,
+    ) {
+        if (apiKey.isBlank()) {
+            main.post { onResult(false, ApiProviderPresets.suggestedModelsFor(baseUrl), "请先填写 API Key") }
+            return
+        }
+        val endpoint = ApiProviderPresets.buildModelsEndpoint(baseUrl)
+        netExec.execute {
+            var conn: HttpURLConnection? = null
+            try {
+                conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 10_000
+                    readTimeout = 12_000
+                    setRequestProperty("Authorization", "Bearer ${apiKey.trim()}")
+                }
+                val code = conn.responseCode
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                val body = stream?.use { BufferedReader(InputStreamReader(it, Charsets.UTF_8)).readText() }.orEmpty()
+                if (code !in 200..299) {
+                    main.post {
+                        onResult(false, ApiProviderPresets.suggestedModelsFor(baseUrl), "HTTP $code: ${body.take(100)}")
+                    }
+                    return@execute
+                }
+                val parsed = ApiProviderPresets.parseModelsListResponse(body)
+                if (parsed.isEmpty()) {
+                    main.post { onResult(false, ApiProviderPresets.suggestedModelsFor(baseUrl), "接口未返回可用模型，已附常用推荐列表") }
+                } else {
+                    main.post { onResult(true, parsed, "") }
+                }
+            } catch (t: Throwable) {
+                main.post {
+                    onResult(false, ApiProviderPresets.suggestedModelsFor(baseUrl), "${t.javaClass.simpleName}，已附推荐列表")
+                }
+            } finally {
+                runCatching { conn?.disconnect() }
             }
         }
     }

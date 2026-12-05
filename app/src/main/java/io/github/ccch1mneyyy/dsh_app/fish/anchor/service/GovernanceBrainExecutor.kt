@@ -12,10 +12,14 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorStateMachine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.BrainDecision
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.BrainToolCall
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.BrainToolType
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DepartmentId
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DeptAuditRecord
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DynamicModalSpec
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GovernanceProtocol
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ModalOption
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PlanBlock
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PlaybookPreset
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PracticeTrack
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.AnchorStore
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.AnchorLockActivity
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.ProactivePromptActivity
@@ -40,17 +44,29 @@ object GovernanceBrainExecutor {
         val cfg = AnchorStore.config(app)
         val day = AnchorStore.todayKey()
         val rt = AnchorStore.runtime
+        val db = AnchorStore.db(app)
         val usageSummary = AnchorStore.usageHistory(app).toBriefSummary(day)
-        val dbSnap = AnchorStore.db(app).buildBrainContextSnapshot(day)
+        val dbSnap = db.buildBrainContextSnapshot(day)
+
+        val historyText = db.recentBrainMessages(8)
+            .joinToString("\n") { msg -> "${msg.role}: ${msg.content.take(120)}" }
+
+        if (!forceAppGemini) {
+            db.appendBrainMessage(day = day, role = "user", content = userInput)
+        }
 
         if (forceAppGemini) {
             val brief = buildGeminiEscalationBrief(dbSnap, usageSummary, userInput)
             GeminiLauncher.copyToClipboard(app, brief, "语锚中枢外援·Gemini")
-            AnchorStore.db(app).logTelemetry(day, "escalate_app_gemini", "", userInput.take(120))
+            db.logTelemetry(day, "escalate_app_gemini", "", userInput.take(120))
+            db.appendBrainMessage(day = day, role = "user", content = "[C线交 Gemini] $userInput")
+            val msg = "已按 4 道交互夹具打包上下文并复制，正在拉起官方 Gemini 拆解。"
+            val badges = listOf("C线已转交官方Gemini")
+            db.appendBrainMessage(day = day, role = "assistant", content = msg, badges = badges, quickActions = listOf("导入【DFY_PRESET】", "开考 2h"))
             GeminiLauncher.launchPlanPass(app) { launched ->
                 onComplete(
-                    "已打包数据库上下文与问题，正在拉起官方 Gemini App 协同拆解。",
-                    listOf("C线已转交官方Gemini"),
+                    msg,
+                    badges,
                     if (launched) "" else "请在桌面手动打开 Gemini 粘贴",
                 )
             }
@@ -60,6 +76,7 @@ object GovernanceBrainExecutor {
         if (cfg.judgeApiKey.isBlank()) {
             val fallback = GovernanceProtocol.offlineFallbackDecision(userInput, cfg)
             val badges = executeDecision(app, fallback)
+            db.appendBrainMessage(day = day, role = "assistant", content = fallback.reply, badges = badges, quickActions = listOf("残血 15m", "开考 2h", "主动巡检"))
             onComplete(fallback.reply, badges, "")
             return
         }
@@ -70,12 +87,42 @@ object GovernanceBrainExecutor {
             dbSnapshot = dbSnap,
             runtimeStateLabel = "${rt.state.label} (${rt.examTitle})",
             usageSummary = usageSummary,
+            recentChatHistory = historyText,
         )
         JudgeApiClient.callGovernanceBrain(cfg, sysPrompt, uPrompt, photoBase64) { ok, decision, _, err ->
             val resolved = if (ok && decision != null) decision else GovernanceProtocol.offlineFallbackDecision(userInput, cfg)
             val badges = executeDecision(app, resolved)
+            val finalReply = if (ok) resolved.reply else "${resolved.reply}\n（离线降级：$err）"
+            db.appendBrainMessage(day = day, role = "assistant", content = finalReply, badges = badges, quickActions = listOf("残血 15m", "开考 2h", "主动巡检"))
             onComplete(resolved.reply, badges, if (ok) "" else "在线大脑降级为离线判定（$err）")
         }
+    }
+
+    fun ensureProactiveHubCheckIn(context: Context): Boolean {
+        val app = context.applicationContext ?: context
+        AnchorStore.init(app)
+        val db = AnchorStore.db(app)
+        val nowWall = System.currentTimeMillis()
+        val lastAt = db.latestBrainMessageWallMs()
+        if (lastAt > 0L && (nowWall - lastAt) < 20 * 60_000L) return false
+
+        val day = AnchorStore.todayKey(nowWall)
+        val rt = AnchorStore.runtime
+        val activeTask = rt.examTitle.ifBlank { AnchorStore.queue(app).currentBlock()?.title.orEmpty() }
+        val risks = db.listMemories(4).map { m ->
+            if (m.dueDate.isNotBlank()) "${m.title}(${m.dueDate})" else m.title
+        }
+        val usageSummary = AnchorStore.usageHistory(app).toBriefSummary(day)
+        val (msg, quick) = GovernanceProtocol.buildProactiveOpeningMessage(
+            day = day,
+            stateLabel = rt.state.label,
+            usageSummary = usageSummary,
+            activeTaskTitle = activeTask,
+            riskMemories = risks,
+            minuteOfDay = AnchorStore.minuteOfDay(nowWall),
+        )
+        db.appendBrainMessage(day = day, role = "proactive", content = msg, badges = listOf("主动开场巡检"), quickActions = quick, createdAt = nowWall)
+        return true
     }
 
     fun startPlaybookPreset(context: Context, preset: PlaybookPreset): String {
@@ -111,7 +158,9 @@ object GovernanceBrainExecutor {
                 startedAt = nowWall,
             )
             ShizukuFreezeController.freezeAll(app, "preset_${preset.id}")
-            "已直接开考「${preset.name}」(${preset.defaultMin}m · 到点自动答辩)"
+            val outMsg = "已直接开考「${preset.name}」(${preset.defaultMin}m · 到点自动答辩)"
+            AnchorStore.db(app).appendBrainMessage(day, "assistant", outMsg, badges = listOf("✓ 开启 ${preset.defaultMin}m 考场"))
+            outMsg
         } else {
             val nextQueue = AnchorStore.updateQueue(app) { q -> q.replaceWithPlan(preset.blocks, nowWall) }
             val firstMin = nextQueue.currentBlock()?.durationMin ?: preset.defaultMin
@@ -132,20 +181,32 @@ object GovernanceBrainExecutor {
                 }
             }
             ShizukuFreezeController.freezeAll(app, "preset_${preset.id}")
-            "已启动「${preset.name}」(${firstMin}m 微块)"
+            val outMsg = "已启动「${preset.name}」(${firstMin}m 微块)"
+            AnchorStore.db(app).appendBrainMessage(day, "assistant", outMsg, badges = listOf("✓ 启动 ${firstMin}m 预设模板"))
+            outMsg
         }
     }
 
-    fun runAutonomousPatrol(context: Context, onDone: ((launchedDynamic: Boolean) -> Unit)? = null) {
+    fun runAutonomousPatrol(context: Context, openFloatingModal: Boolean = true, onDone: ((launchedDynamic: Boolean) -> Unit)? = null) {
         val app = context.applicationContext ?: context
         AnchorStore.init(app)
         val cfg = AnchorStore.config(app)
+        val day = AnchorStore.todayKey()
         if (!cfg.autonomousBrainEnabled || cfg.judgeApiKey.isBlank()) {
-            launchPopupActivity(app, null)
+            val rt = AnchorStore.runtime
+            val (msg, quick) = GovernanceProtocol.buildProactiveOpeningMessage(
+                day = day,
+                stateLabel = rt.state.label,
+                usageSummary = AnchorStore.usageHistory(app).toBriefSummary(day),
+                activeTaskTitle = rt.examTitle.ifBlank { AnchorStore.queue(app).currentBlock()?.title.orEmpty() },
+                riskMemories = AnchorStore.db(app).listMemories(3).map { it.title },
+                minuteOfDay = AnchorStore.minuteOfDay(),
+            )
+            AnchorStore.db(app).appendBrainMessage(day, "proactive", msg, badges = listOf("本地主动巡检"), quickActions = quick)
+            if (openFloatingModal) launchPopupActivity(app, null)
             onDone?.invoke(false)
             return
         }
-        val day = AnchorStore.todayKey()
         val rt = AnchorStore.runtime
         val dbSnap = AnchorStore.db(app).buildBrainContextSnapshot(day)
         val usageSummary = AnchorStore.usageHistory(app).toBriefSummary(day)
@@ -157,11 +218,19 @@ object GovernanceBrainExecutor {
         )
         JudgeApiClient.callGovernanceBrain(cfg, GovernanceProtocol.buildBrainSystemPrompt(cfg), prompt) { ok, decision, _, _ ->
             if (!ok || decision == null || decision.actions.isEmpty()) {
-                launchPopupActivity(app, null)
+                if (openFloatingModal) launchPopupActivity(app, null)
                 onDone?.invoke(false)
                 return@callGovernanceBrain
             }
-            executeDecision(app, decision)
+            val effectiveDecision = if (openFloatingModal) {
+                decision
+            } else {
+                decision.copy(actions = decision.actions.filter { it.tool != BrainToolType.PUSH_DYNAMIC_MODAL })
+            }
+            val badges = executeDecision(app, effectiveDecision)
+            val modalBody = decision.actions.firstOrNull { it.modalSpec != null }?.modalSpec?.body.orEmpty()
+            val textToLog = if (modalBody.isNotBlank()) "${decision.reply}\n$modalBody" else decision.reply
+            AnchorStore.db(app).appendBrainMessage(day, "proactive", textToLog, badges = badges, quickActions = listOf("残血 15m", "开考 2h", "杂事 20m"))
             onDone?.invoke(true)
         }
     }
@@ -316,6 +385,64 @@ object GovernanceBrainExecutor {
                 "✓ 已沉淀进 SQLite 记忆库"
             }
 
+            BrainToolType.ADD_TASKS -> {
+                val blocks = call.tasks.ifEmpty {
+                    val t = call.title.ifBlank { call.reason }.ifBlank { return "" }
+                    val dur = if (call.minutes > 0) call.minutes.coerceIn(10, 120) else 15
+                    listOf(PlanBlock("blk_${nowWall.toString(36)}", t.take(80), dur, "提交真实产出截图或要点", 10))
+                }
+                AnchorStore.updateQueue(app) { q ->
+                    if (q.hasActivePlan()) q.copy(blocks = q.blocks + blocks, updatedAtWall = nowWall)
+                    else q.replaceWithPlan(blocks, nowWall)
+                }
+                "✓ 已写入 ${blocks.size} 个任务到执行轨"
+            }
+
+            BrainToolType.COMPLETE_CURRENT_TASK -> {
+                val bp = call.reason.ifBlank { "中枢口头结单" }
+                AnchorStore.updateQueue(app) { q -> q.completeCurrentBlock(bp, nowWall) }
+                "✓ 已完成当前任务并记录断点"
+            }
+
+            BrainToolType.LOG_PRACTICE -> {
+                val title = call.title.ifBlank { return "" }
+                val wake = call.memoryDueDate.trim()
+                val track = PracticeTrack(
+                    id = "prac_${nowWall.toString(36)}",
+                    domain = call.memoryCategory.ifBlank { "主线" },
+                    title = title.take(60),
+                    nextAction = call.reason.ifBlank { title }.take(120),
+                    status = if (wake.isNotBlank()) PracticeTrack.STATUS_PARKED else PracticeTrack.STATUS_ACTIVE,
+                    wakeDate = wake,
+                    updatedAtWall = nowWall,
+                )
+                AnchorStore.updatePractices(app) { s -> s.upsert(track) }
+                "✓ 已记入长期主线：${track.title}"
+            }
+
+            BrainToolType.LOG_DEPT_AUDIT -> {
+                val dept = DepartmentId.fromId(call.memoryCategory)
+                val takeaway = call.title.ifBlank { call.reason }.ifBlank { "中枢过程记录" }
+                val rec = DeptAuditRecord(
+                    id = "d_${nowWall.toString(36)}",
+                    deptId = dept.id,
+                    atWall = nowWall,
+                    day = day,
+                    geminiSummary = call.reason.ifBlank { takeaway }.take(400),
+                    challengeQ = "中枢直录",
+                    userAnswer = takeaway.take(120),
+                    verdict = "PASS",
+                    score = 78,
+                    keyTakeaway = takeaway.take(60),
+                )
+                AnchorStore.updateDepartments(app) { it.recordAudit(rec) }
+                AnchorStore.db(app).insertDeptAudit(
+                    id = rec.id, day = day, deptId = rec.deptId, summary = rec.geminiSummary,
+                    challengeQ = rec.challengeQ, userAnswer = rec.userAnswer, score = rec.score, passed = true,
+                )
+                "✓ 已记入【${dept.displayName}】监督库"
+            }
+
             BrainToolType.REPLY_ONLY -> if (call.reason.isNotBlank()) call.reason else ""
         }
     }
@@ -347,8 +474,11 @@ object GovernanceBrainExecutor {
     }
 
     fun buildGeminiEscalationBrief(dbSnap: String, usageSummary: String, question: String): String = """
-【语锚中枢外援交接 · 请帮我彻底拆解此难题并只给 3~5 个 <=15分钟的原子动作】
-请不要给我长篇空话计划报告，直接分析核心盲点，最后给出可直接按顺序执行的最小物理步骤（如要设为长期歌单，按【DFY_PRESET】输出）。
+【语锚中枢 × Gemini 协作防火墙 · 严格按 4 道夹具执行】
+1. 前端边界：不要给我长篇空话或大计划报告，先帮我把问题钉死在 2~3 个可检验的具体条件内。
+2. 过程抗退化：单回合不要超过 180 字，必须用 1 个让我先盲猜“改掉条件会怎样”的问题逼我动脑。
+3. 后端排雷：直接点破我刚才想法里最危险的 1 个隐藏前提或错觉。
+4. 全局蒸馏：最后只保留 3 个 ≤15 分钟可直接执行的物理微动作 + 1 条 IF-THEN 规避规则（如需转为长期模板，请按【DFY_PRESET】格式输出）。
 
 [SQLite 个人数据库近况]
 $dbSnap

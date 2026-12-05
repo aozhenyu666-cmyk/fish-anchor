@@ -51,30 +51,28 @@ object ClaudeTheme {
     fun warnAmber(): Int = Color.parseColor("#C27803")
     fun errRed(): Int = Color.parseColor("#B83227")
 
-    // Thick editorial typefaces
-    fun serifDisplayTypeface(): Typeface = if (Build.VERSION.SDK_INT >= 28) {
-        Typeface.create(Typeface.SERIF, 700, false)
-    } else {
-        Typeface.create(Typeface.SERIF, Typeface.BOLD)
+    private val cachedSerifDisplay: Typeface by lazy {
+        if (Build.VERSION.SDK_INT >= 28) Typeface.create(Typeface.SERIF, 700, false)
+        else Typeface.create(Typeface.SERIF, Typeface.BOLD)
+    }
+    private val cachedThickTitle: Typeface by lazy {
+        if (Build.VERSION.SDK_INT >= 28) Typeface.create(Typeface.SANS_SERIF, 680, false)
+        else Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+    }
+    private val cachedThickBody: Typeface by lazy {
+        if (Build.VERSION.SDK_INT >= 28) Typeface.create(Typeface.SANS_SERIF, 540, false)
+        else Typeface.create("sans-serif-medium", Typeface.NORMAL)
+    }
+    private val cachedMonoBold: Typeface by lazy {
+        if (Build.VERSION.SDK_INT >= 28) Typeface.create(Typeface.MONOSPACE, 700, false)
+        else Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
     }
 
-    fun thickTitleTypeface(): Typeface = if (Build.VERSION.SDK_INT >= 28) {
-        Typeface.create(Typeface.SANS_SERIF, 680, false)
-    } else {
-        Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-    }
-
-    fun thickBodyTypeface(): Typeface = if (Build.VERSION.SDK_INT >= 28) {
-        Typeface.create(Typeface.SANS_SERIF, 540, false)
-    } else {
-        Typeface.create("sans-serif-medium", Typeface.NORMAL)
-    }
-
-    fun monoBoldTypeface(): Typeface = if (Build.VERSION.SDK_INT >= 28) {
-        Typeface.create(Typeface.MONOSPACE, 700, false)
-    } else {
-        Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-    }
+    // Thick editorial typefaces (cached once per process)
+    fun serifDisplayTypeface(): Typeface = cachedSerifDisplay
+    fun thickTitleTypeface(): Typeface = cachedThickTitle
+    fun thickBodyTypeface(): Typeface = cachedThickBody
+    fun monoBoldTypeface(): Typeface = cachedMonoBold
 
     fun applyEdgeBars(window: Window, dark: Boolean) {
         val bg = bgColor(dark)
@@ -290,6 +288,7 @@ object ClaudeTheme {
 
     fun makeEditText(context: Context, dark: Boolean, hint: String): EditText = EditText(context).apply {
         this.hint = hint
+        importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
         typeface = thickBodyTypeface()
         setTextColor(inkPrimary(dark))
