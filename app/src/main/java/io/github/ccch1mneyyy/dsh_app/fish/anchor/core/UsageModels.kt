@@ -25,8 +25,10 @@ data class RawUsageEvent(
     companion object {
         const val TYPE_RESUMED = 1
         const val TYPE_PAUSED = 2
+        const val TYPE_SCREEN_INTERACTIVE = 15
         const val TYPE_SCREEN_NON_INTERACTIVE = 16
         const val TYPE_KEYGUARD_SHOWN = 17
+        const val TYPE_KEYGUARD_HIDDEN = 18
     }
 }
 
@@ -50,6 +52,14 @@ data class DailyUsageSummary(
     val entertainmentMin: Int,
     val blacklistAttempts: Int,
     val topApps: List<AppDailyUsage>,
+    val unlockCount: Int = 0,
+    val appSwitchCount: Int = 0,
+    val longestStudyBlockMin: Int = 0,
+    val firstActiveHhmm: String = "",
+    val lastActiveHhmm: String = "",
+    val hourlyStudyMin: List<Int> = List(24) { 0 },
+    val hourlyGreyMin: List<Int> = List(24) { 0 },
+    val hourlyTotalMin: List<Int> = List(24) { 0 },
 ) {
     val effectiveGreyZoneMin: Int
         get() = (rawGreyZoneMin - exemptedWorkdayGreyMin).coerceAtLeast(0)
@@ -68,7 +78,10 @@ data class DailyUsageSummary(
         } else {
             "纯娱乐0m"
         }
-        return "正事${studyMin}m · AI${aiMin}m · $greyNote · $entNote"
+        val pulseNote = if (unlockCount > 0 || appSwitchCount > 0) {
+            " · 解锁${unlockCount}次/切屏${appSwitchCount}次"
+        } else ""
+        return "正事${studyMin}m · AI${aiMin}m · $greyNote · $entNote$pulseNote"
     }
 }
 
@@ -113,7 +126,39 @@ object UsageModels {
         val hitsByPkg = HashMap<String, Int>()
         val exemptedSecByPkg = HashMap<String, Long>()
         var exemptedGreySec = 0L
+        var keyguardHiddenCount = 0
+        var screenInteractiveCount = 0
+        var appSwitchCount = 0
+        var firstActiveMs = Long.MAX_VALUE
+        var lastActiveMs = 0L
+        var studyChainStart = 0L
+        var studyChainEnd = 0L
+        var longestStudyChainMs = 0L
+        val hourlyStudySec = LongArray(24)
+        val hourlyGreySec = LongArray(24)
+        val hourlyTotalSec = LongArray(24)
         val tz = TimeZone.getTimeZone("Asia/Shanghai")
+
+        fun recordHourly(s: Long, e: Long, bucket: UsageBucket) {
+            var cursor = s
+            while (cursor < e) {
+                val cal = Calendar.getInstance(tz).apply { timeInMillis = cursor }
+                val hr = cal.get(Calendar.HOUR_OF_DAY).coerceIn(0, 23)
+                cal.set(Calendar.MINUTE, 0)
+                cal.set(Calendar.SECOND, 0)
+                cal.set(Calendar.MILLISECOND, 0)
+                val nextHourStart = cal.timeInMillis + 3_600_000L
+                val segEnd = minOf(e, nextHourStart)
+                val segSec = ((segEnd - cursor) / 1000L).coerceAtLeast(0L)
+                hourlyTotalSec[hr] += segSec
+                if (bucket == UsageBucket.L1_STUDY || bucket == UsageBucket.L2_AI) {
+                    hourlyStudySec[hr] += segSec
+                } else if (bucket == UsageBucket.L35_GREY_ZONE) {
+                    hourlyGreySec[hr] += segSec
+                }
+                cursor = segEnd.coerceAtLeast(cursor + 1_000L)
+            }
+        }
 
         fun closeSession(endWall: Long) {
             if (activePkg.isEmpty() || activeStart <= 0L) {
@@ -125,11 +170,25 @@ object UsageModels {
             val e = minOf(endWall, nowWall)
             if (e > s) {
                 val durSec = ((e - s) / 1000L).coerceAtMost(6 * 3600L)
+                val clampedEnd = s + durSec * 1000L
                 if (durSec > 0L) {
                     secByPkg[activePkg] = (secByPkg[activePkg] ?: 0L) + durSec
-                    if (energyMode == EnergyMode.ERRAND_WORKDAY &&
-                        classifyPackage(activePkg, blacklistPkgs, studyToolPkgs, ownPackage) == UsageBucket.L35_GREY_ZONE
-                    ) {
+                    val bucket = classifyPackage(activePkg, blacklistPkgs, studyToolPkgs, ownPackage)
+                    if (!ProtectedAppPolicy.isLauncherPackage(activePkg)) {
+                        firstActiveMs = minOf(firstActiveMs, s)
+                        lastActiveMs = maxOf(lastActiveMs, clampedEnd)
+                        recordHourly(s, clampedEnd, bucket)
+                    }
+                    if (bucket == UsageBucket.L1_STUDY || bucket == UsageBucket.L2_AI) {
+                        if (studyChainStart <= 0L || (s - studyChainEnd) > 90_000L) {
+                            studyChainStart = s
+                            studyChainEnd = clampedEnd
+                        } else {
+                            studyChainEnd = maxOf(studyChainEnd, clampedEnd)
+                        }
+                        longestStudyChainMs = maxOf(longestStudyChainMs, studyChainEnd - studyChainStart)
+                    }
+                    if (energyMode == EnergyMode.ERRAND_WORKDAY && bucket == UsageBucket.L35_GREY_ZONE) {
                         val cal = Calendar.getInstance(tz).apply { timeInMillis = s }
                         val startHr = cal.get(Calendar.HOUR_OF_DAY)
                         if (workdayExemptStartHour < workdayExemptEndHour &&
@@ -147,6 +206,12 @@ object UsageModels {
 
         for (ev in sorted) {
             when (ev.type) {
+                RawUsageEvent.TYPE_KEYGUARD_HIDDEN -> {
+                    if (ev.timestampWall >= dayStartWall) keyguardHiddenCount++
+                }
+                RawUsageEvent.TYPE_SCREEN_INTERACTIVE -> {
+                    if (ev.timestampWall >= dayStartWall) screenInteractiveCount++
+                }
                 RawUsageEvent.TYPE_RESUMED -> {
                     if (ev.pkg != activePkg) {
                         closeSession(ev.timestampWall)
@@ -154,6 +219,9 @@ object UsageModels {
                         activeStart = ev.timestampWall
                         if (ev.timestampWall >= dayStartWall) {
                             hitsByPkg[ev.pkg] = (hitsByPkg[ev.pkg] ?: 0) + 1
+                            if (!ProtectedAppPolicy.isLauncherPackage(ev.pkg)) {
+                                appSwitchCount++
+                            }
                         }
                     }
                 }
@@ -206,6 +274,12 @@ object UsageModels {
             }
         }
 
+        fun fmtHhmm(ms: Long): String {
+            if (ms <= 0L || ms == Long.MAX_VALUE) return ""
+            val cal = Calendar.getInstance(tz).apply { timeInMillis = ms }
+            return "%02d:%02d".format(cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE))
+        }
+
         return DailyUsageSummary(
             day = day,
             studyMin = (studySec / 60L).toInt(),
@@ -215,7 +289,33 @@ object UsageModels {
             entertainmentMin = (entSec / 60L).toInt(),
             blacklistAttempts = blacklistHits,
             topApps = appRows.sortedByDescending { it.foregroundSec }.take(30),
+            unlockCount = if (keyguardHiddenCount > 0) keyguardHiddenCount else screenInteractiveCount,
+            appSwitchCount = appSwitchCount,
+            longestStudyBlockMin = (longestStudyChainMs / 60_000L).toInt(),
+            firstActiveHhmm = fmtHhmm(firstActiveMs),
+            lastActiveHhmm = fmtHhmm(lastActiveMs),
+            hourlyStudyMin = hourlyStudySec.map { (it / 60L).toInt() },
+            hourlyGreyMin = hourlyGreySec.map { (it / 60L).toInt() },
+            hourlyTotalMin = hourlyTotalSec.map { (it / 60L).toInt() },
         )
+    }
+
+    fun formatHourlyTimeline(summary: DailyUsageSummary): String {
+        val lines = ArrayList<String>()
+        for (h in 0..23) {
+            val tot = summary.hourlyTotalMin.getOrElse(h) { 0 }
+            val st = summary.hourlyStudyMin.getOrElse(h) { 0 }
+            val gr = summary.hourlyGreyMin.getOrElse(h) { 0 }
+            if (tot <= 0 && st <= 0 && gr <= 0) continue
+            val stBars = "█".repeat((st / 5).coerceIn(if (st > 0) 1 else 0, 12))
+            val grBars = "▓".repeat((gr / 5).coerceIn(if (gr > 0) 1 else 0, 12))
+            val parts = ArrayList<String>()
+            if (st > 0) parts.add("正事${st}m")
+            if (gr > 0) parts.add("灰区${gr}m")
+            if (parts.isEmpty()) parts.add("总亮屏${tot}m")
+            lines.add("%02dh %s%s (%s)".format(h, stBars, grBars, parts.joinToString("/")))
+        }
+        return if (lines.isEmpty()) "今日尚无分时段活动记录" else lines.joinToString("\n")
     }
 }
 

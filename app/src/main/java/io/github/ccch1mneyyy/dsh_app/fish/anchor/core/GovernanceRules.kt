@@ -57,6 +57,12 @@ object GovernanceRules {
     const val KEY_MICRO_DEFAULT_MIN = "micro_block_default_min"
     const val KEY_QUIZ_TARGET_COUNT = "quiz_gate_target_count"
     const val KEY_QUIZ_COOLDOWN_SEC = "quiz_gate_cooldown_sec"
+    const val KEY_DAILY_STUDY_TARGET_MIN = "daily_study_target_min"
+    const val KEY_PROACTIVE_ENABLED = "proactive_popup_enabled"
+    const val KEY_PROACTIVE_MIN_GAP_MIN = "proactive_min_gap_min"
+    const val KEY_PROACTIVE_MAX_GAP_MIN = "proactive_max_gap_min"
+    const val KEY_PROACTIVE_START_HOUR = "proactive_active_start_hour"
+    const val KEY_PROACTIVE_END_HOUR = "proactive_active_end_hour"
     const val KEY_CUSTOM_NOTES = "custom_notes"
 
     val DEFAULT_RULES: List<GovernanceRuleEntry> = listOf(
@@ -143,6 +149,48 @@ object GovernanceRules {
             minBound = 2,
             maxBound = 10,
             description = "RULE_07 题库防盲点每题冷却秒数",
+        ),
+        GovernanceRuleEntry(
+            key = KEY_DAILY_STUDY_TARGET_MIN,
+            valueStr = "390",
+            minBound = 60,
+            maxBound = 720,
+            description = "每日宽松学习+AI共脑参考总目标（默认390m≈6.5h）",
+        ),
+        GovernanceRuleEntry(
+            key = KEY_PROACTIVE_ENABLED,
+            valueStr = "1",
+            minBound = 0,
+            maxBound = 1,
+            description = "随机主动强制思维弹窗总开关（1开 / 0关）",
+        ),
+        GovernanceRuleEntry(
+            key = KEY_PROACTIVE_MIN_GAP_MIN,
+            valueStr = "45",
+            minBound = 15,
+            maxBound = 180,
+            description = "随机主动弹窗最短间隔（分钟）",
+        ),
+        GovernanceRuleEntry(
+            key = KEY_PROACTIVE_MAX_GAP_MIN,
+            valueStr = "85",
+            minBound = 20,
+            maxBound = 240,
+            description = "随机主动弹窗最长间隔（分钟）",
+        ),
+        GovernanceRuleEntry(
+            key = KEY_PROACTIVE_START_HOUR,
+            valueStr = "8",
+            minBound = 5,
+            maxBound = 12,
+            description = "主动弹窗开始小时 (0-23)",
+        ),
+        GovernanceRuleEntry(
+            key = KEY_PROACTIVE_END_HOUR,
+            valueStr = "22",
+            minBound = 18,
+            maxBound = 23,
+            description = "主动弹窗截止小时 (0-23)",
         ),
         GovernanceRuleEntry(
             key = KEY_CUSTOM_NOTES,

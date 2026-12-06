@@ -107,6 +107,14 @@ object YumaoPrefs {
         prefs(context).edit().putString("last_handled_clip_hash", hash).apply()
     }
 
+    // Randomized forced proactive popup wall-clock target & pause counter
+    fun nextProactivePopupWallMs(context: Context): Long =
+        prefs(context).getLong("next_proactive_popup_wall_ms", 0L)
+
+    fun setNextProactivePopupWallMs(context: Context, wallMs: Long) {
+        prefs(context).edit().putLong("next_proactive_popup_wall_ms", wallMs).apply()
+    }
+
     // Lightweight OpenAI-compatible API settings
     fun apiBaseUrl(context: Context): String =
         prefs(context).getString("api_base_url", "https://api.deepseek.com/v1").orEmpty()

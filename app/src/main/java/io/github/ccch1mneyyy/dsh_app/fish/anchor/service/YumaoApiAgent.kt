@@ -542,4 +542,105 @@ object YumaoApiAgent {
             Triple(false, "", "${t.javaClass.simpleName}: ${t.message}")
         }
     }
+
+    /**
+     * Two-stage popup answer grader:
+     * 1) Deterministic local AntiFluffValidator gate (offline instant block of clichés / spam / copy-paste).
+     * 2) Optional strict 1-round AI debate check if API Key is configured; falls back gracefully offline.
+     */
+    fun gradePopupSubmission(
+        context: Context,
+        cardTitle: String,
+        cardPrompt: String,
+        userAnswer: String,
+        minChars: Int,
+        commitScheduleStep: Boolean = false,
+        onDone: (passed: Boolean, feedback: String) -> Unit,
+    ) {
+        val app = context.applicationContext ?: context
+        val db = YumaoDb.get(app)
+        val recentAnswers = db.listMemories(limit = 10).map { it.content }
+        val local = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AntiFluffValidator.validate(
+            rawInput = userAnswer,
+            recentSubmissions = recentAnswers,
+            minChars = minChars,
+        )
+        if (!local.passed) {
+            onDone(false, local.reason)
+            return
+        }
+
+        val apiKey = YumaoPrefs.apiKey(app)
+        if (apiKey.isBlank()) {
+            finalizePopupAcceptance(app, db, cardTitle, userAnswer, commitScheduleStep, "离线反敷衍验收通过（评分参考 ${local.scoreHint}）")
+            onDone(true, "✓ 已通过本地反敷衍校验并记入档案")
+            return
+        }
+
+        exec.execute {
+            val todayLine = db.summarizeDays(1).firstOrNull()?.toBriefLine() ?: "暂无当日用时"
+            val prompt = AgentProtocol.buildDebateGraderPrompt(cardTitle, cardPrompt, userAnswer, todayLine)
+            val (ok, raw, _) = callChatCompletions(
+                baseUrl = YumaoPrefs.apiBaseUrl(app),
+                apiKey = apiKey,
+                model = YumaoPrefs.apiModel(app),
+                messages = listOf(
+                    mapOf("role" to "system", "content" to "你是严格的反谄媚辩论裁判，只输出严格 JSON。"),
+                    mapOf("role" to "user", "content" to prompt),
+                ),
+            )
+            if (!ok) {
+                finalizePopupAcceptance(app, db, cardTitle, userAnswer, commitScheduleStep, "本地验收通过（API 暂不可用已自动降级放行）")
+                onDone(true, "✓ 本地校验已通过（API 网络降级放行）")
+                return@execute
+            }
+
+            val parsed = runCatching { AnchorJson.parse(AgentProtocol.extractJsonObject(raw)) as? Map<*, *> }.getOrNull()
+            if (parsed == null) {
+                finalizePopupAcceptance(app, db, cardTitle, userAnswer, commitScheduleStep, "本地验收通过")
+                onDone(true, "✓ 已记录思考产出")
+                return@execute
+            }
+
+            val score = (parsed["score"] as? Number)?.toInt() ?: local.scoreHint
+            val passed = (parsed["passed"] as? Boolean ?: (score >= 70)) && score >= 70
+            val critique = (parsed["critique"] as? String)?.trim().orEmpty()
+            val counterQ = (parsed["counterQuestion"] as? String)?.trim().orEmpty()
+            if (!passed) {
+                val msg = "🤖 辩论裁判打回（${score}分）：${critique.ifBlank { "论证仍显笼统" }}\n\n👉 追问：${counterQ.ifBlank { "请补充一个具体反例、数字条件或精确执行动作。" }}"
+                onDone(false, msg)
+            } else {
+                finalizePopupAcceptance(app, db, cardTitle, userAnswer, commitScheduleStep, "AI辩论裁判 ${score}分通过：$critique")
+                onDone(true, "✓ ${score}分过关！$critique")
+            }
+        }
+    }
+
+    private fun finalizePopupAcceptance(
+        app: Context,
+        db: YumaoDb,
+        cardTitle: String,
+        userAnswer: String,
+        commitScheduleStep: Boolean,
+        note: String,
+    ) {
+        db.saveMemory(
+            kind = "review",
+            title = "突击弹窗验收：$cardTitle",
+            content = "${userAnswer.trim()} | [$note]",
+        )
+        db.appendChatMessage(
+            role = "assistant",
+            content = "⚡ 主动思考弹窗已验收 [$cardTitle]：$userAnswer",
+            toolBadges = listOf("📝 已记入复盘"),
+            moodTag = "主动突击",
+        )
+        if (commitScheduleStep) {
+            val cur = db.activeCampaign()
+            db.upsertCampaign(
+                cur.copy(tomorrowFirstStep = userAnswer.trim().take(200)),
+                makeActive = true,
+            )
+        }
+    }
 }

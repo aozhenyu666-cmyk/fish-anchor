@@ -13,13 +13,17 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.provider.Settings
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.R
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveCardEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.MainActivity
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.ProactivePopupActivity
 import java.util.Calendar
 import java.util.TimeZone
 import java.util.concurrent.atomic.AtomicBoolean
@@ -82,6 +86,37 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                     scheduleNextNightReminder(app)
                 }
             }
+            ACTION_PROACTIVE_POPUP -> {
+                val now = System.currentTimeMillis()
+                val pm = app.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                val interactive = pm?.isInteractive ?: true
+                val rules = YumaoDb.get(app).rulesMap()
+                val suppressed = ProactiveCardEngine.shouldSuppressPopup(
+                    nowWallMs = now,
+                    microBlockEndWallMs = YumaoPrefs.microBlockEndWallMs(app),
+                    tempBreakEndWallMs = YumaoPrefs.tempUnfreezeUntilWallMs(app),
+                    screenInteractive = interactive,
+                    rules = rules,
+                )
+                if (!suppressed) {
+                    triggerGentleChimeAndVibrate(app)
+                    if (canDrawOverlays(app)) {
+                        runCatching {
+                            app.startActivity(
+                                Intent(app, ProactivePopupActivity::class.java).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                                },
+                            )
+                        }
+                    }
+                    postPopupNotification(
+                        app,
+                        "⚡ 语锚 · 随机思考突击弹窗",
+                        "点击交出 1 句实质推理/微排程（禁止空话，或进 Gemini 辩论回传）",
+                    )
+                }
+                scheduleNextProactivePopup(app)
+            }
             Intent.ACTION_BOOT_COMPLETED,
             Intent.ACTION_LOCKED_BOOT_COMPLETED,
             Intent.ACTION_MY_PACKAGE_REPLACED -> {
@@ -89,6 +124,7 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                 if (YumaoPrefs.nightReminderEnabled(app)) {
                     scheduleNextNightReminder(app)
                 }
+                scheduleNextProactivePopup(app)
             }
         }
     }
@@ -97,14 +133,63 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
         const val ACTION_REFREEZE_ALARM = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_REFREEZE_ALARM"
         const val ACTION_NIGHT_REMINDER = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_NIGHT_REMINDER"
         const val ACTION_MICRO_BLOCK_DONE = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_MICRO_BLOCK_DONE"
+        const val ACTION_PROACTIVE_POPUP = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_PROACTIVE_POPUP"
 
         private const val CHANNEL_ID = "yumao_v7_alerts"
         private const val REQ_REFREEZE = 7101
         private const val REQ_NIGHT = 7102
         private const val REQ_MICRO_DONE = 7103
+        private const val REQ_PROACTIVE_POPUP = 7104
         private const val NOTIF_REFREEZE_ID = 7201
         private const val NOTIF_NIGHT_ID = 7202
         private const val NOTIF_MICRO_DONE_ID = 7203
+        private const val NOTIF_PROACTIVE_ID = 7204
+
+        fun canDrawOverlays(context: Context): Boolean =
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context)
+
+        fun openOverlaySettings(context: Context) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                val intent = Intent(
+                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:${context.packageName}"),
+                ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                runCatching { context.startActivity(intent) }
+            }
+        }
+
+        fun scheduleNextProactivePopup(context: Context, overrideDelayMin: Int? = null) {
+            val app = context.applicationContext ?: context
+            val rules = YumaoDb.get(app).rulesMap()
+            if (io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GovernanceRules.resolveInt(
+                    rules,
+                    io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GovernanceRules.KEY_PROACTIVE_ENABLED,
+                    1,
+                ) == 0
+            ) {
+                cancelProactivePopup(app)
+                return
+            }
+            val now = System.currentTimeMillis()
+            val targetWall = ProactiveCardEngine.computeNextPopupWallMs(now, rules, overrideDelayMin = overrideDelayMin)
+            YumaoPrefs.setNextProactivePopupWallMs(app, targetWall)
+            val am = app.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+            val pi = pendingIntentFor(app, ACTION_PROACTIVE_POPUP, REQ_PROACTIVE_POPUP)
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, targetWall, pi)
+                } else {
+                    am.set(AlarmManager.RTC_WAKEUP, targetWall, pi)
+                }
+            }
+        }
+
+        fun cancelProactivePopup(context: Context) {
+            val app = context.applicationContext ?: context
+            YumaoPrefs.setNextProactivePopupWallMs(app, 0L)
+            val am = app.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+            runCatching { am.cancel(pendingIntentFor(app, ACTION_PROACTIVE_POPUP, REQ_PROACTIVE_POPUP)) }
+        }
 
         fun canScheduleExactAlarms(context: Context): Boolean {
             if (Build.VERSION.SDK_INT < 31) return true
@@ -265,6 +350,33 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                 .setAutoCancel(true)
                 .setContentIntent(openPi)
             nm.notify(id, builder.build())
+        }
+
+        @Suppress("DEPRECATION")
+        fun postPopupNotification(context: Context, title: String, text: String) {
+            ensureChannel(context)
+            val nm = context.getSystemService(NotificationManager::class.java) ?: return
+            val openPi = PendingIntent.getActivity(
+                context,
+                NOTIF_PROACTIVE_ID,
+                Intent(context, ProactivePopupActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                android.app.Notification.Builder(context, CHANNEL_ID)
+            } else {
+                android.app.Notification.Builder(context)
+            }
+            builder.setSmallIcon(R.drawable.ic_stat_live)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setStyle(android.app.Notification.BigTextStyle().bigText(text))
+                .setAutoCancel(true)
+                .setContentIntent(openPi)
+                .setFullScreenIntent(openPi, true)
+            nm.notify(NOTIF_PROACTIVE_ID, builder.build())
         }
     }
 }

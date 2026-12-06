@@ -96,6 +96,26 @@ class YumaoDb private constructor(context: Context) : SQLiteOpenHelper(context, 
         )
         db.execSQL(
             """
+            CREATE TABLE IF NOT EXISTS usage_daily_metrics (
+                day TEXT PRIMARY KEY,
+                study_min INTEGER NOT NULL DEFAULT 0,
+                ai_min INTEGER NOT NULL DEFAULT 0,
+                grey_raw_min INTEGER NOT NULL DEFAULT 0,
+                grey_exempt_min INTEGER NOT NULL DEFAULT 0,
+                ent_min INTEGER NOT NULL DEFAULT 0,
+                ent_opens INTEGER NOT NULL DEFAULT 0,
+                unlock_count INTEGER NOT NULL DEFAULT 0,
+                switch_count INTEGER NOT NULL DEFAULT 0,
+                longest_study_min INTEGER NOT NULL DEFAULT 0,
+                first_active TEXT NOT NULL DEFAULT '',
+                last_active TEXT NOT NULL DEFAULT '',
+                hourly_json TEXT NOT NULL DEFAULT '{}',
+                updated_at INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
+        db.execSQL(
+            """
             CREATE TABLE IF NOT EXISTS campaigns_and_plans (
                 id TEXT PRIMARY KEY,
                 parent_goal TEXT NOT NULL DEFAULT '',
@@ -306,10 +326,43 @@ class YumaoDb private constructor(context: Context) : SQLiteOpenHelper(context, 
         return out
     }
 
-    fun summarizeDays(days: Int = 7): List<DailyUsageSummary> {
+    fun upsertDayMetrics(summary: DailyUsageSummary) {
+        val hourlyJson = AnchorJson.encode(
+            linkedMapOf(
+                "study" to summary.hourlyStudyMin,
+                "grey" to summary.hourlyGreyMin,
+                "total" to summary.hourlyTotalMin,
+            ),
+        )
+        val cv = ContentValues().apply {
+            put("day", summary.day)
+            put("study_min", summary.studyMin)
+            put("ai_min", summary.aiMin)
+            put("grey_raw_min", summary.rawGreyZoneMin)
+            put("grey_exempt_min", summary.exemptedWorkdayGreyMin)
+            put("ent_min", summary.entertainmentMin)
+            put("ent_opens", summary.blacklistAttempts)
+            put("unlock_count", summary.unlockCount)
+            put("switch_count", summary.appSwitchCount)
+            put("longest_study_min", summary.longestStudyBlockMin)
+            put("first_active", summary.firstActiveHhmm)
+            put("last_active", summary.lastActiveHhmm)
+            put("hourly_json", hourlyJson)
+            put("updated_at", System.currentTimeMillis())
+        }
+        writableDatabase.insertWithOnConflict("usage_daily_metrics", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    fun summarizeDays(days: Int = 30): List<DailyUsageSummary> {
         val dayKeys = ArrayList<String>()
         readableDatabase.rawQuery(
-            "SELECT DISTINCT day FROM usage_daily_apps ORDER BY day DESC LIMIT ?",
+            """
+            SELECT day FROM (
+                SELECT DISTINCT day FROM usage_daily_metrics
+                UNION
+                SELECT DISTINCT day FROM usage_daily_apps
+            ) ORDER BY day DESC LIMIT ?
+            """.trimIndent(),
             arrayOf(days.toString()),
         ).use { c ->
             while (c.moveToNext()) dayKeys.add(c.getString(0))
@@ -332,6 +385,36 @@ class YumaoDb private constructor(context: Context) : SQLiteOpenHelper(context, 
                     UsageBucket.OTHER -> Unit
                 }
             }
+            var unlocks = 0; var switches = 0; var longest = 0
+            var firstAct = ""; var lastAct = ""
+            var hStudy = List(24) { 0 }; var hGrey = List(24) { 0 }; var hTotal = List(24) { 0 }
+
+            readableDatabase.rawQuery(
+                "SELECT study_min, ai_min, grey_raw_min, grey_exempt_min, ent_min, ent_opens, unlock_count, switch_count, longest_study_min, first_active, last_active, hourly_json FROM usage_daily_metrics WHERE day = ?",
+                arrayOf(d),
+            ).use { c ->
+                if (c.moveToFirst()) {
+                    if (apps.isEmpty()) {
+                        study = c.getInt(0); ai = c.getInt(1); grey = c.getInt(2)
+                        exemptedGrey = c.getInt(3); ent = c.getInt(4); hits = c.getInt(5)
+                    }
+                    unlocks = c.getInt(6)
+                    switches = c.getInt(7)
+                    longest = c.getInt(8)
+                    firstAct = c.getString(9).orEmpty()
+                    lastAct = c.getString(10).orEmpty()
+                    val hm = runCatching { AnchorJson.parse(c.getString(11)) as? Map<*, *> }.getOrNull()
+                    if (hm != null) {
+                        fun parse24(k: String): List<Int> {
+                            val raw = (hm[k] as? List<*>)?.map { (it as? Number)?.toInt() ?: 0 } ?: return List(24) { 0 }
+                            return if (raw.size == 24) raw else List(24) { i -> raw.getOrElse(i) { 0 } }
+                        }
+                        hStudy = parse24("study")
+                        hGrey = parse24("grey")
+                        hTotal = parse24("total")
+                    }
+                }
+            }
             DailyUsageSummary(
                 day = d,
                 studyMin = study,
@@ -341,8 +424,30 @@ class YumaoDb private constructor(context: Context) : SQLiteOpenHelper(context, 
                 entertainmentMin = ent,
                 blacklistAttempts = hits,
                 topApps = apps,
+                unlockCount = unlocks,
+                appSwitchCount = switches,
+                longestStudyBlockMin = longest,
+                firstActiveHhmm = firstAct,
+                lastActiveHhmm = lastAct,
+                hourlyStudyMin = hStudy,
+                hourlyGreyMin = hGrey,
+                hourlyTotalMin = hTotal,
             )
         }
+    }
+
+    fun buildLongTermStatsSummary(days: Int = 30): String {
+        val list = summarizeDays(days)
+        if (list.isEmpty()) return "暂无多日历史统计"
+        val last7 = list.take(7)
+        val n7 = last7.size.coerceAtLeast(1)
+        val avgCore7 = last7.sumOf { it.coreInvestedMin } / n7
+        val avgGrey7 = last7.sumOf { it.effectiveGreyZoneMin } / n7
+        val avgUnlocks7 = last7.sumOf { it.unlockCount } / n7
+        val nAll = list.size.coerceAtLeast(1)
+        val avgCoreAll = list.sumOf { it.coreInvestedMin } / nAll
+        val avgGreyAll = list.sumOf { it.effectiveGreyZoneMin } / nAll
+        return "近${last7.size}天日均：正事+AI ${avgCore7}m · 有效灰区 ${avgGrey7}m · 解锁 ${avgUnlocks7}次｜累计${list.size}天均值：正事+AI ${avgCoreAll}m · 有效灰区 ${avgGreyAll}m"
     }
 
     // ==================== Campaigns & Plans ====================
@@ -750,7 +855,7 @@ class YumaoDb private constructor(context: Context) : SQLiteOpenHelper(context, 
 
     companion object {
         private const val DB_NAME = "yumao_v7.db"
-        private const val DB_VERSION = 2
+        private const val DB_VERSION = 3
 
         @Volatile private var instance: YumaoDb? = null
 

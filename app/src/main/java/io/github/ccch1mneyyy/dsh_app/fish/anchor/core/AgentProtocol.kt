@@ -362,4 +362,39 @@ $recentMemoriesText
         if (f.size != 3 || t.size != 3) return 0
         return ((t[0] - f[0]) * 365 + (t[1] - f[1]) * 30 + (t[2] - f[2])).coerceAtLeast(0)
     }
+
+    fun buildDebateGraderPrompt(
+        cardTitle: String,
+        cardPrompt: String,
+        userAnswer: String,
+        usageLine: String,
+    ): String = """
+你是极其严格的「反谄媚认知辩论裁判」。用户刚面对语锚强制思维弹窗提交了一份作答，你需要判别它是「真正动脑、有前提/因果/物理抓手的思考」还是「套话/口水话/敷衍交差」。
+【弹窗题目】$cardTitle
+【题目要求】$cardPrompt
+【今日客观用时参考】$usageLine
+【用户提交作答】$userAnswer
+
+判定铁律：
+1. 若回答空洞、用“差不多/粗心/看错了/继续努力”敷衍、无前提条件、无具体动作或数字支撑，必须判 `passed = false`（score < 70），并用 1 句犀利追问 (`counterQuestion`) 逼用户重新作答；
+2. 只有真正抓住逻辑前提、错因分界或精确可执行微步才允许 `passed = true`（score >= 70）。
+严格输出 JSON：
+{"passed":true,"score":78,"critique":"30字内客观评价","counterQuestion":"若未通过给1句尖锐反问；通过可留空"}
+    """.trim()
+
+    fun buildGeminiCardDirective(
+        cardTitle: String,
+        cardPrompt: String,
+        usageLine: String,
+    ): String = """
+【语锚强制弹窗外脑辩论请求】
+- 当前触发考题：$cardTitle
+- 原题要求：$cardPrompt
+- 我的今日客观用时：$usageLine
+
+请扮演严格苏格拉底辩论教练：
+1. 不要直接帮我写出完美交差答案让我复制！先用 1~2 个反问逼我自己理清前提漏洞或时间分配；
+2. 等我答完后，帮我把结论压成 1 段有理有据（带因果与具体页码/动作）的精炼回答，以及 1 行可带回语锚记账的：
+【语锚指令】动作=记账 | 题数=+0 | 口诀=核心避坑结论或新动作
+    """.trim()
 }

@@ -93,6 +93,9 @@ object UsageStatsCollector {
         return todaySummary
     }
 
+    fun collectRecentDaysOnDemand(context: Context): DailyUsageSummary? =
+        collectRecentDaysSync(context, daysBack = 6)
+
     private fun collectWindow(
         app: Context,
         usm: UsageStatsManager,
@@ -111,8 +114,10 @@ object UsageStatsCollector {
             val t = when (ev.eventType) {
                 1 -> RawUsageEvent.TYPE_RESUMED
                 2 -> RawUsageEvent.TYPE_PAUSED
+                15 -> RawUsageEvent.TYPE_SCREEN_INTERACTIVE
                 16 -> RawUsageEvent.TYPE_SCREEN_NON_INTERACTIVE
                 17 -> RawUsageEvent.TYPE_KEYGUARD_SHOWN
+                18 -> RawUsageEvent.TYPE_KEYGUARD_HIDDEN
                 else -> continue
             }
             rawList.add(RawUsageEvent(pkg = pkg, type = t, timestampWall = ev.timeStamp))
@@ -151,6 +156,7 @@ object UsageStatsCollector {
             nowWall = dayEndWall,
         )
         db.replaceDayAppUsage(dayKey, summary.topApps)
+        db.upsertDayMetrics(summary)
         return summary
     }
 
@@ -159,14 +165,17 @@ object UsageStatsCollector {
         if (!hasUsageStatsAccess(app)) {
             return "手机未授予【使用情况访问权限(UsageStats)】，暂无法读取精确分 App 用时；请引导用户到功能总库授权。"
         }
-        collectRecentDaysSync(app, daysBack = 0)
+        collectRecentDaysSync(app, daysBack = 5)
         val db = YumaoDb.get(app)
-        val summaries = db.summarizeDays(days.coerceIn(1, 14))
+        val targetMin = GovernanceRules.resolveInt(db.rulesMap(), GovernanceRules.KEY_DAILY_STUDY_TARGET_MIN, 390)
+        val summaries = db.summarizeDays(days.coerceIn(1, 30))
         if (summaries.isEmpty()) return "暂无已采集的屏幕使用时长数据。"
 
         val sb = StringBuilder()
         val today = summaries.first()
+        val span = if (today.firstActiveHhmm.isNotBlank()) " · 活跃窗 ${today.firstActiveHhmm}~${today.lastActiveHhmm}" else ""
         sb.append("【今日 (${today.day}) 4 栏总账】${today.toBriefLine()}\n")
+        sb.append("【节律深度】正事+AI ${today.coreInvestedMin}/${targetMin}m · 最长连续专注块 ${today.longestStudyBlockMin}m$span\n")
         if (today.topApps.isNotEmpty()) {
             sb.append("【今日分 App 明细（前 15 项）】\n")
             today.topApps.take(15).forEach { a ->
@@ -174,10 +183,15 @@ object UsageStatsCollector {
                 sb.append("• [${a.bucket.label}] ${a.appLabel} (${a.pkg}): ${a.foregroundMin}m$hitNote\n")
             }
         }
+        val hourly = UsageModels.formatHourlyTimeline(today)
+        if (!hourly.contains("尚无")) {
+            sb.append("【24h 分时段分布】\n$hourly\n")
+        }
+        sb.append("【长期均值】${db.buildLongTermStatsSummary(30)}\n")
         if (summaries.size > 1) {
-            sb.append("【近 ${summaries.size} 天对比】\n")
-            summaries.drop(1).forEach { s ->
-                sb.append("• ${s.day}: ${s.toBriefLine()}\n")
+            sb.append("【近 ${summaries.size.coerceAtMost(7)} 天对比】\n")
+            summaries.drop(1).take(6).forEach { s ->
+                sb.append("• ${s.day}: ${s.toBriefLine()} (最长块${s.longestStudyBlockMin}m)\n")
             }
         }
         return sb.toString().trim()

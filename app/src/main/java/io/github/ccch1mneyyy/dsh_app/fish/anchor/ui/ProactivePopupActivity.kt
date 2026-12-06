@@ -1,0 +1,283 @@
+package io.github.ccch1mneyyy.dsh_app.fish.anchor.ui
+
+import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.graphics.Color
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AgentProtocol
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GovernanceRules
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveCard
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveCardEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveCardKind
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.MicroBlockService
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.RefreezeAlarmReceiver
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.UsageStatsCollector
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoApiAgent
+
+/**
+ * Forced randomized proactive accountability & anti-fluff modal:
+ * - Presents 5 rotating challenge modes (debate, usage mirror, schedule commit, 1-quiz logic, 72h radar).
+ * - Blocks vague clichés, short answers, or copy-paste via AntiFluffValidator + optional AI Debate Grader.
+ * - Includes 1-tap Gemini deep-dialogue escalation and a humane 20-minute real-errand snooze.
+ */
+class ProactivePopupActivity : Activity() {
+    private val main = Handler(Looper.getMainLooper())
+    private lateinit var card: ProactiveCard
+    private lateinit var feedbackTv: TextView
+    private lateinit var submitBtn: Button
+    private var selectedQuizLetter: String = ""
+    private var submitting = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setFinishOnTouchOutside(false)
+        val dark = ClaudeTheme.isDark(this)
+        ClaudeTheme.applyEdgeBars(window, dark)
+
+        val db = YumaoDb.get(this)
+        val rules = db.rulesMap()
+        val c = db.activeCampaign()
+        UsageStatsCollector.collectRecentDaysSync(this, daysBack = 0)
+        val todaySum = db.summarizeDays(1).firstOrNull()
+        val targetMin = GovernanceRules.resolveInt(rules, GovernanceRules.KEY_DAILY_STUDY_TARGET_MIN, 390)
+        val tips = db.listMemories(kindFilter = "mistake_tip", limit = 6).map { it.content }
+        val frags = db.listMemories(kindFilter = "fragment", limit = 6).filterNot { it.resolved }.map { it.title }
+        val quizQ = db.pickNextQuizQuestion(emptySet())
+
+        card = ProactiveCardEngine.pickRandomCard(
+            rollSeed = (System.currentTimeMillis() / 1000L).toInt(),
+            campaignName = c.name,
+            task3d = c.task3dTitle,
+            doneUnits = c.doneUnits,
+            targetUnits = c.targetUnits,
+            unitLabel = c.unitLabel,
+            nearestDeadline = c.nearestDeadline,
+            tomorrowFirstStep = c.tomorrowFirstStep,
+            todaySummary = todaySum,
+            dailyTargetMin = targetMin,
+            recentMistakeTips = tips,
+            unresolvedFragments = frags,
+            quizQuestion = quizQ,
+        )
+
+        val dp = { v: Int -> ClaudeTheme.dp(this, v) }
+        val root = ScrollView(this).apply {
+            setBackgroundColor(ClaudeTheme.bgColor(dark))
+            isFillViewport = true
+        }
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(18), dp(24), dp(18), dp(24))
+        }
+
+        val box = ClaudeTheme.makeCard(this, dark)
+        box.addView(
+            ClaudeTheme.makePillBadge(this, dark, card.badge, ClaudeTheme.terracotta()).apply {
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                    .apply { bottomMargin = dp(10) }
+            },
+        )
+        box.addView(
+            ClaudeTheme.makeDisplayTitle(this, dark, card.title, 20f).apply {
+                setPadding(0, 0, 0, dp(8))
+            },
+        )
+        box.addView(
+            ClaudeTheme.makeBodyText(this, dark, card.body, 14f).apply {
+                setPadding(0, 0, 0, dp(12))
+            },
+        )
+
+        val quizButtons = ArrayList<Pair<String, Button>>()
+        val qObj = card.quizQuestion
+        if (card.kind == ProactiveCardKind.QUIZ_FLASH && qObj != null) {
+            val letters = listOf("A", "B", "C", "D", "E", "F")
+            qObj.options.forEachIndexed { idx, txt ->
+                val letter = letters.getOrElse(idx) { "${idx + 1}" }
+                val btn = ClaudeTheme.makeStoneButton(this, dark, "$letter. $txt").apply {
+                    gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                    setOnClickListener {
+                        selectedQuizLetter = letter
+                        quizButtons.forEach { (l, b) ->
+                            b.alpha = if (l == letter) 1f else 0.55f
+                            b.text = if (l == letter) "✓ $l. $txt" else "$l. $txt"
+                        }
+                    }
+                }
+                quizButtons.add(letter to btn)
+                box.addView(
+                    btn,
+                    LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                        .apply { bottomMargin = dp(6) },
+                )
+            }
+        }
+
+        val inputEt = ClaudeTheme.makeEditText(this, dark, card.inputHint).apply {
+            minLines = 3
+        }
+        box.addView(
+            inputEt,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                .apply { topMargin = dp(6); bottomMargin = dp(8) },
+        )
+
+        feedbackTv = ClaudeTheme.makeBodyText(this, dark, "", 13f).apply {
+            visibility = View.GONE
+            setTextColor(Color.parseColor("#B83227"))
+            setPadding(dp(4), dp(4), dp(4), dp(10))
+        }
+        box.addView(feedbackTv)
+
+        submitBtn = ClaudeTheme.makeTerracottaButton(this, "提交实质思考并验收").apply {
+            setOnClickListener { handleSubmit(inputEt, todaySum?.toBriefLine().orEmpty()) }
+        }
+        box.addView(
+            submitBtn,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                .apply { bottomMargin = dp(8) },
+        )
+
+        if (card.kind == ProactiveCardKind.SCHEDULE_COMMIT) {
+            box.addView(
+                ClaudeTheme.makeInkButton(this, dark, "⏱️ 提交后顺手启动 20m 催命哨").apply {
+                    setOnClickListener {
+                        handleSubmit(inputEt, todaySum?.toBriefLine().orEmpty(), launchMicroAfter = true)
+                    }
+                },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                    .apply { bottomMargin = dp(8) },
+            )
+        }
+
+        val actionRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        actionRow.addView(
+            ClaudeTheme.makeStoneButton(this, dark, "🎙️ 带题进 Gemini 辩论").apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                setOnClickListener { launchGeminiDebate(todaySum?.toBriefLine().orEmpty()) }
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.15f).apply { marginEnd = dp(6) },
+        )
+        actionRow.addView(
+            ClaudeTheme.makeStoneButton(this, dark, "⏸ 急事延后 20m").apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                setOnClickListener {
+                    YumaoDb.get(this@ProactivePopupActivity).saveMemory(
+                        kind = "fragment",
+                        title = "主动弹窗急事顺延 20m (${card.title})",
+                        content = "用户确认此刻正处理现实突发事，延后 20 分钟重弹。",
+                    )
+                    RefreezeAlarmReceiver.scheduleNextProactivePopup(this@ProactivePopupActivity, overrideDelayMin = 20)
+                    Toast.makeText(this@ProactivePopupActivity, "已顺延 20 分钟重弹", Toast.LENGTH_SHORT).show()
+                    finish()
+                }
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.85f),
+        )
+        box.addView(actionRow)
+
+        wrap.addView(box)
+        root.addView(wrap)
+        setContentView(root)
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        Toast.makeText(this, "请提交 1 句真实思考（或点下方急事延后 20m）", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun handleSubmit(
+        inputEt: EditText,
+        usageLine: String,
+        launchMicroAfter: Boolean = false,
+    ) {
+        if (submitting) return
+        val qObj = card.quizQuestion
+        if (card.kind == ProactiveCardKind.QUIZ_FLASH && qObj != null) {
+            if (selectedQuizLetter.isBlank()) {
+                showErrorFeedback("请先点选 A/B/C/D 选项，再用一句话说明理由。")
+                return
+            }
+            if (!selectedQuizLetter.equals(qObj.answer.trim().take(1), ignoreCase = true)) {
+                YumaoDb.get(this).recordQuizAttempt(qObj.id, false)
+                showErrorFeedback("选项不对（答案应为 ${qObj.answer}）：请看完解析「${qObj.analysis}」，重新用大白话写出防踩坑理由再提交。")
+                return
+            }
+            YumaoDb.get(this).recordQuizAttempt(qObj.id, true)
+        }
+
+        val answer = inputEt.text.toString().trim()
+        submitting = true
+        submitBtn.isEnabled = false
+        submitBtn.text = "裁判核验中…"
+
+        YumaoApiAgent.gradePopupSubmission(
+            context = this,
+            cardTitle = card.title,
+            cardPrompt = card.body + "\n（参考用时：$usageLine）",
+            userAnswer = answer,
+            minChars = card.minChars,
+            commitScheduleStep = (card.kind == ProactiveCardKind.SCHEDULE_COMMIT),
+        ) { passed, feedback ->
+            main.post {
+                submitting = false
+                submitBtn.isEnabled = true
+                submitBtn.text = "提交实质思考并验收"
+                if (!passed) {
+                    showErrorFeedback(feedback)
+                } else {
+                    if (launchMicroAfter) {
+                        MicroBlockService.startOrResume(this@ProactivePopupActivity, 20, answer.take(24))
+                    }
+                    RefreezeAlarmReceiver.scheduleNextProactivePopup(this@ProactivePopupActivity)
+                    Toast.makeText(this@ProactivePopupActivity, feedback, Toast.LENGTH_LONG).show()
+                    finish()
+                }
+            }
+        }
+    }
+
+    private fun launchGeminiDebate(usageLine: String) {
+        val brief = AgentProtocol.buildGeminiCardDirective(
+            cardTitle = card.title,
+            cardPrompt = card.body,
+            usageLine = usageLine.ifBlank { "暂无当日统计" },
+        )
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        cm?.setPrimaryClip(ClipData.newPlainText("语锚弹窗辩论题", brief))
+        val pm = packageManager
+        val intent = pm.getLaunchIntentForPackage(ProtectedAppPolicy.GEMINI_PACKAGE)
+            ?: pm.getLaunchIntentForPackage(ProtectedAppPolicy.GOOGLE_LIVE_HOST_PACKAGE)
+        if (intent != null) {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            runCatching { startActivity(intent) }
+            Toast.makeText(this, "已复制弹窗题目去 Gemini 深聊，聊完回语锚贴入【语锚指令】", Toast.LENGTH_LONG).show()
+            finish()
+        } else {
+            Toast.makeText(this, "已复制题目到剪贴板，但未检测到 Gemini App", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun showErrorFeedback(msg: String) {
+        feedbackTv.visibility = View.VISIBLE
+        feedbackTv.text = msg
+    }
+}

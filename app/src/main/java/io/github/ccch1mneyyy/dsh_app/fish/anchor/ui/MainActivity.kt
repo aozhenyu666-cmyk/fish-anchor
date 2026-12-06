@@ -72,6 +72,9 @@ class MainActivity : Activity() {
         ClaudeTheme.applyEdgeBars(window, dark)
         requestNotificationPermissionIfNeeded()
         RefreezeAlarmReceiver.scheduleNextNightReminder(this)
+        if (YumaoPrefs.nextProactivePopupWallMs(this) <= System.currentTimeMillis()) {
+            RefreezeAlarmReceiver.scheduleNextProactivePopup(this)
+        }
         EntertainmentFreezeController.checkAndEnforceOverdueRefreeze(this)
 
         val dp = { v: Int -> ClaudeTheme.dp(this, v) }

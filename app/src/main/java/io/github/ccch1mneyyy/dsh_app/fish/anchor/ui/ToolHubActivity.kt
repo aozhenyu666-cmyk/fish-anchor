@@ -21,8 +21,10 @@ import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ApiProviderPresets
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GovernanceRules
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LocalQuizImporter
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UsageModels
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.CampaignRow
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
@@ -177,6 +179,26 @@ class ToolHubActivity : Activity() {
                 },
             )
         }
+        if (!RefreezeAlarmReceiver.canDrawOverlays(this)) {
+            statusCard.addView(
+                ClaudeTheme.makeMutedText(this, dark, "⚠️ 未开启「显示在其他应用上层」权限，随机主动思考卡只能发通知提醒而无法直接弹出。", 12.5f)
+                    .apply { setPadding(0, dp(8), 0, dp(6)) },
+            )
+            statusCard.addView(
+                ClaudeTheme.makeStoneButton(this, dark, "去开启悬浮强制弹窗权限").apply {
+                    setOnClickListener { RefreezeAlarmReceiver.openOverlaySettings(this@ToolHubActivity) }
+                },
+            )
+        }
+        statusCard.addView(
+            ClaudeTheme.makeTerracottaButton(this, "⚡ 立即试弹一张随机思考突击卡").apply {
+                setOnClickListener {
+                    startActivity(Intent(this@ToolHubActivity, ProactivePopupActivity::class.java))
+                }
+            },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                .apply { topMargin = dp(10) },
+        )
         bodyCol.addView(statusCard)
 
         val dirCard = ClaudeTheme.makeCard(this, dark).apply {
@@ -254,17 +276,17 @@ class ToolHubActivity : Activity() {
         }
 
         val actionCard = ClaudeTheme.makeCard(this, dark)
-        actionCard.addView(ClaudeTheme.makeTerracottaButton(this, "🔄 立即重新采集今日与近3日统计").apply {
+        actionCard.addView(ClaudeTheme.makeTerracottaButton(this, "🔄 立即深度采集近 7 日统计与 24h 节律").apply {
             setOnClickListener {
                 UsageStatsCollector.refreshAsyncIfStale(this@ToolHubActivity, maxAgeMs = 0L) {
-                    main.post { Toast.makeText(this@ToolHubActivity, "已刷新使用统计", Toast.LENGTH_SHORT).show(); render() }
+                    main.post { Toast.makeText(this@ToolHubActivity, "已刷新多日统计与节律指标", Toast.LENGTH_SHORT).show(); render() }
                 }
             }
         })
         bodyCol.addView(actionCard)
 
         val db = YumaoDb.get(this)
-        val summaries = db.summarizeDays(7)
+        val summaries = db.summarizeDays(30)
         if (summaries.isEmpty()) {
             bodyCol.addView(ClaudeTheme.makeCard(this, dark).apply {
                 addView(ClaudeTheme.makeMutedText(this@ToolHubActivity, dark, "暂无统计记录，请点击上方按钮采集一次。"))
@@ -273,35 +295,63 @@ class ToolHubActivity : Activity() {
         }
 
         val today = summaries.first()
+        val targetMin = GovernanceRules.resolveInt(db.rulesMap(), GovernanceRules.KEY_DAILY_STUDY_TARGET_MIN, 390)
         val headCard = ClaudeTheme.makeCard(this, dark)
-        headCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "今日 4 栏客观总账 (${today.day})"))
-        headCard.addView(ClaudeTheme.makeBodyText(this, dark, today.toBriefLine(), 14.5f))
+        headCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "今日 4 栏总账与节律深度 (${today.day})"))
+        val spanNote = if (today.firstActiveHhmm.isNotBlank()) "活跃跨度 ${today.firstActiveHhmm}～${today.lastActiveHhmm} ｜ " else ""
+        headCard.addView(
+            ClaudeTheme.makeBodyText(
+                this,
+                dark,
+                "${today.toBriefLine()}\n• **宽松目标进度**：${today.coreInvestedMin} / ${targetMin}m（≈6.5h）\n• **${spanNote}最长连续正事块**：${today.longestStudyBlockMin}m",
+                14f,
+            ),
+        )
         bodyCol.addView(headCard)
+
+        val hourlyCard = ClaudeTheme.makeCard(this, dark)
+        hourlyCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "24 小时分时段热力条 (█ 正事+AI / ▓ 灰区)"))
+        hourlyCard.addView(
+            ClaudeTheme.makeMutedText(this, dark, UsageModels.formatHourlyTimeline(today), 12f).apply {
+                typeface = ClaudeTheme.monoBoldTypeface()
+            },
+        )
+        bodyCol.addView(hourlyCard)
 
         val appCard = ClaudeTheme.makeCard(this, dark)
         appCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "分 App 精细用时明细 (${today.topApps.size} 项)"))
         today.topApps.forEachIndexed { idx, app ->
             if (idx > 0) appCard.addView(ClaudeTheme.makeHairlineDivider(this, dark))
-            val hitStr = if (app.launchesOrHits > 0) " · ${app.launchesOrHits}次" else ""
+            val hitStr = if (app.launchesOrHits > 0) " · 打开${app.launchesOrHits}次" else ""
+            val exStr = if (app.exemptedMin > 0) " (含豁免${app.exemptedMin}m)" else ""
             appCard.addView(
                 ClaudeTheme.makeBodyText(
                     this,
                     dark,
-                    "**[${app.bucket.label}] ${app.appLabel}**：${app.foregroundMin}m$hitStr (`${app.pkg}`)",
+                    "**[${app.bucket.label}] ${app.appLabel}**：${app.foregroundMin}m$exStr$hitStr (`${app.pkg}`)",
                     13f,
                 ).apply { setPadding(0, dp(6), 0, dp(6)) },
             )
         }
         bodyCol.addView(appCard)
 
-        if (summaries.size > 1) {
-            val histCard = ClaudeTheme.makeCard(this, dark)
-            histCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "多日历史对照（近 ${summaries.size} 天）"))
-            summaries.forEach { s ->
-                histCard.addView(ClaudeTheme.makeBodyText(this, dark, "• **${s.day}**：${s.toBriefLine()}", 13f).apply { setPadding(0, dp(3), 0, dp(3)) })
-            }
-            bodyCol.addView(histCard)
+        val histCard = ClaudeTheme.makeCard(this, dark)
+        histCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "长期趋势档案（近 ${summaries.size} 天）"))
+        histCard.addView(
+            ClaudeTheme.makeMutedText(this, dark, db.buildLongTermStatsSummary(30), 12.5f)
+                .apply { setPadding(0, 0, 0, dp(8)) },
+        )
+        summaries.take(14).forEach { s ->
+            histCard.addView(
+                ClaudeTheme.makeBodyText(
+                    this,
+                    dark,
+                    "• **${s.day}**：${s.toBriefLine()} (最长${s.longestStudyBlockMin}m)",
+                    12.5f,
+                ).apply { setPadding(0, dp(3), 0, dp(3)) },
+            )
         }
+        bodyCol.addView(histCard)
     }
 
     private fun renderCampaignsPage(dark: Boolean, dp: (Int) -> Int) {
