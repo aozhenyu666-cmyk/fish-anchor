@@ -108,27 +108,30 @@ class ProactivePopupActivity : Activity() {
         val box = ClaudeTheme.makeCard(this, dark)
         if (triggerReason.isNotEmpty()) {
             box.addView(
-                ClaudeTheme.makePillBadge(this, dark, "🔔 触发来源：$triggerReason", ClaudeTheme.warnAmber()).apply {
+                ClaudeTheme.makePillBadge(this, dark, "● $triggerReason", ClaudeTheme.warnAmber()).apply {
                     layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
                         .apply { bottomMargin = dp(8) }
                 },
             )
         }
         box.addView(
-            ClaudeTheme.makePillBadge(this, dark, card.badge, ClaudeTheme.terracotta()).apply {
+            ClaudeTheme.makePillBadge(this, dark, card.badge, ClaudeTheme.signalAccent()).apply {
                 layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
                     .apply { bottomMargin = dp(10) }
             },
         )
         box.addView(
             ClaudeTheme.makeDisplayTitle(this, dark, card.title, 20f).apply {
-                setPadding(0, 0, 0, dp(8))
+                setPadding(0, 0, 0, dp(10))
             },
         )
         box.addView(
             ClaudeTheme.makeBodyText(this, dark, card.body, 14f).apply {
-                setPadding(0, 0, 0, dp(12))
+                background = ClaudeTheme.softCardDrawable(this@ProactivePopupActivity, dark, 14)
+                setPadding(dp(14), dp(12), dp(14), dp(12))
             },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                .apply { bottomMargin = dp(12) },
         )
 
         val quizButtons = ArrayList<Triple<String, String, Button>>()
@@ -167,9 +170,10 @@ class ProactivePopupActivity : Activity() {
         )
 
         val (initReady, initHint) = AntiFluffValidator.liveReadinessHint("", card.minChars)
-        val readinessTv = ClaudeTheme.makeBodyText(this, dark, initHint, 12.5f).apply {
+        val readinessTv = ClaudeTheme.makeBodyText(this, dark, if (initReady) "● $initHint" else "○ $initHint", 12f).apply {
+            typeface = ClaudeTheme.monoBoldTypeface()
             setTextColor(if (initReady) ClaudeTheme.okGreen() else ClaudeTheme.inkMuted(dark))
-            setPadding(dp(4), 0, dp(4), dp(8))
+            setPadding(dp(4), 0, dp(4), dp(10))
         }
         box.addView(readinessTv)
         inputEt.addTextChangedListener(object : TextWatcher {
@@ -177,35 +181,35 @@ class ProactivePopupActivity : Activity() {
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
             override fun afterTextChanged(s: Editable?) {
                 val (ready, hint) = AntiFluffValidator.liveReadinessHint(s?.toString().orEmpty(), card.minChars)
-                readinessTv.text = hint
+                readinessTv.text = if (ready) "● $hint" else "○ $hint"
                 readinessTv.setTextColor(if (ready) ClaudeTheme.okGreen() else ClaudeTheme.inkMuted(dark))
             }
         })
 
         feedbackTv = ClaudeTheme.makeBodyText(this, dark, "", 13f).apply {
             visibility = View.GONE
-            setTextColor(Color.parseColor("#B83227"))
+            setTextColor(ClaudeTheme.errRed())
             setPadding(dp(4), dp(4), dp(4), dp(10))
         }
         box.addView(feedbackTv)
 
-        submitBtn = ClaudeTheme.makeTerracottaButton(this, "提交实质思考并验收").apply {
+        submitBtn = ClaudeTheme.makeTerracottaButton(this, "提交验收").apply {
             setOnClickListener { handleSubmit(inputEt, todaySum?.toBriefLine().orEmpty()) }
         }
         if (card.kind == ProactiveCardKind.REAL_TASK_PUSH && card.realTask != null) {
             val task = card.realTask!!
             submitBtn.visibility = View.GONE
             box.addView(
-                ClaudeTheme.makeTerracottaButton(this, "🚀 立刻干 2 分钟起手 + 开 15m 哨").apply {
+                ClaudeTheme.makeTerracottaButton(this, "立刻 2 分钟起手 · 15m").apply {
                     setOnClickListener {
                         MicroBlockService.startOrResume(this@ProactivePopupActivity, 15, "现实事：${task.title.take(16)}")
                         YumaoDb.get(this@ProactivePopupActivity).saveMemory(
                             kind = "fragment",
-                            title = "🚀 启动现实事务：${task.title.take(24)}",
+                            title = "启动现实事务：${task.title.take(24)}",
                             content = inputEt.text.toString().trim().ifBlank { task.firstStep },
                         )
                         RefreezeAlarmReceiver.scheduleNextProactivePopup(this@ProactivePopupActivity)
-                        Toast.makeText(this@ProactivePopupActivity, "已启动 15m 催命哨：先做「${task.firstStep.take(18)}」", Toast.LENGTH_LONG).show()
+                        Toast.makeText(this@ProactivePopupActivity, "已启动 15m 专注：先做「${task.firstStep.take(18)}」", Toast.LENGTH_LONG).show()
                         authorizedExit = true
                         finish()
                     }
@@ -214,7 +218,7 @@ class ProactivePopupActivity : Activity() {
                     .apply { bottomMargin = dp(8) },
             )
             box.addView(
-                ClaudeTheme.makeInkButton(this, dark, "✅ 已办完（记实证销账）").apply {
+                ClaudeTheme.makeStoneButton(this, dark, "已办完销账").apply {
                     setOnClickListener {
                         val note = inputEt.text.toString().trim()
                         if (note.length < 6) {
@@ -233,7 +237,7 @@ class ProactivePopupActivity : Activity() {
             )
             val realSecondaryRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             realSecondaryRow.addView(
-                ClaudeTheme.makeStoneButton(this, dark, "📅 明确改期").apply {
+                ClaudeTheme.makeStoneButton(this, dark, "明确改期").apply {
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
                     setOnClickListener {
                         val cal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Shanghai")).apply {
@@ -269,7 +273,7 @@ class ProactivePopupActivity : Activity() {
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) },
             )
             realSecondaryRow.addView(
-                ClaudeTheme.makeStoneButton(this, dark, "🗑️ 战略放弃").apply {
+                ClaudeTheme.makeStoneButton(this, dark, "战略放弃").apply {
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
                     setOnClickListener {
                         YumaoDb.get(this@ProactivePopupActivity).dropRealWorldTask(task.id, "弹窗主动止损放弃")
@@ -296,7 +300,7 @@ class ProactivePopupActivity : Activity() {
 
         if (card.kind == ProactiveCardKind.SCHEDULE_COMMIT) {
             box.addView(
-                ClaudeTheme.makeInkButton(this, dark, "⏱️ 提交后顺手启动 20m 催命哨").apply {
+                ClaudeTheme.makeInkButton(this, dark, "提交并启动 20m 专注").apply {
                     setOnClickListener {
                         handleSubmit(inputEt, todaySum?.toBriefLine().orEmpty(), launchMicroAfter = true)
                     }
@@ -311,14 +315,14 @@ class ProactivePopupActivity : Activity() {
             actionRow.visibility = View.GONE
         }
         actionRow.addView(
-            ClaudeTheme.makeStoneButton(this, dark, "🎙️ 带题进 Gemini 辩论").apply {
+            ClaudeTheme.makeStoneButton(this, dark, "进 Gemini 辩论").apply {
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
                 setOnClickListener { launchGeminiDebate(todaySum?.toBriefLine().orEmpty()) }
             },
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.15f).apply { marginEnd = dp(6) },
         )
         actionRow.addView(
-            ClaudeTheme.makeStoneButton(this, dark, "⏸ 急事延后 20m").apply {
+            ClaudeTheme.makeStoneButton(this, dark, "急事延后 20m").apply {
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
                 setOnClickListener {
                     YumaoDb.get(this@ProactivePopupActivity).saveMemory(
@@ -418,7 +422,7 @@ class ProactivePopupActivity : Activity() {
             main.post {
                 submitting = false
                 submitBtn.isEnabled = true
-                submitBtn.text = "提交实质思考并验收"
+                submitBtn.text = "提交验收"
                 if (!passed) {
                     showErrorFeedback(feedback)
                 } else {

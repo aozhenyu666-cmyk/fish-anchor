@@ -71,20 +71,17 @@ class ToolHubActivity : Activity() {
             setPadding(dp(14), dp(14), dp(14), dp(10))
         }
         top.addView(
-            ClaudeTheme.makeStoneButton(this, dark, "← 返回").apply {
-                setPadding(dp(10), dp(6), dp(10), dp(6))
-                setOnClickListener {
-                    if (currentPage == PAGE_HOME) finish() else {
-                        currentPage = PAGE_HOME
-                        render()
-                    }
+            ClaudeTheme.makeGhostChip(this, dark, "‹ 返回") {
+                if (currentPage == PAGE_HOME) finish() else {
+                    currentPage = PAGE_HOME
+                    render()
                 }
             },
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 marginEnd = dp(10)
             },
         )
-        titleTv = ClaudeTheme.makeDisplayTitle(this, dark, "🧰 语锚功能总库", 19f)
+        titleTv = ClaudeTheme.makeDisplayTitle(this, dark, "功能总库", 18.5f)
         top.addView(titleTv, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         root.addView(top)
         root.addView(ClaudeTheme.makeHairlineDivider(this, dark))
@@ -124,14 +121,14 @@ class ToolHubActivity : Activity() {
         val dp = { v: Int -> ClaudeTheme.dp(this, v) }
         bodyCol.removeAllViews()
         titleTv.text = when (currentPage) {
-            PAGE_STATS -> "📊 详细统计与时间账本"
-            PAGE_REAL_TASKS -> "📌 现实事务防爆雷雷达"
-            PAGE_CAMPAIGNS -> "🗺️ 长期规划与多战役库"
-            PAGE_RULES -> "📜 动态治理条例库"
-            PAGE_LOCK_QUIZ -> "🔒 娱乐冻结与题库门禁"
-            PAGE_MEMORY -> "🗂️ 长期记忆、碎片与导出"
-            PAGE_API -> "⚙️ 模型 API 与系统体检"
-            else -> "🧰 语锚功能总库"
+            PAGE_STATS -> "用时账本与 24h 趋势"
+            PAGE_REAL_TASKS -> "现实事务雷达"
+            PAGE_CAMPAIGNS -> "长期战役"
+            PAGE_RULES -> "治理条例"
+            PAGE_LOCK_QUIZ -> "冻结与题库门禁"
+            PAGE_MEMORY -> "记忆与 Obsidian 导出"
+            PAGE_API -> "模型 API 与系统体检"
+            else -> "功能总库"
         }
         when (currentPage) {
             PAGE_STATS -> renderStatsPage(dark, dp)
@@ -154,7 +151,7 @@ class ToolHubActivity : Activity() {
             ClaudeTheme.makePillBadge(
                 this,
                 dark,
-                if (shReady) "✓ Shizuku 在线 · 纯娱乐冻结护航中" else "○ Shizuku 未连接 ($shCode · 伴侣模式正常)",
+                if (shReady) "● Shizuku 在线 · 纯娱乐冻结护航中" else "○ Shizuku 未连接 ($shCode · 伴侣模式正常)",
                 if (shReady) ClaudeTheme.okGreen() else ClaudeTheme.warnAmber(),
             ),
         )
@@ -162,8 +159,8 @@ class ToolHubActivity : Activity() {
             ClaudeTheme.makePillBadge(
                 this,
                 dark,
-                "🏦 放风存款余额：${YumaoPrefs.breakBankBalanceMin(this)}m（单App报备支取）",
-                ClaudeTheme.terracotta(),
+                "● 放风存款余额：${YumaoPrefs.breakBankBalanceMin(this)}m（单App报备支取）",
+                ClaudeTheme.signalAccent(),
             ).apply {
                 layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
                     .apply { topMargin = dp(8) }
@@ -171,7 +168,7 @@ class ToolHubActivity : Activity() {
         )
         if (!shReady) {
             statusCard.addView(
-                ClaudeTheme.makeMutedText(this, dark, "未连接 Shizuku 时所有统计/对话/催命哨照常运行；需启用冻结娱乐可点此打开 Shizuku。", 12.5f)
+                ClaudeTheme.makeMutedText(this, dark, "未连接 Shizuku 时所有统计/对话/专注照常运行；需启用冻结娱乐可点此打开 Shizuku。", 12.5f)
                     .apply { setPadding(0, dp(8), 0, dp(8)) },
             )
             statusCard.addView(
@@ -186,7 +183,7 @@ class ToolHubActivity : Activity() {
         }
         if (!RefreezeAlarmReceiver.canScheduleExactAlarms(this)) {
             statusCard.addView(
-                ClaudeTheme.makeMutedText(this, dark, "⚠️ 未开启「闹钟和提醒」精确权限，OriginOS 可能会推迟放风到期自动复冻。", 12.5f)
+                ClaudeTheme.makeMutedText(this, dark, "未开启「闹钟和提醒」精确权限，OriginOS 可能会推迟放风到期自动复冻。", 12.5f)
                     .apply { setPadding(0, dp(8), 0, dp(6)) },
             )
             statusCard.addView(
@@ -197,11 +194,11 @@ class ToolHubActivity : Activity() {
         }
         if (!RefreezeAlarmReceiver.canDrawOverlays(this)) {
             statusCard.addView(
-                ClaudeTheme.makeMutedText(this, dark, "⚠️ 未开启「显示在其他应用上层」权限，随机主动思考卡只能发通知提醒而无法直接弹出。", 12.5f)
+                ClaudeTheme.makeMutedText(this, dark, "未开启「显示在其他应用上层」权限，随机思考卡只能发通知提醒。", 12.5f)
                     .apply { setPadding(0, dp(8), 0, dp(6)) },
             )
             statusCard.addView(
-                ClaudeTheme.makeStoneButton(this, dark, "去开启悬浮强制弹窗权限").apply {
+                ClaudeTheme.makeStoneButton(this, dark, "去开启悬浮弹窗权限").apply {
                     setOnClickListener { RefreezeAlarmReceiver.openOverlaySettings(this@ToolHubActivity) }
                 },
             )
@@ -210,17 +207,17 @@ class ToolHubActivity : Activity() {
             ClaudeTheme.makeMutedText(
                 this,
                 dark,
-                "💡 vivo / OriginOS 需在系统「应用权限」中额外允许「后台弹出界面」与「允许后台高耗电」，否则锁屏外静默重弹可能被系统收拢为通知。",
+                "vivo / OriginOS 需在系统「应用权限」中额外允许「后台弹出界面」与「允许后台高耗电」，确保锁屏外弹窗可正常拉起。",
                 12f,
             ).apply { setPadding(0, dp(8), 0, dp(6)) },
         )
         statusCard.addView(
-            ClaudeTheme.makeStoneButton(this, dark, "打开系统应用详情（配置 OriginOS 后台弹出）").apply {
+            ClaudeTheme.makeStoneButton(this, dark, "打开系统应用详情（OriginOS 后台弹出）").apply {
                 setOnClickListener { RefreezeAlarmReceiver.openAppDetailsSettings(this@ToolHubActivity) }
             },
         )
         statusCard.addView(
-            ClaudeTheme.makeTerracottaButton(this, "⚡ 立即试弹一张随机思考突击卡").apply {
+            ClaudeTheme.makeTerracottaButton(this, "试弹一张随机思考卡").apply {
                 setOnClickListener {
                     startActivity(Intent(this@ToolHubActivity, ProactivePopupActivity::class.java))
                 }
@@ -229,10 +226,12 @@ class ToolHubActivity : Activity() {
                 .apply { topMargin = dp(10) },
         )
         val guardSw = Switch(this).apply {
-            text = "🛡️ 语锚轻守卫（亮屏补弹 + 灰区25m漏电狙击）"
+            text = "语锚轻守卫（亮屏补弹 · 灰区 25m 漏电狙击）"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            typeface = ClaudeTheme.thickBodyTypeface()
             isChecked = YumaoPrefs.guardianEnabled(this@ToolHubActivity)
             setTextColor(ClaudeTheme.inkPrimary(dark))
-            setPadding(0, dp(10), 0, dp(4))
+            setPadding(0, dp(12), 0, dp(4))
             setOnCheckedChangeListener { _, checked ->
                 YumaoPrefs.setGuardianEnabled(this@ToolHubActivity, checked)
                 if (checked) {
@@ -252,11 +251,12 @@ class ToolHubActivity : Activity() {
         }
         val usageAccess = UsageStatsCollector.hasUsageStatsAccess(this)
         dirCard.addView(
-            ClaudeTheme.makeActionRowItem(
+            ClaudeTheme.makeIndexedRowItem(
                 this,
                 dark,
-                "📊 详细统计与时间账本",
-                if (usageAccess) "分 App 精细时长 · 4 栏总账 · 近 7 天对比（AI 检测数据源）" else "尚未授权使用情况访问 · 点此去授权",
+                "01",
+                "详细统计与时间账本",
+                if (usageAccess) "分 App 精细时长 · 24h 时间轴 · 近 30 天均值" else "尚未授权使用情况访问 · 点此去授权",
                 if (usageAccess) "已就绪" else "待授权",
             ) { currentPage = PAGE_STATS; render() },
         )
@@ -264,10 +264,11 @@ class ToolHubActivity : Activity() {
         val openRealList = db.listOpenRealTasks(20)
         val topReal = RealWorldTaskEngine.pickTopUrgentTask(openRealList)
         dirCard.addView(
-            ClaudeTheme.makeActionRowItem(
+            ClaudeTheme.makeIndexedRowItem(
                 this,
                 dark,
-                "📌 现实事务防爆雷雷达",
+                "02",
+                "现实事务防爆雷雷达",
                 if (topReal != null) {
                     "最近：${topReal.title.take(18)} (${RealWorldTaskEngine.formatUrgencyTag(topReal)}) · 起手：${topReal.firstStep.take(16)}"
                 } else {
@@ -278,47 +279,52 @@ class ToolHubActivity : Activity() {
         )
         dirCard.addView(ClaudeTheme.makeHairlineDivider(this, dark))
         dirCard.addView(
-            ClaudeTheme.makeActionRowItem(
+            ClaudeTheme.makeIndexedRowItem(
                 this,
                 dark,
-                "🗺️ 长期规划与多战役库",
-                "${c.name} (${c.doneUnits}/${c.targetUnits}${c.unitLabel}) · 支持备考/求职/上班多战役切换",
+                "03",
+                "长期规划与多战役库",
+                "${c.name} (${c.doneUnits}/${c.targetUnits}${c.unitLabel}) · 备考/求职/上班切换",
             ) { currentPage = PAGE_CAMPAIGNS; render() },
         )
         dirCard.addView(ClaudeTheme.makeHairlineDivider(this, dark))
         dirCard.addView(
-            ClaudeTheme.makeActionRowItem(
+            ClaudeTheme.makeIndexedRowItem(
                 this,
                 dark,
-                "📜 动态治理条例库",
-                "${db.listRules().size} 条生效规则 · 含 AI 修改条例审计日志",
+                "04",
+                "动态治理条例库",
+                "${db.listRules().size} 条生效规则 · AI 调校审计日志",
             ) { currentPage = PAGE_RULES; render() },
         )
         dirCard.addView(ClaudeTheme.makeHairlineDivider(this, dark))
         dirCard.addView(
-            ClaudeTheme.makeActionRowItem(
+            ClaudeTheme.makeIndexedRowItem(
                 this,
                 dark,
-                "🔒 纯娱乐冻结与题库门禁",
-                "黑名单 ${YumaoPrefs.blacklistPackages(this).size} 个 · 题库 ${db.quizBankCount()} 题 · 免冻保护名单不可冻结",
+                "05",
+                "娱乐冻结与题库门禁",
+                "黑名单 ${YumaoPrefs.blacklistPackages(this).size} 个 · 题库 ${db.quizBankCount()} 题",
             ) { currentPage = PAGE_LOCK_QUIZ; render() },
         )
         dirCard.addView(ClaudeTheme.makeHairlineDivider(this, dark))
         dirCard.addView(
-            ClaudeTheme.makeActionRowItem(
+            ClaudeTheme.makeIndexedRowItem(
                 this,
                 dark,
-                "🗂️ 长期记忆、碎片与 Obsidian 导出",
-                "碎片/口诀/72h死线/放风流水全留存 · 一键导出日报",
+                "06",
+                "记忆档案与 Obsidian 导出",
+                "碎片 · 口诀 · 72h 死线 · 放风流水汇总",
             ) { currentPage = PAGE_MEMORY; render() },
         )
         dirCard.addView(ClaudeTheme.makeHairlineDivider(this, dark))
         dirCard.addView(
-            ClaudeTheme.makeActionRowItem(
+            ClaudeTheme.makeIndexedRowItem(
                 this,
                 dark,
-                "⚙️ 模型 API 与系统体检",
-                if (YumaoPrefs.apiKey(this).isNotBlank()) "模型：${YumaoPrefs.apiModel(this)}" else "待配 API Key（离线模式可配合外接 Gemini）",
+                "07",
+                "模型 API 与系统体检",
+                if (YumaoPrefs.apiKey(this).isNotBlank()) "模型：${YumaoPrefs.apiModel(this)}" else "待配 API Key（支持离线配合外接 Gemini）",
             ) { currentPage = PAGE_API; render() },
         )
         bodyCol.addView(dirCard)
@@ -922,18 +928,18 @@ class ToolHubActivity : Activity() {
             )
             val btnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             btnRow.addView(
-                ClaudeTheme.makeTerracottaButton(this, "🚀 15m起手").apply {
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                ClaudeTheme.makeTerracottaButton(this, "启动 15m").apply {
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
                     setOnClickListener {
                         MicroBlockService.startOrResume(this@ToolHubActivity, 15, "现实事：${task.title.take(16)}")
-                        Toast.makeText(this@ToolHubActivity, "已开启 15m 催命哨：先做「${task.firstStep.take(18)}」", Toast.LENGTH_LONG).show()
+                        Toast.makeText(this@ToolHubActivity, "已开启 15m 专注：先做「${task.firstStep.take(18)}」", Toast.LENGTH_LONG).show()
                     }
                 },
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.1f).apply { marginEnd = dp(6) },
             )
             btnRow.addView(
-                ClaudeTheme.makeStoneButton(this, dark, "✅ 办完").apply {
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                ClaudeTheme.makeStoneButton(this, dark, "办完").apply {
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
                     setOnClickListener {
                         db.completeRealWorldTask(task.id, "在雷达页手动核销办完")
                         Toast.makeText(this@ToolHubActivity, "已销账", Toast.LENGTH_SHORT).show()
@@ -943,8 +949,8 @@ class ToolHubActivity : Activity() {
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.9f).apply { marginEnd = dp(6) },
             )
             btnRow.addView(
-                ClaudeTheme.makeStoneButton(this, dark, "🗑️ 放弃").apply {
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                ClaudeTheme.makeStoneButton(this, dark, "放弃").apply {
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
                     setOnClickListener {
                         db.dropRealWorldTask(task.id, "雷达页战略止损")
                         Toast.makeText(this@ToolHubActivity, "已释放", Toast.LENGTH_SHORT).show()

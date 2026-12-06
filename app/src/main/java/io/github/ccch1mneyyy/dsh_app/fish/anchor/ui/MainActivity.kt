@@ -2,7 +2,6 @@ package io.github.ccch1mneyyy.dsh_app.fish.anchor.ui
 
 import android.Manifest
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -19,8 +18,6 @@ import android.view.View
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
-import android.widget.RadioButton
-import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -90,15 +87,16 @@ class MainActivity : Activity() {
             setBackgroundColor(ClaudeTheme.bgColor(dark))
         }
 
-        // 1. Top slim bar
+        // 1. Minimal Monochrome Header Bar
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(14), dp(14), dp(14), dp(10))
+            setPadding(dp(20), dp(14), dp(16), dp(10))
         }
         campaignTitleTv = TextView(this).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
-            typeface = ClaudeTheme.thickTitleTypeface()
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            typeface = ClaudeTheme.serifDisplayTypeface()
+            letterSpacing = -0.02f
             setTextColor(ClaudeTheme.inkPrimary(dark))
             setOnClickListener {
                 startActivity(Intent(this@MainActivity, ToolHubActivity::class.java).apply {
@@ -108,119 +106,134 @@ class MainActivity : Activity() {
         }
         header.addView(campaignTitleTv, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
 
-        energyPillTv = ClaudeTheme.makePillBadge(this, dark, "正常冲刺", ClaudeTheme.terracotta()).apply {
-            isClickable = true
-            setOnClickListener { cycleEnergyMode() }
+        energyPillTv = ClaudeTheme.makeGhostChip(this, dark, "● 正常冲刺") {
+            cycleEnergyMode()
         }
         header.addView(
             energyPillTv,
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                marginEnd = dp(8)
+                marginEnd = dp(6)
             },
         )
 
-        val hubBtn = ClaudeTheme.makeStoneButton(this, dark, "🧰 总库").apply {
-            setPadding(dp(12), dp(6), dp(12), dp(6))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            setOnClickListener {
-                startActivity(Intent(this@MainActivity, ToolHubActivity::class.java))
-            }
+        val hubBtn = ClaudeTheme.makeGhostChip(this, dark, "总库") {
+            startActivity(Intent(this@MainActivity, ToolHubActivity::class.java))
         }
         header.addView(hubBtn)
         root.addView(header)
-        root.addView(ClaudeTheme.makeHairlineDivider(this, dark))
 
-        // 2. Conditional slim active countdown bar (wall-clock persisted)
+        // 2. Inset Active Session / Break Timer Chip
         timerBannerTv = TextView(this).apply {
             visibility = View.GONE
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-            typeface = ClaudeTheme.thickTitleTypeface()
-            setTextColor(ClaudeTheme.terracotta())
-            setBackgroundColor(ClaudeTheme.softPillColor(dark))
-            setPadding(dp(16), dp(8), dp(16), dp(8))
+            typeface = ClaudeTheme.monoBoldTypeface()
+            setTextColor(ClaudeTheme.signalAccent())
+            background = ClaudeTheme.badgeDrawable(this@MainActivity, ClaudeTheme.signalAccent(), dark)
+            setPadding(dp(14), dp(8), dp(14), dp(8))
             setOnClickListener { showTimerActionsDialog() }
         }
-        root.addView(timerBannerTv)
+        root.addView(
+            timerBannerTv,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                setMargins(dp(16), dp(2), dp(16), dp(6))
+            },
+        )
 
-        // 2b. Permanent compact visual anchor strip (always visible even when chat history exists)
+        // 2b. Quiet Borderless Inset Anchor Card
         anchorSummaryTv = TextView(this).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             typeface = ClaudeTheme.thickBodyTypeface()
             setTextColor(ClaudeTheme.inkBody(dark))
-            setBackgroundColor(ClaudeTheme.cardColor(dark))
-            setPadding(dp(14), dp(8), dp(14), dp(8))
+            background = ClaudeTheme.softCardDrawable(this@MainActivity, dark, 14)
+            setLineSpacing(dp(3).toFloat(), 1.12f)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
             setOnClickListener {
                 anchorExpanded = !anchorExpanded
                 refreshAnchorBar()
             }
         }
-        root.addView(anchorSummaryTv)
-        root.addView(ClaudeTheme.makeHairlineDivider(this, dark))
+        root.addView(
+            anchorSummaryTv,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                setMargins(dp(16), dp(2), dp(16), dp(8))
+            },
+        )
 
-        // 3. Spacious clean chat stream
+        // 3. Airy Editorial Chat Stream
         chatContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(12), dp(14), dp(14))
+            setPadding(dp(20), dp(10), dp(20), dp(14))
         }
         chatScroll = ScrollView(this).apply {
             isFillViewport = true
+            isVerticalScrollBarEnabled = false
             addView(chatContainer)
         }
         root.addView(chatScroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
 
-        // 4. Bottom 3-chip helper strip + composer bar
-        root.addView(ClaudeTheme.makeHairlineDivider(this, dark))
+        // 4. Bottom Ghost Chip Strip + Unified Floating Capsule Composer
         val helperRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(12), dp(8), dp(12), dp(4))
+            setPadding(dp(16), dp(6), dp(16), dp(6))
         }
         helperRow.addView(
-            ClaudeTheme.makeStoneButton(this, dark, "🎙️ 进 Gemini/Live").apply {
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                setPadding(dp(8), dp(6), dp(8), dp(6))
-                setOnClickListener {
-                    val (_, msg) = YumaoApiAgent.copyExternalBriefAndLaunchGemini(this@MainActivity)
-                    Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
-                }
+            ClaudeTheme.makeGhostChip(this, dark, "Gemini Live") {
+                val (_, msg) = YumaoApiAgent.copyExternalBriefAndLaunchGemini(this@MainActivity)
+                Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
             },
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.15f).apply { marginEnd = dp(6) },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.05f).apply { marginEnd = dp(8) },
         )
         helperRow.addView(
-            ClaudeTheme.makeStoneButton(this, dark, "⏱️ 催命哨").apply {
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                setPadding(dp(8), dp(6), dp(8), dp(6))
-                setOnClickListener { showMicroBlockDialog() }
+            ClaudeTheme.makeGhostChip(this, dark, "专注 · 放风") {
+                showMicroBlockDialog()
             },
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.9f).apply { marginEnd = dp(6) },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) },
         )
         helperRow.addView(
-            ClaudeTheme.makeStoneButton(this, dark, "📋 导入/碎片").apply {
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                setPadding(dp(8), dp(6), dp(8), dp(6))
-                setOnClickListener { showImportOrFragmentDialog() }
+            ClaudeTheme.makeGhostChip(this, dark, "速记 · 导入") {
+                showImportOrFragmentDialog()
             },
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.95f),
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
         )
         root.addView(helperRow)
 
-        val composer = LinearLayout(this).apply {
+        val capsule = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), dp(4), dp(12), dp(12))
+            background = ClaudeTheme.cardDrawable(this@MainActivity, dark, 24)
+            if (!dark) elevation = dp(2).toFloat()
+            setPadding(dp(16), dp(6), dp(6), dp(6))
         }
-        inputEt = ClaudeTheme.makeEditText(this, dark, "汇报进度、问今日数据、申批放风或改条例…").apply {
+        inputEt = EditText(this).apply {
+            hint = "汇报进度、核对用时或申报放风…"
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+            background = null
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+            typeface = ClaudeTheme.thickBodyTypeface()
+            setTextColor(ClaudeTheme.inkPrimary(dark))
+            setHintTextColor(ClaudeTheme.inkMuted(dark))
             maxLines = 4
+            setPadding(dp(2), dp(8), dp(8), dp(8))
         }
-        composer.addView(
+        capsule.addView(
             inputEt,
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
         )
         sendBtn = ClaudeTheme.makeTerracottaButton(this, "发送").apply {
-            setPadding(dp(16), dp(10), dp(16), dp(10))
+            val fill = if (dark) Color.parseColor("#F4F5F7") else ClaudeTheme.obsidianInk()
+            val pressed = if (dark) Color.parseColor("#CFD4DC") else ClaudeTheme.obsidianPressed()
+            background = ClaudeTheme.buttonBackground(this@MainActivity, fill, pressed, radiusDp = 20)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            setPadding(dp(16), dp(8), dp(16), dp(8))
             setOnClickListener { submitComposer() }
         }
-        composer.addView(sendBtn)
-        root.addView(composer)
+        capsule.addView(sendBtn)
+        root.addView(
+            capsule,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                setMargins(dp(16), dp(2), dp(16), dp(14))
+            },
+        )
 
         setContentView(root)
     }
@@ -266,10 +279,13 @@ class MainActivity : Activity() {
         val db = YumaoDb.get(this)
         val c = db.activeCampaign()
         val dTag = c.daysRemaining()?.let { "D-$it" } ?: "进行中"
-        val (shReady, _) = EntertainmentFreezeController.isShizukuReady()
-        val shDot = if (shReady) "" else " · 伴侣模式"
-        campaignTitleTv.text = "${c.name} · $dTag (${c.doneUnits}/${c.targetUnits}${c.unitLabel})$shDot"
-        energyPillTv.text = c.energyMode.label
+        campaignTitleTv.text = "${c.name} · $dTag"
+        val dot = when (c.energyMode) {
+            EnergyMode.NORMAL_SPRINT -> "● "
+            EnergyMode.LOW_BATTERY -> "○ "
+            EnergyMode.ERRAND_WORKDAY -> "◐ "
+        }
+        energyPillTv.text = "$dot${c.energyMode.label}"
         refreshAnchorBar()
     }
 
@@ -278,18 +294,20 @@ class MainActivity : Activity() {
         val c = db.activeCampaign()
         val now = System.currentTimeMillis()
         val bankMin = YumaoPrefs.breakBankBalanceMin(this)
+        val (shReady, _) = EntertainmentFreezeController.isShizukuReady()
+        val guardDot = if (shReady) "● Shizuku" else "○ 伴侣"
         val topReal = RealWorldTaskEngine.pickTopUrgentTask(db.listOpenRealTasks(10), now)
         val realAlert = if (topReal != null && topReal.dueWallMs <= now + 48 * 3600_000L) {
             val tag = RealWorldTaskEngine.formatUrgencyTag(topReal, now)
-            "\n🚨 现实事[$tag]：${topReal.title.take(18)} · 起手：${topReal.firstStep.take(18)}"
+            "\n● 现实急事 [$tag]：${topReal.title.take(18)} · 起手：${topReal.firstStep.take(18)}"
         } else ""
         val task = c.task3dTitle.ifBlank { "先定今日 1 个 15m 起手动作" }
-        val step = c.tomorrowFirstStep.ifBlank { "坐桌前翻开第 1 页并启动 15m 催命哨" }
+        val step = c.tomorrowFirstStep.ifBlank { "坐桌前翻开第 1 页并启动 15m 专注" }
         anchorSummaryTv.text = if (anchorExpanded) {
-            "🏦 放风存款：${bankMin}m（仅限单App声明支取）\n📌 3日死任务：$task\n• 72h死线：${c.nearestDeadline.ifBlank { "待补充" }}\n• 起手动作：$step$realAlert（点击收起）"
+            "存款 ${bankMin}m · $guardDot · 进度 ${c.doneUnits}/${c.targetUnits}${c.unitLabel}\n主线：$task\n死线：${c.nearestDeadline.ifBlank { "待补充" }}\n起手：$step$realAlert"
         } else {
-            val shortReal = if (realAlert.isNotEmpty()) "\n🚨 现实事：${topReal!!.title.take(16)} (${RealWorldTaskEngine.formatUrgencyTag(topReal, now)})" else ""
-            "🏦 存款${bankMin}m ｜ 📌 ${task.take(16)} ｜ 起手：${step.take(14)}$shortReal"
+            val shortReal = if (realAlert.isNotEmpty()) "\n● 急事：${topReal!!.title.take(16)} (${RealWorldTaskEngine.formatUrgencyTag(topReal, now)})" else ""
+            "存款 ${bankMin}m  ·  $guardDot  ·  ${task.take(16)}$shortReal"
         }
     }
 
@@ -300,23 +318,23 @@ class MainActivity : Activity() {
         val parts = ArrayList<String>()
         if (microEnd > now) {
             val sec = ((microEnd - now) / 1000L).toInt()
-            val lbl = YumaoPrefs.microBlockLabel(this).ifBlank { "催命哨" }
+            val lbl = YumaoPrefs.microBlockLabel(this).ifBlank { "专注" }
             val ckInt = YumaoPrefs.sessionCheckpointIntervalMin(this)
-            val prefix = if (ckInt > 0) "🎯45m局" else "⏱"
-            parts.add("$prefix %02d:%02d $lbl".format(sec / 60, sec % 60))
+            val prefix = if (ckInt > 0) "45m 局" else "专注"
+            parts.add("● $prefix %02d:%02d  $lbl".format(sec / 60, sec % 60))
         }
         if (breakEnd > now) {
             val sec = ((breakEnd - now) / 1000L).toInt()
             val appLbl = YumaoPrefs.activeBreakLabel(this).ifBlank { "单App" }
             val pur = YumaoPrefs.activeBreakPurpose(this).take(10)
-            val purStr = if (pur.isNotBlank()) "($pur)" else ""
-            parts.add("🔓 %02d:%02d $appLbl$purStr".format(sec / 60, sec % 60))
+            val purStr = if (pur.isNotBlank()) " · $pur" else ""
+            parts.add("● 放风 %02d:%02d  $appLbl$purStr".format(sec / 60, sec % 60))
         }
         if (parts.isEmpty()) {
             timerBannerTv.visibility = View.GONE
         } else {
             timerBannerTv.visibility = View.VISIBLE
-            timerBannerTv.text = parts.joinToString("  ｜  ") + "（点击管理）"
+            timerBannerTv.text = parts.joinToString("   /   ")
         }
     }
 
@@ -330,30 +348,26 @@ class MainActivity : Activity() {
         if (msgs.isEmpty()) {
             val c = db.activeCampaign()
             val welcome = ClaudeTheme.makeCard(this, dark)
-            welcome.addView(ClaudeTheme.makePillBadge(this, dark, "当前战役 · ${c.energyMode.label}", ClaudeTheme.terracotta()))
+            welcome.addView(ClaudeTheme.makeEyebrow(this, dark, "ACTIVE FOCUS · ${c.energyMode.label}"))
             welcome.addView(
-                ClaudeTheme.makeDisplayTitle(this, dark, c.task3dTitle.ifBlank { "先定一个极小的今日 15m 动作" }, 18f)
-                    .apply { setPadding(0, dp(8), 0, dp(6)) },
+                ClaudeTheme.makeDisplayTitle(this, dark, c.task3dTitle.ifBlank { "先定一个极小的 15 分钟起点" }, 19f)
+                    .apply { setPadding(0, 0, 0, dp(8)) },
             )
             welcome.addView(
                 ClaudeTheme.makeBodyText(
                     this,
                     dark,
-                    "• 72h 最近死线：${c.nearestDeadline.ifBlank { "待补充" }}\n• 明早/此刻起点：${c.tomorrowFirstStep.ifBlank { "坐桌前翻开第 1 页并启动 15m 催命哨" }}",
+                    "72h 死线：${c.nearestDeadline.ifBlank { "待核实" }}\n起手动作：${c.tomorrowFirstStep.ifBlank { "坐桌前翻开第 1 页并开启 15 分钟微块" }}",
                     13.5f,
-                ).apply { setPadding(0, 0, 0, dp(10)) },
+                ).apply { setPadding(0, 0, 0, dp(14)) },
             )
             val quickRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            val prompts = listOf("查我今天手机明细", "刚做完一组题交差", "我想放风15分钟")
+            val prompts = listOf("查今日用时", "交题打卡", "申报放风")
             prompts.forEachIndexed { idx, p ->
                 quickRow.addView(
-                    ClaudeTheme.makeStoneButton(this, dark, p).apply {
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-                        setPadding(dp(8), dp(6), dp(8), dp(6))
-                        setOnClickListener { sendText(p) }
-                    },
+                    ClaudeTheme.makeGhostChip(this, dark, p) { sendText(p) },
                     LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                        if (idx < prompts.lastIndex) marginEnd = dp(6)
+                        if (idx < prompts.lastIndex) marginEnd = dp(8)
                     },
                 )
             }
@@ -365,50 +379,84 @@ class MainActivity : Activity() {
         val timeFmt = SimpleDateFormat("HH:mm", Locale.US)
         for (m in msgs) {
             val isUser = m.role == "user"
-            val bubble = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                background = if (isUser) {
-                    ClaudeTheme.softCardDrawable(context, dark, 16)
-                } else {
-                    ClaudeTheme.cardDrawable(context, dark, 16)
+            if (isUser) {
+                val bubbleWrap = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.END
                 }
-                setPadding(dp(14), dp(11), dp(14), dp(11))
-            }
-            val meta = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            val who = if (isUser) "你" else "语锚参谋"
-            val tag = if (m.moodTag.isNotBlank()) " · ${m.moodTag}" else ""
-            meta.addView(
-                ClaudeTheme.makeMutedText(this, dark, "$who$tag  ${timeFmt.format(Date(m.createdAt))}", 11f),
-            )
-            bubble.addView(meta)
-
-            if (m.toolBadges.isNotEmpty()) {
-                val badgeLine = m.toolBadges.joinToString("  ") { "[$it]" }
+                val bubble = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = ClaudeTheme.softCardDrawable(context, dark, 18)
+                    setPadding(dp(15), dp(11), dp(15), dp(11))
+                }
                 bubble.addView(
-                    ClaudeTheme.makeMutedText(this, dark, badgeLine, 11.5f).apply {
-                        setTextColor(ClaudeTheme.terracotta())
-                        setPadding(0, dp(4), 0, dp(2))
+                    ClaudeTheme.makeBodyText(this, dark, m.content, 14.5f).apply {
+                        setTextColor(ClaudeTheme.inkPrimary(dark))
+                    },
+                )
+                bubble.setOnLongClickListener {
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    cm?.setPrimaryClip(ClipData.newPlainText("语锚消息", m.content))
+                    Toast.makeText(this, "已复制本条消息", Toast.LENGTH_SHORT).show()
+                    true
+                }
+                bubbleWrap.addView(
+                    bubble,
+                    LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                        marginStart = dp(48)
+                    },
+                )
+                chatContainer.addView(
+                    bubbleWrap,
+                    LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                        bottomMargin = dp(14)
+                    },
+                )
+            } else {
+                // Assistant message sits cleanly on canvas without heavy border boxes
+                val entry = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(2), dp(2), dp(2), dp(2))
+                }
+                val tag = if (m.moodTag.isNotBlank()) " · ${m.moodTag}" else ""
+                entry.addView(
+                    TextView(this).apply {
+                        text = "YUMAO ${timeFmt.format(Date(m.createdAt))}$tag"
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                        typeface = ClaudeTheme.monoBoldTypeface()
+                        setTextColor(ClaudeTheme.inkMuted(dark))
+                    },
+                )
+                if (m.toolBadges.isNotEmpty()) {
+                    val badgeLine = m.toolBadges.joinToString("  ·  ")
+                    entry.addView(
+                        TextView(this).apply {
+                            text = badgeLine
+                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                            typeface = ClaudeTheme.monoBoldTypeface()
+                            setTextColor(ClaudeTheme.signalAccent())
+                            setPadding(0, dp(4), 0, dp(2))
+                        },
+                    )
+                }
+                entry.addView(
+                    ClaudeTheme.makeBodyText(this, dark, m.content, 14.5f).apply {
+                        setPadding(0, dp(5), 0, 0)
+                    },
+                )
+                entry.setOnLongClickListener {
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    cm?.setPrimaryClip(ClipData.newPlainText("语锚消息", m.content))
+                    Toast.makeText(this, "已复制本条消息", Toast.LENGTH_SHORT).show()
+                    true
+                }
+                chatContainer.addView(
+                    entry,
+                    LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                        bottomMargin = dp(18)
                     },
                 )
             }
-
-            bubble.addView(
-                ClaudeTheme.makeBodyText(this, dark, m.content, 14f).apply {
-                    setPadding(0, dp(4), 0, 0)
-                },
-            )
-            bubble.setOnLongClickListener {
-                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                cm?.setPrimaryClip(ClipData.newPlainText("语锚消息", m.content))
-                Toast.makeText(this, "已复制本条消息", Toast.LENGTH_SHORT).show()
-                true
-            }
-            chatContainer.addView(
-                bubble,
-                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                    bottomMargin = dp(10)
-                },
-            )
         }
         chatScroll.post { chatScroll.fullScroll(View.FOCUS_DOWN) }
     }
@@ -464,52 +512,86 @@ class MainActivity : Activity() {
         val suggest1 = if (c.energyMode == EnergyMode.LOW_BATTERY) 15 else defMin
         val label = c.task3dTitle.ifBlank { c.name }.take(24)
         val bankBal = YumaoPrefs.breakBankBalanceMin(this)
+        val dark = ClaudeTheme.isDark(this)
+        val dp = { v: Int -> ClaudeTheme.dp(this, v) }
 
-        val options = arrayOf(
-            "🎯 开 45m 结构化局（每10m打点 · 完工+15m放风存款）",
-            "⏱️ 开 ${suggest1}m 催命哨微块（完工+5m放风存款）",
-            "🏦 支取放风存款（当前余额 ${bankBal}m · 须申报单App+目的）",
-        )
-        AlertDialog.Builder(this)
-            .setTitle("专注计时与放风银行（切屏不重置）")
-            .setItems(options) { _, which ->
-                when (which) {
-                    0 -> showStructuredSession45Dialog(label)
-                    1 -> {
-                        MicroBlockService.startOrResume(this, suggest1, label)
-                        refreshTimerBanner()
-                    }
-                    2 -> showWithdrawBreakDialog()
-                }
-            }
-            .setNegativeButton("取消", null)
-            .show()
+        ClaudeTheme.makeBottomSheetDialog(
+            this,
+            title = "专注计时与放风银行",
+            subtitle = "当前放风存款余额 ${bankBal}m · 切换屏幕不重置",
+        ) { col, dialog ->
+            col.addView(
+                ClaudeTheme.makeIndexedRowItem(
+                    this,
+                    dark,
+                    "01",
+                    "45 分钟结构化专注局",
+                    "第 10/20/30 分钟短打点防走神 · 完工入账 +15m",
+                ) {
+                    dialog.dismiss()
+                    showStructuredSession45Dialog(label)
+                },
+            )
+            col.addView(ClaudeTheme.makeHairlineDivider(this, dark))
+            col.addView(
+                ClaudeTheme.makeIndexedRowItem(
+                    this,
+                    dark,
+                    "02",
+                    "${suggest1} 分钟催命哨微块",
+                    "当前精力档「${c.energyMode.label}」· 完工入账 +5m",
+                ) {
+                    dialog.dismiss()
+                    MicroBlockService.startOrResume(this, suggest1, label)
+                    refreshTimerBanner()
+                },
+            )
+            col.addView(ClaudeTheme.makeHairlineDivider(this, dark))
+            col.addView(
+                ClaudeTheme.makeIndexedRowItem(
+                    this,
+                    dark,
+                    "03",
+                    "支取放风存款",
+                    if (bankBal >= BreakBankPolicy.MIN_WITHDRAW_MIN) "可支取 ${bankBal}m · 须声明唯一 App 与具体目的" else "需攒满 5m 起兑",
+                ) {
+                    dialog.dismiss()
+                    showWithdrawBreakDialog()
+                },
+            )
+            col.addView(View(this).apply { minimumHeight = dp(6) })
+        }.show()
     }
 
     private fun showStructuredSession45Dialog(defaultGoal: String) {
         val dark = ClaudeTheme.isDark(this)
         val dp = { v: Int -> ClaudeTheme.dp(this, v) }
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(10), dp(18), dp(6))
-        }
-        val et = ClaudeTheme.makeEditText(this, dark, "这 45 分钟唯一死守目标（如：盘清资料分析2篇+改简历第1段）").apply {
-            setText(defaultGoal)
-            minLines = 2
-        }
-        box.addView(et)
-        AlertDialog.Builder(this)
-            .setTitle("🎯 开启 45m 结构化专注局（每10m验收）")
-            .setMessage("第10/20/30m将响铃弹出15秒短打点防走神，完工自动存入 +15m 放风存款。")
-            .setView(box)
-            .setPositiveButton("立刻开局") { _, _ ->
-                val goal = et.text.toString().trim().ifBlank { defaultGoal }
-                MicroBlockService.startOrResume(this, 45, goal, checkpointIntervalMin = 10)
-                refreshTimerBanner()
-                Toast.makeText(this, "45m专注局已启动，10m后首轮验收", Toast.LENGTH_SHORT).show()
+        ClaudeTheme.makeBottomSheetDialog(
+            this,
+            title = "45 分钟结构化专注局",
+            subtitle = "第 10 / 20 / 30 分钟轻响弹 15 秒打点卡，完工入账 +15m 放风存款",
+        ) { col, dialog ->
+            val et = ClaudeTheme.makeEditText(this, dark, "这 45 分钟唯一死守目标（如：盘清资料分析2篇+改简历第1段）").apply {
+                setText(defaultGoal)
+                minLines = 2
             }
-            .setNegativeButton("取消", null)
-            .show()
+            col.addView(
+                et,
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                    .apply { bottomMargin = dp(12) },
+            )
+            col.addView(
+                ClaudeTheme.makeTerracottaButton(this, "开始 45 分钟专注局").apply {
+                    setOnClickListener {
+                        val goal = et.text.toString().trim().ifBlank { defaultGoal }
+                        dialog.dismiss()
+                        MicroBlockService.startOrResume(this@MainActivity, 45, goal, checkpointIntervalMin = 10)
+                        refreshTimerBanner()
+                        Toast.makeText(this@MainActivity, "45m 专注局已启动，10 分钟后首轮打点", Toast.LENGTH_SHORT).show()
+                    }
+                },
+            )
+        }.show()
     }
 
     private fun showWithdrawBreakDialog() {
@@ -517,12 +599,29 @@ class MainActivity : Activity() {
         val bal = YumaoPrefs.breakBankBalanceMin(this)
         val rules = db.rulesMap()
         val maxRule = GovernanceRules.resolveInt(rules, GovernanceRules.KEY_MAX_BREAK_MIN, 20).coerceIn(5, 45)
+        val dark = ClaudeTheme.isDark(this)
+        val dp = { v: Int -> ClaudeTheme.dp(this, v) }
+
         if (bal < BreakBankPolicy.MIN_WITHDRAW_MIN) {
-            AlertDialog.Builder(this)
-                .setTitle("🏦 放风存款余额不足 (${bal}m)")
-                .setMessage("满 ${BreakBankPolicy.MIN_WITHDRAW_MIN}m 起兑。\n• 完成 1 个 15-20m 微块：+${BreakBankPolicy.REWARD_MICRO_15_20_MIN}m\n• 完成 1 局 45m 结构化专注：+${BreakBankPolicy.REWARD_SESSION_45_MIN}m\n• 通过 1 次随机思考弹窗：+${BreakBankPolicy.REWARD_POPUP_THINK_MIN}m")
-                .setPositiveButton("明白了", null)
-                .show()
+            ClaudeTheme.makeBottomSheetDialog(
+                this,
+                title = "放风存款不足（${bal}m）",
+                subtitle = "满 ${BreakBankPolicy.MIN_WITHDRAW_MIN}m 起兑 · 攒够再娱乐",
+            ) { col, dialog ->
+                col.addView(
+                    ClaudeTheme.makeBodyText(
+                        this,
+                        dark,
+                        "• 完成 1 个 15-20m 微块：+${BreakBankPolicy.REWARD_MICRO_15_20_MIN}m\n• 完成 1 局 45m 结构化专注：+${BreakBankPolicy.REWARD_SESSION_45_MIN}m\n• 通过 1 次随机思考弹窗：+${BreakBankPolicy.REWARD_POPUP_THINK_MIN}m",
+                        14f,
+                    ).apply { setPadding(0, 0, 0, dp(14)) },
+                )
+                col.addView(
+                    ClaudeTheme.makeTerracottaButton(this, "知道了").apply {
+                        setOnClickListener { dialog.dismiss() }
+                    },
+                )
+            }.show()
             return
         }
 
@@ -545,119 +644,175 @@ class MainActivity : Activity() {
             pkg to lbl
         }
 
-        val dark = ClaudeTheme.isDark(this)
-        val dp = { v: Int -> ClaudeTheme.dp(this, v) }
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(10), dp(18), dp(6))
-        }
-        var selectedIdx = 0
-        val appBtn = ClaudeTheme.makeStoneButton(this, dark, "已选唯一App：${appPairs[0].second}（点击更换）").apply {
-            setOnClickListener {
-                val labels = appPairs.map { "${it.second} (${it.first})" }.toTypedArray()
-                AlertDialog.Builder(this@MainActivity)
-                    .setTitle("选择本次唯一允许解冻的 App")
-                    .setSingleChoiceItems(labels, selectedIdx) { d, which ->
-                        selectedIdx = which
-                        text = "已选唯一App：${appPairs[which].second}（点击更换）"
-                        d.dismiss()
-                    }
-                    .show()
-            }
-        }
-        box.addView(appBtn)
-
-        val purposeEt = ClaudeTheme.makeEditText(this, dark, "写明具体干什么（例：看1集历史纪录片 / 打1局排位，禁写随便刷）").apply {
-            minLines = 2
-        }
-        box.addView(
-            purposeEt,
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-                .apply { topMargin = dp(8); bottomMargin = dp(8) },
-        )
-
-        val durOptions = listOf(5, 10, 15, 20).filter { it <= minOf(bal, maxRule) }.ifEmpty { listOf(5) }
-        var selectedDur = durOptions.last().coerceAtMost(15)
-        val rg = RadioGroup(this).apply { orientation = RadioGroup.HORIZONTAL }
-        durOptions.forEach { mins ->
-            val rb = RadioButton(this).apply {
-                text = "${mins}m"
-                id = View.generateViewId()
-                isChecked = (mins == selectedDur)
-                setOnClickListener { selectedDur = mins }
-            }
-            rg.addView(rb)
-        }
-        box.addView(rg)
-
-        AlertDialog.Builder(this)
-            .setTitle("🏦 申报单 App 支取放风（余额 ${bal}m）")
-            .setMessage("放风期间禁止中途切换其他娱乐 App，违约将自动扣减 ${BreakBankPolicy.HOP_PENALTY_MIN}m 存款。")
-            .setView(box)
-            .setPositiveButton("核验并开启单App放风") { _, _ ->
-                val (pkg, lbl) = appPairs[selectedIdx]
-                val purpose = purposeEt.text.toString().trim()
-                val check = BreakBankPolicy.evaluateWithdrawal(bal, selectedDur, maxRule, pkg, purpose)
-                if (!check.allowed) {
-                    Toast.makeText(this, check.reason, Toast.LENGTH_LONG).show()
-                    return@setPositiveButton
+        ClaudeTheme.makeBottomSheetDialog(
+            this,
+            title = "单 App 放风申报（余额 ${bal}m）",
+            subtitle = "仅解冻选中的 1 个娱乐软件，禁止中途切换其他 App（违约扣 ${BreakBankPolicy.HOP_PENALTY_MIN}m）",
+        ) { col, dialog ->
+            var selectedIdx = 0
+            val appBtn = ClaudeTheme.makeStoneButton(this, dark, "唯一允许 App：${appPairs[0].second}  ›").apply {
+                gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                setOnClickListener {
+                    ClaudeTheme.makeBottomSheetDialog(this@MainActivity, "选择唯一允许的 App") { pickCol, pickDialog ->
+                        appPairs.forEachIndexed { idx, pair ->
+                            pickCol.addView(
+                                ClaudeTheme.makeIndexedRowItem(
+                                    this@MainActivity,
+                                    dark,
+                                    "%02d".format(idx + 1),
+                                    pair.second,
+                                    pair.first,
+                                    if (idx == selectedIdx) "●" else "›",
+                                ) {
+                                    selectedIdx = idx
+                                    text = "唯一允许 App：${pair.second}  ›"
+                                    pickDialog.dismiss()
+                                },
+                            )
+                        }
+                    }.show()
                 }
-                YumaoPrefs.setBreakBankBalanceMin(this, check.remainingBankMin)
-                EntertainmentFreezeController.tempUnfreezeSingleAppForMinutes(
-                    context = this,
-                    targetPkg = pkg,
-                    targetLabel = lbl,
-                    minutes = check.grantedMin,
-                    purpose = purpose,
-                ) { _, statusMsg ->
-                    main.post {
-                        Toast.makeText(this@MainActivity, statusMsg, Toast.LENGTH_LONG).show()
-                        refreshAnchorBar()
-                        refreshTimerBanner()
+            }
+            col.addView(
+                appBtn,
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                    .apply { bottomMargin = dp(10) },
+            )
+
+            val purposeEt = ClaudeTheme.makeEditText(this, dark, "具体干什么（例：看1集历史纪录片 / 打1局排位，禁写随便刷）").apply {
+                minLines = 2
+            }
+            col.addView(
+                purposeEt,
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                    .apply { bottomMargin = dp(10) },
+            )
+
+            val durOptions = listOf(5, 10, 15, 20).filter { it <= minOf(bal, maxRule) }.ifEmpty { listOf(5) }
+            var selectedDur = durOptions.last().coerceAtMost(15)
+            val chipRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val chipBtns = ArrayList<Pair<Int, Button>>()
+            fun styleChips() {
+                chipBtns.forEach { (mins, btn) ->
+                    val active = mins == selectedDur
+                    val fill = if (active) (if (dark) Color.parseColor("#F4F5F7") else ClaudeTheme.obsidianInk()) else ClaudeTheme.softPillColor(dark)
+                    val fg = if (active) (if (dark) Color.parseColor("#090A0C") else Color.WHITE) else ClaudeTheme.inkPrimary(dark)
+                    val stroke = if (active) Color.TRANSPARENT else ClaudeTheme.buttonBorderColor(dark)
+                    btn.background = ClaudeTheme.buttonBackground(this@MainActivity, fill, ClaudeTheme.obsidianPressed(), stroke, 999)
+                    btn.setTextColor(fg)
+                }
+            }
+            durOptions.forEachIndexed { idx, mins ->
+                val b = ClaudeTheme.makeStoneButton(this, dark, "${mins}m").apply {
+                    setPadding(dp(10), dp(8), dp(10), dp(8))
+                    setOnClickListener {
+                        selectedDur = mins
+                        styleChips()
                     }
                 }
-                db.saveMemory(
-                    kind = "unlock_gemini",
-                    title = "单App放风 ${check.grantedMin}m -> $lbl",
-                    content = "目的：$purpose（余 ${check.remainingBankMin}m）",
+                chipBtns.add(mins to b)
+                chipRow.addView(
+                    b,
+                    LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        if (idx < durOptions.lastIndex) marginEnd = dp(6)
+                    },
                 )
-                db.appendChatMessage(
-                    role = "assistant",
-                    content = "🔓 已批准单 App 放风 ${check.grantedMin}m：【$lbl】$purpose（存款余 ${check.remainingBankMin}m；禁止切其他娱乐 App）",
-                    toolBadges = listOf("🔓 $lbl ${check.grantedMin}m", "🏦 余${check.remainingBankMin}m"),
-                    moodTag = "单App放风",
-                )
-                refreshAnchorBar(); refreshTimerBanner(); refreshChatList()
             }
-            .setNegativeButton("取消", null)
-            .show()
+            styleChips()
+            col.addView(
+                chipRow,
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                    .apply { bottomMargin = dp(14) },
+            )
+
+            col.addView(
+                ClaudeTheme.makeTerracottaButton(this, "核验并开启单 App 放风").apply {
+                    setOnClickListener {
+                        val (pkg, lbl) = appPairs[selectedIdx]
+                        val purpose = purposeEt.text.toString().trim()
+                        val check = BreakBankPolicy.evaluateWithdrawal(bal, selectedDur, maxRule, pkg, purpose)
+                        if (!check.allowed) {
+                            Toast.makeText(this@MainActivity, check.reason, Toast.LENGTH_LONG).show()
+                            return@setOnClickListener
+                        }
+                        dialog.dismiss()
+                        YumaoPrefs.setBreakBankBalanceMin(this@MainActivity, check.remainingBankMin)
+                        EntertainmentFreezeController.tempUnfreezeSingleAppForMinutes(
+                            context = this@MainActivity,
+                            targetPkg = pkg,
+                            targetLabel = lbl,
+                            minutes = check.grantedMin,
+                            purpose = purpose,
+                        ) { _, statusMsg ->
+                            main.post {
+                                Toast.makeText(this@MainActivity, statusMsg, Toast.LENGTH_LONG).show()
+                                refreshAnchorBar()
+                                refreshTimerBanner()
+                            }
+                        }
+                        db.saveMemory(
+                            kind = "unlock_gemini",
+                            title = "单App放风 ${check.grantedMin}m -> $lbl",
+                            content = "目的：$purpose（余 ${check.remainingBankMin}m）",
+                        )
+                        db.appendChatMessage(
+                            role = "assistant",
+                            content = "已批准单 App 放风 ${check.grantedMin}m：【$lbl】$purpose（存款余 ${check.remainingBankMin}m；禁止切其他娱乐 App）",
+                            toolBadges = listOf("$lbl ${check.grantedMin}m", "余${check.remainingBankMin}m"),
+                            moodTag = "单App放风",
+                        )
+                        refreshAnchorBar(); refreshTimerBanner(); refreshChatList()
+                    }
+                },
+            )
+        }.show()
     }
 
     private fun showTimerActionsDialog() {
         val now = System.currentTimeMillis()
         val microRunning = YumaoPrefs.microBlockEndWallMs(this) > now
         val breakRunning = YumaoPrefs.tempUnfreezeUntilWallMs(this) > now
-        val options = ArrayList<String>()
-        if (microRunning) options.add("⏹ 提前结束当前催命哨")
-        if (breakRunning) options.add("🔒 提前结束放风并立即重新灰显娱乐")
-        if (options.isEmpty()) return
-        AlertDialog.Builder(this)
-            .setTitle("当前运行中计时")
-            .setItems(options.toTypedArray()) { _, which ->
-                val choice = options[which]
-                if (choice.contains("催命哨")) {
-                    MicroBlockService.stop(this)
-                    Toast.makeText(this, "已停止催命哨", Toast.LENGTH_SHORT).show()
-                } else {
-                    YumaoPrefs.setTempUnfreezeUntilWallMs(this, 0L)
-                    RefreezeAlarmReceiver.cancelRefreezeAlarm(this)
-                    EntertainmentFreezeController.freezeBlacklist(this, "manual_early_refreeze") { _, m ->
-                        main.post { Toast.makeText(this@MainActivity, m, Toast.LENGTH_SHORT).show() }
-                    }
-                }
-                refreshTimerBanner()
+        if (!microRunning && !breakRunning) return
+        val dark = ClaudeTheme.isDark(this)
+
+        ClaudeTheme.makeBottomSheetDialog(this, "管理当前计时") { col, dialog ->
+            if (microRunning) {
+                col.addView(
+                    ClaudeTheme.makeIndexedRowItem(
+                        this,
+                        dark,
+                        "01",
+                        "提前结束当前专注计时",
+                        "停止后台计时与 10m 打点提醒",
+                    ) {
+                        dialog.dismiss()
+                        MicroBlockService.stop(this)
+                        Toast.makeText(this, "已停止专注计时", Toast.LENGTH_SHORT).show()
+                        refreshTimerBanner()
+                    },
+                )
             }
-            .show()
+            if (breakRunning) {
+                if (microRunning) col.addView(ClaudeTheme.makeHairlineDivider(this, dark))
+                col.addView(
+                    ClaudeTheme.makeIndexedRowItem(
+                        this,
+                        dark,
+                        "02",
+                        "提前收兵并重新冻结娱乐",
+                        "立即结束放风，恢复黑名单灰显挂起",
+                    ) {
+                        dialog.dismiss()
+                        YumaoPrefs.setTempUnfreezeUntilWallMs(this, 0L)
+                        RefreezeAlarmReceiver.cancelRefreezeAlarm(this)
+                        EntertainmentFreezeController.freezeBlacklist(this, "manual_early_refreeze") { _, m ->
+                            main.post { Toast.makeText(this@MainActivity, m, Toast.LENGTH_SHORT).show() }
+                        }
+                        refreshTimerBanner()
+                    },
+                )
+            }
+        }.show()
     }
 
     private fun showImportOrFragmentDialog() {
@@ -666,84 +821,137 @@ class MainActivity : Activity() {
             showImportAndFragmentEditor(clipText)
             return
         }
-        val items = arrayOf(
-            "📌 3秒记1件现实事（自动识时间/拆2分钟起手）",
-            "📥 粘贴核销外部 Gemini【语锚指令】",
-            "📝 随手记 1 句普通碎片",
-        )
-        AlertDialog.Builder(this)
-            .setTitle("快速记录与指令导入")
-            .setItems(items) { _, which ->
-                when (which) {
-                    0 -> showQuickRealTaskDialog()
-                    1 -> showImportAndFragmentEditor(clipText)
-                    else -> showImportAndFragmentEditor("")
-                }
-            }
-            .show()
+        val dark = ClaudeTheme.isDark(this)
+        ClaudeTheme.makeBottomSheetDialog(
+            this,
+            title = "速记与指令核销",
+            subtitle = "低心智捕获现实待办或导入外部 Gemini 口令",
+        ) { col, dialog ->
+            col.addView(
+                ClaudeTheme.makeIndexedRowItem(
+                    this,
+                    dark,
+                    "01",
+                    "3 秒记 1 件现实事",
+                    "自动识别时间节点并拆出 2 分钟物理起手",
+                ) {
+                    dialog.dismiss()
+                    showQuickRealTaskDialog()
+                },
+            )
+            col.addView(ClaudeTheme.makeHairlineDivider(this, dark))
+            col.addView(
+                ClaudeTheme.makeIndexedRowItem(
+                    this,
+                    dark,
+                    "02",
+                    "粘贴核销 Gemini【语锚指令】",
+                    "执行外部对话生成的记账或动作指令",
+                ) {
+                    dialog.dismiss()
+                    showImportAndFragmentEditor(clipText)
+                },
+            )
+            col.addView(ClaudeTheme.makeHairlineDivider(this, dark))
+            col.addView(
+                ClaudeTheme.makeIndexedRowItem(
+                    this,
+                    dark,
+                    "03",
+                    "随手存 1 句碎片",
+                    "保留原始线索并自动带入晚间复盘",
+                ) {
+                    dialog.dismiss()
+                    showImportAndFragmentEditor("")
+                },
+            )
+        }.show()
     }
 
     private fun showQuickRealTaskDialog() {
         val dark = ClaudeTheme.isDark(this)
         val dp = { v: Int -> ClaudeTheme.dp(this, v) }
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(10), dp(18), dp(6))
-        }
-        val edit = ClaudeTheme.makeEditText(this, dark, "一句话输入（例：明天下午3点带爸复诊 / 周五前缴社保）").apply {
-            minLines = 2
-        }
-        box.addView(edit)
-        AlertDialog.Builder(this)
-            .setTitle("📌 3秒防爆雷录入")
-            .setView(box)
-            .setPositiveButton("立刻拆出2分钟起手") { _, _ ->
-                val raw = edit.text.toString().trim()
-                if (raw.isEmpty()) return@setPositiveButton
-                val row = YumaoDb.get(this).addRealWorldTask(raw)
-                refreshAnchorBar()
-                Toast.makeText(this, "已锁定[${row.dueLabel}]｜2分钟起手：${row.firstStep.take(24)}", Toast.LENGTH_LONG).show()
+        ClaudeTheme.makeBottomSheetDialog(
+            this,
+            title = "3 秒记 1 件现实事",
+            subtitle = "示例：明天下午3点带爸复诊 / 周五前缴清社保",
+        ) { col, dialog ->
+            val edit = ClaudeTheme.makeEditText(this, dark, "写一句话，系统自动识别死线并拆出起手动作").apply {
+                minLines = 2
             }
-            .setNegativeButton("取消", null)
-            .show()
+            col.addView(
+                edit,
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                    .apply { bottomMargin = dp(12) },
+            )
+            col.addView(
+                ClaudeTheme.makeTerracottaButton(this, "锁定死线并生成 2 分钟起手").apply {
+                    setOnClickListener {
+                        val raw = edit.text.toString().trim()
+                        if (raw.isEmpty()) return@setOnClickListener
+                        dialog.dismiss()
+                        val row = YumaoDb.get(this@MainActivity).addRealWorldTask(raw)
+                        refreshAnchorBar()
+                        Toast.makeText(
+                            this@MainActivity,
+                            "已锁定[${row.dueLabel}] · 起手：${row.firstStep.take(24)}",
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    }
+                },
+            )
+        }.show()
     }
 
     private fun showImportAndFragmentEditor(prefill: String) {
         val dark = ClaudeTheme.isDark(this)
         val dp = { v: Int -> ClaudeTheme.dp(this, v) }
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(10), dp(18), dp(6))
-        }
-        val edit = ClaudeTheme.makeEditText(this, dark, "粘贴外部 Gemini 回复 /【语锚指令】或直接记 1 句碎片…").apply {
-            minLines = 3
-            if (prefill.isNotEmpty()) setText(prefill)
-        }
-        box.addView(edit)
-
-        AlertDialog.Builder(this)
-            .setTitle("导入外部口令 / 随手记碎片")
-            .setView(box)
-            .setPositiveButton("核销【语锚指令】") { _, _ ->
-                val raw = edit.text.toString().trim()
-                val dir = AgentProtocol.parseYumaoDirective(raw)
-                if (dir == null) {
-                    Toast.makeText(this, "未检测到标准【语锚指令】行；若只是碎片请点左侧「存入碎片」", Toast.LENGTH_LONG).show()
-                } else {
-                    val (_, msg, badges) = YumaoApiAgent.executeDirective(this, dir)
-                    YumaoDb.get(this).appendChatMessage("assistant", msg, toolBadges = badges, moodTag = "外部核销")
-                    refreshHeader(); refreshTimerBanner(); refreshChatList()
-                }
+        ClaudeTheme.makeBottomSheetDialog(
+            this,
+            title = "核销指令 / 存入碎片",
+        ) { col, dialog ->
+            val edit = ClaudeTheme.makeEditText(this, dark, "粘贴外部 Gemini 回复 /【语锚指令】或输入 1 句碎片…").apply {
+                minLines = 3
+                if (prefill.isNotEmpty()) setText(prefill)
             }
-            .setNeutralButton("存入碎片") { _, _ ->
-                val raw = edit.text.toString().trim()
-                if (raw.isNotEmpty()) {
-                    YumaoDb.get(this).saveMemory("fragment", raw.take(32), raw)
-                    Toast.makeText(this, "已记入碎片库，将自动带入晚间复盘", Toast.LENGTH_SHORT).show()
-                }
-            }
-            .setNegativeButton("取消", null)
-            .show()
+            col.addView(
+                edit,
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                    .apply { bottomMargin = dp(12) },
+            )
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            row.addView(
+                ClaudeTheme.makeStoneButton(this, dark, "存为碎片").apply {
+                    setOnClickListener {
+                        val raw = edit.text.toString().trim()
+                        if (raw.isNotEmpty()) {
+                            YumaoDb.get(this@MainActivity).saveMemory("fragment", raw.take(32), raw)
+                            Toast.makeText(this@MainActivity, "已记入碎片库", Toast.LENGTH_SHORT).show()
+                        }
+                        dialog.dismiss()
+                    }
+                },
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.9f).apply { marginEnd = dp(8) },
+            )
+            row.addView(
+                ClaudeTheme.makeTerracottaButton(this, "核销【语锚指令】").apply {
+                    setOnClickListener {
+                        val raw = edit.text.toString().trim()
+                        val dir = AgentProtocol.parseYumaoDirective(raw)
+                        if (dir == null) {
+                            Toast.makeText(this@MainActivity, "未检测到【语锚指令】行；如存线索请点左侧「存为碎片」", Toast.LENGTH_LONG).show()
+                        } else {
+                            dialog.dismiss()
+                            val (_, msg, badges) = YumaoApiAgent.executeDirective(this@MainActivity, dir)
+                            YumaoDb.get(this@MainActivity).appendChatMessage("assistant", msg, toolBadges = badges, moodTag = "外部核销")
+                            refreshHeader(); refreshTimerBanner(); refreshChatList()
+                        }
+                    }
+                },
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.3f),
+            )
+            col.addView(row)
+        }.show()
     }
 
     private fun probeClipboardDirectiveQuietly() {
@@ -756,18 +964,34 @@ class MainActivity : Activity() {
 
         clipDialogShowing = true
         YumaoPrefs.setLastHandledClipHash(this, hash)
-        AlertDialog.Builder(this)
-            .setTitle("检测到剪贴板【语锚指令】")
-            .setMessage("内容：${dir.rawMatched}\n\n是否立即交由双裁判核销并记入数据库？")
-            .setPositiveButton("核销执行") { _, _ ->
-                clipDialogShowing = false
-                val (_, msg, badges) = YumaoApiAgent.executeDirective(this, dir)
-                YumaoDb.get(this).appendChatMessage("assistant", msg, toolBadges = badges, moodTag = "剪贴板核销")
-                refreshHeader(); refreshTimerBanner(); refreshChatList()
-            }
-            .setNegativeButton("暂不导入") { _, _ -> clipDialogShowing = false }
-            .setOnDismissListener { clipDialogShowing = false }
-            .show()
+        val dark = ClaudeTheme.isDark(this)
+        val dp = { v: Int -> ClaudeTheme.dp(this, v) }
+        val d = ClaudeTheme.makeBottomSheetDialog(
+            this,
+            title = "检测到剪贴板【语锚指令】",
+            subtitle = "是否交由本机校验核销并记入账本？",
+        ) { col, dialog ->
+            col.addView(
+                ClaudeTheme.makeBodyText(this, dark, dir.rawMatched, 13.5f).apply {
+                    background = ClaudeTheme.softCardDrawable(this@MainActivity, dark, 12)
+                    setPadding(dp(12), dp(10), dp(12), dp(10))
+                },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                    .apply { bottomMargin = dp(12) },
+            )
+            col.addView(
+                ClaudeTheme.makeTerracottaButton(this, "核销执行").apply {
+                    setOnClickListener {
+                        dialog.dismiss()
+                        val (_, msg, badges) = YumaoApiAgent.executeDirective(this@MainActivity, dir)
+                        YumaoDb.get(this@MainActivity).appendChatMessage("assistant", msg, toolBadges = badges, moodTag = "剪贴板核销")
+                        refreshHeader(); refreshTimerBanner(); refreshChatList()
+                    }
+                },
+            )
+        }
+        d.setOnDismissListener { clipDialogShowing = false }
+        d.show()
     }
 
     private fun readClipboardSafely(): String = runCatching {
