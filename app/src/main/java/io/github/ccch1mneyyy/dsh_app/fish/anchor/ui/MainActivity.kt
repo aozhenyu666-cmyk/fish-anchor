@@ -32,6 +32,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorGuardianService
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.EntertainmentFreezeController
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.MicroBlockService
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.ProactivePushRouter
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.RefreezeAlarmReceiver
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.UsageStatsCollector
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoApiAgent
@@ -278,20 +279,7 @@ class MainActivity : Activity() {
         refreshChatList()
         main.removeCallbacks(timerUiTicker)
         main.post(timerUiTicker)
-        val pendingMs = YumaoPrefs.pendingProactivePopupWallMs(this)
-        val now = System.currentTimeMillis()
-        if (pendingMs > 0L && (now - pendingMs) in 0L..(3 * 3600_000L) &&
-            !ProactiveCardEngine.shouldSuppressPopup(
-                nowWallMs = now,
-                microBlockEndWallMs = YumaoPrefs.microBlockEndWallMs(this),
-                tempBreakEndWallMs = YumaoPrefs.tempUnfreezeUntilWallMs(this),
-                screenInteractive = true,
-                rules = YumaoDb.get(this).rulesMap(),
-            )
-        ) {
-            YumaoPrefs.setPendingProactivePopupWallMs(this, 0L)
-            startActivity(Intent(this, ProactivePopupActivity::class.java))
-        }
+        ProactivePushRouter.launchPendingIfAny(this)
     }
 
     override fun onPause() {

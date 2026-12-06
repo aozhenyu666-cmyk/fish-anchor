@@ -325,4 +325,37 @@ object YumaoPrefs {
             .putInt("last_drift_unlocks", unlocks)
             .apply()
     }
+
+    // Zero-initiative feature-push deck state (morning/evening markers, anti-repeat history, pending stage)
+    fun lastMorningKickoffDay(context: Context): String =
+        prefs(context).getString("last_morning_kickoff_day", "").orEmpty()
+
+    fun markMorningKickoffDoneToday(context: Context) {
+        prefs(context).edit().putString("last_morning_kickoff_day", YumaoDb.todayKey()).apply()
+    }
+
+    fun lastEveningSettlementDay(context: Context): String =
+        prefs(context).getString("last_evening_settlement_day", "").orEmpty()
+
+    fun markEveningSettlementDoneToday(context: Context) {
+        prefs(context).edit().putString("last_evening_settlement_day", YumaoDb.todayKey()).apply()
+    }
+
+    fun recentPushHistory(context: Context): List<String> {
+        val raw = prefs(context).getString("recent_push_history_json", null) ?: return emptyList()
+        return (runCatching { AnchorJson.parse(raw) as? List<*> }.getOrNull() ?: emptyList<Any?>())
+            .mapNotNull { it as? String }
+    }
+
+    fun recordPushHistory(context: Context, key: String) {
+        val next = (recentPushHistory(context) + key).takeLast(6)
+        prefs(context).edit().putString("recent_push_history_json", AnchorJson.encode(next)).apply()
+    }
+
+    fun pendingFeatureStage(context: Context): String =
+        prefs(context).getString("pending_feature_stage", "").orEmpty()
+
+    fun setPendingFeatureStage(context: Context, stageCode: String) {
+        prefs(context).edit().putString("pending_feature_stage", stageCode.trim()).apply()
+    }
 }

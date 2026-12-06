@@ -17,13 +17,15 @@ import android.os.Looper
 import android.os.PowerManager
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.R
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AccountabilityEscalator
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.FeaturePushStage
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GovernanceRules
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveCardEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveCardKind
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.MainActivity
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.ProactivePopupActivity
+import java.util.Calendar
+import java.util.TimeZone
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -140,12 +142,27 @@ class AnchorGuardianService : Service() {
             return
         }
 
-        val pendingMs = YumaoPrefs.pendingProactivePopupWallMs(this)
-        if (pendingMs > 0L && (now - pendingMs) in 0L..(4 * 3600_000L)) {
-            YumaoPrefs.setPendingProactivePopupWallMs(this, 0L)
-            fireProactiveCard(
-                triggerReason = "熄屏期间错过的思考卡，解锁即刻补弹",
-                forceKind = null,
+        if (ProactivePushRouter.launchPendingIfAny(this)) {
+            return
+        }
+
+        val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai")).apply { timeInMillis = now }
+        val hour = cal.get(Calendar.HOUR_OF_DAY)
+        val today = YumaoDb.todayKey(now)
+        if (hour in 7..11 && YumaoPrefs.lastMorningKickoffDay(this) != today) {
+            YumaoPrefs.markMorningKickoffDoneToday(this)
+            ProactivePushRouter.dispatchSmartPush(
+                this,
+                triggerReasonOverride = "早安开机 · 1 键启动今日第一局专注",
+                forceStage = FeaturePushStage.FOCUS_LAUNCHPAD,
+            )
+            return
+        }
+        if (hour in 21..22 && YumaoPrefs.lastEveningSettlementDay(this) != today) {
+            ProactivePushRouter.dispatchSmartPush(
+                this,
+                triggerReasonOverride = "晚间未封账 · 30 秒锁好明早起手",
+                forceStage = FeaturePushStage.EVENING_SETTLEMENT,
             )
             return
         }
@@ -158,9 +175,10 @@ class AnchorGuardianService : Service() {
         ) {
             YumaoPrefs.setLastScreenOffWallMs(this, 0L)
             YumaoPrefs.setLastGreyLeakPopupWallMs(this, now)
-            fireProactiveCard(
-                triggerReason = "离屏超过 ${(now - lastOff) / 60_000L} 分钟，回归先定一个 15m 起手锚",
-                forceKind = ProactiveCardKind.SCHEDULE_COMMIT,
+            ProactivePushRouter.dispatchSmartPush(
+                this,
+                triggerReasonOverride = "离屏超过 ${(now - lastOff) / 60_000L} 分钟，回归先定一个 15m 起手锚",
+                forceCognitiveKind = ProactiveCardKind.SCHEDULE_COMMIT,
             )
         }
     }
@@ -223,9 +241,9 @@ class AnchorGuardianService : Service() {
                 content = outcome.bannerMessage,
             )
             main.post {
-                fireProactiveCard(
-                    triggerReason = outcome.bannerMessage,
-                    forceKind = null,
+                ProactivePushRouter.dispatchSmartPush(
+                    this@AnchorGuardianService,
+                    triggerReasonOverride = outcome.bannerMessage,
                     rescueMode = outcome.activateRescueMode,
                 )
             }
@@ -240,9 +258,10 @@ class AnchorGuardianService : Service() {
         if (leakMin >= limit) {
             YumaoPrefs.setLastGreyLeakPopupWallMs(this, now)
             main.post {
-                fireProactiveCard(
-                    triggerReason = "⚠️ 灰区连续漏电狙击：近 35m 内微信/浏览器累计 ${leakMin}m（阈值 ${limit}m）",
-                    forceKind = ProactiveCardKind.USAGE_MIRROR,
+                ProactivePushRouter.dispatchSmartPush(
+                    this@AnchorGuardianService,
+                    triggerReasonOverride = "⚠️ 灰区连续漏电狙击：近 35m 内微信/浏览器累计 ${leakMin}m（阈值 ${limit}m）",
+                    forceCognitiveKind = ProactiveCardKind.USAGE_MIRROR,
                 )
             }
             return
@@ -266,42 +285,14 @@ class AnchorGuardianService : Service() {
                 YumaoPrefs.updateDriftAnchor(this, now, todaySum.coreInvestedMin, todaySum.unlockCount)
                 YumaoPrefs.setLastGreyLeakPopupWallMs(this, now)
                 main.post {
-                    fireProactiveCard(
-                        triggerReason = "近 45m 解锁频繁且正事 0 推进，先锚定一个 10–15m 起手动作",
-                        forceKind = ProactiveCardKind.SCHEDULE_COMMIT,
-                        rescueMode = false,
+                    ProactivePushRouter.dispatchSmartPush(
+                        this@AnchorGuardianService,
+                        triggerReasonOverride = "近 45m 解锁频繁且正事 0 推进，直接开一局 15/45m 专注",
+                        forceStage = FeaturePushStage.FOCUS_LAUNCHPAD,
                     )
                 }
             } else if (todaySum.coreInvestedMin > YumaoPrefs.lastDriftCoreMin(this)) {
                 YumaoPrefs.updateDriftAnchor(this, now, todaySum.coreInvestedMin, todaySum.unlockCount)
-            }
-        }
-    }
-
-    private fun fireProactiveCard(
-        triggerReason: String,
-        forceKind: ProactiveCardKind?,
-        rescueMode: Boolean = false,
-    ) {
-        YumaoPrefs.setLastPopupDispatchedWallMs(this, System.currentTimeMillis())
-        RefreezeAlarmReceiver.triggerGentleChimeAndVibrate(this)
-        RefreezeAlarmReceiver.postPopupNotification(
-            this,
-            "⚡ 语锚轻守卫介入提醒",
-            triggerReason,
-        )
-        if (RefreezeAlarmReceiver.canDrawOverlays(this)) {
-            runCatching {
-                startActivity(
-                    Intent(this, ProactivePopupActivity::class.java).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                        putExtra(ProactivePopupActivity.EXTRA_TRIGGER_REASON, triggerReason)
-                        putExtra(ProactivePopupActivity.EXTRA_RESCUE_MODE, rescueMode)
-                        if (forceKind != null) {
-                            putExtra(ProactivePopupActivity.EXTRA_FORCE_KIND, forceKind.name)
-                        }
-                    },
-                )
             }
         }
     }

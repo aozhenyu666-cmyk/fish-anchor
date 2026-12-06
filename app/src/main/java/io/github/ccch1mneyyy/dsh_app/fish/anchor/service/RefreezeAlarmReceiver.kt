@@ -20,10 +20,12 @@ import android.os.VibratorManager
 import android.provider.Settings
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.R
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.BreakBankPolicy
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.FeaturePushStage
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveCardEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveCardKind
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FeaturePushActivity
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.MainActivity
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.ProactivePopupActivity
 import java.util.Calendar
@@ -88,13 +90,27 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                 app.stopService(Intent(app, MicroBlockService::class.java))
                 val reward = if (dur >= 40) BreakBankPolicy.REWARD_SESSION_45_MIN else BreakBankPolicy.REWARD_MICRO_15_20_MIN
                 val newBal = if (wasActive) YumaoPrefs.addBreakBankMinutes(app, reward) else YumaoPrefs.breakBankBalanceMin(app)
-                triggerGentleChimeAndVibrate(app)
-                postNotification(
-                    app,
-                    NOTIF_MICRO_DONE_ID,
-                    "⏰ 催命哨到点：$label（+${reward}m 存款）",
-                    "当前放风余额 ${newBal}m｜请花 30 秒切回语锚对话台（或进 Gemini）交草稿/口诀。",
-                )
+                val pm = app.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                val interactive = pm?.isInteractive ?: true
+                if (wasActive && interactive) {
+                    ProactivePushRouter.dispatchSmartPush(
+                        app,
+                        triggerReasonOverride = "专注完工入账 +${reward}m（余 ${newBal}m）！现场领放风或续下一局",
+                        forceStage = FeaturePushStage.BREAK_BANK_VAULT,
+                        depositBonusMin = reward,
+                    )
+                } else {
+                    if (wasActive) {
+                        YumaoPrefs.setPendingFeatureStage(app, FeaturePushStage.BREAK_BANK_VAULT.code)
+                    }
+                    triggerGentleChimeAndVibrate(app)
+                    postNotification(
+                        app,
+                        NOTIF_MICRO_DONE_ID,
+                        "⏰ 催命哨到点：$label（+${reward}m 存款）",
+                        "当前放风余额 ${newBal}m｜解锁或点击通知立即领放风/续下一局。",
+                    )
+                }
             }
             ACTION_SESSION_CHECKPOINT -> {
                 val now = System.currentTimeMillis()
@@ -128,12 +144,31 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
             }
             ACTION_NIGHT_REMINDER -> {
                 if (YumaoPrefs.nightReminderEnabled(app)) {
-                    postNotification(
-                        app,
-                        NOTIF_NIGHT_ID,
-                        "🌙 21:30 晚间对账与 72h 排雷时间",
-                        "点此回语锚用 3 分钟盘清今日 4 栏时长、72h 生存死线与明日第 1 个 15m 起手动作。",
-                    )
+                    val alreadySettled = YumaoPrefs.lastEveningSettlementDay(app) == YumaoDb.todayKey()
+                    if (!alreadySettled) {
+                        val pm = app.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                        val interactive = pm?.isInteractive ?: true
+                        if (interactive) {
+                            ProactivePushRouter.dispatchSmartPush(
+                                app,
+                                triggerReasonOverride = "21:30 晚间封账时间 · 30 秒锁好明早起手",
+                                forceStage = FeaturePushStage.EVENING_SETTLEMENT,
+                            )
+                        } else {
+                            YumaoPrefs.setPendingFeatureStage(app, FeaturePushStage.EVENING_SETTLEMENT.code)
+                            val eveningIntent = Intent(app, FeaturePushActivity::class.java).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                                putExtra(FeaturePushActivity.EXTRA_STAGE, FeaturePushStage.EVENING_SETTLEMENT.code)
+                                putExtra(FeaturePushActivity.EXTRA_TRIGGER_REASON, "21:30 晚间封账 · 30 秒锁好明早起手")
+                            }
+                            postPopupNotification(
+                                app,
+                                "🌙 21:30 晚间封账与明日锚定",
+                                "点击用 30 秒设定明日精力档位与明早第 1 个 15m 起手动作（+5m 存款）。",
+                                eveningIntent,
+                            )
+                        }
+                    }
                     scheduleNextNightReminder(app)
                 }
             }
@@ -164,22 +199,7 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                     }
                 } else {
                     YumaoPrefs.setPendingProactivePopupWallMs(app, 0L)
-                    YumaoPrefs.setLastPopupDispatchedWallMs(app, now)
-                    triggerGentleChimeAndVibrate(app)
-                    postPopupNotification(
-                        app,
-                        "⚡ 语锚 · 随机思考突击弹窗",
-                        "点击交出 1 句实质推理/微排程（禁止空话，或进 Gemini 辩论回传）",
-                    )
-                    if (canDrawOverlays(app)) {
-                        runCatching {
-                            app.startActivity(
-                                Intent(app, ProactivePopupActivity::class.java).apply {
-                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                                },
-                            )
-                        }
-                    }
+                    ProactivePushRouter.dispatchSmartPush(app)
                 }
                 scheduleNextProactivePopup(app)
             }
@@ -466,15 +486,21 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
         }
 
         @Suppress("DEPRECATION")
-        fun postPopupNotification(context: Context, title: String, text: String) {
+        fun postPopupNotification(
+            context: Context,
+            title: String,
+            text: String,
+            targetIntent: Intent? = null,
+        ) {
             ensureChannel(context)
             val nm = context.getSystemService(NotificationManager::class.java) ?: return
+            val resolvedIntent = (targetIntent ?: Intent(context, ProactivePopupActivity::class.java)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            }
             val openPi = PendingIntent.getActivity(
                 context,
                 NOTIF_PROACTIVE_ID,
-                Intent(context, ProactivePopupActivity::class.java).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                },
+                resolvedIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
             val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

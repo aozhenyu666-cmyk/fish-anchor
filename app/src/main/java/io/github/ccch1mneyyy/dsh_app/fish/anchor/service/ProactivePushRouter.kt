@@ -1,0 +1,156 @@
+package io.github.ccch1mneyyy.dsh_app.fish.anchor.service
+
+import android.content.Context
+import android.content.Intent
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.FeaturePushDeck
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.FeaturePushStage
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveCardEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveCardKind
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PushContext
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PushDestinationType
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PushRouteDecision
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RealWorldTaskEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FeaturePushActivity
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.ProactivePopupActivity
+import java.util.Calendar
+import java.util.TimeZone
+
+/**
+ * Unified Zero-Initiative Push Dispatcher:
+ * Routes alarms, unlock catch-ups, post-block completions, and idle-drift detections into either
+ * the 5 boutique interactive Feature-Push consoles or the 6 cognitive accountability cards.
+ */
+object ProactivePushRouter {
+
+    fun dispatchSmartPush(
+        context: Context,
+        triggerReasonOverride: String = "",
+        forceStage: FeaturePushStage? = null,
+        forceCognitiveKind: ProactiveCardKind? = null,
+        depositBonusMin: Int = 0,
+        rescueMode: Boolean = false,
+    ) {
+        val app = context.applicationContext ?: context
+        val db = YumaoDb.get(app)
+        val now = System.currentTimeMillis()
+        val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai")).apply { timeInMillis = now }
+        val today = YumaoDb.todayKey(now)
+        val todaySum = db.summarizeDays(1).firstOrNull()
+        val topReal = RealWorldTaskEngine.pickTopUrgentTask(db.listOpenRealTasks(20), now)
+        val hasUrgent24h = topReal != null && topReal.dueWallMs <= now + 24 * 3600_000L
+        val geminiMin = runCatching { GeminiLiveProbe.collectSnapshotSync(app).usage.todayMin }.getOrDefault(0)
+
+        val decision = when {
+            forceStage != null -> PushRouteDecision(
+                type = PushDestinationType.FEATURE_STAGE,
+                featureStage = forceStage,
+                historyKey = FeaturePushDeck.featureKey(forceStage),
+                triggerBadge = triggerReasonOverride.ifBlank { forceStage.subtitle },
+            )
+            forceCognitiveKind != null -> PushRouteDecision(
+                type = PushDestinationType.COGNITIVE_CARD,
+                cognitiveKind = forceCognitiveKind,
+                historyKey = FeaturePushDeck.cardKey(forceCognitiveKind),
+                triggerBadge = triggerReasonOverride.ifBlank { "主动思考突击 · ${forceCognitiveKind.label}" },
+            )
+            else -> FeaturePushDeck.selectNextPush(
+                PushContext(
+                    hourOfDay = cal.get(Calendar.HOUR_OF_DAY),
+                    todayCoreMin = todaySum?.coreInvestedMin ?: 0,
+                    todayGreyMin = todaySum?.effectiveGreyZoneMin ?: 0,
+                    geminiTodayMin = geminiMin,
+                    breakBankMin = YumaoPrefs.breakBankBalanceMin(app),
+                    hasUrgentRealTask24h = hasUrgent24h,
+                    morningKickoffDoneToday = YumaoPrefs.lastMorningKickoffDay(app) == today,
+                    eveningSettledToday = YumaoPrefs.lastEveningSettlementDay(app) == today,
+                    recentHistoryKeys = YumaoPrefs.recentPushHistory(app),
+                    rollSeed = (now / 1000L).toInt(),
+                ),
+            )
+        }
+
+        val reasonText = triggerReasonOverride.ifBlank { decision.triggerBadge }
+        YumaoPrefs.recordPushHistory(app, decision.historyKey)
+        YumaoPrefs.setLastPopupDispatchedWallMs(app, now)
+
+        val launchIntent = buildLaunchIntent(app, decision, reasonText, depositBonusMin, rescueMode)
+        val notifTitle = if (decision.type == PushDestinationType.FEATURE_STAGE && decision.featureStage != null) {
+            "⚡ 语锚 · ${decision.featureStage.label}"
+        } else {
+            "⚡ 语锚 · 主动思考突击"
+        }
+
+        RefreezeAlarmReceiver.triggerGentleChimeAndVibrate(app)
+        RefreezeAlarmReceiver.postPopupNotification(app, notifTitle, reasonText, launchIntent)
+
+        if (RefreezeAlarmReceiver.canDrawOverlays(app)) {
+            runCatching { app.startActivity(launchIntent) }
+        }
+    }
+
+    fun launchPendingIfAny(context: Context): Boolean {
+        val app = context.applicationContext ?: context
+        val now = System.currentTimeMillis()
+        val rules = YumaoDb.get(app).rulesMap()
+        if (ProactiveCardEngine.shouldSuppressPopup(
+                nowWallMs = now,
+                microBlockEndWallMs = YumaoPrefs.microBlockEndWallMs(app),
+                tempBreakEndWallMs = YumaoPrefs.tempUnfreezeUntilWallMs(app),
+                screenInteractive = true,
+                rules = rules,
+            )
+        ) {
+            return false
+        }
+
+        val pendingStageCode = YumaoPrefs.pendingFeatureStage(app)
+        if (pendingStageCode.isNotBlank()) {
+            YumaoPrefs.setPendingFeatureStage(app, "")
+            val stage = FeaturePushStage.fromCode(pendingStageCode)
+            dispatchSmartPush(
+                app,
+                triggerReasonOverride = "刚刚错过的「${stage.label}」已为你补推",
+                forceStage = stage,
+            )
+            return true
+        }
+
+        val pendingMs = YumaoPrefs.pendingProactivePopupWallMs(app)
+        if (pendingMs > 0L && (now - pendingMs) in 0L..(4 * 3600_000L)) {
+            YumaoPrefs.setPendingProactivePopupWallMs(app, 0L)
+            dispatchSmartPush(app, triggerReasonOverride = "熄屏期间错过的语锚直推，解锁即刻抵达")
+            return true
+        }
+        return false
+    }
+
+    private fun buildLaunchIntent(
+        app: Context,
+        decision: PushRouteDecision,
+        reasonText: String,
+        depositBonusMin: Int,
+        rescueMode: Boolean,
+    ): Intent {
+        return if (decision.type == PushDestinationType.FEATURE_STAGE && decision.featureStage != null) {
+            Intent(app, FeaturePushActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                putExtra(FeaturePushActivity.EXTRA_STAGE, decision.featureStage.code)
+                putExtra(FeaturePushActivity.EXTRA_TRIGGER_REASON, reasonText)
+                if (depositBonusMin > 0) {
+                    putExtra(FeaturePushActivity.EXTRA_DEPOSIT_BONUS_MIN, depositBonusMin)
+                }
+            }
+        } else {
+            Intent(app, ProactivePopupActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                putExtra(ProactivePopupActivity.EXTRA_TRIGGER_REASON, reasonText)
+                putExtra(ProactivePopupActivity.EXTRA_RESCUE_MODE, rescueMode)
+                if (decision.cognitiveKind != null) {
+                    putExtra(ProactivePopupActivity.EXTRA_FORCE_KIND, decision.cognitiveKind.name)
+                }
+            }
+        }
+    }
+}

@@ -26,6 +26,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AccountabilityEscalator
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AgentProtocol
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ApiProviderPresets
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EyeThemeMode
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.FeaturePushStage
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiLiveReport
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GovernanceRules
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LocalQuizImporter
@@ -40,6 +41,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorGuardianService
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.EntertainmentFreezeController
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.GeminiLiveProbe
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.MicroBlockService
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.ProactivePushRouter
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.RefreezeAlarmReceiver
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.UsageStatsCollector
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoApiAgent
@@ -295,7 +297,50 @@ class ToolHubActivity : Activity() {
                 .apply { bottomMargin = dp(10) },
         )
         statusCard.addView(
-            ClaudeTheme.makeTerracottaButton(this, "试弹预览 · 6 种弹窗形态").apply {
+            ClaudeTheme.makeEyebrow(this, dark, "主动推面节奏（无需打开 App 自动推功能到面前）").apply {
+                setPadding(0, dp(2), 0, dp(6))
+            },
+        )
+        val rulesNow = db.rulesMap()
+        val curMinGap = GovernanceRules.resolveInt(rulesNow, GovernanceRules.KEY_PROACTIVE_MIN_GAP_MIN, 45)
+        val highFreq = curMinGap <= 30
+        val paceRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        listOf(false to "常规节奏 · 45–85m", true to "高频接管 · 25–45m").forEachIndexed { idx, (isHigh, lbl) ->
+            val selected = (isHigh == highFreq)
+            val b = ClaudeTheme.makeStoneButton(this, dark, lbl).apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setPadding(dp(8), dp(7), dp(8), dp(7))
+                if (selected) {
+                    background = ClaudeTheme.buttonBackground(
+                        this@ToolHubActivity,
+                        ClaudeTheme.primaryCtaFill(dark),
+                        ClaudeTheme.primaryCtaPressed(dark),
+                    )
+                    setTextColor(ClaudeTheme.primaryCtaInk(dark))
+                }
+                setOnClickListener {
+                    if (!selected) {
+                        val minV = if (isHigh) "25" else "45"
+                        val maxV = if (isHigh) "45" else "85"
+                        db.updateRuleWithAudit(GovernanceRules.KEY_PROACTIVE_MIN_GAP_MIN, minV, "user", "切换推面频率")
+                        db.updateRuleWithAudit(GovernanceRules.KEY_PROACTIVE_MAX_GAP_MIN, maxV, "user", "切换推面频率")
+                        RefreezeAlarmReceiver.scheduleNextProactivePopup(this@ToolHubActivity)
+                        Toast.makeText(this@ToolHubActivity, "已切至「$lbl」并重新布防", Toast.LENGTH_SHORT).show()
+                        render()
+                    }
+                }
+            }
+            paceRow.addView(b, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                if (idx == 0) marginEnd = dp(6)
+            })
+        }
+        statusCard.addView(
+            paceRow,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                .apply { bottomMargin = dp(10) },
+        )
+        statusCard.addView(
+            ClaudeTheme.makeTerracottaButton(this, "全功能弹窗展厅（12 种形态预览）").apply {
                 setOnClickListener { showPopupGallerySheet() }
             },
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
@@ -426,28 +471,63 @@ class ToolHubActivity : Activity() {
         val dark = ClaudeTheme.isDark(this)
         ClaudeTheme.makeBottomSheetDialog(
             this,
-            title = "弹窗形态与视觉预览",
-            subtitle = "6 种独立设计弹窗均支持自由按返回键预览退场，不计入正式记录",
+            title = "全功能弹窗展厅（12 种形态预览）",
+            subtitle = "F1–F5 为功能直推台 · C1–C7 为思维与防逃逸验收卡（预览按返回键退出）",
         ) { col, dialog ->
-            data class PreviewItem(
+            data class GalleryEntry(
                 val idx: String,
                 val title: String,
                 val sub: String,
-                val kind: ProactiveCardKind?,
-                val preview: Boolean,
-                val rescue: Boolean = false,
+                val badge: String,
+                val onLaunch: () -> Unit,
             )
-            val items = listOf(
-                PreviewItem("00", "随机抽取正式思考卡", "按实际规则触发随机弹窗（需提交或急事延后）", null, false),
-                PreviewItem("01", "极简局中脉冲底卡", "45m 专注局第 10/20/30m 底部进度条与状态快选芯片", ProactiveCardKind.CHECKPOINT_10M, true),
-                PreviewItem("02", "考编闪测答题卡", "居中答题卡 · 带 A/B/C/D 选项徽标高亮条", ProactiveCardKind.QUIZ_FLASH, true),
-                PreviewItem("03", "现实事务工单卡", "左侧紧迫色条 · 拖延点数条 · 2 分钟起手卡片", ProactiveCardKind.REAL_TASK_PUSH, true),
-                PreviewItem("04", "用时照妖镜仪表盘", "2×2 实测分钟数仪表格 · 灰区/正事/解锁一目了然", ProactiveCardKind.USAGE_MIRROR, true),
-                PreviewItem("05", "苏格拉底辩论引号卡", "垂直语义竖线引语栏 · 三颗逻辑起手胶囊 + Gemini 辩论", ProactiveCardKind.DEBATE_CHALLENGE, true),
-                PreviewItem("06", "排程 / 72h 雷达卡", "双栏战役进度摘要 + 72h 盲区四项快选芯片", ProactiveCardKind.RADAR_CHECK, true),
-                PreviewItem("07", "低门槛破冰抢救态", "连续逃避或卡死时的 10m 破冰起手与卡因快选面板", ProactiveCardKind.SCHEDULE_COMMIT, true, rescue = true),
+            val entries = ArrayList<GalleryEntry>()
+            entries.add(
+                GalleryEntry("00", "智能上下文直推（实测）", "按当前时段/用时/历史自动决定推功能台还是思考卡", "实测") {
+                    ProactivePushRouter.dispatchSmartPush(this@ToolHubActivity, triggerReasonOverride = "手动试弹 · 智能上下文直推")
+                },
             )
-            items.forEachIndexed { i, item ->
+            FeaturePushStage.entries.forEachIndexed { i, st ->
+                entries.add(
+                    GalleryEntry("F${i + 1}", st.label, st.subtitle, "功能台") {
+                        startActivity(
+                            Intent(this@ToolHubActivity, FeaturePushActivity::class.java).apply {
+                                putExtra(FeaturePushActivity.EXTRA_STAGE, st.code)
+                                putExtra(FeaturePushActivity.EXTRA_PREVIEW_MODE, true)
+                                if (st == FeaturePushStage.BREAK_BANK_VAULT) {
+                                    putExtra(FeaturePushActivity.EXTRA_DEPOSIT_BONUS_MIN, 15)
+                                }
+                            },
+                        )
+                    },
+                )
+            }
+            data class CardPreview(val idx: String, val title: String, val sub: String, val kind: ProactiveCardKind, val rescue: Boolean = false)
+            val cardItems = listOf(
+                CardPreview("C1", "极简局中脉冲底卡", "45m 专注局第 10/20/30m 底部进度条与状态快选芯片", ProactiveCardKind.CHECKPOINT_10M),
+                CardPreview("C2", "考编闪测答题卡", "居中答题卡 · 带 A/B/C/D 选项徽标高亮条", ProactiveCardKind.QUIZ_FLASH),
+                CardPreview("C3", "现实事务工单卡", "左侧紧迫色条 · 拖延点数条 · 2 分钟起手卡片", ProactiveCardKind.REAL_TASK_PUSH),
+                CardPreview("C4", "用时照妖镜仪表盘", "2×2 实测分钟数仪表格 · 灰区/正事/解锁一目了然", ProactiveCardKind.USAGE_MIRROR),
+                CardPreview("C5", "苏格拉底辩论引号卡", "垂直语义竖线引语栏 · 三颗逻辑起手胶囊 + Gemini 辩论", ProactiveCardKind.DEBATE_CHALLENGE),
+                CardPreview("C6", "排程 / 72h 雷达卡", "双栏战役进度摘要 + 72h 盲区四项快选芯片", ProactiveCardKind.RADAR_CHECK),
+                CardPreview("C7", "低门槛破冰抢救态", "连续逃避或卡死时的 10m 破冰起手与卡因快选面板", ProactiveCardKind.SCHEDULE_COMMIT, rescue = true),
+            )
+            cardItems.forEach { ci ->
+                entries.add(
+                    GalleryEntry(ci.idx, ci.title, ci.sub, "思考卡") {
+                        startActivity(
+                            Intent(this@ToolHubActivity, ProactivePopupActivity::class.java).apply {
+                                putExtra(ProactivePopupActivity.EXTRA_FORCE_KIND, ci.kind.name)
+                                putExtra(ProactivePopupActivity.EXTRA_PREVIEW_MODE, true)
+                                putExtra(ProactivePopupActivity.EXTRA_TRIGGER_REASON, "视觉预览 · ${ci.title}")
+                                if (ci.rescue) putExtra(ProactivePopupActivity.EXTRA_RESCUE_MODE, true)
+                            },
+                        )
+                    },
+                )
+            }
+
+            entries.forEachIndexed { i, item ->
                 if (i > 0) col.addView(ClaudeTheme.makeHairlineDivider(this, dark))
                 col.addView(
                     ClaudeTheme.makeIndexedRowItem(
@@ -456,20 +536,10 @@ class ToolHubActivity : Activity() {
                         item.idx,
                         item.title,
                         item.sub,
-                        if (item.preview) "预览" else "实测",
+                        item.badge,
                     ) {
                         dialog.dismiss()
-                        val intent = Intent(this@ToolHubActivity, ProactivePopupActivity::class.java).apply {
-                            if (item.kind != null) putExtra(ProactivePopupActivity.EXTRA_FORCE_KIND, item.kind.name)
-                            if (item.preview) {
-                                putExtra(ProactivePopupActivity.EXTRA_PREVIEW_MODE, true)
-                                putExtra(ProactivePopupActivity.EXTRA_TRIGGER_REASON, "视觉预览 · ${item.title}")
-                            }
-                            if (item.rescue) {
-                                putExtra(ProactivePopupActivity.EXTRA_RESCUE_MODE, true)
-                            }
-                        }
-                        startActivity(intent)
+                        item.onLaunch()
                     },
                 )
             }
