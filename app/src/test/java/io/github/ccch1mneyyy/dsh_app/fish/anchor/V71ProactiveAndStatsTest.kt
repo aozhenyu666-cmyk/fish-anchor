@@ -124,7 +124,7 @@ class V71ProactiveAndStatsTest {
                 nowWallMs = now,
             ).kind
         }.toSet()
-        assertEquals(ProactiveCardKind.entries.toSet(), seenKinds)
+        assertEquals(ProactiveCardEngine.RANDOM_POOL.toSet(), seenKinds)
 
         // QUIZ_FLASH seed (= 3) safely falls back to DEBATE_CHALLENGE if no question supplied
         val fallbackCard = ProactiveCardEngine.pickRandomCard(

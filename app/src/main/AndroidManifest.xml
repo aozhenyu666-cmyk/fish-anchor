@@ -95,6 +95,7 @@
                 <action android:name="io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_NIGHT_REMINDER" />
                 <action android:name="io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_MICRO_BLOCK_DONE" />
                 <action android:name="io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_PROACTIVE_POPUP" />
+                <action android:name="io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_SESSION_CHECKPOINT" />
             </intent-filter>
         </receiver>
 

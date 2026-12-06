@@ -158,6 +158,17 @@ class ToolHubActivity : Activity() {
                 if (shReady) ClaudeTheme.okGreen() else ClaudeTheme.warnAmber(),
             ),
         )
+        statusCard.addView(
+            ClaudeTheme.makePillBadge(
+                this,
+                dark,
+                "🏦 放风存款余额：${YumaoPrefs.breakBankBalanceMin(this)}m（单App报备支取）",
+                ClaudeTheme.terracotta(),
+            ).apply {
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                    .apply { topMargin = dp(8) }
+            },
+        )
         if (!shReady) {
             statusCard.addView(
                 ClaudeTheme.makeMutedText(this, dark, "未连接 Shizuku 时所有统计/对话/催命哨照常运行；需启用冻结娱乐可点此打开 Shizuku。", 12.5f)

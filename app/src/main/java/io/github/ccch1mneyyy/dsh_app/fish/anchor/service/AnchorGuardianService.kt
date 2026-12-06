@@ -169,6 +169,29 @@ class AnchorGuardianService : Service() {
         if (pm?.isInteractive == false) return
         if (!UsageStatsCollector.hasUsageStatsAccess(this)) return
 
+        // Audit active declared single-app break for multi-app hopping violations
+        if (YumaoPrefs.tempUnfreezeUntilWallMs(this) > now && !YumaoPrefs.activeBreakPenaltyApplied(this)) {
+            val audit = UsageStatsCollector.auditActiveBreakHoppingSync(this)
+            if (audit != null && audit.violated) {
+                YumaoPrefs.markActiveBreakPenaltyApplied(this)
+                val rem = YumaoPrefs.addBreakBankMinutes(this, -audit.penaltyMin)
+                YumaoDb.get(this).saveMemory(
+                    kind = "fragment",
+                    title = "⚠️ 放风切屏违约罚扣 -${audit.penaltyMin}m",
+                    content = "${audit.reason} 当前放风存款余额 ${rem}m。",
+                )
+                main.post {
+                    RefreezeAlarmReceiver.triggerGentleChimeAndVibrate(this@AnchorGuardianService)
+                    RefreezeAlarmReceiver.postNotification(
+                        this@AnchorGuardianService,
+                        7209,
+                        "⚠️ 放风违约罚扣 -${audit.penaltyMin}m（余额 ${rem}m）",
+                        audit.reason,
+                    )
+                }
+            }
+        }
+
         val rules = YumaoDb.get(this).rulesMap()
         if (ProactiveCardEngine.shouldSuppressPopup(
                 nowWallMs = now,

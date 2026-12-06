@@ -19,10 +19,13 @@ import android.view.View
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.RadioButton
+import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AgentProtocol
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.BreakBankPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EnergyMode
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GovernanceRules
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveCardEngine
@@ -274,6 +277,7 @@ class MainActivity : Activity() {
         val db = YumaoDb.get(this)
         val c = db.activeCampaign()
         val now = System.currentTimeMillis()
+        val bankMin = YumaoPrefs.breakBankBalanceMin(this)
         val topReal = RealWorldTaskEngine.pickTopUrgentTask(db.listOpenRealTasks(10), now)
         val realAlert = if (topReal != null && topReal.dueWallMs <= now + 48 * 3600_000L) {
             val tag = RealWorldTaskEngine.formatUrgencyTag(topReal, now)
@@ -282,10 +286,10 @@ class MainActivity : Activity() {
         val task = c.task3dTitle.ifBlank { "先定今日 1 个 15m 起手动作" }
         val step = c.tomorrowFirstStep.ifBlank { "坐桌前翻开第 1 页并启动 15m 催命哨" }
         anchorSummaryTv.text = if (anchorExpanded) {
-            "📌 3日死任务：$task\n• 72h死线：${c.nearestDeadline.ifBlank { "待补充" }}\n• 起手动作：$step$realAlert（点击收起）"
+            "🏦 放风存款：${bankMin}m（仅限单App声明支取）\n📌 3日死任务：$task\n• 72h死线：${c.nearestDeadline.ifBlank { "待补充" }}\n• 起手动作：$step$realAlert（点击收起）"
         } else {
             val shortReal = if (realAlert.isNotEmpty()) "\n🚨 现实事：${topReal!!.title.take(16)} (${RealWorldTaskEngine.formatUrgencyTag(topReal, now)})" else ""
-            "📌 ${task.take(22)} ｜ 起手：${step.take(18)}（点击展开）$shortReal"
+            "🏦 存款${bankMin}m ｜ 📌 ${task.take(16)} ｜ 起手：${step.take(14)}$shortReal"
         }
     }
 
@@ -297,17 +301,22 @@ class MainActivity : Activity() {
         if (microEnd > now) {
             val sec = ((microEnd - now) / 1000L).toInt()
             val lbl = YumaoPrefs.microBlockLabel(this).ifBlank { "催命哨" }
-            parts.add("⏱ %02d:%02d $lbl".format(sec / 60, sec % 60))
+            val ckInt = YumaoPrefs.sessionCheckpointIntervalMin(this)
+            val prefix = if (ckInt > 0) "🎯45m局" else "⏱"
+            parts.add("$prefix %02d:%02d $lbl".format(sec / 60, sec % 60))
         }
         if (breakEnd > now) {
             val sec = ((breakEnd - now) / 1000L).toInt()
-            parts.add("🔓 放风倒计时 %02d:%02d".format(sec / 60, sec % 60))
+            val appLbl = YumaoPrefs.activeBreakLabel(this).ifBlank { "单App" }
+            val pur = YumaoPrefs.activeBreakPurpose(this).take(10)
+            val purStr = if (pur.isNotBlank()) "($pur)" else ""
+            parts.add("🔓 %02d:%02d $appLbl$purStr".format(sec / 60, sec % 60))
         }
         if (parts.isEmpty()) {
             timerBannerTv.visibility = View.GONE
         } else {
             timerBannerTv.visibility = View.VISIBLE
-            timerBannerTv.text = parts.joinToString("   ｜   ") + "（点击管理）"
+            timerBannerTv.text = parts.joinToString("  ｜  ") + "（点击管理）"
         }
     }
 
@@ -454,17 +463,171 @@ class MainActivity : Activity() {
         val defMin = GovernanceRules.resolveInt(db.rulesMap(), GovernanceRules.KEY_MICRO_DEFAULT_MIN, 20)
         val suggest1 = if (c.energyMode == EnergyMode.LOW_BATTERY) 15 else defMin
         val label = c.task3dTitle.ifBlank { c.name }.take(24)
+        val bankBal = YumaoPrefs.breakBankBalanceMin(this)
+
+        val options = arrayOf(
+            "🎯 开 45m 结构化局（每10m打点 · 完工+15m放风存款）",
+            "⏱️ 开 ${suggest1}m 催命哨微块（完工+5m放风存款）",
+            "🏦 支取放风存款（当前余额 ${bankBal}m · 须申报单App+目的）",
+        )
+        AlertDialog.Builder(this)
+            .setTitle("专注计时与放风银行（切屏不重置）")
+            .setItems(options) { _, which ->
+                when (which) {
+                    0 -> showStructuredSession45Dialog(label)
+                    1 -> {
+                        MicroBlockService.startOrResume(this, suggest1, label)
+                        refreshTimerBanner()
+                    }
+                    2 -> showWithdrawBreakDialog()
+                }
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun showStructuredSession45Dialog(defaultGoal: String) {
+        val dark = ClaudeTheme.isDark(this)
+        val dp = { v: Int -> ClaudeTheme.dp(this, v) }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(10), dp(18), dp(6))
+        }
+        val et = ClaudeTheme.makeEditText(this, dark, "这 45 分钟唯一死守目标（如：盘清资料分析2篇+改简历第1段）").apply {
+            setText(defaultGoal)
+            minLines = 2
+        }
+        box.addView(et)
+        AlertDialog.Builder(this)
+            .setTitle("🎯 开启 45m 结构化专注局（每10m验收）")
+            .setMessage("第10/20/30m将响铃弹出15秒短打点防走神，完工自动存入 +15m 放风存款。")
+            .setView(box)
+            .setPositiveButton("立刻开局") { _, _ ->
+                val goal = et.text.toString().trim().ifBlank { defaultGoal }
+                MicroBlockService.startOrResume(this, 45, goal, checkpointIntervalMin = 10)
+                refreshTimerBanner()
+                Toast.makeText(this, "45m专注局已启动，10m后首轮验收", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun showWithdrawBreakDialog() {
+        val db = YumaoDb.get(this)
+        val bal = YumaoPrefs.breakBankBalanceMin(this)
+        val rules = db.rulesMap()
+        val maxRule = GovernanceRules.resolveInt(rules, GovernanceRules.KEY_MAX_BREAK_MIN, 20).coerceIn(5, 45)
+        if (bal < BreakBankPolicy.MIN_WITHDRAW_MIN) {
+            AlertDialog.Builder(this)
+                .setTitle("🏦 放风存款余额不足 (${bal}m)")
+                .setMessage("满 ${BreakBankPolicy.MIN_WITHDRAW_MIN}m 起兑。\n• 完成 1 个 15-20m 微块：+${BreakBankPolicy.REWARD_MICRO_15_20_MIN}m\n• 完成 1 局 45m 结构化专注：+${BreakBankPolicy.REWARD_SESSION_45_MIN}m\n• 通过 1 次随机思考弹窗：+${BreakBankPolicy.REWARD_POPUP_THINK_MIN}m")
+                .setPositiveButton("明白了", null)
+                .show()
+            return
+        }
+
+        val blacklist = YumaoPrefs.blacklistPackages(this)
+        if (blacklist.isEmpty()) {
+            Toast.makeText(this, "娱乐黑名单为空，无需解冻", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val pm = packageManager
+        val appPairs = blacklist.map { pkg ->
+            val lbl = runCatching {
+                val ai = if (Build.VERSION.SDK_INT >= 33) {
+                    pm.getApplicationInfo(pkg, PackageManager.ApplicationInfoFlags.of(0))
+                } else {
+                    @Suppress("DEPRECATION")
+                    pm.getApplicationInfo(pkg, 0)
+                }
+                pm.getApplicationLabel(ai).toString()
+            }.getOrNull().orEmpty().ifBlank { pkg.substringAfterLast('.') }
+            pkg to lbl
+        }
+
+        val dark = ClaudeTheme.isDark(this)
+        val dp = { v: Int -> ClaudeTheme.dp(this, v) }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(10), dp(18), dp(6))
+        }
+        var selectedIdx = 0
+        val appBtn = ClaudeTheme.makeStoneButton(this, dark, "已选唯一App：${appPairs[0].second}（点击更换）").apply {
+            setOnClickListener {
+                val labels = appPairs.map { "${it.second} (${it.first})" }.toTypedArray()
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("选择本次唯一允许解冻的 App")
+                    .setSingleChoiceItems(labels, selectedIdx) { d, which ->
+                        selectedIdx = which
+                        text = "已选唯一App：${appPairs[which].second}（点击更换）"
+                        d.dismiss()
+                    }
+                    .show()
+            }
+        }
+        box.addView(appBtn)
+
+        val purposeEt = ClaudeTheme.makeEditText(this, dark, "写明具体干什么（例：看1集历史纪录片 / 打1局排位，禁写随便刷）").apply {
+            minLines = 2
+        }
+        box.addView(
+            purposeEt,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                .apply { topMargin = dp(8); bottomMargin = dp(8) },
+        )
+
+        val durOptions = listOf(5, 10, 15, 20).filter { it <= minOf(bal, maxRule) }.ifEmpty { listOf(5) }
+        var selectedDur = durOptions.last().coerceAtMost(15)
+        val rg = RadioGroup(this).apply { orientation = RadioGroup.HORIZONTAL }
+        durOptions.forEach { mins ->
+            val rb = RadioButton(this).apply {
+                text = "${mins}m"
+                id = View.generateViewId()
+                isChecked = (mins == selectedDur)
+                setOnClickListener { selectedDur = mins }
+            }
+            rg.addView(rb)
+        }
+        box.addView(rg)
 
         AlertDialog.Builder(this)
-            .setTitle("启动催命哨微块（切屏不重置、不锁屏）")
-            .setMessage("当前精力档【${c.energyMode.label}】 · 目标：$label")
-            .setPositiveButton("⏱️ 开 ${suggest1} 分钟") { _, _ ->
-                MicroBlockService.startOrResume(this, suggest1, label)
-                refreshTimerBanner()
-            }
-            .setNeutralButton("⏱️ 开 15 分钟保底") { _, _ ->
-                MicroBlockService.startOrResume(this, 15, label)
-                refreshTimerBanner()
+            .setTitle("🏦 申报单 App 支取放风（余额 ${bal}m）")
+            .setMessage("放风期间禁止中途切换其他娱乐 App，违约将自动扣减 ${BreakBankPolicy.HOP_PENALTY_MIN}m 存款。")
+            .setView(box)
+            .setPositiveButton("核验并开启单App放风") { _, _ ->
+                val (pkg, lbl) = appPairs[selectedIdx]
+                val purpose = purposeEt.text.toString().trim()
+                val check = BreakBankPolicy.evaluateWithdrawal(bal, selectedDur, maxRule, pkg, purpose)
+                if (!check.allowed) {
+                    Toast.makeText(this, check.reason, Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                YumaoPrefs.setBreakBankBalanceMin(this, check.remainingBankMin)
+                EntertainmentFreezeController.tempUnfreezeSingleAppForMinutes(
+                    context = this,
+                    targetPkg = pkg,
+                    targetLabel = lbl,
+                    minutes = check.grantedMin,
+                    purpose = purpose,
+                ) { _, statusMsg ->
+                    main.post {
+                        Toast.makeText(this@MainActivity, statusMsg, Toast.LENGTH_LONG).show()
+                        refreshAnchorBar()
+                        refreshTimerBanner()
+                    }
+                }
+                db.saveMemory(
+                    kind = "unlock_gemini",
+                    title = "单App放风 ${check.grantedMin}m -> $lbl",
+                    content = "目的：$purpose（余 ${check.remainingBankMin}m）",
+                )
+                db.appendChatMessage(
+                    role = "assistant",
+                    content = "🔓 已批准单 App 放风 ${check.grantedMin}m：【$lbl】$purpose（存款余 ${check.remainingBankMin}m；禁止切其他娱乐 App）",
+                    toolBadges = listOf("🔓 $lbl ${check.grantedMin}m", "🏦 余${check.remainingBankMin}m"),
+                    moodTag = "单App放风",
+                )
+                refreshAnchorBar(); refreshTimerBanner(); refreshChatList()
             }
             .setNegativeButton("取消", null)
             .show()

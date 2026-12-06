@@ -90,6 +90,8 @@ class ProactivePopupActivity : Activity() {
             urgentRealTask = topReal,
             nowWallMs = now,
             forceKind = forceKind,
+            sessionGoal = YumaoPrefs.microBlockLabel(this),
+            checkpointIndex = YumaoPrefs.sessionCheckpointsDone(this).coerceAtLeast(1),
         )
 
         val dp = { v: Int -> ClaudeTheme.dp(this, v) }
@@ -305,6 +307,9 @@ class ProactivePopupActivity : Activity() {
         }
 
         val actionRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        if (card.kind == ProactiveCardKind.CHECKPOINT_10M) {
+            actionRow.visibility = View.GONE
+        }
         actionRow.addView(
             ClaudeTheme.makeStoneButton(this, dark, "🎙️ 带题进 Gemini 辩论").apply {
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
@@ -374,6 +379,30 @@ class ProactivePopupActivity : Activity() {
         }
 
         val answer = inputEt.text.toString().trim()
+        if (card.kind == ProactiveCardKind.CHECKPOINT_10M) {
+            val check = AntiFluffValidator.validate(answer, minChars = card.minChars)
+            if (!check.passed) {
+                showErrorFeedback(check.reason)
+                return
+            }
+            val ckIdx = YumaoPrefs.sessionCheckpointsDone(this).coerceAtLeast(1)
+            val db = YumaoDb.get(this)
+            db.saveMemory(
+                kind = "micro_block",
+                title = "🎯 45m局 第${ckIdx}段 10m打点",
+                content = answer,
+            )
+            db.appendChatMessage(
+                role = "assistant",
+                content = "🎯 第 $ckIdx 个 10m 打点过关：$answer（继续下一段！）",
+                toolBadges = listOf("⏱ 10m验收过关"),
+                moodTag = "专注局打点",
+            )
+            Toast.makeText(this, "✓ 第 $ckIdx 个 10m 打点过关，继续专注下一段！", Toast.LENGTH_SHORT).show()
+            authorizedExit = true
+            finish()
+            return
+        }
         submitting = true
         submitBtn.isEnabled = false
         submitBtn.text = "裁判核验中…"

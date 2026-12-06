@@ -19,7 +19,9 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import android.provider.Settings
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.R
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.BreakBankPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveCardEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveCardKind
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.MainActivity
@@ -49,13 +51,26 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                     }
                 }
                 Handler(Looper.getMainLooper()).postDelayed({ finishOnce() }, 8_000L)
+                val audit = UsageStatsCollector.auditActiveBreakHoppingSync(app)
+                var penaltyNote = ""
+                if (audit != null && audit.violated && !YumaoPrefs.activeBreakPenaltyApplied(app)) {
+                    YumaoPrefs.markActiveBreakPenaltyApplied(app)
+                    val newBal = YumaoPrefs.addBreakBankMinutes(app, -audit.penaltyMin)
+                    YumaoDb.get(app).saveMemory(
+                        kind = "fragment",
+                        title = "⚠️ 放风结束审计扣款 -${audit.penaltyMin}m",
+                        content = "${audit.reason} 余额剩余 ${newBal}m。",
+                    )
+                    penaltyNote = "\n⚠️ ${audit.reason}"
+                }
+                YumaoPrefs.clearActiveBreakDeclaration(app)
                 YumaoPrefs.setTempUnfreezeUntilWallMs(app, 0L)
                 EntertainmentFreezeController.freezeBlacklist(app, "alarm_expired_refreeze") { ok, _ ->
                     try {
                         val text = if (ok) {
-                            "放风倒计时结束，已自动重新灰显挂起娱乐黑名单。"
+                            "放风倒计时结束，已自动重新灰显挂起娱乐黑名单。$penaltyNote"
                         } else {
-                            "放风已到点，但 Shizuku 离线未能自动复冻；点此查看详情或重连。"
+                            "放风已到点，但 Shizuku 离线未能自动复冻；点此查看详情或重连。$penaltyNote"
                         }
                         postNotification(app, NOTIF_REFREEZE_ID, "语锚 · 放风到期自动复冻", text)
                     } finally {
@@ -65,15 +80,51 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
             }
             ACTION_MICRO_BLOCK_DONE -> {
                 val label = YumaoPrefs.microBlockLabel(app).ifBlank { "微块计时" }
+                val dur = YumaoPrefs.microBlockDurationMin(app)
+                val wasActive = YumaoPrefs.microBlockEndWallMs(app) > 0L
                 YumaoPrefs.clearMicroBlockState(app)
+                YumaoPrefs.clearSessionCheckpointState(app)
+                cancelSessionCheckpointAlarm(app)
                 app.stopService(Intent(app, MicroBlockService::class.java))
+                val reward = if (dur >= 40) BreakBankPolicy.REWARD_SESSION_45_MIN else BreakBankPolicy.REWARD_MICRO_15_20_MIN
+                val newBal = if (wasActive) YumaoPrefs.addBreakBankMinutes(app, reward) else YumaoPrefs.breakBankBalanceMin(app)
                 triggerGentleChimeAndVibrate(app)
                 postNotification(
                     app,
                     NOTIF_MICRO_DONE_ID,
-                    "⏰ 催命哨到点：$label",
-                    "请花 30 秒切回语锚对话台（或进 Gemini）交一张草稿/说一句话避坑结论。",
+                    "⏰ 催命哨到点：$label（+${reward}m 存款）",
+                    "当前放风余额 ${newBal}m｜请花 30 秒切回语锚对话台（或进 Gemini）交草稿/口诀。",
                 )
+            }
+            ACTION_SESSION_CHECKPOINT -> {
+                val now = System.currentTimeMillis()
+                val microEnd = YumaoPrefs.microBlockEndWallMs(app)
+                val interval = YumaoPrefs.sessionCheckpointIntervalMin(app)
+                if (microEnd > now + 60_000L && interval > 0) {
+                    val doneCount = YumaoPrefs.sessionCheckpointsDone(app) + 1
+                    val nextWall = now + interval * 60_000L
+                    val hasAnother = nextWall < microEnd - 3 * 60_000L
+                    YumaoPrefs.setSessionCheckpointState(app, interval, if (hasAnother) nextWall else 0L, doneCount)
+                    if (hasAnother) {
+                        scheduleSessionCheckpointAlarm(app, nextWall)
+                    }
+                    val pm = app.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                    val interactive = pm?.isInteractive ?: true
+                    val reason = "🎯 45m专注局 · 第 $doneCount 个 ${interval}m 短期目标验收"
+                    triggerGentleChimeAndVibrate(app)
+                    postPopupNotification(app, reason, "花 15 秒打点报出本段实推进度（禁止长文），马上接下一段！")
+                    if (interactive && canDrawOverlays(app)) {
+                        runCatching {
+                            app.startActivity(
+                                Intent(app, ProactivePopupActivity::class.java).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                                    putExtra(ProactivePopupActivity.EXTRA_FORCE_KIND, ProactiveCardKind.CHECKPOINT_10M.name)
+                                    putExtra(ProactivePopupActivity.EXTRA_TRIGGER_REASON, reason)
+                                },
+                            )
+                        }
+                    }
+                }
             }
             ACTION_NIGHT_REMINDER -> {
                 if (YumaoPrefs.nightReminderEnabled(app)) {
@@ -149,12 +200,14 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
         const val ACTION_NIGHT_REMINDER = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_NIGHT_REMINDER"
         const val ACTION_MICRO_BLOCK_DONE = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_MICRO_BLOCK_DONE"
         const val ACTION_PROACTIVE_POPUP = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_PROACTIVE_POPUP"
+        const val ACTION_SESSION_CHECKPOINT = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_SESSION_CHECKPOINT"
 
         private const val CHANNEL_ID = "yumao_v7_alerts"
         private const val REQ_REFREEZE = 7101
         private const val REQ_NIGHT = 7102
         private const val REQ_MICRO_DONE = 7103
         private const val REQ_PROACTIVE_POPUP = 7104
+        private const val REQ_SESSION_CHECKPOINT = 7105
         private const val NOTIF_REFREEZE_ID = 7201
         private const val NOTIF_NIGHT_ID = 7202
         private const val NOTIF_MICRO_DONE_ID = 7203
@@ -265,6 +318,27 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
             val app = context.applicationContext ?: context
             val am = app.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
             runCatching { am.cancel(pendingIntentFor(app, ACTION_MICRO_BLOCK_DONE, REQ_MICRO_DONE)) }
+        }
+
+        fun scheduleSessionCheckpointAlarm(context: Context, triggerAtWallMs: Long) {
+            val app = context.applicationContext ?: context
+            val am = app.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+            val pi = pendingIntentFor(app, ACTION_SESSION_CHECKPOINT, REQ_SESSION_CHECKPOINT)
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && canScheduleExactAlarms(app)) {
+                    am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtWallMs, pi)
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtWallMs, pi)
+                } else {
+                    am.set(AlarmManager.RTC_WAKEUP, triggerAtWallMs, pi)
+                }
+            }
+        }
+
+        fun cancelSessionCheckpointAlarm(context: Context) {
+            val app = context.applicationContext ?: context
+            val am = app.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+            runCatching { am.cancel(pendingIntentFor(app, ACTION_SESSION_CHECKPOINT, REQ_SESSION_CHECKPOINT)) }
         }
 
         fun scheduleNextNightReminder(context: Context) {

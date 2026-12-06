@@ -86,6 +86,7 @@ object EntertainmentFreezeController {
             if (ok) {
                 isTempUnfrozen = false
                 YumaoPrefs.setTempUnfreezeUntilWallMs(app, 0L)
+                YumaoPrefs.clearActiveBreakDeclaration(app)
             }
             lastStatus = if (ok) "已静默冻结 ${targets.size} 个娱乐软件 ($reason)" else "冻结未完成 ($detail)"
             onDone?.invoke(ok, lastStatus)
@@ -96,6 +97,63 @@ object EntertainmentFreezeController {
      * Grants temporary unfreeze (`minutes`, bounded 1..45), pre-checking Shizuku online FIRST,
      * setting `setAlarmClock` exact refreeze, and storing `temp_unfreeze_until_wall_ms`.
      */
+    /**
+     * Unfreezes ONLY ONE declared entertainment package (`targetPkg`) while suspending all other
+     * blacklisted packages when Shizuku is online, or tracks the declaration + timer cleanly
+     * in Companion Mode when Shizuku is offline.
+     */
+    fun tempUnfreezeSingleAppForMinutes(
+        context: Context,
+        targetPkg: String,
+        targetLabel: String,
+        minutes: Int,
+        purpose: String,
+        onDone: ((Boolean, String) -> Unit)? = null,
+    ) {
+        val app = context.applicationContext ?: context
+        if (ProtectedAppPolicy.isConstitutionalProtected(targetPkg, app.packageName, YumaoPrefs.extraSafePackages(app))) {
+            // Protected apps are never frozen, still record break timer cleanly
+        }
+        val safeMin = minutes.coerceIn(1, 45)
+        val now = System.currentTimeMillis()
+        val untilWall = now + safeMin * 60_000L
+        YumaoPrefs.setActiveBreakDeclaration(app, targetPkg, targetLabel, purpose, now)
+        YumaoPrefs.setTempUnfreezeUntilWallMs(app, untilWall)
+        RefreezeAlarmReceiver.scheduleRefreezeAlarm(app, untilWall)
+
+        val (ready, _) = isShizukuReady()
+        if (!ready) {
+            isTempUnfrozen = true
+            lastStatus = "伴侣模式放风 ${safeMin}m：仅限 $targetLabel（$purpose）"
+            onDone?.invoke(true, lastStatus)
+            return
+        }
+
+        val allTargets = ProtectedAppPolicy.sanitizeFreezeTargets(
+            configuredBlacklist = YumaoPrefs.blacklistPackages(app),
+            ownPackage = app.packageName,
+            extraSafePkgs = YumaoPrefs.extraSafePackages(app) + YumaoPrefs.studyToolPackages(app),
+        )
+        val otherTargets = allTargets.filterNot { it == targetPkg }
+        exec.execute {
+            if (otherTargets.isNotEmpty()) {
+                ShizukuProbeClient.runShellCommand(app, ProtectedAppPolicy.buildSuspendShellCmd(otherTargets))
+            }
+            val (out, detail) = ShizukuProbeClient.runShellCommand(
+                app,
+                ProtectedAppPolicy.buildUnsuspendShellCmd(listOf(targetPkg)),
+            )
+            val ok = out != null && (out.contains("UNSUSPENDED:") || out.contains("NO_TARGETS"))
+            if (ok) {
+                isTempUnfrozen = true
+                lastStatus = "单App放风 ${safeMin}m：仅解冻 $targetLabel（其余黑名单保持灰显，$purpose）"
+            } else {
+                lastStatus = "单App放风执行失败 ($detail)"
+            }
+            onDone?.invoke(ok, lastStatus)
+        }
+    }
+
     fun tempUnfreezeForMinutes(
         context: Context,
         minutes: Int,
@@ -172,6 +230,7 @@ object EntertainmentFreezeController {
     fun unfreezeAllForRecovery(context: Context, reason: String, onDone: ((Boolean, String) -> Unit)? = null) {
         val app = context.applicationContext ?: context
         YumaoPrefs.setTempUnfreezeUntilWallMs(app, 0L)
+        YumaoPrefs.clearActiveBreakDeclaration(app)
         RefreezeAlarmReceiver.cancelRefreezeAlarm(app)
         val (ready, code) = isShizukuReady()
         if (!ready) {

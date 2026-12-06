@@ -3,6 +3,7 @@ package io.github.ccch1mneyyy.dsh_app.fish.anchor.data
 import android.content.Context
 import android.content.SharedPreferences
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorJson
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.BreakBankPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
 
 /**
@@ -141,6 +142,104 @@ object YumaoPrefs {
 
     fun setLastScreenOffWallMs(context: Context, wallMs: Long) {
         prefs(context).edit().putLong("last_screen_off_wall_ms", wallMs).apply()
+    }
+
+    // Break-time bank (earned via micro-blocks / 45m sessions / thinking popups)
+    fun breakBankBalanceMin(context: Context): Int =
+        prefs(context).getInt("break_bank_balance_min", 0).coerceIn(0, BreakBankPolicy.MAX_BANK_CAP_MIN)
+
+    fun setBreakBankBalanceMin(context: Context, mins: Int) {
+        prefs(context).edit()
+            .putInt("break_bank_balance_min", mins.coerceIn(0, BreakBankPolicy.MAX_BANK_CAP_MIN))
+            .apply()
+    }
+
+    fun addBreakBankMinutes(context: Context, deltaMin: Int): Int {
+        val cur = breakBankBalanceMin(context)
+        val next = if (deltaMin >= 0) {
+            BreakBankPolicy.earnMinutes(cur, deltaMin)
+        } else {
+            BreakBankPolicy.deductMinutes(cur, -deltaMin)
+        }
+        setBreakBankBalanceMin(context, next)
+        return next
+    }
+
+    // Single-app declared break tracking (to prevent silent multi-app hopping)
+    fun activeBreakPkg(context: Context): String =
+        prefs(context).getString("active_break_pkg", "").orEmpty()
+
+    fun activeBreakLabel(context: Context): String =
+        prefs(context).getString("active_break_label", "").orEmpty()
+
+    fun activeBreakPurpose(context: Context): String =
+        prefs(context).getString("active_break_purpose", "").orEmpty()
+
+    fun activeBreakStartWallMs(context: Context): Long =
+        prefs(context).getLong("active_break_start_wall_ms", 0L)
+
+    fun activeBreakPenaltyApplied(context: Context): Boolean =
+        prefs(context).getBoolean("active_break_penalty_applied", false)
+
+    fun setActiveBreakDeclaration(
+        context: Context,
+        pkg: String,
+        label: String,
+        purpose: String,
+        startWallMs: Long,
+    ) {
+        prefs(context).edit()
+            .putString("active_break_pkg", pkg.trim())
+            .putString("active_break_label", label.trim())
+            .putString("active_break_purpose", purpose.trim())
+            .putLong("active_break_start_wall_ms", startWallMs)
+            .putBoolean("active_break_penalty_applied", false)
+            .apply()
+    }
+
+    fun markActiveBreakPenaltyApplied(context: Context) {
+        prefs(context).edit().putBoolean("active_break_penalty_applied", true).apply()
+    }
+
+    fun clearActiveBreakDeclaration(context: Context) {
+        prefs(context).edit()
+            .putString("active_break_pkg", "")
+            .putString("active_break_label", "")
+            .putString("active_break_purpose", "")
+            .putLong("active_break_start_wall_ms", 0L)
+            .putBoolean("active_break_penalty_applied", false)
+            .apply()
+    }
+
+    // Structured 45m session with 10m short-term checkpoint state
+    fun sessionCheckpointIntervalMin(context: Context): Int =
+        prefs(context).getInt("session_checkpoint_interval_min", 0)
+
+    fun sessionNextCheckpointWallMs(context: Context): Long =
+        prefs(context).getLong("session_next_checkpoint_wall_ms", 0L)
+
+    fun sessionCheckpointsDone(context: Context): Int =
+        prefs(context).getInt("session_checkpoints_done", 0)
+
+    fun setSessionCheckpointState(
+        context: Context,
+        intervalMin: Int,
+        nextWallMs: Long,
+        doneCount: Int,
+    ) {
+        prefs(context).edit()
+            .putInt("session_checkpoint_interval_min", intervalMin)
+            .putLong("session_next_checkpoint_wall_ms", nextWallMs)
+            .putInt("session_checkpoints_done", doneCount)
+            .apply()
+    }
+
+    fun clearSessionCheckpointState(context: Context) {
+        prefs(context).edit()
+            .putInt("session_checkpoint_interval_min", 0)
+            .putLong("session_next_checkpoint_wall_ms", 0L)
+            .putInt("session_checkpoints_done", 0)
+            .apply()
     }
 
     // Lightweight OpenAI-compatible API settings

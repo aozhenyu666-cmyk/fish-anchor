@@ -9,6 +9,8 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Process
 import android.provider.Settings
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.BreakBankPolicy
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.BreakHopAudit
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DailyUsageSummary
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GovernanceRules
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
@@ -142,6 +144,26 @@ object UsageStatsCollector {
             ownPackage = app.packageName,
             workdayExemptStartHour = GovernanceRules.resolveInt(rules, GovernanceRules.KEY_WORKDAY_EXEMPT_START, 9),
             workdayExemptEndHour = GovernanceRules.resolveInt(rules, GovernanceRules.KEY_WORKDAY_EXEMPT_END, 18),
+        )
+    }
+
+    fun auditActiveBreakHoppingSync(context: Context): BreakHopAudit? {
+        val app = context.applicationContext ?: context
+        val declaredPkg = YumaoPrefs.activeBreakPkg(app)
+        val startWall = YumaoPrefs.activeBreakStartWallMs(app)
+        if (declaredPkg.isBlank() || startWall <= 0L) return null
+        if (!hasUsageStatsAccess(app)) return null
+        val usm = app.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager ?: return null
+        val now = System.currentTimeMillis()
+        if (now <= startWall) return null
+        val rawList = queryRawEvents(usm, (startWall - 60_000L).coerceAtLeast(0L), now) ?: return null
+        return BreakBankPolicy.auditBreakAppHopping(
+            events = rawList,
+            breakStartWall = startWall,
+            nowWall = now,
+            declaredPkg = declaredPkg,
+            blacklistPkgs = YumaoPrefs.blacklistPackages(app),
+            ownPackage = app.packageName,
         )
     }
 

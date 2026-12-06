@@ -12,6 +12,7 @@ enum class AgentToolType {
     UPDATE_APP_LIST,
     ADD_REAL_TASK,
     COMPLETE_REAL_TASK,
+    BANK_BREAK_MINUTES,
 }
 
 data class AgentToolCall(
@@ -40,6 +41,8 @@ data class AgentToolCall(
     val realTaskId: String = "",
     val realTaskTitle: String = "",
     val realTaskFirstStep: String = "",
+    val targetPkg: String = "",
+    val breakDeltaMin: Int = 0,
 )
 
 data class AgentDecision(
@@ -161,6 +164,8 @@ object AgentProtocol {
                 realTaskId = (am["taskId"] as? String)?.trim().orEmpty(),
                 realTaskTitle = (am["title"] as? String)?.trim().orEmpty(),
                 realTaskFirstStep = (am["firstStep"] as? String)?.trim().orEmpty(),
+                targetPkg = (am["targetPkg"] as? String)?.trim().orEmpty(),
+                breakDeltaMin = (am["deltaMin"] as? Number)?.toInt() ?: 0,
             )
         }
         return AgentDecision(reply = reply, moodTag = mood, toolCalls = calls)
@@ -341,7 +346,8 @@ $agenda
 1. `READ_DETAILED_USAGE`: `{"tool":"READ_DETAILED_USAGE","days":7}` —— 如需查前几天/本周趋势以判断用户是否连续滑坡，调用此工具获取多天逐 App 明细。
 2. `READ_CAMPAIGNS_AND_PLANS`: `{"tool":"READ_CAMPAIGNS_AND_PLANS"}` —— 查看全部战役与规划进度。
 3. `READ_ACTIVE_RULES`: `{"tool":"READ_ACTIVE_RULES"}` —— 查看完整条例与近期修改审计历史。
-4. `APPROVE_BREAK_PASS`: `{"tool":"APPROVE_BREAK_PASS","minutes":15,"reason":"交出实锤错因后放风"}` —— **仅在先核对今日客观用时与交付物且确实达标后才可批准！若用户刚开口讨放风且正事/AI极低或灰区超标、无实锤产出，严禁直接批准，必须用数据戳穿并给出15m内可交差的极小交换条件**。
+4. `APPROVE_BREAK_PASS`: `{"tool":"APPROVE_BREAK_PASS","minutes":15,"targetPkg":"com.ss.android.ugc.aweme","reason":"看2个关注的科普长视频"}` —— **严禁笼统放行全部娱乐，必须声明唯一 1 个娱乐 App (`targetPkg`) 与具体目的 (`reason`, ≥6字非套话)，且从【放风存款余额】扣减，余额不足 5m 一律拒批**。
+5. `BANK_BREAK_MINUTES`: `{"tool":"BANK_BREAK_MINUTES","deltaMin":10,"reason":"交出实锤错因/完成专注段奖励存款"}` —— 给用户放风存款记账加减（正数奖励/负数罚扣）。
 5. `UPDATE_GOVERNANCE_RULE`: `{"tool":"UPDATE_GOVERNANCE_RULE","ruleKey":"grey_zone_redline_min","ruleValue":"45","reason":"连续三天滑坡下调灰区红线","ruleDesc":"可选说明"}` —— 根据实际表现、家里突发事或上班变故，灵活上调或下调配额/红线/默认时长，或创建 `custom_*` 扩展规则（全部进审计日志）。
 6. `UPSERT_CAMPAIGN`: `{"tool":"UPSERT_CAMPAIGN","campaignName":"...","parentGoal":"...","deadlineDate":"yyyy-MM-dd","unitLabel":"题","energyMode":"normal|low|workday","task3dTitle":"...","targetUnits":60,"deltaUnits":5,"nearestDeadline":"...","tomorrowFirstStep":"..."}` —— 新建战役、切换精力档、更新3日死任务/死线/明日起点或累加进度。
 7. `SAVE_MEMORY_OR_FRAGMENT`: `{"tool":"SAVE_MEMORY_OR_FRAGMENT","memoryKind":"mistake_tip|risk_72h|fragment|review","memoryTitle":"标题","memoryContent":"正文要点"}` —— 沉淀口诀、72h 风险、碎片与复盘。

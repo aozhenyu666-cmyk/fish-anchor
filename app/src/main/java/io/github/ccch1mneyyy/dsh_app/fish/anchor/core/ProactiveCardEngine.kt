@@ -11,6 +11,7 @@ enum class ProactiveCardKind(val label: String) {
     QUIZ_FLASH("1题讲理突击"),
     RADAR_CHECK("72h 排雷核查"),
     REAL_TASK_PUSH("现实事务推进"),
+    CHECKPOINT_10M("10m 短期目标验收"),
 }
 
 data class ProactiveCard(
@@ -32,6 +33,9 @@ data class ProactiveCard(
  *   active micro-blocks or temporary approved breaks.
  */
 object ProactiveCardEngine {
+    val RANDOM_POOL: List<ProactiveCardKind> =
+        ProactiveCardKind.entries.filterNot { it == ProactiveCardKind.CHECKPOINT_10M }
+
     private val DEBATE_PROMPTS: List<Pair<String, String>> = listOf(
         "反例攻击测试" to "选一个你今天刚看的题型/知识点：如果把题干里【时间范围、单位或主体前提】改动一个条件，原来的解法会在哪一步直接失效？请写出前提变化与结果偏转。",
         "5分钟大白话费曼验收" to "假设面前坐着完全不懂行测/编程的外行朋友，用【因为…但是…所以核心关键在于…】三句话讲清楚你最近卡壳的一个机制，禁止丢术语。",
@@ -58,8 +62,10 @@ object ProactiveCardEngine {
         urgentRealTask: RealWorldTaskRow? = null,
         nowWallMs: Long = System.currentTimeMillis(),
         forceKind: ProactiveCardKind? = null,
+        sessionGoal: String = "",
+        checkpointIndex: Int = 1,
     ): ProactiveCard {
-        val kinds = ProactiveCardKind.entries
+        val kinds = RANDOM_POOL
         val startIdx = ((rollSeed % kinds.size) + kinds.size) % kinds.size
         val candidate = when {
             forceKind != null -> forceKind
@@ -157,6 +163,17 @@ object ProactiveCardEngine {
                     inputHint = "写一句完成实证、或写此刻 2 分钟最小物理起手（≥6字即可）",
                     minChars = 6,
                     realTask = t,
+                )
+            }
+            ProactiveCardKind.CHECKPOINT_10M -> {
+                val safeIdx = checkpointIndex.coerceAtLeast(1)
+                ProactiveCard(
+                    kind = ProactiveCardKind.CHECKPOINT_10M,
+                    badge = "45m专注局 · 第 $safeIdx 个 10m 验收",
+                    title = "10分钟短期目标快速打点",
+                    body = "本局 45m 目标：${sessionGoal.ifBlank { task3d.ifBlank { "当前任务" } }}\n\n【15秒防飘检验】过去 10 分钟你实际推进了哪一小步（具体题号/页码/段落/卡点）？不写长文，只报硬事实，马上继续下一段：",
+                    inputHint = "例：刚盘完资料分析第2篇前4题，卡在基期比重公式（≥10字）",
+                    minChars = 10,
                 )
             }
         }

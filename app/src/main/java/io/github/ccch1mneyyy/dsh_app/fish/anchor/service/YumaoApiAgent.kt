@@ -10,6 +10,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AgentToolCall
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AgentToolType
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorJson
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ApiProviderPresets
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.BreakBankPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EnergyMode
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GovernanceRules
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
@@ -162,6 +163,11 @@ object YumaoApiAgent {
             append("- 当前3日死任务：${c.task3dTitle}（进度 ${c.doneUnits}/${c.targetUnits} ${c.unitLabel}）\n")
             append("- 72h 最近死线：${c.nearestDeadline}\n")
             append("- 明日15m起点：${c.tomorrowFirstStep}\n")
+            append("- 🏦 放风存款余额：${YumaoPrefs.breakBankBalanceMin(app)}m（仅限单App申报支取，不可无存款放风）\n")
+            val activeBreakPkg = YumaoPrefs.activeBreakPkg(app)
+            if (activeBreakPkg.isNotBlank() && YumaoPrefs.tempUnfreezeUntilWallMs(app) > System.currentTimeMillis()) {
+                append("- 🔓 正在放风：${YumaoPrefs.activeBreakLabel(app)}（${YumaoPrefs.activeBreakPurpose(app)}）\n")
+            }
             append("- 今日已审批放风次数：${db.countTodayBreaks()} 次")
         }
         val usageReport = UsageStatsCollector.buildDetailedReportForAgent(app, days = 1)
@@ -242,20 +248,42 @@ object YumaoApiAgent {
                     } else {
                         val maxRule = GovernanceRules.resolveInt(rules, GovernanceRules.KEY_MAX_BREAK_MIN, 20).coerceIn(5, 45)
                         val defaultMin = GovernanceRules.resolveInt(rules, GovernanceRules.KEY_DEFAULT_BREAK_MIN, 15)
-                        val dur = (if (call.minutes > 0) call.minutes else defaultMin).coerceIn(1, maxRule)
-                        val (ready, code) = EntertainmentFreezeController.isShizukuReady()
-                        if (!ready) {
-                            badges.add("⚠️ 准许${dur}m但Shizuku未连($code)")
+                        val reqMin = if (call.minutes > 0) call.minutes else defaultMin
+                        val bal = YumaoPrefs.breakBankBalanceMin(app)
+                        val resolvedPair = resolveSingleBlacklistTarget(app, call.targetPkg, call.reason)
+                        val check = BreakBankPolicy.evaluateWithdrawal(
+                            currentBalance = bal,
+                            requestedMin = reqMin,
+                            maxSingleBreakMin = maxRule,
+                            targetPkg = resolvedPair?.first.orEmpty(),
+                            rawPurpose = call.reason,
+                        )
+                        if (!check.allowed) {
+                            badges.add("🛡️ 拒批：${check.reason.take(32)}")
                         } else {
-                            EntertainmentFreezeController.tempUnfreezeForMinutes(app, dur, call.reason.ifBlank { "agent_approved" })
+                            val (pkg, label) = resolvedPair!!
+                            YumaoPrefs.setBreakBankBalanceMin(app, check.remainingBankMin)
+                            EntertainmentFreezeController.tempUnfreezeSingleAppForMinutes(
+                                context = app,
+                                targetPkg = pkg,
+                                targetLabel = label,
+                                minutes = check.grantedMin,
+                                purpose = call.reason,
+                            )
                             db.saveMemory(
                                 kind = "unlock_gemini",
-                                title = "API参谋批复放风 ${dur}m",
-                                content = call.reason.ifBlank { "核验通过" },
+                                title = "放风 ${check.grantedMin}m -> $label (余${check.remainingBankMin}m)",
+                                content = call.reason,
                             )
-                            badges.add("🔓 已放风 ${dur}m（闹钟复冻）")
+                            badges.add("🔓 单App放风 $label ${check.grantedMin}m（余${check.remainingBankMin}m）")
                         }
                     }
+                }
+                AgentToolType.BANK_BREAK_MINUTES -> {
+                    val delta = call.breakDeltaMin.coerceIn(-30, 30)
+                    val newBal = YumaoPrefs.addBreakBankMinutes(app, delta)
+                    val sign = if (delta >= 0) "+$delta" else "$delta"
+                    badges.add("🏦 放风存款 ${sign}m（余额 ${newBal}m）")
                 }
                 AgentToolType.UPDATE_GOVERNANCE_RULE -> {
                     val (ok, msg) = db.updateRuleWithAudit(
@@ -457,7 +485,7 @@ object YumaoApiAgent {
                     .map { it.title }
             )
         val rulesMap = db.rulesMap()
-        val rulesSummary = "首轮放风门槛正事+AI>=${GovernanceRules.resolveInt(rulesMap, GovernanceRules.KEY_FIRST_BREAK_STUDY_MIN, 20)}m, 灰区红线${GovernanceRules.resolveInt(rulesMap, GovernanceRules.KEY_GREY_REDLINE_MIN, 60)}m, 上限${GovernanceRules.resolveInt(rulesMap, GovernanceRules.KEY_MAX_BREAK_MIN, 20)}m"
+        val rulesSummary = "🏦放风存款=${YumaoPrefs.breakBankBalanceMin(app)}m, 首轮门槛正事+AI>=${GovernanceRules.resolveInt(rulesMap, GovernanceRules.KEY_FIRST_BREAK_STUDY_MIN, 20)}m, 灰区红线${GovernanceRules.resolveInt(rulesMap, GovernanceRules.KEY_GREY_REDLINE_MIN, 60)}m, 上限${GovernanceRules.resolveInt(rulesMap, GovernanceRules.KEY_MAX_BREAK_MIN, 20)}m"
 
         val brief = AgentProtocol.buildExternalGeminiBrief(
             todayDay = today,
@@ -650,15 +678,16 @@ object YumaoApiAgent {
         commitScheduleStep: Boolean,
         note: String,
     ) {
+        val newBal = YumaoPrefs.addBreakBankMinutes(app, BreakBankPolicy.REWARD_POPUP_THINK_MIN)
         db.saveMemory(
             kind = "review",
-            title = "突击弹窗验收：$cardTitle",
-            content = "${userAnswer.trim()} | [$note]",
+            title = "突击弹窗验收：$cardTitle (+${BreakBankPolicy.REWARD_POPUP_THINK_MIN}m存款)",
+            content = "${userAnswer.trim()} | [$note | 存款余 ${newBal}m]",
         )
         db.appendChatMessage(
             role = "assistant",
-            content = "⚡ 主动思考弹窗已验收 [$cardTitle]：$userAnswer",
-            toolBadges = listOf("📝 已记入复盘"),
+            content = "⚡ 主动思考弹窗已验收 [$cardTitle]：$userAnswer（+${BreakBankPolicy.REWARD_POPUP_THINK_MIN}m 放风存款，余 ${newBal}m）",
+            toolBadges = listOf("📝 已记入复盘", "🏦 +${BreakBankPolicy.REWARD_POPUP_THINK_MIN}m存款"),
             moodTag = "主动突击",
         )
         if (commitScheduleStep) {
@@ -668,5 +697,42 @@ object YumaoApiAgent {
                 makeActive = true,
             )
         }
+    }
+
+    private fun resolveSingleBlacklistTarget(
+        app: Context,
+        rawPkgOrHint: String,
+        rawReason: String,
+    ): Pair<String, String>? {
+        val bl = YumaoPrefs.blacklistPackages(app)
+        if (bl.isEmpty()) return null
+        val pm = app.packageManager
+        val labeled = bl.map { pkg ->
+            val lbl = runCatching {
+                val ai = if (android.os.Build.VERSION.SDK_INT >= 33) {
+                    pm.getApplicationInfo(pkg, android.content.pm.PackageManager.ApplicationInfoFlags.of(0))
+                } else {
+                    @Suppress("DEPRECATION")
+                    pm.getApplicationInfo(pkg, 0)
+                }
+                pm.getApplicationLabel(ai).toString()
+            }.getOrNull().orEmpty().ifBlank { pkg.substringAfterLast('.') }
+            pkg to lbl
+        }
+        val query = rawPkgOrHint.trim()
+        if (query.isNotEmpty()) {
+            labeled.firstOrNull { (pkg, lbl) ->
+                pkg.equals(query, ignoreCase = true) ||
+                    pkg.contains(query, ignoreCase = true) ||
+                    lbl.contains(query, ignoreCase = true)
+            }?.let { return it }
+        }
+        if (rawReason.isNotBlank()) {
+            labeled.firstOrNull { (pkg, lbl) ->
+                rawReason.contains(lbl, ignoreCase = true) ||
+                    rawReason.contains(pkg.substringAfterLast('.'), ignoreCase = true)
+            }?.let { return it }
+        }
+        return null
     }
 }

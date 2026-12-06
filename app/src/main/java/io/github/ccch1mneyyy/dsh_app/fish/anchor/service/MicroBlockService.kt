@@ -13,6 +13,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.R
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.BreakBankPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.MainActivity
@@ -36,18 +37,22 @@ class MicroBlockService : Service() {
                 val label = YumaoPrefs.microBlockLabel(this@MicroBlockService).ifBlank { "催命哨微块" }
                 val dur = YumaoPrefs.microBlockDurationMin(this@MicroBlockService)
                 YumaoPrefs.clearMicroBlockState(this@MicroBlockService)
+                YumaoPrefs.clearSessionCheckpointState(this@MicroBlockService)
                 RefreezeAlarmReceiver.cancelMicroBlockAlarm(this@MicroBlockService)
+                RefreezeAlarmReceiver.cancelSessionCheckpointAlarm(this@MicroBlockService)
+                val reward = if (dur >= 40) BreakBankPolicy.REWARD_SESSION_45_MIN else BreakBankPolicy.REWARD_MICRO_15_20_MIN
+                val newBal = YumaoPrefs.addBreakBankMinutes(this@MicroBlockService, reward)
                 RefreezeAlarmReceiver.triggerGentleChimeAndVibrate(this@MicroBlockService)
                 YumaoDb.get(this@MicroBlockService).saveMemory(
                     kind = "micro_block",
-                    title = "微块完成：$label (${dur}m)",
-                    content = "催命哨按时响铃，请回对话台或 Gemini 交出物理进度。",
+                    title = "微块完成：$label (${dur}m | +${reward}m存款)",
+                    content = "催命哨按时响铃，自动累积 +${reward}m 放风存款（当前余额 ${newBal}m），请回对话台或 Gemini 交出物理进度。",
                 )
                 RefreezeAlarmReceiver.postNotification(
                     this@MicroBlockService,
                     7203,
-                    "⏰ 催命哨到点：$label",
-                    "请花 30 秒回语锚对话台（或点进 Gemini）交草稿/口诀。",
+                    "⏰ 催命哨到点：$label（+${reward}m 存款）",
+                    "当前放风余额 ${newBal}m｜请花 30 秒回语锚对话台（或点进 Gemini）交草稿/口诀。",
                 )
                 stopForegroundCompat()
                 stopSelf()
@@ -111,6 +116,8 @@ class MicroBlockService : Service() {
         val totalSec = (remainingMs / 1000L).toInt().coerceAtLeast(0)
         val mm = totalSec / 60
         val ss = totalSec % 60
+        val ckInterval = YumaoPrefs.sessionCheckpointIntervalMin(this)
+        val titlePrefix = if (ckInterval > 0) "🎯 45m专注局(每${ckInterval}m验收)" else "⏱ 催命哨运行中"
         val openPi = PendingIntent.getActivity(
             this,
             7301,
@@ -125,7 +132,7 @@ class MicroBlockService : Service() {
             Notification.Builder(this)
         }
         return b.setSmallIcon(R.drawable.ic_stat_live)
-            .setContentTitle("⏱ 催命哨运行中 · %02d:%02d".format(mm, ss))
+            .setContentTitle("$titlePrefix · %02d:%02d".format(mm, ss))
             .setContentText("当前微块：$label（切屏不重置，不强锁屏）")
             .setOngoing(true)
             .setContentIntent(openPi)
@@ -140,7 +147,12 @@ class MicroBlockService : Service() {
          * Starts a new micro-block if none is running; if one is already running, keeps existing
          * wall-clock deadline untouched (idempotent across screen switches).
          */
-        fun startOrResume(context: Context, durationMin: Int, label: String): Pair<Boolean, Long> {
+        fun startOrResume(
+            context: Context,
+            durationMin: Int,
+            label: String,
+            checkpointIntervalMin: Int = 0,
+        ): Pair<Boolean, Long> {
             val app = context.applicationContext ?: context
             val now = System.currentTimeMillis()
             val existingEnd = YumaoPrefs.microBlockEndWallMs(app)
@@ -148,10 +160,18 @@ class MicroBlockService : Service() {
             val targetEnd = if (alreadyActive) {
                 existingEnd
             } else {
-                val mins = durationMin.coerceIn(5, 45)
+                val mins = durationMin.coerceIn(5, 60)
                 val endWall = now + mins * 60_000L
                 YumaoPrefs.setMicroBlockState(app, endWall, label.ifBlank { "${mins}m 催命哨微块" }.take(60), mins)
                 RefreezeAlarmReceiver.scheduleMicroBlockAlarm(app, endWall)
+                if (checkpointIntervalMin > 0 && mins >= checkpointIntervalMin * 2) {
+                    val firstCkWall = now + checkpointIntervalMin * 60_000L
+                    YumaoPrefs.setSessionCheckpointState(app, checkpointIntervalMin, firstCkWall, 0)
+                    RefreezeAlarmReceiver.scheduleSessionCheckpointAlarm(app, firstCkWall)
+                } else {
+                    YumaoPrefs.clearSessionCheckpointState(app)
+                    RefreezeAlarmReceiver.cancelSessionCheckpointAlarm(app)
+                }
                 endWall
             }
             val svcIntent = Intent(app, MicroBlockService::class.java)
@@ -168,7 +188,9 @@ class MicroBlockService : Service() {
         fun stop(context: Context) {
             val app = context.applicationContext ?: context
             RefreezeAlarmReceiver.cancelMicroBlockAlarm(app)
+            RefreezeAlarmReceiver.cancelSessionCheckpointAlarm(app)
             YumaoPrefs.clearMicroBlockState(app)
+            YumaoPrefs.clearSessionCheckpointState(app)
             app.stopService(Intent(app, MicroBlockService::class.java))
         }
     }
