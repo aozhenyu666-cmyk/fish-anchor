@@ -27,6 +27,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveCard
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveCardEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveCardKind
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RealWorldTaskEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.MicroBlockService
@@ -66,9 +67,14 @@ class ProactivePopupActivity : Activity() {
         val tips = db.listMemories(kindFilter = "mistake_tip", limit = 6).map { it.content }
         val frags = db.listMemories(kindFilter = "fragment", limit = 6).filterNot { it.resolved }.map { it.title }
         val quizQ = db.pickNextQuizQuestion(emptySet())
+        val now = System.currentTimeMillis()
+        val topReal = RealWorldTaskEngine.pickTopUrgentTask(db.listOpenRealTasks(20), now)
+        val forceKind = intent?.getStringExtra(EXTRA_FORCE_KIND)
+            ?.let { raw -> ProactiveCardKind.entries.firstOrNull { it.name == raw } }
+        val triggerReason = intent?.getStringExtra(EXTRA_TRIGGER_REASON).orEmpty().trim()
 
         card = ProactiveCardEngine.pickRandomCard(
-            rollSeed = (System.currentTimeMillis() / 1000L).toInt(),
+            rollSeed = (now / 1000L).toInt(),
             campaignName = c.name,
             task3d = c.task3dTitle,
             doneUnits = c.doneUnits,
@@ -81,6 +87,9 @@ class ProactivePopupActivity : Activity() {
             recentMistakeTips = tips,
             unresolvedFragments = frags,
             quizQuestion = quizQ,
+            urgentRealTask = topReal,
+            nowWallMs = now,
+            forceKind = forceKind,
         )
 
         val dp = { v: Int -> ClaudeTheme.dp(this, v) }
@@ -95,6 +104,14 @@ class ProactivePopupActivity : Activity() {
         }
 
         val box = ClaudeTheme.makeCard(this, dark)
+        if (triggerReason.isNotEmpty()) {
+            box.addView(
+                ClaudeTheme.makePillBadge(this, dark, "🔔 触发来源：$triggerReason", ClaudeTheme.warnAmber()).apply {
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                        .apply { bottomMargin = dp(8) }
+                },
+            )
+        }
         box.addView(
             ClaudeTheme.makePillBadge(this, dark, card.badge, ClaudeTheme.terracotta()).apply {
                 layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
@@ -173,11 +190,107 @@ class ProactivePopupActivity : Activity() {
         submitBtn = ClaudeTheme.makeTerracottaButton(this, "提交实质思考并验收").apply {
             setOnClickListener { handleSubmit(inputEt, todaySum?.toBriefLine().orEmpty()) }
         }
-        box.addView(
-            submitBtn,
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-                .apply { bottomMargin = dp(8) },
-        )
+        if (card.kind == ProactiveCardKind.REAL_TASK_PUSH && card.realTask != null) {
+            val task = card.realTask!!
+            submitBtn.visibility = View.GONE
+            box.addView(
+                ClaudeTheme.makeTerracottaButton(this, "🚀 立刻干 2 分钟起手 + 开 15m 哨").apply {
+                    setOnClickListener {
+                        MicroBlockService.startOrResume(this@ProactivePopupActivity, 15, "现实事：${task.title.take(16)}")
+                        YumaoDb.get(this@ProactivePopupActivity).saveMemory(
+                            kind = "fragment",
+                            title = "🚀 启动现实事务：${task.title.take(24)}",
+                            content = inputEt.text.toString().trim().ifBlank { task.firstStep },
+                        )
+                        RefreezeAlarmReceiver.scheduleNextProactivePopup(this@ProactivePopupActivity)
+                        Toast.makeText(this@ProactivePopupActivity, "已启动 15m 催命哨：先做「${task.firstStep.take(18)}」", Toast.LENGTH_LONG).show()
+                        authorizedExit = true
+                        finish()
+                    }
+                },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                    .apply { bottomMargin = dp(8) },
+            )
+            box.addView(
+                ClaudeTheme.makeInkButton(this, dark, "✅ 已办完（记实证销账）").apply {
+                    setOnClickListener {
+                        val note = inputEt.text.toString().trim()
+                        if (note.length < 6) {
+                            showErrorFeedback("请至少写 6 字完成实证（如“已缴清电费120元”或“已打包病历”）再销账。")
+                            return@setOnClickListener
+                        }
+                        YumaoDb.get(this@ProactivePopupActivity).completeRealWorldTask(task.id, note)
+                        RefreezeAlarmReceiver.scheduleNextProactivePopup(this@ProactivePopupActivity)
+                        Toast.makeText(this@ProactivePopupActivity, "已销账现实事务", Toast.LENGTH_SHORT).show()
+                        authorizedExit = true
+                        finish()
+                    }
+                },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                    .apply { bottomMargin = dp(8) },
+            )
+            val realSecondaryRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            realSecondaryRow.addView(
+                ClaudeTheme.makeStoneButton(this, dark, "📅 明确改期").apply {
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                    setOnClickListener {
+                        val cal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Shanghai")).apply {
+                            timeInMillis = System.currentTimeMillis()
+                        }
+                        val nextDueMs: Long
+                        val nextLabel: String
+                        if (cal.get(java.util.Calendar.HOUR_OF_DAY) >= 19) {
+                            cal.add(java.util.Calendar.DAY_OF_MONTH, 1)
+                            cal.set(java.util.Calendar.HOUR_OF_DAY, 9)
+                            cal.set(java.util.Calendar.MINUTE, 0)
+                            cal.set(java.util.Calendar.SECOND, 0)
+                            cal.set(java.util.Calendar.MILLISECOND, 0)
+                            nextDueMs = cal.timeInMillis
+                            nextLabel = "明早 09:00"
+                        } else {
+                            nextDueMs = System.currentTimeMillis() + 4 * 3600_000L
+                            cal.timeInMillis = nextDueMs
+                            nextLabel = "今天 %02d:%02d".format(cal.get(java.util.Calendar.HOUR_OF_DAY), cal.get(java.util.Calendar.MINUTE))
+                        }
+                        YumaoDb.get(this@ProactivePopupActivity).deferRealWorldTask(
+                            task.id,
+                            nextDueMs,
+                            nextLabel,
+                            inputEt.text.toString().trim().ifBlank { "弹窗明确改期" },
+                        )
+                        RefreezeAlarmReceiver.scheduleNextProactivePopup(this@ProactivePopupActivity)
+                        Toast.makeText(this@ProactivePopupActivity, "已明确改期至 $nextLabel", Toast.LENGTH_SHORT).show()
+                        authorizedExit = true
+                        finish()
+                    }
+                },
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) },
+            )
+            realSecondaryRow.addView(
+                ClaudeTheme.makeStoneButton(this, dark, "🗑️ 战略放弃").apply {
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                    setOnClickListener {
+                        YumaoDb.get(this@ProactivePopupActivity).dropRealWorldTask(task.id, "弹窗主动止损放弃")
+                        RefreezeAlarmReceiver.scheduleNextProactivePopup(this@ProactivePopupActivity)
+                        Toast.makeText(this@ProactivePopupActivity, "已战略放弃，释放工作记忆", Toast.LENGTH_SHORT).show()
+                        authorizedExit = true
+                        finish()
+                    }
+                },
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+            )
+            box.addView(
+                realSecondaryRow,
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                    .apply { bottomMargin = dp(8) },
+            )
+        } else {
+            box.addView(
+                submitBtn,
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                    .apply { bottomMargin = dp(8) },
+            )
+        }
 
         if (card.kind == ProactiveCardKind.SCHEDULE_COMMIT) {
             box.addView(
@@ -317,5 +430,10 @@ class ProactivePopupActivity : Activity() {
     private fun showErrorFeedback(msg: String) {
         feedbackTv.visibility = View.VISIBLE
         feedbackTv.text = msg
+    }
+
+    companion object {
+        const val EXTRA_FORCE_KIND = "force_kind"
+        const val EXTRA_TRIGGER_REASON = "trigger_reason"
     }
 }

@@ -26,8 +26,10 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AgentProtocol
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EnergyMode
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GovernanceRules
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveCardEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RealWorldTaskEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorGuardianService
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.EntertainmentFreezeController
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.MicroBlockService
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.RefreezeAlarmReceiver
@@ -76,6 +78,7 @@ class MainActivity : Activity() {
         if (YumaoPrefs.nextProactivePopupWallMs(this) <= System.currentTimeMillis()) {
             RefreezeAlarmReceiver.scheduleNextProactivePopup(this)
         }
+        AnchorGuardianService.startIfEnabled(this)
         EntertainmentFreezeController.checkAndEnforceOverdueRefreeze(this)
 
         val dp = { v: Int -> ClaudeTheme.dp(this, v) }
@@ -268,13 +271,21 @@ class MainActivity : Activity() {
     }
 
     private fun refreshAnchorBar() {
-        val c = YumaoDb.get(this).activeCampaign()
+        val db = YumaoDb.get(this)
+        val c = db.activeCampaign()
+        val now = System.currentTimeMillis()
+        val topReal = RealWorldTaskEngine.pickTopUrgentTask(db.listOpenRealTasks(10), now)
+        val realAlert = if (topReal != null && topReal.dueWallMs <= now + 48 * 3600_000L) {
+            val tag = RealWorldTaskEngine.formatUrgencyTag(topReal, now)
+            "\n🚨 现实事[$tag]：${topReal.title.take(18)} · 起手：${topReal.firstStep.take(18)}"
+        } else ""
         val task = c.task3dTitle.ifBlank { "先定今日 1 个 15m 起手动作" }
         val step = c.tomorrowFirstStep.ifBlank { "坐桌前翻开第 1 页并启动 15m 催命哨" }
         anchorSummaryTv.text = if (anchorExpanded) {
-            "📌 3日死任务：$task\n• 72h死线：${c.nearestDeadline.ifBlank { "待补充" }}\n• 起手动作：$step（点击收起）"
+            "📌 3日死任务：$task\n• 72h死线：${c.nearestDeadline.ifBlank { "待补充" }}\n• 起手动作：$step$realAlert（点击收起）"
         } else {
-            "📌 ${task.take(22)} ｜ 起手：${step.take(18)}（点击展开）"
+            val shortReal = if (realAlert.isNotEmpty()) "\n🚨 现实事：${topReal!!.title.take(16)} (${RealWorldTaskEngine.formatUrgencyTag(topReal, now)})" else ""
+            "📌 ${task.take(22)} ｜ 起手：${step.take(18)}（点击展开）$shortReal"
         }
     }
 
@@ -487,6 +498,54 @@ class MainActivity : Activity() {
     }
 
     private fun showImportOrFragmentDialog() {
+        val clipText = readClipboardSafely()
+        if (clipText.contains("语锚指令")) {
+            showImportAndFragmentEditor(clipText)
+            return
+        }
+        val items = arrayOf(
+            "📌 3秒记1件现实事（自动识时间/拆2分钟起手）",
+            "📥 粘贴核销外部 Gemini【语锚指令】",
+            "📝 随手记 1 句普通碎片",
+        )
+        AlertDialog.Builder(this)
+            .setTitle("快速记录与指令导入")
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> showQuickRealTaskDialog()
+                    1 -> showImportAndFragmentEditor(clipText)
+                    else -> showImportAndFragmentEditor("")
+                }
+            }
+            .show()
+    }
+
+    private fun showQuickRealTaskDialog() {
+        val dark = ClaudeTheme.isDark(this)
+        val dp = { v: Int -> ClaudeTheme.dp(this, v) }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(10), dp(18), dp(6))
+        }
+        val edit = ClaudeTheme.makeEditText(this, dark, "一句话输入（例：明天下午3点带爸复诊 / 周五前缴社保）").apply {
+            minLines = 2
+        }
+        box.addView(edit)
+        AlertDialog.Builder(this)
+            .setTitle("📌 3秒防爆雷录入")
+            .setView(box)
+            .setPositiveButton("立刻拆出2分钟起手") { _, _ ->
+                val raw = edit.text.toString().trim()
+                if (raw.isEmpty()) return@setPositiveButton
+                val row = YumaoDb.get(this).addRealWorldTask(raw)
+                refreshAnchorBar()
+                Toast.makeText(this, "已锁定[${row.dueLabel}]｜2分钟起手：${row.firstStep.take(24)}", Toast.LENGTH_LONG).show()
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun showImportAndFragmentEditor(prefill: String) {
         val dark = ClaudeTheme.isDark(this)
         val dp = { v: Int -> ClaudeTheme.dp(this, v) }
         val box = LinearLayout(this).apply {
@@ -495,8 +554,7 @@ class MainActivity : Activity() {
         }
         val edit = ClaudeTheme.makeEditText(this, dark, "粘贴外部 Gemini 回复 /【语锚指令】或直接记 1 句碎片…").apply {
             minLines = 3
-            val clipText = readClipboardSafely()
-            if (clipText.contains("语锚指令")) setText(clipText)
+            if (prefill.isNotEmpty()) setText(prefill)
         }
         box.addView(edit)
 

@@ -169,10 +169,15 @@ object YumaoApiAgent {
             val bound = if (r.minBound != null && r.maxBound != null) " [${r.minBound}..${r.maxBound}]" else ""
             "• ${r.key}=${r.valueStr}$bound (${r.description})"
         }
-        val memoriesText = db.listMemories(limit = 12).joinToString("\n") { m ->
-            val st = if (m.resolved) "已结" else "待办"
-            "• [${m.kind}/$st] ${m.title}：${m.content.take(100)}"
-        }.ifBlank { "暂无历史记忆" }
+        val realBrief = db.buildRealTasksBriefForAgent()
+        val memoriesText = buildString {
+            append("【未结现实事务（务必盯防拖延或遗忘）】\n").append(realBrief).append("\n\n")
+            val memLines = db.listMemories(limit = 12).joinToString("\n") { m ->
+                val st = if (m.resolved) "已结" else "待办"
+                "• [${m.kind}/$st] ${m.title}：${m.content.take(100)}"
+            }.ifBlank { "暂无历史记忆" }
+            append(memLines)
+        }
 
         return AgentProtocol.buildAgentSystemPrompt(
             campaignSummary = campaignSummary,
@@ -337,6 +342,24 @@ object YumaoApiAgent {
                         }
                     }
                 }
+                AgentToolType.ADD_REAL_TASK -> {
+                    val rawTitle = call.realTaskTitle.ifBlank { call.reason }.trim()
+                    if (rawTitle.isNotEmpty()) {
+                        val row = db.addRealWorldTask(rawInput = rawTitle, firstStepOverride = call.realTaskFirstStep)
+                        badges.add("📌 登记现实事(${row.dueLabel})")
+                    }
+                }
+                AgentToolType.COMPLETE_REAL_TASK -> {
+                    val openList = db.listOpenRealTasks(20)
+                    val matched = openList.firstOrNull { it.id == call.realTaskId }
+                        ?: openList.firstOrNull {
+                            call.realTaskTitle.isNotBlank() && it.title.contains(call.realTaskTitle, ignoreCase = true)
+                        }
+                    if (matched != null) {
+                        db.completeRealWorldTask(matched.id, call.reason.ifBlank { "Agent核销" })
+                        badges.add("✅ 销账现实事：${matched.title.take(12)}")
+                    }
+                }
                 else -> Unit
             }
         }
@@ -427,9 +450,12 @@ object YumaoApiAgent {
         val hour = cal.get(Calendar.HOUR_OF_DAY)
         val today = YumaoDb.todayKey(cal.timeInMillis)
         val usageReport = UsageStatsCollector.buildDetailedReportForAgent(app, days = 1)
-        val frags = db.listMemories(kindFilter = "fragment", limit = 6)
-            .filterNot { it.resolved }
-            .map { it.title }
+        val frags = (
+            db.listOpenRealTasks(4).map { "现实事[${it.dueLabel}]：${it.title}" } +
+                db.listMemories(kindFilter = "fragment", limit = 4)
+                    .filterNot { it.resolved }
+                    .map { it.title }
+            )
         val rulesMap = db.rulesMap()
         val rulesSummary = "首轮放风门槛正事+AI>=${GovernanceRules.resolveInt(rulesMap, GovernanceRules.KEY_FIRST_BREAK_STUDY_MIN, 20)}m, 灰区红线${GovernanceRules.resolveInt(rulesMap, GovernanceRules.KEY_GREY_REDLINE_MIN, 60)}m, 上限${GovernanceRules.resolveInt(rulesMap, GovernanceRules.KEY_MAX_BREAK_MIN, 20)}m"
 

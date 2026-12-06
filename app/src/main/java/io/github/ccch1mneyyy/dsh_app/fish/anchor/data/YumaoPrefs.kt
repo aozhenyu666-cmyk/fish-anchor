@@ -122,6 +122,27 @@ object YumaoPrefs {
         prefs(context).edit().putLong("pending_proactive_popup_wall_ms", wallMs).apply()
     }
 
+    fun guardianEnabled(context: Context): Boolean =
+        prefs(context).getBoolean("guardian_enabled", true)
+
+    fun setGuardianEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean("guardian_enabled", enabled).apply()
+    }
+
+    fun lastGreyLeakPopupWallMs(context: Context): Long =
+        prefs(context).getLong("last_grey_leak_popup_wall_ms", 0L)
+
+    fun setLastGreyLeakPopupWallMs(context: Context, wallMs: Long) {
+        prefs(context).edit().putLong("last_grey_leak_popup_wall_ms", wallMs).apply()
+    }
+
+    fun lastScreenOffWallMs(context: Context): Long =
+        prefs(context).getLong("last_screen_off_wall_ms", 0L)
+
+    fun setLastScreenOffWallMs(context: Context, wallMs: Long) {
+        prefs(context).edit().putLong("last_screen_off_wall_ms", wallMs).apply()
+    }
+
     // Lightweight OpenAI-compatible API settings
     fun apiBaseUrl(context: Context): String =
         prefs(context).getString("api_base_url", "https://api.deepseek.com/v1").orEmpty()

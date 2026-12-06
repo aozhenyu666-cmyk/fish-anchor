@@ -52,6 +52,7 @@ object GovernanceRules {
     const val KEY_DAILY_BREAK_CAP = "daily_break_cap"
     const val KEY_GREY_WARN_MIN = "grey_zone_warn_min"
     const val KEY_GREY_REDLINE_MIN = "grey_zone_redline_min"
+    const val KEY_GREY_LEAK_SNIPER_MIN = "grey_leak_sniper_min"
     const val KEY_WORKDAY_EXEMPT_START = "workday_exempt_start_hour"
     const val KEY_WORKDAY_EXEMPT_END = "workday_exempt_end_hour"
     const val KEY_MICRO_DEFAULT_MIN = "micro_block_default_min"
@@ -191,6 +192,13 @@ object GovernanceRules {
             minBound = 18,
             maxBound = 23,
             description = "主动弹窗截止小时 (0-23)",
+        ),
+        GovernanceRuleEntry(
+            key = KEY_GREY_LEAK_SNIPER_MIN,
+            valueStr = "25",
+            minBound = 15,
+            maxBound = 60,
+            description = "近35分钟内非白班灰区连续漏电狙击阈值（分钟）",
         ),
         GovernanceRuleEntry(
             key = KEY_CUSTOM_NOTES,

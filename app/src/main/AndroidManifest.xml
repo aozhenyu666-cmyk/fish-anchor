@@ -75,6 +75,15 @@
                 android:value="Idempotent 15-20 minute micro-block chime timer without locking the screen" />
         </service>
 
+        <service
+            android:name=".service.AnchorGuardianService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Screen unlock catch-up and lightweight grey-zone leak sniping without AccessibilityService" />
+        </service>
+
         <receiver
             android:name=".service.RefreezeAlarmReceiver"
             android:exported="true">

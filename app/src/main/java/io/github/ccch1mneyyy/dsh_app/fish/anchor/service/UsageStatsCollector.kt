@@ -11,6 +11,7 @@ import android.os.Process
 import android.provider.Settings
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DailyUsageSummary
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GovernanceRules
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RawUsageEvent
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UsageModels
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
@@ -96,16 +97,12 @@ object UsageStatsCollector {
     fun collectRecentDaysOnDemand(context: Context): DailyUsageSummary? =
         collectRecentDaysSync(context, daysBack = 6)
 
-    private fun collectWindow(
-        app: Context,
+    private fun queryRawEvents(
         usm: UsageStatsManager,
-        db: YumaoDb,
-        dayKey: String,
-        dayStartWall: Long,
-        dayEndWall: Long,
-    ): DailyUsageSummary? {
-        val queryStart = (dayStartWall - 30 * 60_000L).coerceAtLeast(0L)
-        val eventsObj = runCatching { usm.queryEvents(queryStart, dayEndWall) }.getOrNull() ?: return null
+        queryStart: Long,
+        queryEnd: Long,
+    ): List<RawUsageEvent>? {
+        val eventsObj = runCatching { usm.queryEvents(queryStart, queryEnd) }.getOrNull() ?: return null
         val rawList = ArrayList<RawUsageEvent>()
         val ev = UsageEvents.Event()
         while (eventsObj.hasNextEvent()) {
@@ -122,6 +119,42 @@ object UsageStatsCollector {
             }
             rawList.add(RawUsageEvent(pkg = pkg, type = t, timestampWall = ev.timeStamp))
         }
+        return rawList
+    }
+
+    fun queryRecentGreyLeakMinSync(context: Context, windowMin: Int = 35): Int {
+        val app = context.applicationContext ?: context
+        if (!hasUsageStatsAccess(app)) return 0
+        val usm = app.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager ?: return 0
+        val now = System.currentTimeMillis()
+        val lookbackStart = (now - (windowMin.coerceIn(10, 120) + 30) * 60_000L).coerceAtLeast(0L)
+        val rawList = queryRawEvents(usm, lookbackStart, now) ?: return 0
+        val db = YumaoDb.get(app)
+        val rules = db.rulesMap()
+        val campaign = db.activeCampaign()
+        return UsageModels.detectRecentGreyLeakMin(
+            events = rawList,
+            nowWall = now,
+            windowMin = windowMin,
+            blacklistPkgs = YumaoPrefs.blacklistPackages(app).toSet(),
+            studyToolPkgs = YumaoPrefs.studyToolPackages(app).toSet(),
+            energyMode = campaign.energyMode,
+            ownPackage = app.packageName,
+            workdayExemptStartHour = GovernanceRules.resolveInt(rules, GovernanceRules.KEY_WORKDAY_EXEMPT_START, 9),
+            workdayExemptEndHour = GovernanceRules.resolveInt(rules, GovernanceRules.KEY_WORKDAY_EXEMPT_END, 18),
+        )
+    }
+
+    private fun collectWindow(
+        app: Context,
+        usm: UsageStatsManager,
+        db: YumaoDb,
+        dayKey: String,
+        dayStartWall: Long,
+        dayEndWall: Long,
+    ): DailyUsageSummary? {
+        val queryStart = (dayStartWall - 30 * 60_000L).coerceAtLeast(0L)
+        val rawList = queryRawEvents(usm, queryStart, dayEndWall) ?: return null
 
         val pm = app.packageManager
         val labelsByPkg = HashMap<String, String>()
@@ -146,8 +179,8 @@ object UsageStatsCollector {
             day = dayKey,
             events = rawList,
             labelsByPkg = labelsByPkg,
-            blacklistPkgs = YumaoPrefs.blacklistPackages(app),
-            studyToolPkgs = YumaoPrefs.studyToolPackages(app),
+            blacklistPkgs = YumaoPrefs.blacklistPackages(app).toSet(),
+            studyToolPkgs = YumaoPrefs.studyToolPackages(app).toSet(),
             ownPackage = app.packageName,
             energyMode = campaign.energyMode,
             workdayExemptStartHour = GovernanceRules.resolveInt(rules, GovernanceRules.KEY_WORKDAY_EXEMPT_START, 9),

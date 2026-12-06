@@ -139,6 +139,7 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                     scheduleNextNightReminder(app)
                 }
                 scheduleNextProactivePopup(app)
+                AnchorGuardianService.startIfEnabled(app)
             }
         }
     }

@@ -11,6 +11,8 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EnergyMode
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GovernanceRuleEntry
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GovernanceRules
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.OfflineSeedBank
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RealWorldTaskEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RealWorldTaskRow
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RuleAuditRow
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UsageBucket
 import java.text.SimpleDateFormat
@@ -203,6 +205,22 @@ class YumaoDb private constructor(context: Context) : SQLiteOpenHelper(context, 
                 analysis TEXT NOT NULL,
                 wrong_count INTEGER NOT NULL DEFAULT 0,
                 last_seen_at INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent(),
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS real_world_tasks (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                first_step TEXT NOT NULL,
+                due_wall_ms INTEGER NOT NULL,
+                due_label TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'open',
+                defer_count INTEGER NOT NULL DEFAULT 0,
+                category TEXT NOT NULL DEFAULT 'life',
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
             )
             """.trimIndent(),
         )
@@ -853,9 +871,135 @@ class YumaoDb private constructor(context: Context) : SQLiteOpenHelper(context, 
         return sb.toString().trimEnd()
     }
 
+    fun addRealWorldTask(
+        rawInput: String,
+        firstStepOverride: String = "",
+        dueWallOverride: Long = 0L,
+        dueLabelOverride: String = "",
+        categoryOverride: String = "",
+    ): RealWorldTaskRow {
+        val now = System.currentTimeMillis()
+        val parsed = RealWorldTaskEngine.parseNaturalInput(rawInput, now)
+        val id = "rt_${now.toString(36)}_${(now % 997).toString(36)}"
+        val row = RealWorldTaskRow(
+            id = id,
+            title = parsed.title,
+            firstStep = firstStepOverride.trim().ifBlank { parsed.firstStep },
+            dueWallMs = if (dueWallOverride > 0L) dueWallOverride else parsed.dueWallMs,
+            dueLabel = dueLabelOverride.trim().ifBlank { parsed.dueLabel },
+            status = "open",
+            deferCount = 0,
+            category = categoryOverride.trim().ifBlank { parsed.category },
+            createdAt = now,
+            updatedAt = now,
+        )
+        val cv = ContentValues().apply {
+            put("id", row.id)
+            put("title", row.title)
+            put("first_step", row.firstStep)
+            put("due_wall_ms", row.dueWallMs)
+            put("due_label", row.dueLabel)
+            put("status", row.status)
+            put("defer_count", row.deferCount)
+            put("category", row.category)
+            put("created_at", row.createdAt)
+            put("updated_at", row.updatedAt)
+        }
+        writableDatabase.insertWithOnConflict("real_world_tasks", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+        return row
+    }
+
+    fun listOpenRealTasks(limit: Int = 20): List<RealWorldTaskRow> {
+        val out = ArrayList<RealWorldTaskRow>()
+        readableDatabase.rawQuery(
+            "SELECT id, title, first_step, due_wall_ms, due_label, status, defer_count, category, created_at, updated_at FROM real_world_tasks WHERE status = 'open' ORDER BY due_wall_ms ASC, defer_count DESC LIMIT ?",
+            arrayOf(limit.toString()),
+        ).use { c ->
+            while (c.moveToNext()) {
+                out.add(
+                    RealWorldTaskRow(
+                        id = c.getString(0),
+                        title = c.getString(1),
+                        firstStep = c.getString(2),
+                        dueWallMs = c.getLong(3),
+                        dueLabel = c.getString(4),
+                        status = c.getString(5),
+                        deferCount = c.getInt(6),
+                        category = c.getString(7),
+                        createdAt = c.getLong(8),
+                        updatedAt = c.getLong(9),
+                    ),
+                )
+            }
+        }
+        return out
+    }
+
+    fun completeRealWorldTask(taskId: String, proofNote: String = ""): Boolean {
+        val now = System.currentTimeMillis()
+        val taskTitle = findRealTaskTitle(taskId) ?: return false
+        writableDatabase.execSQL(
+            "UPDATE real_world_tasks SET status = 'done', updated_at = ? WHERE id = ?",
+            arrayOf<Any>(now, taskId),
+        )
+        saveMemory(
+            kind = "fragment",
+            title = "✅ 现实事销账：$taskTitle",
+            content = proofNote.trim().ifBlank { "已完成现实事务并核销。" },
+        )
+        return true
+    }
+
+    fun deferRealWorldTask(taskId: String, newDueWallMs: Long, newDueLabel: String, reason: String = ""): Boolean {
+        val now = System.currentTimeMillis()
+        val taskTitle = findRealTaskTitle(taskId) ?: return false
+        writableDatabase.execSQL(
+            "UPDATE real_world_tasks SET due_wall_ms = ?, due_label = ?, defer_count = defer_count + 1, updated_at = ? WHERE id = ?",
+            arrayOf<Any>(newDueWallMs, newDueLabel, now, taskId),
+        )
+        if (reason.isNotBlank()) {
+            saveMemory(
+                kind = "fragment",
+                title = "📅 现实事改期：$taskTitle",
+                content = "顺延至 $newDueLabel（$reason）",
+            )
+        }
+        return true
+    }
+
+    fun dropRealWorldTask(taskId: String, reason: String = ""): Boolean {
+        val now = System.currentTimeMillis()
+        val taskTitle = findRealTaskTitle(taskId) ?: return false
+        writableDatabase.execSQL(
+            "UPDATE real_world_tasks SET status = 'dropped', updated_at = ? WHERE id = ?",
+            arrayOf<Any>(now, taskId),
+        )
+        saveMemory(
+            kind = "fragment",
+            title = "🗑️ 现实事止损放弃：$taskTitle",
+            content = reason.trim().ifBlank { "战略放弃以释放大脑工作记忆" },
+        )
+        return true
+    }
+
+    private fun findRealTaskTitle(taskId: String): String? =
+        readableDatabase.rawQuery("SELECT title FROM real_world_tasks WHERE id = ?", arrayOf(taskId)).use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        }
+
+    fun buildRealTasksBriefForAgent(nowWallMs: Long = System.currentTimeMillis()): String {
+        val list = listOpenRealTasks(5)
+        if (list.isEmpty()) return "暂无未结现实事务"
+        return list.joinToString("\n") { t ->
+            val tag = RealWorldTaskEngine.formatUrgencyTag(t, nowWallMs)
+            val deferNote = if (t.deferCount > 0) " · 已拖${t.deferCount}次" else ""
+            "• [${t.id}] ($tag$deferNote | ${t.dueLabel}) ${t.title} → 2分钟起手：${t.firstStep}"
+        }
+    }
+
     companion object {
         private const val DB_NAME = "yumao_v7.db"
-        private const val DB_VERSION = 3
+        private const val DB_VERSION = 4
 
         @Volatile private var instance: YumaoDb? = null
 

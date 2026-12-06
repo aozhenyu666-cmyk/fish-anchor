@@ -317,6 +317,74 @@ object UsageModels {
         }
         return if (lines.isEmpty()) "今日尚无分时段活动记录" else lines.joinToString("\n")
     }
+
+    /**
+     * Detects continuous grey-zone (WeChat/Browser) leaking over the recent `windowMin` window
+     * for lightweight guardian sniping, respecting `ERRAND_WORKDAY` daytime exemption.
+     */
+    fun detectRecentGreyLeakMin(
+        events: List<RawUsageEvent>,
+        nowWall: Long,
+        windowMin: Int = 35,
+        blacklistPkgs: Set<String>,
+        studyToolPkgs: Set<String>,
+        energyMode: EnergyMode,
+        ownPackage: String = ProtectedAppPolicy.OWN_PACKAGE,
+        workdayExemptStartHour: Int = 9,
+        workdayExemptEndHour: Int = 18,
+    ): Int {
+        if (events.isEmpty() || nowWall <= 0L) return 0
+        val winStart = nowWall - windowMin.coerceIn(10, 120) * 60_000L
+        val tz = TimeZone.getTimeZone("Asia/Shanghai")
+        val sorted = events.sortedBy { it.timestampWall }
+        var activePkg = ""
+        var activeStart = 0L
+        var greySec = 0L
+
+        fun closeInterval(endWall: Long) {
+            if (activePkg.isNotEmpty() && activeStart > 0L) {
+                val s = maxOf(activeStart, winStart)
+                val e = minOf(endWall, nowWall)
+                if (e > s && !ProtectedAppPolicy.isLauncherPackage(activePkg)) {
+                    val bucket = classifyPackage(activePkg, blacklistPkgs, studyToolPkgs, ownPackage)
+                    if (bucket == UsageBucket.L35_GREY_ZONE) {
+                        var exempt = false
+                        if (energyMode == EnergyMode.ERRAND_WORKDAY && workdayExemptStartHour < workdayExemptEndHour) {
+                            val cal = Calendar.getInstance(tz).apply { timeInMillis = s }
+                            val hr = cal.get(Calendar.HOUR_OF_DAY)
+                            val dow = cal.get(Calendar.DAY_OF_WEEK)
+                            val isWeekday = dow != Calendar.SATURDAY && dow != Calendar.SUNDAY
+                            if (isWeekday && hr in workdayExemptStartHour until workdayExemptEndHour) {
+                                exempt = true
+                            }
+                        }
+                        if (!exempt) {
+                            greySec += (e - s) / 1000L
+                        }
+                    }
+                }
+            }
+            activePkg = ""
+            activeStart = 0L
+        }
+
+        for (ev in sorted) {
+            when (ev.type) {
+                RawUsageEvent.TYPE_RESUMED -> {
+                    if (ev.pkg != activePkg) {
+                        closeInterval(ev.timestampWall)
+                        activePkg = ev.pkg
+                        activeStart = ev.timestampWall
+                    }
+                }
+                RawUsageEvent.TYPE_PAUSED -> if (ev.pkg == activePkg) closeInterval(ev.timestampWall)
+                RawUsageEvent.TYPE_SCREEN_NON_INTERACTIVE,
+                RawUsageEvent.TYPE_KEYGUARD_SHOWN -> closeInterval(ev.timestampWall)
+            }
+        }
+        closeInterval(nowWall)
+        return (greySec / 60L).toInt()
+    }
 }
 
 private fun ProtectedAppPolicy.isLauncherPackage(pkg: String): Boolean {

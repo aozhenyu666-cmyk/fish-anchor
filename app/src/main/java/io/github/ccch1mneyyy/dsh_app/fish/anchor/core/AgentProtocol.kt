@@ -10,6 +10,8 @@ enum class AgentToolType {
     SAVE_MEMORY_OR_FRAGMENT,
     START_MICRO_BLOCK,
     UPDATE_APP_LIST,
+    ADD_REAL_TASK,
+    COMPLETE_REAL_TASK,
 }
 
 data class AgentToolCall(
@@ -35,6 +37,9 @@ data class AgentToolCall(
     val memoryContent: String = "",
     val appListTarget: String = "", // "blacklist_add" | "blacklist_remove" | "safe_add" | "study_add"
     val packageName: String = "",
+    val realTaskId: String = "",
+    val realTaskTitle: String = "",
+    val realTaskFirstStep: String = "",
 )
 
 data class AgentDecision(
@@ -153,6 +158,9 @@ object AgentProtocol {
                 memoryContent = (am["memoryContent"] as? String)?.trim().orEmpty(),
                 appListTarget = (am["appListTarget"] as? String)?.trim().orEmpty(),
                 packageName = (am["packageName"] as? String)?.trim().orEmpty(),
+                realTaskId = (am["taskId"] as? String)?.trim().orEmpty(),
+                realTaskTitle = (am["title"] as? String)?.trim().orEmpty(),
+                realTaskFirstStep = (am["firstStep"] as? String)?.trim().orEmpty(),
             )
         }
         return AgentDecision(reply = reply, moodTag = mood, toolCalls = calls)
@@ -339,6 +347,8 @@ $agenda
 7. `SAVE_MEMORY_OR_FRAGMENT`: `{"tool":"SAVE_MEMORY_OR_FRAGMENT","memoryKind":"mistake_tip|risk_72h|fragment|review","memoryTitle":"标题","memoryContent":"正文要点"}` —— 沉淀口诀、72h 风险、碎片与复盘。
 8. `START_MICRO_BLOCK`: `{"tool":"START_MICRO_BLOCK","minutes":15,"reason":"资料分析第1篇5题"}` —— 直接开启催命哨。
 9. `UPDATE_APP_LIST`: `{"tool":"UPDATE_APP_LIST","appListTarget":"blacklist_add|blacklist_remove|safe_add|study_add","packageName":"包名"}` —— 按用户要求调整监控分类。
+10. `ADD_REAL_TASK`: `{"tool":"ADD_REAL_TASK","title":"明天下午3点去社区医院复诊","firstStep":"先把医保卡和病历装包"}` —— 登记生活/就医/社保/求职现实待办并拆出2分钟起手。
+11. `COMPLETE_REAL_TASK`: `{"tool":"COMPLETE_REAL_TASK","taskId":"rt_xxx","title":"关键词","reason":"已完成缴费并截图留存"}` —— 核销已办完的现实待办。
 
 【当前实时账本快照 (${energyMode.label})】
 $campaignSummary

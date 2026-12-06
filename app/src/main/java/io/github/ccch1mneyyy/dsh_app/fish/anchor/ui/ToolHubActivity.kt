@@ -24,11 +24,14 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ApiProviderPresets
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GovernanceRules
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LocalQuizImporter
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RealWorldTaskEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UsageModels
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.CampaignRow
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorGuardianService
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.EntertainmentFreezeController
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.MicroBlockService
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.RefreezeAlarmReceiver
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.UsageStatsCollector
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoApiAgent
@@ -122,6 +125,7 @@ class ToolHubActivity : Activity() {
         bodyCol.removeAllViews()
         titleTv.text = when (currentPage) {
             PAGE_STATS -> "📊 详细统计与时间账本"
+            PAGE_REAL_TASKS -> "📌 现实事务防爆雷雷达"
             PAGE_CAMPAIGNS -> "🗺️ 长期规划与多战役库"
             PAGE_RULES -> "📜 动态治理条例库"
             PAGE_LOCK_QUIZ -> "🔒 娱乐冻结与题库门禁"
@@ -131,6 +135,7 @@ class ToolHubActivity : Activity() {
         }
         when (currentPage) {
             PAGE_STATS -> renderStatsPage(dark, dp)
+            PAGE_REAL_TASKS -> renderRealTasksPage(dark, dp)
             PAGE_CAMPAIGNS -> renderCampaignsPage(dark, dp)
             PAGE_RULES -> renderRulesPage(dark, dp)
             PAGE_LOCK_QUIZ -> renderLockQuizPage(dark, dp)
@@ -212,6 +217,23 @@ class ToolHubActivity : Activity() {
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
                 .apply { topMargin = dp(10) },
         )
+        val guardSw = Switch(this).apply {
+            text = "🛡️ 语锚轻守卫（亮屏补弹 + 灰区25m漏电狙击）"
+            isChecked = YumaoPrefs.guardianEnabled(this@ToolHubActivity)
+            setTextColor(ClaudeTheme.inkPrimary(dark))
+            setPadding(0, dp(10), 0, dp(4))
+            setOnCheckedChangeListener { _, checked ->
+                YumaoPrefs.setGuardianEnabled(this@ToolHubActivity, checked)
+                if (checked) {
+                    AnchorGuardianService.startIfEnabled(this@ToolHubActivity)
+                    Toast.makeText(this@ToolHubActivity, "已开启轻守卫常驻感知", Toast.LENGTH_SHORT).show()
+                } else {
+                    AnchorGuardianService.stop(this@ToolHubActivity)
+                    Toast.makeText(this@ToolHubActivity, "已暂停轻守卫", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+        statusCard.addView(guardSw)
         bodyCol.addView(statusCard)
 
         val dirCard = ClaudeTheme.makeCard(this, dark).apply {
@@ -226,6 +248,22 @@ class ToolHubActivity : Activity() {
                 if (usageAccess) "分 App 精细时长 · 4 栏总账 · 近 7 天对比（AI 检测数据源）" else "尚未授权使用情况访问 · 点此去授权",
                 if (usageAccess) "已就绪" else "待授权",
             ) { currentPage = PAGE_STATS; render() },
+        )
+        dirCard.addView(ClaudeTheme.makeHairlineDivider(this, dark))
+        val openRealList = db.listOpenRealTasks(20)
+        val topReal = RealWorldTaskEngine.pickTopUrgentTask(openRealList)
+        dirCard.addView(
+            ClaudeTheme.makeActionRowItem(
+                this,
+                dark,
+                "📌 现实事务防爆雷雷达",
+                if (topReal != null) {
+                    "最近：${topReal.title.take(18)} (${RealWorldTaskEngine.formatUrgencyTag(topReal)}) · 起手：${topReal.firstStep.take(16)}"
+                } else {
+                    "就医/社保/求职/家务杂事 3 秒录入并拆出 2 分钟起手"
+                },
+                if (openRealList.isNotEmpty()) "${openRealList.size}项" else "空闲",
+            ) { currentPage = PAGE_REAL_TASKS; render() },
         )
         dirCard.addView(ClaudeTheme.makeHairlineDivider(this, dark))
         dirCard.addView(
@@ -807,6 +845,108 @@ class ToolHubActivity : Activity() {
         bodyCol.addView(nightCard)
     }
 
+    private fun renderRealTasksPage(dark: Boolean, dp: (Int) -> Int) {
+        val db = YumaoDb.get(this)
+        val addCard = ClaudeTheme.makeCard(this, dark)
+        addCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "3 秒极速捕获现实生活事务"))
+        addCard.addView(
+            ClaudeTheme.makeMutedText(
+                this,
+                dark,
+                "输入一句话（如“明天下午3点陪家人去医院复诊”或“周五前缴清社保”），系统自动识别节点并拆好 2 分钟最小物理起手动作。",
+                12.5f,
+            ).apply { setPadding(0, 0, 0, dp(8)) },
+        )
+        val quickEt = ClaudeTheme.makeEditText(this, dark, "例：明天下午3点去医院复诊 / 周五17点核对报名公告")
+        addCard.addView(
+            quickEt,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                .apply { bottomMargin = dp(8) },
+        )
+        addCard.addView(
+            ClaudeTheme.makeTerracottaButton(this, "+ 锁定死线并生成 2 分钟起手").apply {
+                setOnClickListener {
+                    val raw = quickEt.text.toString().trim()
+                    if (raw.isEmpty()) {
+                        Toast.makeText(this@ToolHubActivity, "请先写一句要办的事", Toast.LENGTH_SHORT).show()
+                        return@setOnClickListener
+                    }
+                    val row = db.addRealWorldTask(raw)
+                    Toast.makeText(this@ToolHubActivity, "已登记[${row.dueLabel}]｜起手：${row.firstStep.take(20)}", Toast.LENGTH_LONG).show()
+                    render()
+                }
+            },
+        )
+        bodyCol.addView(addCard)
+
+        val list = db.listOpenRealTasks(30)
+        if (list.isEmpty()) {
+            val emptyCard = ClaudeTheme.makeCard(this, dark)
+            emptyCard.addView(ClaudeTheme.makeBodyText(this, dark, "当前无积压现实事务。有口头约定的就医/缴费/买菜时间点，随手花 3 秒记下来防爆雷。", 13.5f))
+            bodyCol.addView(emptyCard)
+            return
+        }
+
+        val now = System.currentTimeMillis()
+        for (task in list) {
+            val card = ClaudeTheme.makeCard(this, dark)
+            val tag = RealWorldTaskEngine.formatUrgencyTag(task, now)
+            val deferBadge = if (task.deferCount > 0) " · 已拖${task.deferCount}次" else ""
+            card.addView(
+                ClaudeTheme.makePillBadge(
+                    this,
+                    dark,
+                    "$tag · ${task.dueLabel}$deferBadge",
+                    if (RealWorldTaskEngine.isThreeStrikeZombie(task) || tag == "已超期") ClaudeTheme.terracotta() else ClaudeTheme.warnAmber(),
+                ).apply {
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                        .apply { bottomMargin = dp(6) }
+                },
+            )
+            card.addView(ClaudeTheme.makeSectionTitle(this, dark, task.title))
+            card.addView(
+                ClaudeTheme.makeBodyText(this, dark, "2分钟起手：${task.firstStep}", 13f).apply {
+                    setPadding(0, 0, 0, dp(10))
+                },
+            )
+            val btnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            btnRow.addView(
+                ClaudeTheme.makeTerracottaButton(this, "🚀 15m起手").apply {
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    setOnClickListener {
+                        MicroBlockService.startOrResume(this@ToolHubActivity, 15, "现实事：${task.title.take(16)}")
+                        Toast.makeText(this@ToolHubActivity, "已开启 15m 催命哨：先做「${task.firstStep.take(18)}」", Toast.LENGTH_LONG).show()
+                    }
+                },
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.1f).apply { marginEnd = dp(6) },
+            )
+            btnRow.addView(
+                ClaudeTheme.makeStoneButton(this, dark, "✅ 办完").apply {
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    setOnClickListener {
+                        db.completeRealWorldTask(task.id, "在雷达页手动核销办完")
+                        Toast.makeText(this@ToolHubActivity, "已销账", Toast.LENGTH_SHORT).show()
+                        render()
+                    }
+                },
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.9f).apply { marginEnd = dp(6) },
+            )
+            btnRow.addView(
+                ClaudeTheme.makeStoneButton(this, dark, "🗑️ 放弃").apply {
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    setOnClickListener {
+                        db.dropRealWorldTask(task.id, "雷达页战略止损")
+                        Toast.makeText(this@ToolHubActivity, "已释放", Toast.LENGTH_SHORT).show()
+                        render()
+                    }
+                },
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.8f),
+            )
+            card.addView(btnRow)
+            bodyCol.addView(card)
+        }
+    }
+
     private fun showPackageMultiPicker(
         title: String,
         currentSelected: List<String>,
@@ -847,6 +987,7 @@ class ToolHubActivity : Activity() {
         const val EXTRA_PAGE = "page"
         const val PAGE_HOME = "home"
         const val PAGE_STATS = "stats"
+        const val PAGE_REAL_TASKS = "real_tasks"
         const val PAGE_CAMPAIGNS = "campaigns"
         const val PAGE_RULES = "rules"
         const val PAGE_LOCK_QUIZ = "lock_quiz"

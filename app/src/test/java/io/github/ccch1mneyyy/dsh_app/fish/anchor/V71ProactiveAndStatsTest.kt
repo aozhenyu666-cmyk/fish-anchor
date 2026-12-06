@@ -9,6 +9,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveCardEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveCardKind
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RawUsageEvent
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RealWorldTaskRow
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UsageModels
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -95,10 +96,16 @@ class V71ProactiveAndStatsTest {
     }
 
     @Test
-    fun `proactive card engine rotates across all 5 card types, respects active hours & suppression, and safely falls back`() {
+    fun `proactive card engine rotates across all card types, respects active hours & suppression, and safely falls back`() {
         val rules = GovernanceRules.DEFAULT_RULES.associateBy { it.key }
         val sampleQ = OfflineSeedBank.QUESTIONS.first()
-        val seenKinds = (0..4).map { seed ->
+        val now = 1_796_500_000_000L
+        val nonUrgentReal = RealWorldTaskRow(
+            id = "rt_1", title = "核对报考材料", firstStep = "打开网站查清单",
+            dueWallMs = now + 72 * 3600_000L, dueLabel = "3天后", status = "open",
+            deferCount = 0, category = "errand", createdAt = now, updatedAt = now,
+        )
+        val seenKinds = (0..5).map { seed ->
             ProactiveCardEngine.pickRandomCard(
                 rollSeed = seed,
                 campaignName = "2026国考+求职双线冲刺",
@@ -113,6 +120,8 @@ class V71ProactiveAndStatsTest {
                 recentMistakeTips = listOf("基期比重别忘了除1+b"),
                 unresolvedFragments = listOf("核对社保卡办理窗口"),
                 quizQuestion = sampleQ,
+                urgentRealTask = nonUrgentReal,
+                nowWallMs = now,
             ).kind
         }.toSet()
         assertEquals(ProactiveCardKind.entries.toSet(), seenKinds)

@@ -10,6 +10,7 @@ enum class ProactiveCardKind(val label: String) {
     SCHEDULE_COMMIT("微排程承诺"),
     QUIZ_FLASH("1题讲理突击"),
     RADAR_CHECK("72h 排雷核查"),
+    REAL_TASK_PUSH("现实事务推进"),
 }
 
 data class ProactiveCard(
@@ -20,6 +21,7 @@ data class ProactiveCard(
     val inputHint: String,
     val minChars: Int = 18,
     val quizQuestion: OfflineSeedBank.SeedQuestion? = null,
+    val realTask: RealWorldTaskRow? = null,
 )
 
 /**
@@ -53,14 +55,22 @@ object ProactiveCardEngine {
         recentMistakeTips: List<String>,
         unresolvedFragments: List<String>,
         quizQuestion: OfflineSeedBank.SeedQuestion?,
+        urgentRealTask: RealWorldTaskRow? = null,
+        nowWallMs: Long = System.currentTimeMillis(),
+        forceKind: ProactiveCardKind? = null,
     ): ProactiveCard {
         val kinds = ProactiveCardKind.entries
         val startIdx = ((rollSeed % kinds.size) + kinds.size) % kinds.size
-        // Avoid QUIZ_FLASH if no question supplied
-        val chosenKind = if (kinds[startIdx] == ProactiveCardKind.QUIZ_FLASH && quizQuestion == null) {
-            ProactiveCardKind.DEBATE_CHALLENGE
-        } else {
-            kinds[startIdx]
+        val candidate = when {
+            forceKind != null -> forceKind
+            urgentRealTask != null && urgentRealTask.dueWallMs <= nowWallMs + 24 * 3600_000L && (rollSeed and 1) == 0 ->
+                ProactiveCardKind.REAL_TASK_PUSH
+            else -> kinds[startIdx]
+        }
+        val chosenKind = when {
+            candidate == ProactiveCardKind.QUIZ_FLASH && quizQuestion == null -> ProactiveCardKind.DEBATE_CHALLENGE
+            candidate == ProactiveCardKind.REAL_TASK_PUSH && urgentRealTask == null -> ProactiveCardKind.RADAR_CHECK
+            else -> candidate
         }
 
         return when (chosenKind) {
@@ -131,6 +141,22 @@ object ProactiveCardEngine {
                     body = "当前登记 72h 死线：${nearestDeadline.ifBlank { "暂无" }}\n未结碎片：$fragStr\n\n【排雷必答】检查未来 72 小时内是否有【考务报名/准考证/简历回复/父母就医与缴费/买菜做饭】被你含糊拖着？写明核实结论与明确时间节点：",
                     inputHint = "写清至少 1 项 72h 节点状态（因为/截止时间/下一步物理动作，≥16字）",
                     minChars = 16,
+                )
+            }
+            ProactiveCardKind.REAL_TASK_PUSH -> {
+                val t = urgentRealTask!!
+                val urgency = RealWorldTaskEngine.formatUrgencyTag(t, nowWallMs)
+                val zombiePrefix = if (RealWorldTaskEngine.isThreeStrikeZombie(t)) {
+                    "⚠️ 三次拖延摊牌：此事已推迟 ${t.deferCount} 次！要么立刻花 2 分钟做完起手动作，要么点击「战略放弃」彻底释放脑力，严禁继续挂着内耗。\n\n"
+                } else ""
+                ProactiveCard(
+                    kind = ProactiveCardKind.REAL_TASK_PUSH,
+                    badge = "现实事务推进 · $urgency（已拖 ${t.deferCount} 次）",
+                    title = t.title,
+                    body = "${zombiePrefix}• 预计节点：${t.dueLabel}\n• 建议 2 分钟最小物理起手：${t.firstStep}\n\n【现实防爆雷法则】面对生活杂务绝不靠“找个整块时间”。点下方「🚀 立刻干 2 分钟起手 + 开 15m 哨」直接动手，或写一句实证直接销账。",
+                    inputHint = "写一句完成实证、或写此刻 2 分钟最小物理起手（≥6字即可）",
+                    minChars = 6,
+                    realTask = t,
                 )
             }
         }
