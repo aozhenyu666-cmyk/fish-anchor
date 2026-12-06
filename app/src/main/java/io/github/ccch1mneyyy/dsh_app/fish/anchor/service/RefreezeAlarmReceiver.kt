@@ -164,6 +164,7 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                     }
                 } else {
                     YumaoPrefs.setPendingProactivePopupWallMs(app, 0L)
+                    YumaoPrefs.setLastPopupDispatchedWallMs(app, now)
                     triggerGentleChimeAndVibrate(app)
                     postPopupNotification(
                         app,

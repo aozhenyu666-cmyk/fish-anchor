@@ -21,6 +21,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AccountabilityEscalator
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AgentProtocol
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AntiFluffValidator
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DailyUsageSummary
@@ -35,6 +36,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RealWorldTaskRow
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.CampaignRow
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.EntertainmentFreezeController
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.MicroBlockService
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.RefreezeAlarmReceiver
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.UsageStatsCollector
@@ -58,16 +60,25 @@ class ProactivePopupActivity : Activity() {
     private var submitting = false
     private var authorizedExit = false
     private var previewMode = false
+    private var rescueMode = false
+    private var rejectCount = 0
+    private var offlineStudyDeclared = false
+    private var selectedRescueReason = ""
     private var appliedThemeSig = ""
+    private var debateBtnRef: Button? = null
+    private var todaySummaryCache: DailyUsageSummary? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         appliedThemeSig = ClaudeTheme.activeThemeSignature(this)
         previewMode = intent?.getBooleanExtra(EXTRA_PREVIEW_MODE, false) == true
+        rescueMode = intent?.getBooleanExtra(EXTRA_RESCUE_MODE, false) == true ||
+            (!previewMode && YumaoPrefs.unansweredPopupStreak(this) >= 2)
         setFinishOnTouchOutside(previewMode)
         if (!previewMode) {
             RefreezeAlarmReceiver.cancelPopupNotification(this)
             YumaoPrefs.setPendingProactivePopupWallMs(this, 0L)
+            YumaoPrefs.setLastPopupDispatchedWallMs(this, 0L)
         }
         val dark = ClaudeTheme.isDark(this)
         ClaudeTheme.applyEdgeBars(window, dark)
@@ -77,6 +88,7 @@ class ProactivePopupActivity : Activity() {
         val campaign = db.activeCampaign()
         UsageStatsCollector.refreshAsyncIfStale(this, maxAgeMs = 30_000L)
         val todaySum = db.summarizeDays(1).firstOrNull()
+        todaySummaryCache = todaySum
         val targetMin = GovernanceRules.resolveInt(rules, GovernanceRules.KEY_DAILY_STUDY_TARGET_MIN, 390)
         val tips = db.listMemories(kindFilter = "mistake_tip", limit = 6).map { it.content }
         val frags = db.listMemories(kindFilter = "fragment", limit = 6).filterNot { it.resolved }.map { it.title }
@@ -156,6 +168,9 @@ class ProactivePopupActivity : Activity() {
                 },
             )
         }
+        if (rescueMode) {
+            attachRescueStrip(box, dark, dp)
+        }
 
         inputEt = ClaudeTheme.makeEditText(this, dark, card.inputHint).apply {
             minLines = when (archetype) {
@@ -190,10 +205,19 @@ class ProactivePopupActivity : Activity() {
             PopupVisualArchetype.ANCHOR_SCHEDULE_RADAR -> buildAnchorScheduleRadarLayout(box, dark, dp, campaign, frags.size, todaySum)
         }
 
-        // Gentle eye-comfortable entrance animation
-        box.alpha = 0f
-        box.translationY = dp(14).toFloat()
-        box.animate().alpha(1f).translationY(0f).setDuration(220L).start()
+        // Gentle eye-comfortable spring/expo entrance animation + subtle child stagger
+        if (MotionKit.areAnimationsEnabled(this)) {
+            box.alpha = 0f
+            box.translationY = dp(18).toFloat()
+            box.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setDuration(240L)
+                .setInterpolator(MotionKit.EASE_OUT_EXPO)
+                .start()
+            val innerStagger = (0 until minOf(box.childCount, 5)).map { box.getChildAt(it) }
+            MotionKit.staggerEnter(innerStagger, baseDelayMs = 45L, stepMs = 24L, slideDp = 8)
+        }
 
         wrap.addView(box)
         root.addView(wrap)
@@ -205,6 +229,126 @@ class ProactivePopupActivity : Activity() {
         if (appliedThemeSig != ClaudeTheme.activeThemeSignature(this)) {
             recreate()
         }
+    }
+
+    private fun attachRescueStrip(box: LinearLayout, dark: Boolean, dp: (Int) -> Int) {
+        val rescueCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = ClaudeTheme.softCardDrawable(this@ProactivePopupActivity, dark, 14)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        val rescueBadge = ClaudeTheme.makePillBadge(
+            this,
+            dark,
+            "● 低门槛破冰抢救模式 · 先打破卡死",
+            ClaudeTheme.errRed(),
+        )
+        rescueCard.addView(
+            rescueBadge,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                .apply { bottomMargin = dp(6) },
+        )
+        MotionKit.startPulseBreath(rescueBadge, minAlpha = 0.72f, periodMs = 1600L)
+        rescueCard.addView(
+            ClaudeTheme.makeMutedText(
+                this,
+                dark,
+                "连续未应答或卡顿，系统切入破冰档：点选 1 个真实卡因（或手写 ≥6 字具体起手动作），先开 10 分钟最小起手哨。",
+                12f,
+            ).apply { setPadding(0, 0, 0, dp(8)) },
+        )
+        val reasons = listOf("太累脑子转不动", "任务太大不想开头", "刚刷手机停不下", "现实杂事打断")
+        val chipList = ArrayList<TextView>()
+        fun styleRescueChips() {
+            chipList.forEach { tv ->
+                val chosen = tv.text.toString() == selectedRescueReason
+                tv.background = ClaudeTheme.buttonBackground(
+                    this@ProactivePopupActivity,
+                    if (chosen) ClaudeTheme.primaryCtaFill(dark) else ClaudeTheme.cardColor(dark),
+                    ClaudeTheme.rippleTintColor(dark),
+                    radiusDp = 999,
+                )
+                tv.setTextColor(if (chosen) ClaudeTheme.primaryCtaInk(dark) else ClaudeTheme.inkPrimary(dark))
+            }
+        }
+        val r1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val r2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        reasons.forEachIndexed { idx, r ->
+            val chip = ClaudeTheme.makeGhostChip(this, dark, r) {
+                selectedRescueReason = if (selectedRescueReason == r) "" else r
+                styleRescueChips()
+            }
+            chipList.add(chip)
+            val target = if (idx < 2) r1 else r2
+            target.addView(
+                chip,
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (idx % 2 == 0) marginEnd = dp(6)
+                },
+            )
+        }
+        styleRescueChips()
+        rescueCard.addView(r1, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) })
+        rescueCard.addView(r2, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
+
+        rescueCard.addView(
+            ClaudeTheme.makeTerracottaButton(this, "破冰开 10m 最小起手哨").apply {
+                setOnClickListener {
+                    val note = inputEt.text.toString().trim()
+                    if (selectedRescueReason.isBlank() && note.length < 6) {
+                        showErrorFeedback("请至少点选上方 1 个卡因，或手写 ≥6 字具体起手动作再开 10m 破冰哨。")
+                        return@setOnClickListener
+                    }
+                    if (previewMode) {
+                        Toast.makeText(this@ProactivePopupActivity, "预览模式：将启动 10m 破冰哨并清零连逃计数", Toast.LENGTH_SHORT).show()
+                        authorizedExit = true
+                        finish()
+                        return@setOnClickListener
+                    }
+                    val goalLabel = note.take(24).ifBlank { "破冰：${selectedRescueReason}" }
+                    MicroBlockService.startOrResume(this@ProactivePopupActivity, 10, goalLabel)
+                    YumaoDb.get(this@ProactivePopupActivity).saveMemory(
+                        kind = "micro_block",
+                        title = "🧊 破冰抢救启动 10m（$selectedRescueReason）",
+                        content = note.ifBlank { selectedRescueReason },
+                    )
+                    markAccountabilityFulfilled()
+                    RefreezeAlarmReceiver.scheduleNextProactivePopup(this@ProactivePopupActivity)
+                    Toast.makeText(this@ProactivePopupActivity, "已启动 10m 破冰起手哨，清零连逃状态！", Toast.LENGTH_LONG).show()
+                    authorizedExit = true
+                    finish()
+                }
+            },
+        )
+        box.addView(
+            rescueCard,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                .apply { bottomMargin = dp(12) },
+        )
+    }
+
+    private fun attachOfflineStudyToggle(box: LinearLayout, dark: Boolean, dp: (Int) -> Int) {
+        val chip = ClaudeTheme.makeGhostChip(this, dark, "○ 线下纸书/电脑学习（非手机统计）") {}
+        fun renderToggle() {
+            chip.text = if (offlineStudyDeclared) "● 已声明：线下纸书/电脑学习" else "○ 线下纸书/电脑学习（非手机统计）"
+            chip.background = ClaudeTheme.buttonBackground(
+                this,
+                if (offlineStudyDeclared) ClaudeTheme.primaryCtaFill(dark) else ClaudeTheme.softPillColor(dark),
+                ClaudeTheme.rippleTintColor(dark),
+                radiusDp = 999,
+            )
+            chip.setTextColor(if (offlineStudyDeclared) ClaudeTheme.primaryCtaInk(dark) else ClaudeTheme.inkMuted(dark))
+        }
+        chip.setOnClickListener {
+            offlineStudyDeclared = !offlineStudyDeclared
+            renderToggle()
+        }
+        renderToggle()
+        box.addView(
+            chip,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                .apply { bottomMargin = dp(6) },
+        )
     }
 
     private fun attachInputWithReadiness(box: LinearLayout, dark: Boolean, dp: (Int) -> Int) {
@@ -232,35 +376,68 @@ class ProactivePopupActivity : Activity() {
         box.addView(feedbackTv)
     }
 
+    private fun handleSnoozeClick() {
+        val used = YumaoPrefs.todaySnoozeCount(this)
+        val decision = AccountabilityEscalator.evaluateSnoozeRequest(used, inputEt.text.toString())
+        if (!decision.allowed) {
+            showErrorFeedback(decision.message)
+            return
+        }
+        if (previewMode) {
+            Toast.makeText(this, "预览模式：${decision.message}", Toast.LENGTH_SHORT).show()
+            authorizedExit = true
+            finish()
+            return
+        }
+        YumaoPrefs.incrementTodaySnoozeCount(this)
+        if (decision.penaltyMin > 0) {
+            YumaoPrefs.addBreakBankMinutes(this, -decision.penaltyMin)
+        }
+        YumaoPrefs.setUnansweredPopupStreak(this, 0)
+        YumaoDb.get(this).saveMemory(
+            kind = "fragment",
+            title = "主动弹窗急事延后 ${decision.delayMin}m (${card.title})",
+            content = inputEt.text.toString().trim().ifBlank { decision.message },
+        )
+        RefreezeAlarmReceiver.scheduleNextProactivePopup(this, overrideDelayMin = decision.delayMin)
+        Toast.makeText(this, decision.message, Toast.LENGTH_LONG).show()
+        authorizedExit = true
+        finish()
+    }
+
+    private fun markAccountabilityFulfilled() {
+        if (previewMode) return
+        YumaoPrefs.setUnansweredPopupStreak(this, 0)
+        YumaoPrefs.setLastPopupDispatchedWallMs(this, 0L)
+        YumaoPrefs.updateDriftAnchor(
+            this,
+            System.currentTimeMillis(),
+            todaySummaryCache?.coreInvestedMin ?: 0,
+            todaySummaryCache?.unlockCount ?: 0,
+        )
+    }
+
     private fun attachSecondaryDebateAndSnoozeRow(box: LinearLayout, dark: Boolean, dp: (Int) -> Int, usageLine: String) {
         val actionRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val debateBtn = ClaudeTheme.makeStoneButton(this, dark, "进 Gemini 辩论").apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setOnClickListener { launchGeminiDebate(usageLine) }
+        }
+        debateBtnRef = debateBtn
         actionRow.addView(
-            ClaudeTheme.makeStoneButton(this, dark, "进 Gemini 辩论").apply {
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-                setOnClickListener { launchGeminiDebate(usageLine) }
-            },
+            debateBtn,
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.15f).apply { marginEnd = dp(6) },
         )
+        val used = YumaoPrefs.todaySnoozeCount(this)
+        val snoozeLabel = if (used < AccountabilityEscalator.FREE_SNOOZE_DAILY_CAP) {
+            "急事延后 20m"
+        } else {
+            "超额延后 (-${AccountabilityEscalator.EXTRA_SNOOZE_PENALTY_MIN}m)"
+        }
         actionRow.addView(
-            ClaudeTheme.makeStoneButton(this, dark, "急事延后 20m").apply {
+            ClaudeTheme.makeStoneButton(this, dark, snoozeLabel).apply {
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-                setOnClickListener {
-                    if (previewMode) {
-                        Toast.makeText(this@ProactivePopupActivity, "预览模式：急事延后将顺延 20m", Toast.LENGTH_SHORT).show()
-                        authorizedExit = true
-                        finish()
-                        return@setOnClickListener
-                    }
-                    YumaoDb.get(this@ProactivePopupActivity).saveMemory(
-                        kind = "fragment",
-                        title = "主动弹窗急事顺延 20m (${card.title})",
-                        content = "用户确认此刻正处理现实突发事，延后 20 分钟重弹。",
-                    )
-                    RefreezeAlarmReceiver.scheduleNextProactivePopup(this@ProactivePopupActivity, overrideDelayMin = 20)
-                    Toast.makeText(this@ProactivePopupActivity, "已顺延 20 分钟重弹", Toast.LENGTH_SHORT).show()
-                    authorizedExit = true
-                    finish()
-                }
+                setOnClickListener { handleSnoozeClick() }
             },
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.85f),
         )
@@ -340,6 +517,7 @@ class ProactivePopupActivity : Activity() {
         }
         box.addView(quickChips, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) })
 
+        attachOfflineStudyToggle(box, dark, dp)
         attachInputWithReadiness(box, dark, dp)
         box.addView(submitBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
     }
@@ -409,6 +587,7 @@ class ProactivePopupActivity : Activity() {
                     isFocusable = true
                     setPadding(dp(10), dp(10), dp(12), dp(10))
                 }
+                MotionKit.attachSpringPress(row, 0.975f)
                 val badge = TextView(this).apply {
                     text = letter
                     gravity = Gravity.CENTER
@@ -513,6 +692,7 @@ class ProactivePopupActivity : Activity() {
                         content = inputEt.text.toString().trim().ifBlank { task.firstStep },
                     )
                     RefreezeAlarmReceiver.scheduleNextProactivePopup(this@ProactivePopupActivity)
+                    markAccountabilityFulfilled()
                     Toast.makeText(this@ProactivePopupActivity, "已启动 15m 专注：先做「${task.firstStep.take(18)}」", Toast.LENGTH_LONG).show()
                     authorizedExit = true
                     finish()
@@ -538,6 +718,7 @@ class ProactivePopupActivity : Activity() {
                         return@setOnClickListener
                     }
                     YumaoDb.get(this@ProactivePopupActivity).completeRealWorldTask(task.id, note)
+                    markAccountabilityFulfilled()
                     RefreezeAlarmReceiver.scheduleNextProactivePopup(this@ProactivePopupActivity)
                     Toast.makeText(this@ProactivePopupActivity, "已销账现实事务", Toast.LENGTH_SHORT).show()
                     authorizedExit = true
@@ -580,6 +761,7 @@ class ProactivePopupActivity : Activity() {
                         nextLabel,
                         inputEt.text.toString().trim().ifBlank { "弹窗明确改期" },
                     )
+                    markAccountabilityFulfilled()
                     RefreezeAlarmReceiver.scheduleNextProactivePopup(this@ProactivePopupActivity)
                     Toast.makeText(this@ProactivePopupActivity, "已明确改期至 $nextLabel", Toast.LENGTH_SHORT).show()
                     authorizedExit = true
@@ -602,6 +784,7 @@ class ProactivePopupActivity : Activity() {
                         return@setOnClickListener
                     }
                     YumaoDb.get(this@ProactivePopupActivity).dropRealWorldTask(task.id, "弹窗主动止损放弃")
+                    markAccountabilityFulfilled()
                     RefreezeAlarmReceiver.scheduleNextProactivePopup(this@ProactivePopupActivity)
                     Toast.makeText(this@ProactivePopupActivity, "已战略放弃，释放工作记忆", Toast.LENGTH_SHORT).show()
                     authorizedExit = true
@@ -611,16 +794,14 @@ class ProactivePopupActivity : Activity() {
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) },
         )
         rowBottom.addView(
-            ClaudeTheme.makeStoneButton(this, dark, "急事延后 20m").apply {
+            ClaudeTheme.makeStoneButton(
+                this,
+                dark,
+                if (YumaoPrefs.todaySnoozeCount(this) < AccountabilityEscalator.FREE_SNOOZE_DAILY_CAP) "急事延后 20m"
+                else "超额延后 (-${AccountabilityEscalator.EXTRA_SNOOZE_PENALTY_MIN}m)",
+            ).apply {
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-                setOnClickListener {
-                    if (!previewMode) {
-                        RefreezeAlarmReceiver.scheduleNextProactivePopup(this@ProactivePopupActivity, overrideDelayMin = 20)
-                    }
-                    Toast.makeText(this@ProactivePopupActivity, "已延后 20 分钟重弹", Toast.LENGTH_SHORT).show()
-                    authorizedExit = true
-                    finish()
-                }
+                setOnClickListener { handleSnoozeClick() }
             },
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
         )
@@ -691,6 +872,7 @@ class ProactivePopupActivity : Activity() {
         }
         box.addView(ClaudeTheme.makeBodyText(this, dark, mirrorPrompt, 14f).apply { setPadding(dp(2), 0, dp(2), dp(6)) })
 
+        attachOfflineStudyToggle(box, dark, dp)
         attachInputWithReadiness(box, dark, dp)
         box.addView(submitBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
         attachSecondaryDebateAndSnoozeRow(box, dark, dp, todaySum?.toBriefLine().orEmpty())
@@ -820,12 +1002,20 @@ class ProactivePopupActivity : Activity() {
         super.onUserLeaveHint()
         if (previewMode) return
         if (!authorizedExit && !isFinishing) {
+            val outcome = AccountabilityEscalator.onPopupEscapedOrIgnored(YumaoPrefs.unansweredPopupStreak(this))
+            YumaoPrefs.setUnansweredPopupStreak(this, outcome.nextStreak)
+            if (outcome.breakBankPenaltyMin > 0) {
+                YumaoPrefs.addBreakBankMinutes(this, -outcome.breakBankPenaltyMin)
+            }
+            if (outcome.tightenBlacklist) {
+                EntertainmentFreezeController.freezeBlacklist(this, "popup_escape_streak_${outcome.nextStreak}")
+            }
             YumaoDb.get(this).saveMemory(
                 kind = "fragment",
-                title = "主动弹窗未交账切走，10m 后追弹 (${card.title})",
-                content = "用户未提交直接划回桌面，系统已安排 10 分钟后补弹。",
+                title = "⚠️ ${outcome.tier.label} (${card.title})",
+                content = outcome.bannerMessage,
             )
-            RefreezeAlarmReceiver.scheduleNextProactivePopup(this, overrideDelayMin = 10)
+            RefreezeAlarmReceiver.scheduleNextProactivePopup(this, overrideDelayMin = outcome.retryDelayMin)
         }
     }
 
@@ -861,7 +1051,13 @@ class ProactivePopupActivity : Activity() {
 
         val answer = inputEt.text.toString().trim()
         if (card.kind == ProactiveCardKind.CHECKPOINT_10M) {
-            val check = AntiFluffValidator.validate(answer, minChars = card.minChars)
+            val check = AntiFluffValidator.validate(
+                rawInput = answer,
+                minChars = card.minChars,
+                todayCoreMin = todaySummaryCache?.coreInvestedMin,
+                todayDistractionMin = todaySummaryCache?.let { it.effectiveGreyZoneMin + it.entertainmentMin },
+                offlineStudyDeclared = offlineStudyDeclared,
+            )
             if (!check.passed) {
                 showErrorFeedback(check.reason)
                 return
@@ -885,6 +1081,7 @@ class ProactivePopupActivity : Activity() {
                 toolBadges = listOf("⏱ 10m验收过关"),
                 moodTag = "专注局打点",
             )
+            markAccountabilityFulfilled()
             Toast.makeText(this, "✓ 第 $ckIdx 个 10m 打点过关，继续专注下一段！", Toast.LENGTH_SHORT).show()
             authorizedExit = true
             finish()
@@ -892,7 +1089,13 @@ class ProactivePopupActivity : Activity() {
         }
 
         if (previewMode) {
-            val local = AntiFluffValidator.validate(answer, minChars = card.minChars)
+            val local = AntiFluffValidator.validate(
+                rawInput = answer,
+                minChars = card.minChars,
+                todayCoreMin = todaySummaryCache?.coreInvestedMin,
+                todayDistractionMin = todaySummaryCache?.let { it.effectiveGreyZoneMin + it.entertainmentMin },
+                offlineStudyDeclared = offlineStudyDeclared,
+            )
             if (!local.passed) {
                 showErrorFeedback(local.reason)
                 return
@@ -914,6 +1117,7 @@ class ProactivePopupActivity : Activity() {
             userAnswer = answer,
             minChars = card.minChars,
             commitScheduleStep = (card.kind == ProactiveCardKind.SCHEDULE_COMMIT),
+            offlineStudyDeclared = offlineStudyDeclared,
         ) { passed, feedback ->
             main.post {
                 submitting = false
@@ -922,6 +1126,7 @@ class ProactivePopupActivity : Activity() {
                 if (!passed) {
                     showErrorFeedback(feedback)
                 } else {
+                    markAccountabilityFulfilled()
                     if (launchMicroAfter) {
                         MicroBlockService.startOrResume(this@ProactivePopupActivity, 20, answer.take(24))
                     }
@@ -957,13 +1162,23 @@ class ProactivePopupActivity : Activity() {
     }
 
     private fun showErrorFeedback(msg: String) {
+        rejectCount++
         feedbackTv.visibility = View.VISIBLE
         feedbackTv.text = msg
+        MotionKit.shakeError(inputEt)
+        MotionKit.shakeError(feedbackTv)
+        if (rejectCount >= 2) {
+            debateBtnRef?.let { btn ->
+                btn.text = "写不出来？进 Gemini 语音说"
+                MotionKit.startPulseBreath(btn, minAlpha = 0.72f, periodMs = 1500L)
+            }
+        }
     }
 
     companion object {
         const val EXTRA_FORCE_KIND = "force_kind"
         const val EXTRA_TRIGGER_REASON = "trigger_reason"
         const val EXTRA_PREVIEW_MODE = "preview_mode"
+        const val EXTRA_RESCUE_MODE = "rescue_mode"
     }
 }

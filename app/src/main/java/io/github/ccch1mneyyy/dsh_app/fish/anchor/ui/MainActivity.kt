@@ -62,6 +62,8 @@ class MainActivity : Activity() {
     private var inFlight = false
     private var clipDialogShowing = false
     private var appliedThemeSig = ""
+    private var lastChatRenderedCount = -1
+    private var timerBannerBreathing = false
 
     private val timerUiTicker = object : Runnable {
         override fun run() {
@@ -142,6 +144,7 @@ class MainActivity : Activity() {
             setTextColor(ClaudeTheme.signalAccent())
             background = ClaudeTheme.badgeDrawable(this@MainActivity, ClaudeTheme.signalAccent(), dark)
             setPadding(dp(14), dp(8), dp(14), dp(8))
+            MotionKit.attachSpringPress(this, 0.985f)
             setOnClickListener { showTimerActionsDialog() }
         }
         root.addView(
@@ -159,6 +162,7 @@ class MainActivity : Activity() {
             background = ClaudeTheme.softCardDrawable(this@MainActivity, dark, 14)
             setLineSpacing(dp(3).toFloat(), 1.12f)
             setPadding(dp(14), dp(10), dp(14), dp(10))
+            MotionKit.attachSpringPress(this, 0.985f)
             setOnClickListener {
                 anchorExpanded = !anchorExpanded
                 refreshAnchorBar()
@@ -359,9 +363,17 @@ class MainActivity : Activity() {
         }
         if (parts.isEmpty()) {
             timerBannerTv.visibility = View.GONE
+            if (timerBannerBreathing) {
+                MotionKit.stopPulseBreath(timerBannerTv)
+                timerBannerBreathing = false
+            }
         } else {
             timerBannerTv.visibility = View.VISIBLE
             timerBannerTv.text = parts.joinToString("   /   ")
+            if (!timerBannerBreathing) {
+                MotionKit.startPulseBreath(timerBannerTv, minAlpha = 0.72f, periodMs = 1900L)
+                timerBannerBreathing = true
+            }
         }
     }
 
@@ -370,6 +382,8 @@ class MainActivity : Activity() {
         val dp = { v: Int -> ClaudeTheme.dp(this, v) }
         val db = YumaoDb.get(this)
         val msgs = db.recentChatMessages(50)
+        val shouldAnimate = lastChatRenderedCount != msgs.size
+        lastChatRenderedCount = msgs.size
         chatContainer.removeAllViews()
 
         if (msgs.isEmpty()) {
@@ -484,6 +498,11 @@ class MainActivity : Activity() {
                     },
                 )
             }
+        }
+        if (shouldAnimate && chatContainer.childCount > 0) {
+            val startIdx = maxOf(0, chatContainer.childCount - 4)
+            val recentViews = (startIdx until chatContainer.childCount).map { chatContainer.getChildAt(it) }
+            MotionKit.staggerEnter(recentViews, stepMs = 30L, slideDp = 10)
         }
         chatScroll.post { chatScroll.fullScroll(View.FOCUS_DOWN) }
     }

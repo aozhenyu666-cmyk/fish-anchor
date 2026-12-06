@@ -280,4 +280,49 @@ object YumaoPrefs {
     fun setEyeThemeMode(context: Context, mode: String) {
         prefs(context).edit().putString("eye_theme_mode", EyeThemeMode.fromCode(mode).code).apply()
     }
+
+    // Anti-ghosting escalation streak, daily snooze counter, and idle-drift anchor
+    fun unansweredPopupStreak(context: Context): Int =
+        prefs(context).getInt("unanswered_popup_streak", 0).coerceAtLeast(0)
+
+    fun setUnansweredPopupStreak(context: Context, streak: Int) {
+        prefs(context).edit().putInt("unanswered_popup_streak", streak.coerceIn(0, 20)).apply()
+    }
+
+    fun todaySnoozeCount(context: Context): Int {
+        val today = YumaoDb.todayKey()
+        val p = prefs(context)
+        return if (p.getString("snooze_day", "") == today) p.getInt("snooze_count", 0).coerceAtLeast(0) else 0
+    }
+
+    fun incrementTodaySnoozeCount(context: Context): Int {
+        val today = YumaoDb.todayKey()
+        val next = todaySnoozeCount(context) + 1
+        prefs(context).edit().putString("snooze_day", today).putInt("snooze_count", next).apply()
+        return next
+    }
+
+    fun lastPopupDispatchedWallMs(context: Context): Long =
+        prefs(context).getLong("last_popup_dispatched_wall_ms", 0L)
+
+    fun setLastPopupDispatchedWallMs(context: Context, wallMs: Long) {
+        prefs(context).edit().putLong("last_popup_dispatched_wall_ms", wallMs).apply()
+    }
+
+    fun lastDriftAnchorWallMs(context: Context): Long =
+        prefs(context).getLong("last_drift_anchor_wall_ms", 0L)
+
+    fun lastDriftCoreMin(context: Context): Int =
+        prefs(context).getInt("last_drift_core_min", 0)
+
+    fun lastDriftUnlocks(context: Context): Int =
+        prefs(context).getInt("last_drift_unlocks", 0)
+
+    fun updateDriftAnchor(context: Context, wallMs: Long, coreMin: Int, unlocks: Int) {
+        prefs(context).edit()
+            .putLong("last_drift_anchor_wall_ms", wallMs)
+            .putInt("last_drift_core_min", coreMin)
+            .putInt("last_drift_unlocks", unlocks)
+            .apply()
+    }
 }

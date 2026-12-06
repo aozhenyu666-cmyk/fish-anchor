@@ -609,15 +609,20 @@ object YumaoApiAgent {
         userAnswer: String,
         minChars: Int,
         commitScheduleStep: Boolean = false,
+        offlineStudyDeclared: Boolean = false,
         onDone: (passed: Boolean, feedback: String) -> Unit,
     ) {
         val app = context.applicationContext ?: context
         val db = YumaoDb.get(app)
+        val todaySum = db.summarizeDays(1).firstOrNull()
         val recentAnswers = db.listMemories(limit = 10).map { it.content }
         val local = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AntiFluffValidator.validate(
             rawInput = userAnswer,
             recentSubmissions = recentAnswers,
             minChars = minChars,
+            todayCoreMin = todaySum?.coreInvestedMin,
+            todayDistractionMin = todaySum?.let { it.effectiveGreyZoneMin + it.entertainmentMin },
+            offlineStudyDeclared = offlineStudyDeclared,
         )
         if (!local.passed) {
             onDone(false, local.reason)

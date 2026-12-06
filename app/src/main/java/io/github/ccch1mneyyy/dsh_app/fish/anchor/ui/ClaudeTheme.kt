@@ -312,6 +312,7 @@ object ClaudeTheme {
         isClickable = true
         isFocusable = true
         gravity = Gravity.CENTER
+        MotionKit.attachSpringPress(this, 0.955f)
         setOnClickListener { onClick() }
     }
 
@@ -436,6 +437,7 @@ object ClaudeTheme {
             @Suppress("DEPRECATION")
             setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         }
+        dialog.setOnShowListener { MotionKit.animateBottomSheetIn(sheetRoot) }
         return dialog
     }
 
@@ -479,6 +481,7 @@ object ClaudeTheme {
         setTextColor(primaryCtaInk(dark))
         stateListAnimator = null
         background = buttonBackground(context, primaryCtaFill(dark), primaryCtaPressed(dark))
+        MotionKit.attachSpringPress(this, 0.97f)
         val pv = dp(context, 12)
         val ph = dp(context, 14)
         setPadding(ph, pv, ph, pv)
@@ -492,6 +495,7 @@ object ClaudeTheme {
         setTextColor(primaryCtaInk(dark))
         stateListAnimator = null
         background = buttonBackground(context, primaryCtaFill(dark), primaryCtaPressed(dark))
+        MotionKit.attachSpringPress(this, 0.97f)
         val pv = dp(context, 12)
         val ph = dp(context, 14)
         setPadding(ph, pv, ph, pv)
@@ -507,6 +511,7 @@ object ClaudeTheme {
         val fill = softPillColor(dark)
         val pressed = rippleTintColor(dark)
         background = buttonBackground(context, fill, pressed, buttonBorderColor(dark))
+        MotionKit.attachSpringPress(this, 0.97f)
         val pv = dp(context, 10)
         val ph = dp(context, 12)
         setPadding(ph, pv, ph, pv)

@@ -22,6 +22,7 @@ import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AccountabilityEscalator
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AgentProtocol
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ApiProviderPresets
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EyeThemeMode
@@ -161,6 +162,7 @@ class ToolHubActivity : Activity() {
             PAGE_API -> renderApiPage(dark, dp)
             else -> renderHomeDirectory(dark, dp)
         }
+        MotionKit.animatePageTransition(bodyCol)
     }
 
     private fun renderHomeDirectory(dark: Boolean, dp: (Int) -> Int) {
@@ -187,6 +189,21 @@ class ToolHubActivity : Activity() {
                     .apply { topMargin = dp(8) }
             },
         )
+        val streak = YumaoPrefs.unansweredPopupStreak(this)
+        val snoozed = YumaoPrefs.todaySnoozeCount(this)
+        if (streak > 0 || snoozed > 0) {
+            statusCard.addView(
+                ClaudeTheme.makePillBadge(
+                    this,
+                    dark,
+                    "● 今日延后 $snoozed/${AccountabilityEscalator.FREE_SNOOZE_DAILY_CAP} 次 · 连逃 $streak 次",
+                    if (streak >= 2) ClaudeTheme.errRed() else ClaudeTheme.warnAmber(),
+                ).apply {
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                        .apply { topMargin = dp(6) }
+                },
+            )
+        }
         if (!shReady) {
             statusCard.addView(
                 ClaudeTheme.makeMutedText(this, dark, "未连接 Shizuku 时所有统计/对话/专注照常运行；需启用冻结娱乐可点此打开 Shizuku。", 12.5f)
@@ -412,7 +429,14 @@ class ToolHubActivity : Activity() {
             title = "弹窗形态与视觉预览",
             subtitle = "6 种独立设计弹窗均支持自由按返回键预览退场，不计入正式记录",
         ) { col, dialog ->
-            data class PreviewItem(val idx: String, val title: String, val sub: String, val kind: ProactiveCardKind?, val preview: Boolean)
+            data class PreviewItem(
+                val idx: String,
+                val title: String,
+                val sub: String,
+                val kind: ProactiveCardKind?,
+                val preview: Boolean,
+                val rescue: Boolean = false,
+            )
             val items = listOf(
                 PreviewItem("00", "随机抽取正式思考卡", "按实际规则触发随机弹窗（需提交或急事延后）", null, false),
                 PreviewItem("01", "极简局中脉冲底卡", "45m 专注局第 10/20/30m 底部进度条与状态快选芯片", ProactiveCardKind.CHECKPOINT_10M, true),
@@ -421,6 +445,7 @@ class ToolHubActivity : Activity() {
                 PreviewItem("04", "用时照妖镜仪表盘", "2×2 实测分钟数仪表格 · 灰区/正事/解锁一目了然", ProactiveCardKind.USAGE_MIRROR, true),
                 PreviewItem("05", "苏格拉底辩论引号卡", "垂直语义竖线引语栏 · 三颗逻辑起手胶囊 + Gemini 辩论", ProactiveCardKind.DEBATE_CHALLENGE, true),
                 PreviewItem("06", "排程 / 72h 雷达卡", "双栏战役进度摘要 + 72h 盲区四项快选芯片", ProactiveCardKind.RADAR_CHECK, true),
+                PreviewItem("07", "低门槛破冰抢救态", "连续逃避或卡死时的 10m 破冰起手与卡因快选面板", ProactiveCardKind.SCHEDULE_COMMIT, true, rescue = true),
             )
             items.forEachIndexed { i, item ->
                 if (i > 0) col.addView(ClaudeTheme.makeHairlineDivider(this, dark))
@@ -439,6 +464,9 @@ class ToolHubActivity : Activity() {
                             if (item.preview) {
                                 putExtra(ProactivePopupActivity.EXTRA_PREVIEW_MODE, true)
                                 putExtra(ProactivePopupActivity.EXTRA_TRIGGER_REASON, "视觉预览 · ${item.title}")
+                            }
+                            if (item.rescue) {
+                                putExtra(ProactivePopupActivity.EXTRA_RESCUE_MODE, true)
                             }
                         }
                         startActivity(intent)
@@ -480,12 +508,12 @@ class ToolHubActivity : Activity() {
             else -> ClaudeTheme.errRed()
         }
         val probeBadgeSuffix = if (geminiProbeInFlight) " · 链路探测中…" else ""
-        heroCard.addView(
-            ClaudeTheme.makePillBadge(this, dark, "● ${report.health.label}$probeBadgeSuffix", badgeColor).apply {
-                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-                    .apply { bottomMargin = dp(10) }
-            },
-        )
+        val statusBadge = ClaudeTheme.makePillBadge(this, dark, "● ${report.health.label}$probeBadgeSuffix", badgeColor).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                .apply { bottomMargin = dp(10) }
+        }
+        heroCard.addView(statusBadge)
+        MotionKit.startPulseBreath(statusBadge, minAlpha = 0.72f, periodMs = 1800L)
         heroCard.addView(
             ClaudeTheme.makeDisplayTitle(this, dark, report.headline, 19.5f).apply {
                 setPadding(0, 0, 0, dp(6))
@@ -562,21 +590,29 @@ class ToolHubActivity : Activity() {
         val statCard = ClaudeTheme.makeCard(this, dark)
         statCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "Gemini 共脑与语音实时监测"))
 
-        fun makeStatCell(label: String, value: String, accentValue: Boolean = false): LinearLayout =
+        fun makeStatCell(
+            label: String,
+            value: String,
+            accentValue: Boolean = false,
+            animatedTarget: Int? = null,
+            animatedSuffix: String = "",
+        ): LinearLayout =
             LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 background = ClaudeTheme.softCardDrawable(this@ToolHubActivity, dark, 12)
                 setPadding(dp(12), dp(10), dp(12), dp(10))
                 addView(ClaudeTheme.makeMutedText(this@ToolHubActivity, dark, label, 11.5f))
-                addView(
-                    TextView(this@ToolHubActivity).apply {
-                        text = value
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-                        typeface = ClaudeTheme.monoBoldTypeface()
-                        setTextColor(if (accentValue) ClaudeTheme.signalAccent() else ClaudeTheme.inkPrimary(dark))
-                        setPadding(0, dp(3), 0, 0)
-                    },
-                )
+                val valTv = TextView(this@ToolHubActivity).apply {
+                    text = value
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+                    typeface = ClaudeTheme.monoBoldTypeface()
+                    setTextColor(if (accentValue) ClaudeTheme.signalAccent() else ClaudeTheme.inkPrimary(dark))
+                    setPadding(0, dp(3), 0, 0)
+                }
+                addView(valTv)
+                if (animatedTarget != null) {
+                    MotionKit.animateNumberCounter(valTv, animatedTarget, suffix = animatedSuffix, durationMs = 340L)
+                }
             }
 
         val lastHhmm = if (report.usage.lastActiveWallMs > 0L) {
@@ -584,11 +620,11 @@ class ToolHubActivity : Activity() {
         } else "今日未用"
         val row1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         row1.addView(
-            makeStatCell("今日共脑时长", "${report.usage.todayMin}m", report.usage.todayMin > 0),
+            makeStatCell("今日共脑时长", "${report.usage.todayMin}m", report.usage.todayMin > 0, animatedTarget = report.usage.todayMin, animatedSuffix = "m"),
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) },
         )
         row1.addView(
-            makeStatCell("今日启动次数", "${report.usage.todayLaunches} 次"),
+            makeStatCell("今日启动次数", "${report.usage.todayLaunches} 次", animatedTarget = report.usage.todayLaunches, animatedSuffix = " 次"),
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
         )
         statCard.addView(

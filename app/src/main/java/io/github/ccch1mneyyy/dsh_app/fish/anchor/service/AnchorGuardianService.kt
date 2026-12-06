@@ -16,6 +16,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.R
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AccountabilityEscalator
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GovernanceRules
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveCardEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveCardKind
@@ -204,6 +205,33 @@ class AnchorGuardianService : Service() {
             return
         }
 
+        // 1. Escalate if user ignored / swiped away a dispatched popup notification >= 12m
+        val dispatchedAt = YumaoPrefs.lastPopupDispatchedWallMs(this)
+        if (dispatchedAt > 0L && (now - dispatchedAt) >= AccountabilityEscalator.IGNORED_POPUP_TIMEOUT_MIN * 60_000L) {
+            YumaoPrefs.setLastPopupDispatchedWallMs(this, 0L)
+            val outcome = AccountabilityEscalator.onPopupEscapedOrIgnored(YumaoPrefs.unansweredPopupStreak(this))
+            YumaoPrefs.setUnansweredPopupStreak(this, outcome.nextStreak)
+            if (outcome.breakBankPenaltyMin > 0) {
+                YumaoPrefs.addBreakBankMinutes(this, -outcome.breakBankPenaltyMin)
+            }
+            if (outcome.tightenBlacklist) {
+                EntertainmentFreezeController.freezeBlacklist(this, "ignored_popup_escalation")
+            }
+            YumaoDb.get(this).saveMemory(
+                kind = "fragment",
+                title = "⚠️ ${outcome.tier.label}",
+                content = outcome.bannerMessage,
+            )
+            main.post {
+                fireProactiveCard(
+                    triggerReason = outcome.bannerMessage,
+                    forceKind = null,
+                    rescueMode = outcome.activateRescueMode,
+                )
+            }
+            return
+        }
+
         val cooldownMs = 30 * 60_000L
         if (now - YumaoPrefs.lastGreyLeakPopupWallMs(this) < cooldownMs) return
 
@@ -217,10 +245,45 @@ class AnchorGuardianService : Service() {
                     forceKind = ProactiveCardKind.USAGE_MIRROR,
                 )
             }
+            return
+        }
+
+        // 2. Awake idle-drift check: phone unlocked repeatedly for >= 45m while core study + AI stalled
+        val todaySum = YumaoDb.get(this).summarizeDays(1).firstOrNull()
+        if (todaySum != null) {
+            val anchorMs = YumaoPrefs.lastDriftAnchorWallMs(this)
+            if (anchorMs == 0L) {
+                YumaoPrefs.updateDriftAnchor(this, now, todaySum.coreInvestedMin, todaySum.unlockCount)
+            } else if (AccountabilityEscalator.shouldTriggerIdleDriftNudge(
+                    nowWallMs = now,
+                    lastActiveAnchorWallMs = anchorMs,
+                    todayCoreMin = todaySum.coreInvestedMin,
+                    lastRecordedCoreMin = YumaoPrefs.lastDriftCoreMin(this),
+                    todayUnlocks = todaySum.unlockCount,
+                    lastRecordedUnlocks = YumaoPrefs.lastDriftUnlocks(this),
+                )
+            ) {
+                YumaoPrefs.updateDriftAnchor(this, now, todaySum.coreInvestedMin, todaySum.unlockCount)
+                YumaoPrefs.setLastGreyLeakPopupWallMs(this, now)
+                main.post {
+                    fireProactiveCard(
+                        triggerReason = "近 45m 解锁频繁且正事 0 推进，先锚定一个 10–15m 起手动作",
+                        forceKind = ProactiveCardKind.SCHEDULE_COMMIT,
+                        rescueMode = false,
+                    )
+                }
+            } else if (todaySum.coreInvestedMin > YumaoPrefs.lastDriftCoreMin(this)) {
+                YumaoPrefs.updateDriftAnchor(this, now, todaySum.coreInvestedMin, todaySum.unlockCount)
+            }
         }
     }
 
-    private fun fireProactiveCard(triggerReason: String, forceKind: ProactiveCardKind?) {
+    private fun fireProactiveCard(
+        triggerReason: String,
+        forceKind: ProactiveCardKind?,
+        rescueMode: Boolean = false,
+    ) {
+        YumaoPrefs.setLastPopupDispatchedWallMs(this, System.currentTimeMillis())
         RefreezeAlarmReceiver.triggerGentleChimeAndVibrate(this)
         RefreezeAlarmReceiver.postPopupNotification(
             this,
@@ -233,6 +296,7 @@ class AnchorGuardianService : Service() {
                     Intent(this, ProactivePopupActivity::class.java).apply {
                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                         putExtra(ProactivePopupActivity.EXTRA_TRIGGER_REASON, triggerReason)
+                        putExtra(ProactivePopupActivity.EXTRA_RESCUE_MODE, rescueMode)
                         if (forceKind != null) {
                             putExtra(ProactivePopupActivity.EXTRA_FORCE_KIND, forceKind.name)
                         }
