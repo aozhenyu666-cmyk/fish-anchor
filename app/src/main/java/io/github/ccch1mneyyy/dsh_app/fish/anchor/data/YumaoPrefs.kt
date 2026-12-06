@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorJson
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.BreakBankPolicy
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EyeThemeMode
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
 
 /**
@@ -270,5 +271,13 @@ object YumaoPrefs {
 
     fun setCachedModelList(context: Context, models: List<String>) {
         prefs(context).edit().putString("cached_models_json", AnchorJson.encode(models.take(150))).apply()
+    }
+
+    // Eye-care theme preference (`follow_system` | `sage_paper` | `eucalyptus` | `charcoal_dark`)
+    fun eyeThemeMode(context: Context): String =
+        EyeThemeMode.fromCode(prefs(context).getString("eye_theme_mode", EyeThemeMode.FOLLOW_SYSTEM.code)).code
+
+    fun setEyeThemeMode(context: Context, mode: String) {
+        prefs(context).edit().putString("eye_theme_mode", EyeThemeMode.fromCode(mode).code).apply()
     }
 }

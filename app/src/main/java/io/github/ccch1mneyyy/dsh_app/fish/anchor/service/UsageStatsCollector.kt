@@ -99,6 +99,22 @@ object UsageStatsCollector {
     fun collectRecentDaysOnDemand(context: Context): DailyUsageSummary? =
         collectRecentDaysSync(context, daysBack = 6)
 
+    fun queryTodayEventsSync(context: Context): List<RawUsageEvent>? {
+        val app = context.applicationContext ?: context
+        if (!hasUsageStatsAccess(app)) return null
+        val usm = app.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager ?: return null
+        val nowWall = System.currentTimeMillis()
+        val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai")).apply {
+            timeInMillis = nowWall
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val queryStart = (cal.timeInMillis - 30 * 60_000L).coerceAtLeast(0L)
+        return queryRawEvents(usm, queryStart, nowWall)
+    }
+
     private fun queryRawEvents(
         usm: UsageStatsManager,
         queryStart: Long,

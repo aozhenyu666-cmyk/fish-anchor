@@ -14,6 +14,15 @@ enum class ProactiveCardKind(val label: String) {
     CHECKPOINT_10M("10m 短期目标验收"),
 }
 
+enum class PopupVisualArchetype(val label: String) {
+    PULSE_STRIP_10M("极简局中脉冲底卡"),
+    FLASHCARD_QUIZ("考编闪测答题卡"),
+    TICKET_REAL_TASK("现实事务工单卡"),
+    DASHBOARD_USAGE_MIRROR("用时照妖镜仪表盘"),
+    EDITORIAL_DEBATE("苏格拉底辩论引号卡"),
+    ANCHOR_SCHEDULE_RADAR("排程/72h雷达自查卡"),
+}
+
 data class ProactiveCard(
     val kind: ProactiveCardKind,
     val badge: String,
@@ -35,6 +44,15 @@ data class ProactiveCard(
 object ProactiveCardEngine {
     val RANDOM_POOL: List<ProactiveCardKind> =
         ProactiveCardKind.entries.filterNot { it == ProactiveCardKind.CHECKPOINT_10M }
+
+    fun visualArchetypeFor(kind: ProactiveCardKind): PopupVisualArchetype = when (kind) {
+        ProactiveCardKind.CHECKPOINT_10M -> PopupVisualArchetype.PULSE_STRIP_10M
+        ProactiveCardKind.QUIZ_FLASH -> PopupVisualArchetype.FLASHCARD_QUIZ
+        ProactiveCardKind.REAL_TASK_PUSH -> PopupVisualArchetype.TICKET_REAL_TASK
+        ProactiveCardKind.USAGE_MIRROR -> PopupVisualArchetype.DASHBOARD_USAGE_MIRROR
+        ProactiveCardKind.DEBATE_CHALLENGE -> PopupVisualArchetype.EDITORIAL_DEBATE
+        ProactiveCardKind.SCHEDULE_COMMIT, ProactiveCardKind.RADAR_CHECK -> PopupVisualArchetype.ANCHOR_SCHEDULE_RADAR
+    }
 
     private val DEBATE_PROMPTS: List<Pair<String, String>> = listOf(
         "反例攻击测试" to "选一个你今天刚看的题型/知识点：如果把题干里【时间范围、单位或主体前提】改动一个条件，原来的解法会在哪一步直接失效？请写出前提变化与结果偏转。",

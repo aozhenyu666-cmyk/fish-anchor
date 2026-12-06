@@ -61,6 +61,7 @@ class MainActivity : Activity() {
     private lateinit var sendBtn: Button
     private var inFlight = false
     private var clipDialogShowing = false
+    private var appliedThemeSig = ""
 
     private val timerUiTicker = object : Runnable {
         override fun run() {
@@ -71,6 +72,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        appliedThemeSig = ClaudeTheme.activeThemeSignature(this)
         val dark = ClaudeTheme.isDark(this)
         ClaudeTheme.applyEdgeBars(window, dark)
         requestNotificationPermissionIfNeeded()
@@ -111,6 +113,16 @@ class MainActivity : Activity() {
         }
         header.addView(
             energyPillTv,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                marginEnd = dp(6)
+            },
+        )
+
+        val eyeChip = ClaudeTheme.makeGhostChip(this, dark, "护眼") {
+            ClaudeTheme.showEyeThemeSheet(this@MainActivity)
+        }
+        header.addView(
+            eyeChip,
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 marginEnd = dp(6)
             },
@@ -178,8 +190,15 @@ class MainActivity : Activity() {
         }
         helperRow.addView(
             ClaudeTheme.makeGhostChip(this, dark, "Gemini Live") {
-                val (_, msg) = YumaoApiAgent.copyExternalBriefAndLaunchGemini(this@MainActivity)
-                Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+                startActivity(Intent(this@MainActivity, ToolHubActivity::class.java).apply {
+                    putExtra(ToolHubActivity.EXTRA_PAGE, ToolHubActivity.PAGE_GEMINI_LIVE)
+                })
+            }.apply {
+                setOnLongClickListener {
+                    val (_, msg) = YumaoApiAgent.copyExternalBriefAndLaunchGemini(this@MainActivity)
+                    Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+                    true
+                }
             },
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.05f).apply { marginEnd = dp(8) },
         )
@@ -220,9 +239,13 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
         )
         sendBtn = ClaudeTheme.makeTerracottaButton(this, "发送").apply {
-            val fill = if (dark) Color.parseColor("#F4F5F7") else ClaudeTheme.obsidianInk()
-            val pressed = if (dark) Color.parseColor("#CFD4DC") else ClaudeTheme.obsidianPressed()
-            background = ClaudeTheme.buttonBackground(this@MainActivity, fill, pressed, radiusDp = 20)
+            background = ClaudeTheme.buttonBackground(
+                this@MainActivity,
+                ClaudeTheme.primaryCtaFill(dark),
+                ClaudeTheme.primaryCtaPressed(dark),
+                radiusDp = 20,
+            )
+            setTextColor(ClaudeTheme.primaryCtaInk(dark))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
             setPadding(dp(16), dp(8), dp(16), dp(8))
             setOnClickListener { submitComposer() }
@@ -240,6 +263,10 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        if (appliedThemeSig != ClaudeTheme.activeThemeSignature(this)) {
+            recreate()
+            return
+        }
         EntertainmentFreezeController.checkAndEnforceOverdueRefreeze(this)
         UsageStatsCollector.refreshAsyncIfStale(this) { main.post { refreshHeader() } }
         refreshHeader()
@@ -695,10 +722,10 @@ class MainActivity : Activity() {
             fun styleChips() {
                 chipBtns.forEach { (mins, btn) ->
                     val active = mins == selectedDur
-                    val fill = if (active) (if (dark) Color.parseColor("#F4F5F7") else ClaudeTheme.obsidianInk()) else ClaudeTheme.softPillColor(dark)
-                    val fg = if (active) (if (dark) Color.parseColor("#090A0C") else Color.WHITE) else ClaudeTheme.inkPrimary(dark)
+                    val fill = if (active) ClaudeTheme.primaryCtaFill(dark) else ClaudeTheme.softPillColor(dark)
+                    val fg = if (active) ClaudeTheme.primaryCtaInk(dark) else ClaudeTheme.inkPrimary(dark)
                     val stroke = if (active) Color.TRANSPARENT else ClaudeTheme.buttonBorderColor(dark)
-                    btn.background = ClaudeTheme.buttonBackground(this@MainActivity, fill, ClaudeTheme.obsidianPressed(), stroke, 999)
+                    btn.background = ClaudeTheme.buttonBackground(this@MainActivity, fill, ClaudeTheme.primaryCtaPressed(dark), stroke, 999)
                     btn.setTextColor(fg)
                 }
             }

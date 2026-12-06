@@ -1,5 +1,6 @@
 package io.github.ccch1mneyyy.dsh_app.fish.anchor.ui
 
+import android.app.Activity
 import android.app.Dialog
 import android.content.Context
 import android.content.res.ColorStateList
@@ -24,38 +25,69 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EyePaletteHex
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EyeThemeMode
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EyeThemePalette
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
 
 /**
- * Style B — Minimal Monochrome Swiss / Linear / Mindful Design System:
- * - Pure Canvas (#FAFAFA light / #090A0C dark) + Crisp Surface (#FFFFFF / #121418) + Hairline Structure
- * - Single cool emerald signal (#0D9468) + high-contrast monochrome inverted primary CTAs
- * - High weight contrast: 650-weight tight headings paired with airy 400-weight body copy and RippleDrawable feedback
+ * V7.5 Eye-Care Low-Glare Design System:
+ * - Warm Sage Paper (`#E8E5DA`) / Mist Eucalyptus (`#D7E2D7`) / Soft Charcoal Dark (`#1D1F1D`)
+ * - Removes blinding #FFFFFF/#FAFAFA glare and OLED pure-black halo stress while keeping >=7:1 legibility.
+ * - Muted botanical emerald signal accent & crisp hairline separation.
  */
 object ClaudeTheme {
-    fun isDark(context: Context): Boolean =
+    @Volatile
+    private var currentPalette: EyePaletteHex = EyeThemePalette.WARM_SAGE_LIGHT
+
+    private fun isSystemNight(context: Context): Boolean =
         (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+
+    fun syncTheme(context: Context): EyePaletteHex {
+        val resolved = EyeThemePalette.resolvePalette(YumaoPrefs.eyeThemeMode(context), isSystemNight(context))
+        currentPalette = resolved
+        return resolved
+    }
+
+    fun activeThemeSignature(context: Context): String =
+        "${YumaoPrefs.eyeThemeMode(context)}_${isSystemNight(context)}"
+
+    fun isDark(context: Context): Boolean = syncTheme(context).isDark
 
     fun dp(context: Context, value: Int): Int =
         (value * context.resources.displayMetrics.density + 0.5f).toInt()
 
-    // Monochrome Canvas & Surface tokens
-    fun bgColor(dark: Boolean): Int = Color.parseColor(if (dark) "#090A0C" else "#FAFAFA")
-    fun cardColor(dark: Boolean): Int = Color.parseColor(if (dark) "#121418" else "#FFFFFF")
-    fun softPillColor(dark: Boolean): Int = Color.parseColor(if (dark) "#1B1E24" else "#F1F3F5")
-    fun hairlineColor(dark: Boolean): Int = Color.parseColor(if (dark) "#232730" else "#E6E8EC")
-    fun buttonBorderColor(dark: Boolean): Int = Color.parseColor(if (dark) "#2E3340" else "#DCDFE5")
-    fun inkPrimary(dark: Boolean): Int = Color.parseColor(if (dark) "#F4F5F7" else "#0B0D10")
-    fun inkBody(dark: Boolean): Int = Color.parseColor(if (dark) "#C9CDD6" else "#262A30")
-    fun inkMuted(dark: Boolean): Int = Color.parseColor(if (dark) "#7D8492" else "#717782")
+    private fun paletteFor(dark: Boolean): EyePaletteHex {
+        val cur = currentPalette
+        if (cur.isDark == dark) return cur
+        return if (dark) EyeThemePalette.SOFT_CHARCOAL_DARK else EyeThemePalette.WARM_SAGE_LIGHT
+    }
 
-    fun signalAccent(): Int = Color.parseColor("#0D9468")
+    // Eye-Care Canvas & Surface tokens
+    fun bgColor(dark: Boolean): Int = Color.parseColor(paletteFor(dark).bg)
+    fun cardColor(dark: Boolean): Int = Color.parseColor(paletteFor(dark).card)
+    fun softPillColor(dark: Boolean): Int = Color.parseColor(paletteFor(dark).softPill)
+    fun hairlineColor(dark: Boolean): Int = Color.parseColor(paletteFor(dark).hairline)
+    fun buttonBorderColor(dark: Boolean): Int = Color.parseColor(paletteFor(dark).buttonBorder)
+    fun inputFillColor(dark: Boolean): Int = Color.parseColor(paletteFor(dark).inputFill)
+    fun rippleTintColor(dark: Boolean): Int = Color.parseColor(paletteFor(dark).rippleTint)
+    fun inkPrimary(dark: Boolean): Int = Color.parseColor(paletteFor(dark).inkPrimary)
+    fun inkBody(dark: Boolean): Int = Color.parseColor(paletteFor(dark).inkBody)
+    fun inkMuted(dark: Boolean): Int = Color.parseColor(paletteFor(dark).inkMuted)
+
+    fun primaryCtaFill(dark: Boolean): Int = Color.parseColor(paletteFor(dark).ctaFill)
+    fun primaryCtaPressed(dark: Boolean): Int = Color.parseColor(paletteFor(dark).ctaPressed)
+    fun primaryCtaInk(dark: Boolean): Int = Color.parseColor(paletteFor(dark).ctaInk)
+
+    fun signalAccent(): Int = Color.parseColor(currentPalette.signalAccent)
     fun terracotta(): Int = signalAccent()
-    fun terracottaPressed(): Int = Color.parseColor("#0A7A55")
-    fun obsidianInk(): Int = Color.parseColor("#0B0D10")
-    fun obsidianPressed(): Int = Color.parseColor("#22262E")
-    fun okGreen(): Int = Color.parseColor("#0D9468")
-    fun warnAmber(): Int = Color.parseColor("#B45309")
-    fun errRed(): Int = Color.parseColor("#DC2626")
+    fun terracottaPressed(): Int = primaryCtaPressed(currentPalette.isDark)
+    fun obsidianInk(): Int = primaryCtaFill(currentPalette.isDark)
+    fun obsidianPressed(): Int = primaryCtaPressed(currentPalette.isDark)
+    fun okGreen(): Int = signalAccent()
+    fun warnAmber(): Int = Color.parseColor(currentPalette.warnAmber)
+    fun errRed(): Int = Color.parseColor(currentPalette.errRed)
 
     private val cachedSerifDisplay: Typeface by lazy {
         if (Build.VERSION.SDK_INT >= 28) Typeface.create(Typeface.SANS_SERIF, 650, false)
@@ -118,7 +150,7 @@ object ClaudeTheme {
     fun inputDrawable(context: Context, dark: Boolean): GradientDrawable = GradientDrawable().apply {
         shape = GradientDrawable.RECTANGLE
         cornerRadius = dp(context, 14).toFloat()
-        setColor(if (dark) Color.parseColor("#13151A") else Color.parseColor("#F5F6F8"))
+        setColor(inputFillColor(dark))
         setStroke(dp(context, 1).coerceAtLeast(1), buttonBorderColor(dark))
     }
 
@@ -274,7 +306,7 @@ object ClaudeTheme {
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
         typeface = thickTitleTypeface()
         setTextColor(inkPrimary(dark))
-        val rippleTint = if (dark) Color.parseColor("#323742") else Color.parseColor("#DDE1E7")
+        val rippleTint = rippleTintColor(dark)
         background = buttonBackground(context, softPillColor(dark), rippleTint, radiusDp = 999)
         setPadding(dp(context, 12), dp(context, 6), dp(context, 12), dp(context, 6))
         isClickable = true
@@ -296,7 +328,7 @@ object ClaudeTheme {
         gravity = Gravity.CENTER_VERTICAL
         isClickable = true
         isFocusable = true
-        val rippleTint = if (dark) Color.parseColor("#2A2E38") else Color.parseColor("#EAECEF")
+        val rippleTint = rippleTintColor(dark)
         background = buttonBackground(context, Color.TRANSPARENT, rippleTint, radiusDp = 12)
         setPadding(dp(context, 4), dp(context, 13), dp(context, 4), dp(context, 13))
 
@@ -444,12 +476,9 @@ object ClaudeTheme {
         isAllCaps = false
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
         typeface = thickTitleTypeface()
-        val fill = if (dark) Color.parseColor("#F4F5F7") else obsidianInk()
-        val pressed = if (dark) Color.parseColor("#CFD4DC") else obsidianPressed()
-        val fg = if (dark) Color.parseColor("#090A0C") else Color.parseColor("#FFFFFF")
-        setTextColor(fg)
+        setTextColor(primaryCtaInk(dark))
         stateListAnimator = null
-        background = buttonBackground(context, fill, pressed)
+        background = buttonBackground(context, primaryCtaFill(dark), primaryCtaPressed(dark))
         val pv = dp(context, 12)
         val ph = dp(context, 14)
         setPadding(ph, pv, ph, pv)
@@ -460,12 +489,9 @@ object ClaudeTheme {
         isAllCaps = false
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
         typeface = thickTitleTypeface()
-        val fill = if (dark) Color.parseColor("#F4F5F7") else obsidianInk()
-        val pressed = if (dark) Color.parseColor("#CFD4DC") else obsidianPressed()
-        val fg = if (dark) Color.parseColor("#090A0C") else Color.parseColor("#FFFFFF")
-        setTextColor(fg)
+        setTextColor(primaryCtaInk(dark))
         stateListAnimator = null
-        background = buttonBackground(context, fill, pressed)
+        background = buttonBackground(context, primaryCtaFill(dark), primaryCtaPressed(dark))
         val pv = dp(context, 12)
         val ph = dp(context, 14)
         setPadding(ph, pv, ph, pv)
@@ -479,10 +505,77 @@ object ClaudeTheme {
         setTextColor(inkPrimary(dark))
         stateListAnimator = null
         val fill = softPillColor(dark)
-        val pressed = if (dark) Color.parseColor("#2A2E38") else Color.parseColor("#DFE3E8")
+        val pressed = rippleTintColor(dark)
         background = buttonBackground(context, fill, pressed, buttonBorderColor(dark))
         val pv = dp(context, 10)
         val ph = dp(context, 12)
         setPadding(ph, pv, ph, pv)
+    }
+
+    fun showEyeThemeSheet(activity: Activity) {
+        val dark = isDark(activity)
+        val sysNight = isSystemNight(activity)
+        val currentCode = YumaoPrefs.eyeThemeMode(activity)
+        makeBottomSheetDialog(
+            activity,
+            title = "护眼底色切换",
+            subtitle = "消除刺眼纯白与纯黑眩光 · 即时全端生效",
+        ) { col, dialog ->
+            EyeThemeMode.entries.forEachIndexed { idx, mode ->
+                if (idx > 0) col.addView(makeHairlineDivider(activity, dark))
+                val isSelected = mode.code == currentCode
+                val row = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    isClickable = true
+                    isFocusable = true
+                    background = buttonBackground(activity, Color.TRANSPARENT, rippleTintColor(dark), radiusDp = 12)
+                    setPadding(dp(activity, 4), dp(activity, 13), dp(activity, 4), dp(activity, 13))
+                }
+                val swatch = View(activity).apply {
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(Color.parseColor(EyeThemePalette.swatchHexForMode(mode, sysNight)))
+                        setStroke(dp(activity, 1).coerceAtLeast(1), buttonBorderColor(dark))
+                    }
+                }
+                row.addView(
+                    swatch,
+                    LinearLayout.LayoutParams(dp(activity, 24), dp(activity, 24)).apply {
+                        marginEnd = dp(activity, 12)
+                    },
+                )
+                val textCol = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+                textCol.addView(TextView(activity).apply {
+                    text = mode.label
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                    typeface = thickTitleTypeface()
+                    setTextColor(inkPrimary(dark))
+                })
+                textCol.addView(TextView(activity).apply {
+                    text = mode.subtitle
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    typeface = thickBodyTypeface()
+                    setTextColor(inkMuted(dark))
+                    setPadding(0, dp(activity, 2), 0, 0)
+                })
+                row.addView(textCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                row.addView(TextView(activity).apply {
+                    text = if (isSelected) "● 使用中" else "切换"
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    typeface = monoBoldTypeface()
+                    setTextColor(if (isSelected) signalAccent() else inkMuted(dark))
+                    setPadding(dp(activity, 8), 0, dp(activity, 4), 0)
+                })
+                row.setOnClickListener {
+                    YumaoPrefs.setEyeThemeMode(activity, mode.code)
+                    syncTheme(activity)
+                    dialog.dismiss()
+                    Toast.makeText(activity, "已切至「${mode.label}」", Toast.LENGTH_SHORT).show()
+                    activity.recreate()
+                }
+                col.addView(row)
+            }
+        }.show()
     }
 }

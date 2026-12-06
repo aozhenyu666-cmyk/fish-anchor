@@ -7,6 +7,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -14,15 +15,20 @@ import android.os.Looper
 import android.text.InputType
 import android.util.TypedValue
 import android.view.Gravity
+import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AgentProtocol
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ApiProviderPresets
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EyeThemeMode
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiLiveReport
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GovernanceRules
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LocalQuizImporter
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveCardKind
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RealWorldTaskEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UsageModels
@@ -31,6 +37,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorGuardianService
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.EntertainmentFreezeController
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.GeminiLiveProbe
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.MicroBlockService
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.RefreezeAlarmReceiver
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.UsageStatsCollector
@@ -51,12 +58,17 @@ import java.util.Locale
 class ToolHubActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
     private var currentPage: String = PAGE_HOME
+    private var appliedThemeSig: String = ""
+    private var geminiLiveReport: GeminiLiveReport? = null
+    private var geminiProbeInFlight = false
+    private var geminiProbeAutoTriggered = false
     private lateinit var titleTv: TextView
     private lateinit var bodyCol: LinearLayout
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         currentPage = intent?.getStringExtra(EXTRA_PAGE) ?: PAGE_HOME
+        appliedThemeSig = ClaudeTheme.activeThemeSignature(this)
         val dark = ClaudeTheme.isDark(this)
         ClaudeTheme.applyEdgeBars(window, dark)
 
@@ -103,6 +115,13 @@ class ToolHubActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        if (appliedThemeSig != ClaudeTheme.activeThemeSignature(this)) {
+            recreate()
+            return
+        }
+        if (currentPage == PAGE_GEMINI_LIVE) {
+            geminiProbeAutoTriggered = false
+        }
         render()
     }
 
@@ -121,6 +140,7 @@ class ToolHubActivity : Activity() {
         val dp = { v: Int -> ClaudeTheme.dp(this, v) }
         bodyCol.removeAllViews()
         titleTv.text = when (currentPage) {
+            PAGE_GEMINI_LIVE -> "Gemini Live 检测与联动"
             PAGE_STATS -> "用时账本与 24h 趋势"
             PAGE_REAL_TASKS -> "现实事务雷达"
             PAGE_CAMPAIGNS -> "长期战役"
@@ -131,6 +151,7 @@ class ToolHubActivity : Activity() {
             else -> "功能总库"
         }
         when (currentPage) {
+            PAGE_GEMINI_LIVE -> renderGeminiLivePage(dark, dp)
             PAGE_STATS -> renderStatsPage(dark, dp)
             PAGE_REAL_TASKS -> renderRealTasksPage(dark, dp)
             PAGE_CAMPAIGNS -> renderCampaignsPage(dark, dp)
@@ -217,13 +238,51 @@ class ToolHubActivity : Activity() {
             },
         )
         statusCard.addView(
-            ClaudeTheme.makeTerracottaButton(this, "试弹一张随机思考卡").apply {
-                setOnClickListener {
-                    startActivity(Intent(this@ToolHubActivity, ProactivePopupActivity::class.java))
+            ClaudeTheme.makeEyebrow(this, dark, "护眼底色 · 即时切换").apply {
+                setPadding(0, dp(12), 0, dp(6))
+            },
+        )
+        val curEyeMode = YumaoPrefs.eyeThemeMode(this)
+        val eyeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        EyeThemeMode.entries.forEachIndexed { idx, mode ->
+            val selected = mode.code == curEyeMode
+            val chip = ClaudeTheme.makeStoneButton(this, dark, mode.shortLabel).apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setPadding(dp(6), dp(7), dp(6), dp(7))
+                if (selected) {
+                    background = ClaudeTheme.buttonBackground(
+                        this@ToolHubActivity,
+                        ClaudeTheme.primaryCtaFill(dark),
+                        ClaudeTheme.primaryCtaPressed(dark),
+                    )
+                    setTextColor(ClaudeTheme.primaryCtaInk(dark))
                 }
+                setOnClickListener {
+                    if (!selected) {
+                        YumaoPrefs.setEyeThemeMode(this@ToolHubActivity, mode.code)
+                        ClaudeTheme.syncTheme(this@ToolHubActivity)
+                        recreate()
+                    }
+                }
+            }
+            eyeRow.addView(
+                chip,
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (idx < EyeThemeMode.entries.lastIndex) marginEnd = dp(6)
+                },
+            )
+        }
+        statusCard.addView(
+            eyeRow,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                .apply { bottomMargin = dp(10) },
+        )
+        statusCard.addView(
+            ClaudeTheme.makeTerracottaButton(this, "试弹预览 · 6 种弹窗形态").apply {
+                setOnClickListener { showPopupGallerySheet() }
             },
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-                .apply { topMargin = dp(10) },
+                .apply { topMargin = dp(2) },
         )
         val guardSw = Switch(this).apply {
             text = "语锚轻守卫（亮屏补弹 · 灰区 25m 漏电狙击）"
@@ -249,12 +308,28 @@ class ToolHubActivity : Activity() {
         val dirCard = ClaudeTheme.makeCard(this, dark).apply {
             setPadding(dp(16), dp(6), dp(16), dp(6))
         }
-        val usageAccess = UsageStatsCollector.hasUsageStatsAccess(this)
+        val geminiSnap = GeminiLiveProbe.collectSnapshotSync(this)
         dirCard.addView(
             ClaudeTheme.makeIndexedRowItem(
                 this,
                 dark,
                 "01",
+                "Gemini Live 检测与联动",
+                geminiSnap.detailHint,
+                if (geminiSnap.health.isHealthy) "就绪" else "待检",
+            ) {
+                geminiProbeAutoTriggered = false
+                currentPage = PAGE_GEMINI_LIVE
+                render()
+            },
+        )
+        dirCard.addView(ClaudeTheme.makeHairlineDivider(this, dark))
+        val usageAccess = UsageStatsCollector.hasUsageStatsAccess(this)
+        dirCard.addView(
+            ClaudeTheme.makeIndexedRowItem(
+                this,
+                dark,
+                "02",
                 "详细统计与时间账本",
                 if (usageAccess) "分 App 精细时长 · 24h 时间轴 · 近 30 天均值" else "尚未授权使用情况访问 · 点此去授权",
                 if (usageAccess) "已就绪" else "待授权",
@@ -267,7 +342,7 @@ class ToolHubActivity : Activity() {
             ClaudeTheme.makeIndexedRowItem(
                 this,
                 dark,
-                "02",
+                "03",
                 "现实事务防爆雷雷达",
                 if (topReal != null) {
                     "最近：${topReal.title.take(18)} (${RealWorldTaskEngine.formatUrgencyTag(topReal)}) · 起手：${topReal.firstStep.take(16)}"
@@ -282,7 +357,7 @@ class ToolHubActivity : Activity() {
             ClaudeTheme.makeIndexedRowItem(
                 this,
                 dark,
-                "03",
+                "04",
                 "长期规划与多战役库",
                 "${c.name} (${c.doneUnits}/${c.targetUnits}${c.unitLabel}) · 备考/求职/上班切换",
             ) { currentPage = PAGE_CAMPAIGNS; render() },
@@ -292,7 +367,7 @@ class ToolHubActivity : Activity() {
             ClaudeTheme.makeIndexedRowItem(
                 this,
                 dark,
-                "04",
+                "05",
                 "动态治理条例库",
                 "${db.listRules().size} 条生效规则 · AI 调校审计日志",
             ) { currentPage = PAGE_RULES; render() },
@@ -302,7 +377,7 @@ class ToolHubActivity : Activity() {
             ClaudeTheme.makeIndexedRowItem(
                 this,
                 dark,
-                "05",
+                "06",
                 "娱乐冻结与题库门禁",
                 "黑名单 ${YumaoPrefs.blacklistPackages(this).size} 个 · 题库 ${db.quizBankCount()} 题",
             ) { currentPage = PAGE_LOCK_QUIZ; render() },
@@ -312,7 +387,7 @@ class ToolHubActivity : Activity() {
             ClaudeTheme.makeIndexedRowItem(
                 this,
                 dark,
-                "06",
+                "07",
                 "记忆档案与 Obsidian 导出",
                 "碎片 · 口诀 · 72h 死线 · 放风流水汇总",
             ) { currentPage = PAGE_MEMORY; render() },
@@ -322,12 +397,341 @@ class ToolHubActivity : Activity() {
             ClaudeTheme.makeIndexedRowItem(
                 this,
                 dark,
-                "07",
+                "08",
                 "模型 API 与系统体检",
                 if (YumaoPrefs.apiKey(this).isNotBlank()) "模型：${YumaoPrefs.apiModel(this)}" else "待配 API Key（支持离线配合外接 Gemini）",
             ) { currentPage = PAGE_API; render() },
         )
         bodyCol.addView(dirCard)
+    }
+
+    private fun showPopupGallerySheet() {
+        val dark = ClaudeTheme.isDark(this)
+        ClaudeTheme.makeBottomSheetDialog(
+            this,
+            title = "弹窗形态与视觉预览",
+            subtitle = "6 种独立设计弹窗均支持自由按返回键预览退场，不计入正式记录",
+        ) { col, dialog ->
+            data class PreviewItem(val idx: String, val title: String, val sub: String, val kind: ProactiveCardKind?, val preview: Boolean)
+            val items = listOf(
+                PreviewItem("00", "随机抽取正式思考卡", "按实际规则触发随机弹窗（需提交或急事延后）", null, false),
+                PreviewItem("01", "极简局中脉冲底卡", "45m 专注局第 10/20/30m 底部进度条与状态快选芯片", ProactiveCardKind.CHECKPOINT_10M, true),
+                PreviewItem("02", "考编闪测答题卡", "居中答题卡 · 带 A/B/C/D 选项徽标高亮条", ProactiveCardKind.QUIZ_FLASH, true),
+                PreviewItem("03", "现实事务工单卡", "左侧紧迫色条 · 拖延点数条 · 2 分钟起手卡片", ProactiveCardKind.REAL_TASK_PUSH, true),
+                PreviewItem("04", "用时照妖镜仪表盘", "2×2 实测分钟数仪表格 · 灰区/正事/解锁一目了然", ProactiveCardKind.USAGE_MIRROR, true),
+                PreviewItem("05", "苏格拉底辩论引号卡", "垂直语义竖线引语栏 · 三颗逻辑起手胶囊 + Gemini 辩论", ProactiveCardKind.DEBATE_CHALLENGE, true),
+                PreviewItem("06", "排程 / 72h 雷达卡", "双栏战役进度摘要 + 72h 盲区四项快选芯片", ProactiveCardKind.RADAR_CHECK, true),
+            )
+            items.forEachIndexed { i, item ->
+                if (i > 0) col.addView(ClaudeTheme.makeHairlineDivider(this, dark))
+                col.addView(
+                    ClaudeTheme.makeIndexedRowItem(
+                        this,
+                        dark,
+                        item.idx,
+                        item.title,
+                        item.sub,
+                        if (item.preview) "预览" else "实测",
+                    ) {
+                        dialog.dismiss()
+                        val intent = Intent(this@ToolHubActivity, ProactivePopupActivity::class.java).apply {
+                            if (item.kind != null) putExtra(ProactivePopupActivity.EXTRA_FORCE_KIND, item.kind.name)
+                            if (item.preview) {
+                                putExtra(ProactivePopupActivity.EXTRA_PREVIEW_MODE, true)
+                                putExtra(ProactivePopupActivity.EXTRA_TRIGGER_REASON, "视觉预览 · ${item.title}")
+                            }
+                        }
+                        startActivity(intent)
+                    },
+                )
+            }
+        }.show()
+    }
+
+    private fun triggerGeminiNetworkProbe() {
+        if (geminiProbeInFlight) return
+        geminiProbeInFlight = true
+        GeminiLiveProbe.probeAsync(this, testReachability = true) { report ->
+            geminiLiveReport = report
+            geminiProbeInFlight = false
+            main.post {
+                if (!isFinishing && currentPage == PAGE_GEMINI_LIVE) {
+                    render()
+                }
+            }
+        }
+    }
+
+    private fun renderGeminiLivePage(dark: Boolean, dp: (Int) -> Int) {
+        val report = geminiLiveReport ?: GeminiLiveProbe.collectSnapshotSync(this).also {
+            geminiLiveReport = it
+        }
+        if (!geminiProbeAutoTriggered) {
+            geminiProbeAutoTriggered = true
+            triggerGeminiNetworkProbe()
+        }
+
+        // Card 1: Real-time Status Hero Card
+        val heroCard = ClaudeTheme.makeCard(this, dark)
+        val badgeColor = when {
+            report.health.name == "LIVE_ACTIVE" -> ClaudeTheme.okGreen()
+            report.health.isHealthy -> ClaudeTheme.okGreen()
+            report.health.name == "NETWORK_BLOCKED" -> ClaudeTheme.warnAmber()
+            else -> ClaudeTheme.errRed()
+        }
+        val probeBadgeSuffix = if (geminiProbeInFlight) " · 链路探测中…" else ""
+        heroCard.addView(
+            ClaudeTheme.makePillBadge(this, dark, "● ${report.health.label}$probeBadgeSuffix", badgeColor).apply {
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                    .apply { bottomMargin = dp(10) }
+            },
+        )
+        heroCard.addView(
+            ClaudeTheme.makeDisplayTitle(this, dark, report.headline, 19.5f).apply {
+                setPadding(0, 0, 0, dp(6))
+            },
+        )
+        heroCard.addView(
+            ClaudeTheme.makeBodyText(this, dark, report.detailHint, 13.5f).apply {
+                setPadding(0, 0, 0, dp(14))
+            },
+        )
+        heroCard.addView(
+            ClaudeTheme.makeTerracottaButton(this, "复制最新账本并启动 Gemini Live").apply {
+                setOnClickListener {
+                    val (_, msg) = GeminiLiveProbe.launchGeminiApp(this@ToolHubActivity, copyBriefFirst = true)
+                    Toast.makeText(this@ToolHubActivity, msg, Toast.LENGTH_LONG).show()
+                }
+            },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                .apply { bottomMargin = dp(8) },
+        )
+        val secondaryRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        secondaryRow.addView(
+            ClaudeTheme.makeStoneButton(this, dark, if (geminiProbeInFlight) "测速中…" else "立即重测链路").apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                isEnabled = !geminiProbeInFlight
+                setOnClickListener {
+                    geminiProbeAutoTriggered = true
+                    triggerGeminiNetworkProbe()
+                    render()
+                }
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) },
+        )
+        secondaryRow.addView(
+            ClaudeTheme.makeStoneButton(this, dark, "直接打开 Gemini").apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                setOnClickListener {
+                    val (_, msg) = GeminiLiveProbe.launchGeminiApp(this@ToolHubActivity, copyBriefFirst = false)
+                    Toast.makeText(this@ToolHubActivity, msg, Toast.LENGTH_SHORT).show()
+                }
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        heroCard.addView(secondaryRow)
+
+        if (report.bardInfo.suspended || report.googleHostInfo.suspended ||
+            (report.bardInfo.installed && !report.bardInfo.enabled) ||
+            (report.googleHostInfo.installed && !report.googleHostInfo.enabled)
+        ) {
+            heroCard.addView(
+                ClaudeTheme.makeTerracottaButton(this, "紧急解冻 Gemini / Google 宿主").apply {
+                    setOnClickListener {
+                        EntertainmentFreezeController.unsuspendSpecificPackages(
+                            this@ToolHubActivity,
+                            ProtectedAppPolicy.GEMINI_PACKAGES.toList(),
+                            "gemini_live_recovery",
+                        ) { _, msg ->
+                            main.post {
+                                Toast.makeText(this@ToolHubActivity, msg, Toast.LENGTH_LONG).show()
+                                geminiLiveReport = null
+                                geminiProbeAutoTriggered = false
+                                render()
+                            }
+                        }
+                    }
+                },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                    .apply { topMargin = dp(8) },
+            )
+        }
+        bodyCol.addView(heroCard)
+
+        // Card 2: Today's Gemini Live Activity 2x2 Mini Stat Grid
+        val statCard = ClaudeTheme.makeCard(this, dark)
+        statCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "Gemini 共脑与语音实时监测"))
+
+        fun makeStatCell(label: String, value: String, accentValue: Boolean = false): LinearLayout =
+            LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = ClaudeTheme.softCardDrawable(this@ToolHubActivity, dark, 12)
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                addView(ClaudeTheme.makeMutedText(this@ToolHubActivity, dark, label, 11.5f))
+                addView(
+                    TextView(this@ToolHubActivity).apply {
+                        text = value
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+                        typeface = ClaudeTheme.monoBoldTypeface()
+                        setTextColor(if (accentValue) ClaudeTheme.signalAccent() else ClaudeTheme.inkPrimary(dark))
+                        setPadding(0, dp(3), 0, 0)
+                    },
+                )
+            }
+
+        val lastHhmm = if (report.usage.lastActiveWallMs > 0L) {
+            SimpleDateFormat("HH:mm", Locale.US).format(Date(report.usage.lastActiveWallMs))
+        } else "今日未用"
+        val row1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        row1.addView(
+            makeStatCell("今日共脑时长", "${report.usage.todayMin}m", report.usage.todayMin > 0),
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) },
+        )
+        row1.addView(
+            makeStatCell("今日启动次数", "${report.usage.todayLaunches} 次"),
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        statCard.addView(
+            row1,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                .apply { bottomMargin = dp(8) },
+        )
+
+        val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        row2.addView(
+            makeStatCell("最近活跃", if (report.usage.activeWithin5Min) "$lastHhmm · 5m内" else lastHhmm, report.usage.activeWithin5Min),
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) },
+        )
+        row2.addView(
+            makeStatCell(
+                "语音音频通道",
+                if (report.audioInComm) "● 语音占用中" else "○ 空闲待命",
+                report.audioInComm,
+            ),
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        statCard.addView(
+            row2,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                .apply { bottomMargin = dp(8) },
+        )
+        statCard.addView(
+            ClaudeTheme.makeMutedText(
+                this,
+                dark,
+                "近 7 天累计共脑 ${report.usage.recent7dMin} 分钟（最近一次单段 ${report.usage.lastSessionMin}m）。",
+                12f,
+            ),
+        )
+        if (!report.usageAccessGranted) {
+            statCard.addView(
+                ClaudeTheme.makeStoneButton(this, dark, "授予「使用情况访问」以实时探测 Gemini 活跃时长").apply {
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                    setOnClickListener { UsageStatsCollector.openUsageAccessSettings(this@ToolHubActivity) }
+                },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                    .apply { topMargin = dp(8) },
+            )
+        }
+        bodyCol.addView(statCard)
+
+        // Card 3: Core Diagnostics Checklist (01..04)
+        val diagCard = ClaudeTheme.makeCard(this, dark)
+        diagCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "宿主与网络链路四项体检"))
+
+        fun pkgStatusText(p: io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PackageProbeInfo): Pair<String, String> {
+            val sub = "${p.pkg} · ${if (p.constitutionallyProtected) "宪法防冻白名单" else "未受保护"}"
+            val trail = when {
+                !p.installed -> "未安装"
+                p.suspended -> "已冻结!"
+                !p.enabled -> "已停用!"
+                else -> "v${p.versionName.take(10)}"
+            }
+            return sub to trail
+        }
+
+        val (bardSub, bardTrail) = pkgStatusText(report.bardInfo)
+        diagCard.addView(ClaudeTheme.makeIndexedRowItem(this, dark, "01", report.bardInfo.label, bardSub, bardTrail) {
+            val (_, msg) = GeminiLiveProbe.launchGeminiApp(this@ToolHubActivity, copyBriefFirst = false)
+            Toast.makeText(this@ToolHubActivity, msg, Toast.LENGTH_SHORT).show()
+        })
+        diagCard.addView(ClaudeTheme.makeHairlineDivider(this, dark))
+        val (gSub, gTrail) = pkgStatusText(report.googleHostInfo)
+        diagCard.addView(ClaudeTheme.makeIndexedRowItem(this, dark, "02", report.googleHostInfo.label, gSub, gTrail) {})
+        diagCard.addView(ClaudeTheme.makeHairlineDivider(this, dark))
+        val (gmsSub, gmsTrail) = pkgStatusText(report.gmsInfo)
+        diagCard.addView(ClaudeTheme.makeIndexedRowItem(this, dark, "03", report.gmsInfo.label, gmsSub, gmsTrail) {})
+        diagCard.addView(ClaudeTheme.makeHairlineDivider(this, dark))
+
+        val netSub = "${if (report.hasNetwork) "网络在线" else "无网络"} · ${if (report.vpnActive) "已开启 VPN/代理" else "未检出系统 VPN"} · ${report.reachabilityNote}"
+        val netTrail = when {
+            geminiProbeInFlight -> "探测中"
+            report.reachabilityOk == true -> "${report.reachabilityLatencyMs ?: 0}ms"
+            report.reachabilityOk == false -> "不通"
+            else -> "待测"
+        }
+        diagCard.addView(
+            ClaudeTheme.makeIndexedRowItem(this, dark, "04", "Google / Gemini API 连通性", netSub, netTrail) {
+                geminiProbeAutoTriggered = true
+                triggerGeminiNetworkProbe()
+                render()
+            },
+        )
+        bodyCol.addView(diagCard)
+
+        // Card 4: Clipboard Two-Way Bridge & Recent Gemini Sync Records
+        val bridgeCard = ClaudeTheme.makeCard(this, dark)
+        bridgeCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "剪贴板【语锚指令】双向回执桥"))
+        val clipStatus = when {
+            report.clipboardHasDirective -> "检测到剪贴板中有待核销的【语锚指令】，点击下方按钮立刻入账！"
+            report.clipboardHasBrief -> "剪贴板已备好最新【外脑工单】，可直接打开 Gemini 粘贴开聊。"
+            else -> "剪贴板空闲：点顶部「复制最新账本并启动」带出数据，从 Gemini 复制口令回来会自动弹出核销。"
+        }
+        bridgeCard.addView(
+            ClaudeTheme.makeBodyText(this, dark, clipStatus, 13f).apply {
+                setPadding(0, 0, 0, dp(10))
+            },
+        )
+        if (report.clipboardHasDirective) {
+            bridgeCard.addView(
+                ClaudeTheme.makeTerracottaButton(this, "立即核销剪贴板【语锚指令】").apply {
+                    setOnClickListener {
+                        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        val clipText = if (cm != null && cm.hasPrimaryClip()) {
+                            cm.primaryClip?.getItemAt(0)?.coerceToText(this@ToolHubActivity)?.toString().orEmpty().trim()
+                        } else ""
+                        val dir = AgentProtocol.parseYumaoDirective(clipText)
+                        if (dir == null) {
+                            Toast.makeText(this@ToolHubActivity, "未解析到有效【语锚指令】", Toast.LENGTH_SHORT).show()
+                        } else {
+                            val (_, msg, badges) = YumaoApiAgent.executeDirective(this@ToolHubActivity, dir)
+                            YumaoDb.get(this@ToolHubActivity).appendChatMessage("assistant", msg, toolBadges = badges, moodTag = "外脑核销")
+                            Toast.makeText(this@ToolHubActivity, msg, Toast.LENGTH_LONG).show()
+                            geminiLiveReport = null
+                            render()
+                        }
+                    }
+                },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                    .apply { bottomMargin = dp(10) },
+            )
+        }
+        val recentLinks = YumaoDb.get(this).listMemories(kindFilter = "unlock_gemini", limit = 5)
+        if (recentLinks.isNotEmpty()) {
+            bridgeCard.addView(ClaudeTheme.makeHairlineDivider(this, dark))
+            bridgeCard.addView(
+                ClaudeTheme.makeEyebrow(this, dark, "最近联动与放风记录").apply {
+                    setPadding(0, dp(10), 0, dp(4))
+                },
+            )
+            recentLinks.forEach { m ->
+                bridgeCard.addView(
+                    ClaudeTheme.makeMutedText(this, dark, "• ${m.day} · ${m.title}（${m.content.take(38)}）", 12f)
+                        .apply { setPadding(0, dp(2), 0, dp(2)) },
+                )
+            }
+        }
+        bodyCol.addView(bridgeCard)
     }
 
     private fun renderStatsPage(dark: Boolean, dp: (Int) -> Int) {
@@ -1003,6 +1407,7 @@ class ToolHubActivity : Activity() {
     companion object {
         const val EXTRA_PAGE = "page"
         const val PAGE_HOME = "home"
+        const val PAGE_GEMINI_LIVE = "gemini_live"
         const val PAGE_STATS = "stats"
         const val PAGE_REAL_TASKS = "real_tasks"
         const val PAGE_CAMPAIGNS = "campaigns"
