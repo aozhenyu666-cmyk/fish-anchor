@@ -91,15 +91,34 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                 val pm = app.getSystemService(Context.POWER_SERVICE) as? PowerManager
                 val interactive = pm?.isInteractive ?: true
                 val rules = YumaoDb.get(app).rulesMap()
+                val microEnd = YumaoPrefs.microBlockEndWallMs(app)
+                val breakEnd = YumaoPrefs.tempUnfreezeUntilWallMs(app)
                 val suppressed = ProactiveCardEngine.shouldSuppressPopup(
                     nowWallMs = now,
-                    microBlockEndWallMs = YumaoPrefs.microBlockEndWallMs(app),
-                    tempBreakEndWallMs = YumaoPrefs.tempUnfreezeUntilWallMs(app),
+                    microBlockEndWallMs = microEnd,
+                    tempBreakEndWallMs = breakEnd,
                     screenInteractive = interactive,
                     rules = rules,
                 )
-                if (!suppressed) {
+                if (suppressed) {
+                    val suppressedOnlyByScreenOff = !interactive && !ProactiveCardEngine.shouldSuppressPopup(
+                        nowWallMs = now,
+                        microBlockEndWallMs = microEnd,
+                        tempBreakEndWallMs = breakEnd,
+                        screenInteractive = true,
+                        rules = rules,
+                    )
+                    if (suppressedOnlyByScreenOff) {
+                        YumaoPrefs.setPendingProactivePopupWallMs(app, now)
+                    }
+                } else {
+                    YumaoPrefs.setPendingProactivePopupWallMs(app, 0L)
                     triggerGentleChimeAndVibrate(app)
+                    postPopupNotification(
+                        app,
+                        "⚡ 语锚 · 随机思考突击弹窗",
+                        "点击交出 1 句实质推理/微排程（禁止空话，或进 Gemini 辩论回传）",
+                    )
                     if (canDrawOverlays(app)) {
                         runCatching {
                             app.startActivity(
@@ -109,11 +128,6 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                             )
                         }
                     }
-                    postPopupNotification(
-                        app,
-                        "⚡ 语锚 · 随机思考突击弹窗",
-                        "点击交出 1 句实质推理/微排程（禁止空话，或进 Gemini 辩论回传）",
-                    )
                 }
                 scheduleNextProactivePopup(app)
             }
@@ -158,6 +172,19 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
             }
         }
 
+        fun openAppDetailsSettings(context: Context) {
+            val intent = Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:${context.packageName}"),
+            ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+            runCatching { context.startActivity(intent) }
+        }
+
+        fun cancelPopupNotification(context: Context) {
+            val nm = context.getSystemService(NotificationManager::class.java) ?: return
+            runCatching { nm.cancel(NOTIF_PROACTIVE_ID) }
+        }
+
         fun scheduleNextProactivePopup(context: Context, overrideDelayMin: Int? = null) {
             val app = context.applicationContext ?: context
             val rules = YumaoDb.get(app).rulesMap()
@@ -176,10 +203,20 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
             val am = app.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
             val pi = pendingIntentFor(app, ACTION_PROACTIVE_POPUP, REQ_PROACTIVE_POPUP)
             runCatching {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && canScheduleExactAlarms(app)) {
+                    am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, targetWall, pi)
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                     am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, targetWall, pi)
                 } else {
                     am.set(AlarmManager.RTC_WAKEUP, targetWall, pi)
+                }
+            }.onFailure {
+                runCatching {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, targetWall, pi)
+                    } else {
+                        am.set(AlarmManager.RTC_WAKEUP, targetWall, pi)
+                    }
                 }
             }
         }

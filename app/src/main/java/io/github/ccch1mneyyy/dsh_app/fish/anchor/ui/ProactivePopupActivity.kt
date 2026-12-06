@@ -9,6 +9,8 @@ import android.graphics.Color
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.text.Editable
+import android.text.TextWatcher
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -19,12 +21,14 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AgentProtocol
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AntiFluffValidator
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GovernanceRules
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveCard
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveCardEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveCardKind
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.MicroBlockService
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.RefreezeAlarmReceiver
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.UsageStatsCollector
@@ -43,17 +47,20 @@ class ProactivePopupActivity : Activity() {
     private lateinit var submitBtn: Button
     private var selectedQuizLetter: String = ""
     private var submitting = false
+    private var authorizedExit = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setFinishOnTouchOutside(false)
+        RefreezeAlarmReceiver.cancelPopupNotification(this)
+        YumaoPrefs.setPendingProactivePopupWallMs(this, 0L)
         val dark = ClaudeTheme.isDark(this)
         ClaudeTheme.applyEdgeBars(window, dark)
 
         val db = YumaoDb.get(this)
         val rules = db.rulesMap()
         val c = db.activeCampaign()
-        UsageStatsCollector.collectRecentDaysSync(this, daysBack = 0)
+        UsageStatsCollector.refreshAsyncIfStale(this, maxAgeMs = 30_000L)
         val todaySum = db.summarizeDays(1).firstOrNull()
         val targetMin = GovernanceRules.resolveInt(rules, GovernanceRules.KEY_DAILY_STUDY_TARGET_MIN, 390)
         val tips = db.listMemories(kindFilter = "mistake_tip", limit = 6).map { it.content }
@@ -105,7 +112,7 @@ class ProactivePopupActivity : Activity() {
             },
         )
 
-        val quizButtons = ArrayList<Pair<String, Button>>()
+        val quizButtons = ArrayList<Triple<String, String, Button>>()
         val qObj = card.quizQuestion
         if (card.kind == ProactiveCardKind.QUIZ_FLASH && qObj != null) {
             val letters = listOf("A", "B", "C", "D", "E", "F")
@@ -116,13 +123,13 @@ class ProactivePopupActivity : Activity() {
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
                     setOnClickListener {
                         selectedQuizLetter = letter
-                        quizButtons.forEach { (l, b) ->
+                        quizButtons.forEach { (l, optTxt, b) ->
                             b.alpha = if (l == letter) 1f else 0.55f
-                            b.text = if (l == letter) "✓ $l. $txt" else "$l. $txt"
+                            b.text = if (l == letter) "✓ $l. $optTxt" else "$l. $optTxt"
                         }
                     }
                 }
-                quizButtons.add(letter to btn)
+                quizButtons.add(Triple(letter, txt, btn))
                 box.addView(
                     btn,
                     LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
@@ -137,8 +144,24 @@ class ProactivePopupActivity : Activity() {
         box.addView(
             inputEt,
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-                .apply { topMargin = dp(6); bottomMargin = dp(8) },
+                .apply { topMargin = dp(6); bottomMargin = dp(6) },
         )
+
+        val (initReady, initHint) = AntiFluffValidator.liveReadinessHint("", card.minChars)
+        val readinessTv = ClaudeTheme.makeBodyText(this, dark, initHint, 12.5f).apply {
+            setTextColor(if (initReady) ClaudeTheme.okGreen() else ClaudeTheme.inkMuted(dark))
+            setPadding(dp(4), 0, dp(4), dp(8))
+        }
+        box.addView(readinessTv)
+        inputEt.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) {
+                val (ready, hint) = AntiFluffValidator.liveReadinessHint(s?.toString().orEmpty(), card.minChars)
+                readinessTv.text = hint
+                readinessTv.setTextColor(if (ready) ClaudeTheme.okGreen() else ClaudeTheme.inkMuted(dark))
+            }
+        })
 
         feedbackTv = ClaudeTheme.makeBodyText(this, dark, "", 13f).apply {
             visibility = View.GONE
@@ -187,6 +210,7 @@ class ProactivePopupActivity : Activity() {
                     )
                     RefreezeAlarmReceiver.scheduleNextProactivePopup(this@ProactivePopupActivity, overrideDelayMin = 20)
                     Toast.makeText(this@ProactivePopupActivity, "已顺延 20 分钟重弹", Toast.LENGTH_SHORT).show()
+                    authorizedExit = true
                     finish()
                 }
             },
@@ -197,6 +221,18 @@ class ProactivePopupActivity : Activity() {
         wrap.addView(box)
         root.addView(wrap)
         setContentView(root)
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (!authorizedExit && !isFinishing) {
+            YumaoDb.get(this).saveMemory(
+                kind = "fragment",
+                title = "主动弹窗未交账切走，10m 后追弹 (${card.title})",
+                content = "用户未提交直接划回桌面，系统已安排 10 分钟后补弹。",
+            )
+            RefreezeAlarmReceiver.scheduleNextProactivePopup(this, overrideDelayMin = 10)
+        }
     }
 
     @Suppress("DEPRECATION")
@@ -249,6 +285,7 @@ class ProactivePopupActivity : Activity() {
                     }
                     RefreezeAlarmReceiver.scheduleNextProactivePopup(this@ProactivePopupActivity)
                     Toast.makeText(this@ProactivePopupActivity, feedback, Toast.LENGTH_LONG).show()
+                    authorizedExit = true
                     finish()
                 }
             }
@@ -270,6 +307,7 @@ class ProactivePopupActivity : Activity() {
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             runCatching { startActivity(intent) }
             Toast.makeText(this, "已复制弹窗题目去 Gemini 深聊，聊完回语锚贴入【语锚指令】", Toast.LENGTH_LONG).show()
+            authorizedExit = true
             finish()
         } else {
             Toast.makeText(this, "已复制题目到剪贴板，但未检测到 Gemini App", Toast.LENGTH_LONG).show()

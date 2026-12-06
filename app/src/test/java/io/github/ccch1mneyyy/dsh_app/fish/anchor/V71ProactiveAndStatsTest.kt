@@ -39,6 +39,12 @@ class V71ProactiveAndStatsTest {
             recentSubmissions = listOf(validThought),
         )
         assertFalse(duplicate.passed)
+
+        assertFalse(AntiFluffValidator.liveReadinessHint("").first)
+        assertFalse(AntiFluffValidator.liveReadinessHint("先看看吧").first)
+        val readyHint = AntiFluffValidator.liveReadinessHint(validThought)
+        assertTrue(readyHint.first)
+        assertTrue(readyHint.second.contains("✓"))
     }
 
     @Test

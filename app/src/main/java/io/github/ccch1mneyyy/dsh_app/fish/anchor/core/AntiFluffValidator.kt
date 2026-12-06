@@ -88,6 +88,19 @@ object AntiFluffValidator {
         return AntiFluffResult(true, hintScore, "本地反敷衍校验通过")
     }
 
+    fun liveReadinessHint(rawInput: String, minChars: Int = 18): Pair<Boolean, String> {
+        val raw = rawInput.trim()
+        if (raw.isEmpty()) {
+            return false to "实时校验：0/$minChars 字 · 需写出因果/对比词（因为/所以/前提/区别等）或具体数字"
+        }
+        val res = validate(raw, minChars = minChars)
+        return if (res.passed) {
+            true to "✓ 本地思考门槛已达标（${raw.length} 字 · 含逻辑/参数锚点）"
+        } else {
+            false to "待补齐：${res.reason}"
+        }
+    }
+
     private fun bigramJaccard(a: String, b: String): Double {
         if (a.length < 2 || b.length < 2) return if (a == b) 1.0 else 0.0
         val setA = (0 until a.length - 1).map { a.substring(it, it + 2) }.toSet()

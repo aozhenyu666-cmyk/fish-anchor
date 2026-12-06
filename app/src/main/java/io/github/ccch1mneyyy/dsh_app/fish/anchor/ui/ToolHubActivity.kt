@@ -191,6 +191,19 @@ class ToolHubActivity : Activity() {
             )
         }
         statusCard.addView(
+            ClaudeTheme.makeMutedText(
+                this,
+                dark,
+                "💡 vivo / OriginOS 需在系统「应用权限」中额外允许「后台弹出界面」与「允许后台高耗电」，否则锁屏外静默重弹可能被系统收拢为通知。",
+                12f,
+            ).apply { setPadding(0, dp(8), 0, dp(6)) },
+        )
+        statusCard.addView(
+            ClaudeTheme.makeStoneButton(this, dark, "打开系统应用详情（配置 OriginOS 后台弹出）").apply {
+                setOnClickListener { RefreezeAlarmReceiver.openAppDetailsSettings(this@ToolHubActivity) }
+            },
+        )
+        statusCard.addView(
             ClaudeTheme.makeTerracottaButton(this, "⚡ 立即试弹一张随机思考突击卡").apply {
                 setOnClickListener {
                     startActivity(Intent(this@ToolHubActivity, ProactivePopupActivity::class.java))
@@ -303,7 +316,7 @@ class ToolHubActivity : Activity() {
             ClaudeTheme.makeBodyText(
                 this,
                 dark,
-                "${today.toBriefLine()}\n• **宽松目标进度**：${today.coreInvestedMin} / ${targetMin}m（≈6.5h）\n• **${spanNote}最长连续正事块**：${today.longestStudyBlockMin}m",
+                "${today.toBriefLine()}\n• 宽松目标进度：${today.coreInvestedMin} / ${targetMin}m（≈6.5h）\n• ${spanNote}最长连续正事块：${today.longestStudyBlockMin}m",
                 14f,
             ),
         )

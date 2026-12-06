@@ -25,6 +25,7 @@ import android.widget.Toast
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AgentProtocol
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EnergyMode
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GovernanceRules
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveCardEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.EntertainmentFreezeController
@@ -227,6 +228,20 @@ class MainActivity : Activity() {
         refreshChatList()
         main.removeCallbacks(timerUiTicker)
         main.post(timerUiTicker)
+        val pendingMs = YumaoPrefs.pendingProactivePopupWallMs(this)
+        val now = System.currentTimeMillis()
+        if (pendingMs > 0L && (now - pendingMs) in 0L..(3 * 3600_000L) &&
+            !ProactiveCardEngine.shouldSuppressPopup(
+                nowWallMs = now,
+                microBlockEndWallMs = YumaoPrefs.microBlockEndWallMs(this),
+                tempBreakEndWallMs = YumaoPrefs.tempUnfreezeUntilWallMs(this),
+                screenInteractive = true,
+                rules = YumaoDb.get(this).rulesMap(),
+            )
+        ) {
+            YumaoPrefs.setPendingProactivePopupWallMs(this, 0L)
+            startActivity(Intent(this, ProactivePopupActivity::class.java))
+        }
     }
 
     override fun onPause() {
