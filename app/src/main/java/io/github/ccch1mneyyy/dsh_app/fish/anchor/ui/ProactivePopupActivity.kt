@@ -113,7 +113,7 @@ class ProactivePopupActivity : Activity() {
         }
         val triggerReason = intent?.getStringExtra(EXTRA_TRIGGER_REASON).orEmpty().trim()
 
-        card = ProactiveCardEngine.pickRandomCard(
+        val baseCard = ProactiveCardEngine.pickRandomCard(
             rollSeed = (now / 1000L).toInt(),
             campaignName = campaign.name,
             task3d = campaign.task3dTitle,
@@ -133,6 +133,18 @@ class ProactivePopupActivity : Activity() {
             sessionGoal = YumaoPrefs.microBlockLabel(this),
             checkpointIndex = YumaoPrefs.sessionCheckpointsDone(this).coerceAtLeast(1),
         )
+        val customBadge = intent?.getStringExtra(EXTRA_CUSTOM_BADGE).orEmpty().trim()
+        val customTitle = intent?.getStringExtra(EXTRA_CUSTOM_TITLE).orEmpty().trim()
+        val customBody = intent?.getStringExtra(EXTRA_CUSTOM_BODY).orEmpty().trim()
+        card = if (customTitle.isNotEmpty() || customBody.isNotEmpty()) {
+            baseCard.copy(
+                badge = customBadge.ifBlank { baseCard.badge },
+                title = customTitle.ifBlank { baseCard.title },
+                body = customBody.ifBlank { baseCard.body },
+            )
+        } else {
+            baseCard
+        }
 
         val archetype = ProactiveCardEngine.visualArchetypeFor(card.kind)
         val dp = { v: Int -> ClaudeTheme.dp(this, v) }
@@ -1180,5 +1192,8 @@ class ProactivePopupActivity : Activity() {
         const val EXTRA_TRIGGER_REASON = "trigger_reason"
         const val EXTRA_PREVIEW_MODE = "preview_mode"
         const val EXTRA_RESCUE_MODE = "rescue_mode"
+        const val EXTRA_CUSTOM_BADGE = "custom_badge"
+        const val EXTRA_CUSTOM_TITLE = "custom_title"
+        const val EXTRA_CUSTOM_BODY = "custom_body"
     }
 }

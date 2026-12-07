@@ -250,6 +250,25 @@ class AnchorGuardianService : Service() {
             return
         }
 
+        // 2. Post-Gemini 10-second debrief nudge (paused 20s..4m ago after >=2m active session)
+        val geminiSnap = runCatching { GeminiLiveProbe.collectSnapshotSync(this) }.getOrNull()
+        if (geminiSnap != null && !geminiSnap.audioInComm && geminiSnap.usage.todayMin >= 2 &&
+            geminiSnap.usage.lastActiveWallMs > 0L &&
+            (now - geminiSnap.usage.lastActiveWallMs) in 20_000L..(4 * 60_000L) &&
+            (now - YumaoPrefs.lastGeminiDebriefWallMs(this)) >= 25 * 60_000L
+        ) {
+            YumaoPrefs.setLastGeminiDebriefWallMs(this, now)
+            main.post {
+                ProactivePushRouter.dispatchSmartPush(
+                    this@AnchorGuardianService,
+                    triggerReasonOverride = "刚聊完 Gemini（${geminiSnap.usage.todayMin}m）· 10 秒落账防忘",
+                    forceStage = FeaturePushStage.GEMINI_VOICE_STAGE,
+                    debriefMode = true,
+                )
+            }
+            return
+        }
+
         val cooldownMs = 30 * 60_000L
         if (now - YumaoPrefs.lastGreyLeakPopupWallMs(this) < cooldownMs) return
 

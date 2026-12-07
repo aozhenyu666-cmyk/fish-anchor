@@ -15,6 +15,7 @@ import android.os.Looper
 import android.text.InputType
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.View
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -27,22 +28,27 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AgentProtocol
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ApiProviderPresets
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EyeThemeMode
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.FeaturePushStage
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiBridgeParser
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiLiveReport
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GovernanceRules
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LocalQuizImporter
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveCardKind
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RealWorldTaskEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TailscaleBridgeConfig
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TailscaleBridgeProtocol
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UsageModels
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.CampaignRow
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorGuardianService
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.BridgeProbeResult
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.EntertainmentFreezeController
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.GeminiLiveProbe
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.MicroBlockService
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.ProactivePushRouter
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.RefreezeAlarmReceiver
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.TailscaleBridgeClient
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.UsageStatsCollector
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoApiAgent
 import java.text.SimpleDateFormat
@@ -65,6 +71,9 @@ class ToolHubActivity : Activity() {
     private var geminiLiveReport: GeminiLiveReport? = null
     private var geminiProbeInFlight = false
     private var geminiProbeAutoTriggered = false
+    private var bridgeProbeResult: BridgeProbeResult? = null
+    private var bridgeProbeInFlight = false
+    private var bridgeProbeAutoTriggered = false
     private lateinit var titleTv: TextView
     private lateinit var bodyCol: LinearLayout
 
@@ -125,6 +134,9 @@ class ToolHubActivity : Activity() {
         if (currentPage == PAGE_GEMINI_LIVE) {
             geminiProbeAutoTriggered = false
         }
+        if (currentPage == PAGE_BRIDGE) {
+            bridgeProbeAutoTriggered = false
+        }
         render()
     }
 
@@ -143,18 +155,20 @@ class ToolHubActivity : Activity() {
         val dp = { v: Int -> ClaudeTheme.dp(this, v) }
         bodyCol.removeAllViews()
         titleTv.text = when (currentPage) {
-            PAGE_GEMINI_LIVE -> "Gemini Live 检测与联动"
+            PAGE_GEMINI_LIVE -> "Gemini Live 与共享回流"
+            PAGE_BRIDGE -> "Tailscale 跨端联通"
             PAGE_STATS -> "用时账本与 24h 趋势"
             PAGE_REAL_TASKS -> "现实事务雷达"
             PAGE_CAMPAIGNS -> "长期战役"
             PAGE_RULES -> "治理条例"
             PAGE_LOCK_QUIZ -> "冻结与题库门禁"
             PAGE_MEMORY -> "记忆与 Obsidian 导出"
-            PAGE_API -> "模型 API 与系统体检"
-            else -> "功能总库"
+            PAGE_API -> "模型 API 配置"
+            else -> "选项与功能总库"
         }
         when (currentPage) {
             PAGE_GEMINI_LIVE -> renderGeminiLivePage(dark, dp)
+            PAGE_BRIDGE -> renderBridgePage(dark, dp)
             PAGE_STATS -> renderStatsPage(dark, dp)
             PAGE_REAL_TASKS -> renderRealTasksPage(dark, dp)
             PAGE_CAMPAIGNS -> renderCampaignsPage(dark, dp)
@@ -170,97 +184,115 @@ class ToolHubActivity : Activity() {
     private fun renderHomeDirectory(dark: Boolean, dp: (Int) -> Int) {
         val db = YumaoDb.get(this)
         val c = db.activeCampaign()
-        val (shReady, shCode) = EntertainmentFreezeController.isShizukuReady()
-        val statusCard = ClaudeTheme.makeCard(this, dark)
-        statusCard.addView(
-            ClaudeTheme.makePillBadge(
-                this,
-                dark,
-                if (shReady) "● Shizuku 在线 · 纯娱乐冻结护航中" else "○ Shizuku 未连接 ($shCode · 伴侣模式正常)",
-                if (shReady) ClaudeTheme.okGreen() else ClaudeTheme.warnAmber(),
-            ),
-        )
-        statusCard.addView(
-            ClaudeTheme.makePillBadge(
-                this,
-                dark,
-                "● 放风存款余额：${YumaoPrefs.breakBankBalanceMin(this)}m（单App报备支取）",
-                ClaudeTheme.signalAccent(),
-            ).apply {
-                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-                    .apply { topMargin = dp(8) }
-            },
-        )
+        val (shReady, _) = EntertainmentFreezeController.isShizukuReady()
+        val exactReady = RefreezeAlarmReceiver.canScheduleExactAlarms(this)
+        val overlayReady = RefreezeAlarmReceiver.canDrawOverlays(this)
+        val usageAccess = UsageStatsCollector.hasUsageStatsAccess(this)
+        val permReadyCount = listOf(shReady, exactReady, overlayReady, usageAccess).count { it }
+
+        val geminiSnap = GeminiLiveProbe.collectSnapshotSync(this)
+        val bankMin = YumaoPrefs.breakBankBalanceMin(this)
+        val queuedCount = YumaoPrefs.queuedAiPushes(this).size
         val streak = YumaoPrefs.unansweredPopupStreak(this)
         val snoozed = YumaoPrefs.todaySnoozeCount(this)
-        if (streak > 0 || snoozed > 0) {
-            statusCard.addView(
-                ClaudeTheme.makePillBadge(
-                    this,
-                    dark,
-                    "● 今日延后 $snoozed/${AccountabilityEscalator.FREE_SNOOZE_DAILY_CAP} 次 · 连逃 $streak 次",
-                    if (streak >= 2) ClaudeTheme.errRed() else ClaudeTheme.warnAmber(),
-                ).apply {
-                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-                        .apply { topMargin = dp(6) }
-                },
+        val bridgeCfg = YumaoPrefs.tailscaleBridgeConfig(this)
+        val bridgeHostClean = TailscaleBridgeProtocol.normalizeHost(bridgeCfg.host)
+
+        // 1. Clean 2x2 Bento Live Telemetry Grid
+        fun makeBentoTile(
+            eyebrow: String,
+            headline: String,
+            sub: String,
+            accentColor: Int,
+            onTap: () -> Unit,
+        ): LinearLayout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            isClickable = true
+            isFocusable = true
+            background = ClaudeTheme.buttonBackground(
+                this@ToolHubActivity,
+                ClaudeTheme.cardColor(dark),
+                ClaudeTheme.rippleTintColor(dark),
+                ClaudeTheme.hairlineColor(dark),
+                radiusDp = 16,
             )
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            MotionKit.attachSpringPress(this, 0.97f)
+            addView(ClaudeTheme.makeEyebrow(this@ToolHubActivity, dark, eyebrow).apply { setPadding(0, 0, 0, dp(4)) })
+            addView(TextView(this@ToolHubActivity).apply {
+                text = headline
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+                typeface = ClaudeTheme.monoBoldTypeface()
+                setTextColor(accentColor)
+            })
+            addView(ClaudeTheme.makeMutedText(this@ToolHubActivity, dark, sub, 11.5f).apply {
+                setPadding(0, dp(3), 0, 0)
+            })
+            setOnClickListener { onTap() }
         }
-        if (!shReady) {
-            statusCard.addView(
-                ClaudeTheme.makeMutedText(this, dark, "未连接 Shizuku 时所有统计/对话/专注照常运行；需启用冻结娱乐可点此打开 Shizuku。", 12.5f)
-                    .apply { setPadding(0, dp(8), 0, dp(8)) },
-            )
-            statusCard.addView(
-                ClaudeTheme.makeStoneButton(this, dark, "去激活 Shizuku").apply {
-                    setOnClickListener {
-                        if (!EntertainmentFreezeController.openShizukuApp(this@ToolHubActivity)) {
-                            Toast.makeText(this@ToolHubActivity, "请先安装 Shizuku", Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                },
-            )
-        }
-        if (!RefreezeAlarmReceiver.canScheduleExactAlarms(this)) {
-            statusCard.addView(
-                ClaudeTheme.makeMutedText(this, dark, "未开启「闹钟和提醒」精确权限，OriginOS 可能会推迟放风到期自动复冻。", 12.5f)
-                    .apply { setPadding(0, dp(8), 0, dp(6)) },
-            )
-            statusCard.addView(
-                ClaudeTheme.makeStoneButton(this, dark, "去开启精确闹钟权限").apply {
-                    setOnClickListener { RefreezeAlarmReceiver.openExactAlarmSettings(this@ToolHubActivity) }
-                },
-            )
-        }
-        if (!RefreezeAlarmReceiver.canDrawOverlays(this)) {
-            statusCard.addView(
-                ClaudeTheme.makeMutedText(this, dark, "未开启「显示在其他应用上层」权限，随机思考卡只能发通知提醒。", 12.5f)
-                    .apply { setPadding(0, dp(8), 0, dp(6)) },
-            )
-            statusCard.addView(
-                ClaudeTheme.makeStoneButton(this, dark, "去开启悬浮弹窗权限").apply {
-                    setOnClickListener { RefreezeAlarmReceiver.openOverlaySettings(this@ToolHubActivity) }
-                },
-            )
-        }
-        statusCard.addView(
-            ClaudeTheme.makeMutedText(
-                this,
-                dark,
-                "vivo / OriginOS 需在系统「应用权限」中额外允许「后台弹出界面」与「允许后台高耗电」，确保锁屏外弹窗可正常拉起。",
-                12f,
-            ).apply { setPadding(0, dp(8), 0, dp(6)) },
-        )
-        statusCard.addView(
-            ClaudeTheme.makeStoneButton(this, dark, "打开系统应用详情（OriginOS 后台弹出）").apply {
-                setOnClickListener { RefreezeAlarmReceiver.openAppDetailsSettings(this@ToolHubActivity) }
+
+        val bentoTop = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        bentoTop.addView(
+            makeBentoTile(
+                "GEMINI LIVE",
+                if (geminiSnap.health.isHealthy) "就绪 · ${geminiSnap.usage.todayMin}m" else "待检查链路",
+                if (queuedCount > 0) "待弹活卡片 ${queuedCount} 张" else "点击体检与复制 Gem",
+                if (geminiSnap.health.isHealthy) ClaudeTheme.signalAccent() else ClaudeTheme.warnAmber(),
+            ) {
+                geminiProbeAutoTriggered = false
+                currentPage = PAGE_GEMINI_LIVE
+                render()
             },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) },
         )
-        statusCard.addView(
-            ClaudeTheme.makeEyebrow(this, dark, "护眼底色 · 即时切换").apply {
-                setPadding(0, dp(12), 0, dp(6))
+        bentoTop.addView(
+            makeBentoTile(
+                "放风金库",
+                "${bankMin} min",
+                if (streak > 0) "今日延后 $snoozed/2 · 连逃 $streak" else "12 种弹窗展厅可预览",
+                if (streak >= 2) ClaudeTheme.errRed() else ClaudeTheme.signalAccent(),
+            ) { showPopupGallerySheet() },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        bodyCol.addView(
+            bentoTop,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                .apply { bottomMargin = dp(8) },
+        )
+
+        val bentoBot = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        bentoBot.addView(
+            makeBentoTile(
+                "TAILSCALE 跨端",
+                if (bridgeHostClean.isNotEmpty()) bridgeHostClean.take(15) else "未绑定电脑",
+                "DeepTutor · Obsidian 桥",
+                if (bridgeHostClean.isNotEmpty()) ClaudeTheme.inkPrimary(dark) else ClaudeTheme.inkMuted(dark),
+            ) {
+                bridgeProbeAutoTriggered = false
+                currentPage = PAGE_BRIDGE
+                render()
             },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) },
         )
+        bentoBot.addView(
+            makeBentoTile(
+                "权限与守卫",
+                "$permReadyCount / 4 就绪",
+                if (permReadyCount == 4) "Shizuku·悬浮·闹钟·统计" else "点此一键补齐后台权限",
+                if (permReadyCount == 4) ClaudeTheme.signalAccent() else ClaudeTheme.warnAmber(),
+            ) { showPermissionHealthSheet() },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        bodyCol.addView(
+            bentoBot,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                .apply { bottomMargin = dp(14) },
+        )
+
+        // 2. Unified Preferences & Proactivity Card
+        val prefCard = ClaudeTheme.makeCard(this, dark)
+        prefCard.addView(ClaudeTheme.makeEyebrow(this, dark, "视觉护眼 · 主动推面控制").apply { setPadding(0, 0, 0, dp(8)) })
+
         val curEyeMode = YumaoPrefs.eyeThemeMode(this)
         val eyeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         EyeThemeMode.entries.forEachIndexed { idx, mode ->
@@ -291,16 +323,12 @@ class ToolHubActivity : Activity() {
                 },
             )
         }
-        statusCard.addView(
+        prefCard.addView(
             eyeRow,
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
                 .apply { bottomMargin = dp(10) },
         )
-        statusCard.addView(
-            ClaudeTheme.makeEyebrow(this, dark, "主动推面节奏（无需打开 App 自动推功能到面前）").apply {
-                setPadding(0, dp(2), 0, dp(6))
-            },
-        )
+
         val rulesNow = db.rulesMap()
         val curMinGap = GovernanceRules.resolveInt(rulesNow, GovernanceRules.KEY_PROACTIVE_MIN_GAP_MIN, 45)
         val highFreq = curMinGap <= 30
@@ -334,25 +362,19 @@ class ToolHubActivity : Activity() {
                 if (idx == 0) marginEnd = dp(6)
             })
         }
-        statusCard.addView(
+        prefCard.addView(
             paceRow,
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
                 .apply { bottomMargin = dp(10) },
         )
-        statusCard.addView(
-            ClaudeTheme.makeTerracottaButton(this, "全功能弹窗展厅（12 种形态预览）").apply {
-                setOnClickListener { showPopupGallerySheet() }
-            },
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-                .apply { topMargin = dp(2) },
-        )
+
         val guardSw = Switch(this).apply {
-            text = "语锚轻守卫（亮屏补弹 · 灰区 25m 漏电狙击）"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            text = "语锚轻守卫（早晚自动推面 · 灰区 25m 漏电狙击）"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             typeface = ClaudeTheme.thickBodyTypeface()
             isChecked = YumaoPrefs.guardianEnabled(this@ToolHubActivity)
             setTextColor(ClaudeTheme.inkPrimary(dark))
-            setPadding(0, dp(12), 0, dp(4))
+            setPadding(0, dp(2), 0, dp(10))
             setOnCheckedChangeListener { _, checked ->
                 YumaoPrefs.setGuardianEnabled(this@ToolHubActivity, checked)
                 if (checked) {
@@ -364,20 +386,25 @@ class ToolHubActivity : Activity() {
                 }
             }
         }
-        statusCard.addView(guardSw)
-        bodyCol.addView(statusCard)
+        prefCard.addView(guardSw)
+        prefCard.addView(
+            ClaudeTheme.makeTerracottaButton(this, "全功能弹窗展厅（12 种形态预览）").apply {
+                setOnClickListener { showPopupGallerySheet() }
+            },
+        )
+        bodyCol.addView(prefCard)
 
-        val dirCard = ClaudeTheme.makeCard(this, dark).apply {
-            setPadding(dp(16), dp(6), dp(16), dp(6))
-        }
-        val geminiSnap = GeminiLiveProbe.collectSnapshotSync(this)
-        dirCard.addView(
+        // 3. Clean 3-Section Grouped Directory
+        // Group A: AI & Cross-Device Linkage
+        bodyCol.addView(ClaudeTheme.makeEyebrow(this, dark, "AI 与跨端联通").apply { setPadding(dp(4), dp(2), 0, dp(6)) })
+        val aiCard = ClaudeTheme.makeCard(this, dark).apply { setPadding(dp(16), dp(6), dp(16), dp(6)) }
+        aiCard.addView(
             ClaudeTheme.makeIndexedRowItem(
                 this,
                 dark,
                 "01",
-                "Gemini Live 检测与联动",
-                geminiSnap.detailHint,
+                "Gemini Live 检测与共享回流",
+                "${geminiSnap.detailHint.take(28)} · 活弹窗 ${queuedCount} 张",
                 if (geminiSnap.health.isHealthy) "就绪" else "待检",
             ) {
                 geminiProbeAutoTriggered = false
@@ -385,57 +412,69 @@ class ToolHubActivity : Activity() {
                 render()
             },
         )
-        dirCard.addView(ClaudeTheme.makeHairlineDivider(this, dark))
-        val usageAccess = UsageStatsCollector.hasUsageStatsAccess(this)
-        dirCard.addView(
+        aiCard.addView(ClaudeTheme.makeHairlineDivider(this, dark))
+        aiCard.addView(
             ClaudeTheme.makeIndexedRowItem(
                 this,
                 dark,
                 "02",
-                "详细统计与时间账本",
-                if (usageAccess) "分 App 精细时长 · 24h 时间轴 · 近 30 天均值" else "尚未授权使用情况访问 · 点此去授权",
-                if (usageAccess) "已就绪" else "待授权",
-            ) { currentPage = PAGE_STATS; render() },
+                "Tailscale 跨端桥（DeepTutor · Obsidian）",
+                if (bridgeHostClean.isNotEmpty()) "主机 $bridgeHostClean · ${YumaoPrefs.lastBridgeSyncStatus(this).take(24)}" else "直连电脑 DeepTutor :8001 与 Obsidian 仓库自动同步",
+                if (bridgeHostClean.isNotEmpty()) "已绑" else "配置",
+            ) {
+                bridgeProbeAutoTriggered = false
+                currentPage = PAGE_BRIDGE
+                render()
+            },
         )
-        dirCard.addView(ClaudeTheme.makeHairlineDivider(this, dark))
-        val openRealList = db.listOpenRealTasks(20)
-        val topReal = RealWorldTaskEngine.pickTopUrgentTask(openRealList)
-        dirCard.addView(
+        bodyCol.addView(aiCard)
+
+        // Group B: Daily Execution & Anti-Drift
+        bodyCol.addView(ClaudeTheme.makeEyebrow(this, dark, "日常推进与防爆雷").apply { setPadding(dp(4), dp(2), 0, dp(6)) })
+        val execCard = ClaudeTheme.makeCard(this, dark).apply { setPadding(dp(16), dp(6), dp(16), dp(6)) }
+        execCard.addView(
             ClaudeTheme.makeIndexedRowItem(
                 this,
                 dark,
                 "03",
+                "用时账本与 24h 节律",
+                if (usageAccess) "分 App 精细时长 · 24h 时间轴 · 近 30 天均值" else "尚未授权使用情况访问 · 点此去授权",
+                if (usageAccess) "已就绪" else "待授权",
+            ) { currentPage = PAGE_STATS; render() },
+        )
+        execCard.addView(ClaudeTheme.makeHairlineDivider(this, dark))
+        val openRealList = db.listOpenRealTasks(20)
+        val topReal = RealWorldTaskEngine.pickTopUrgentTask(openRealList)
+        execCard.addView(
+            ClaudeTheme.makeIndexedRowItem(
+                this,
+                dark,
+                "04",
                 "现实事务防爆雷雷达",
                 if (topReal != null) {
-                    "最近：${topReal.title.take(18)} (${RealWorldTaskEngine.formatUrgencyTag(topReal)}) · 起手：${topReal.firstStep.take(16)}"
+                    "最近：${topReal.title.take(18)} (${RealWorldTaskEngine.formatUrgencyTag(topReal)}) · 起手：${topReal.firstStep.take(14)}"
                 } else {
                     "就医/社保/求职/家务杂事 3 秒录入并拆出 2 分钟起手"
                 },
                 if (openRealList.isNotEmpty()) "${openRealList.size}项" else "空闲",
             ) { currentPage = PAGE_REAL_TASKS; render() },
         )
-        dirCard.addView(ClaudeTheme.makeHairlineDivider(this, dark))
-        dirCard.addView(
-            ClaudeTheme.makeIndexedRowItem(
-                this,
-                dark,
-                "04",
-                "长期规划与多战役库",
-                "${c.name} (${c.doneUnits}/${c.targetUnits}${c.unitLabel}) · 备考/求职/上班切换",
-            ) { currentPage = PAGE_CAMPAIGNS; render() },
-        )
-        dirCard.addView(ClaudeTheme.makeHairlineDivider(this, dark))
-        dirCard.addView(
+        execCard.addView(ClaudeTheme.makeHairlineDivider(this, dark))
+        execCard.addView(
             ClaudeTheme.makeIndexedRowItem(
                 this,
                 dark,
                 "05",
-                "动态治理条例库",
-                "${db.listRules().size} 条生效规则 · AI 调校审计日志",
-            ) { currentPage = PAGE_RULES; render() },
+                "长期规划与多战役库",
+                "${c.name} (${c.doneUnits}/${c.targetUnits}${c.unitLabel}) · 备考/求职/上班切换",
+            ) { currentPage = PAGE_CAMPAIGNS; render() },
         )
-        dirCard.addView(ClaudeTheme.makeHairlineDivider(this, dark))
-        dirCard.addView(
+        bodyCol.addView(execCard)
+
+        // Group C: System Rules & Vault
+        bodyCol.addView(ClaudeTheme.makeEyebrow(this, dark, "制度护栏与档案系统").apply { setPadding(dp(4), dp(2), 0, dp(6)) })
+        val sysCard = ClaudeTheme.makeCard(this, dark).apply { setPadding(dp(16), dp(6), dp(16), dp(6)) }
+        sysCard.addView(
             ClaudeTheme.makeIndexedRowItem(
                 this,
                 dark,
@@ -444,27 +483,114 @@ class ToolHubActivity : Activity() {
                 "黑名单 ${YumaoPrefs.blacklistPackages(this).size} 个 · 题库 ${db.quizBankCount()} 题",
             ) { currentPage = PAGE_LOCK_QUIZ; render() },
         )
-        dirCard.addView(ClaudeTheme.makeHairlineDivider(this, dark))
-        dirCard.addView(
+        sysCard.addView(ClaudeTheme.makeHairlineDivider(this, dark))
+        sysCard.addView(
             ClaudeTheme.makeIndexedRowItem(
                 this,
                 dark,
                 "07",
-                "记忆档案与 Obsidian 导出",
-                "碎片 · 口诀 · 72h 死线 · 放风流水汇总",
-            ) { currentPage = PAGE_MEMORY; render() },
+                "动态治理条例库",
+                "${db.listRules().size} 条生效规则 · AI 调校审计日志",
+            ) { currentPage = PAGE_RULES; render() },
         )
-        dirCard.addView(ClaudeTheme.makeHairlineDivider(this, dark))
-        dirCard.addView(
+        sysCard.addView(ClaudeTheme.makeHairlineDivider(this, dark))
+        sysCard.addView(
             ClaudeTheme.makeIndexedRowItem(
                 this,
                 dark,
                 "08",
-                "模型 API 与系统体检",
-                if (YumaoPrefs.apiKey(this).isNotBlank()) "模型：${YumaoPrefs.apiModel(this)}" else "待配 API Key（支持离线配合外接 Gemini）",
+                "记忆档案与 Obsidian 导出",
+                "碎片 · 口诀 · 72h 死线 · 手动 Markdown 复制",
+            ) { currentPage = PAGE_MEMORY; render() },
+        )
+        sysCard.addView(ClaudeTheme.makeHairlineDivider(this, dark))
+        sysCard.addView(
+            ClaudeTheme.makeIndexedRowItem(
+                this,
+                dark,
+                "09",
+                "可选模型 API 配置",
+                if (YumaoPrefs.apiKey(this).isNotBlank()) "模型：${YumaoPrefs.apiModel(this)}" else "不配 API 也可全功能配合官方 Gemini App 使用",
             ) { currentPage = PAGE_API; render() },
         )
-        bodyCol.addView(dirCard)
+        bodyCol.addView(sysCard)
+    }
+
+    private fun showPermissionHealthSheet() {
+        val dark = ClaudeTheme.isDark(this)
+        val dp = { v: Int -> ClaudeTheme.dp(this, v) }
+        val (shReady, shCode) = EntertainmentFreezeController.isShizukuReady()
+        val exactReady = RefreezeAlarmReceiver.canScheduleExactAlarms(this)
+        val overlayReady = RefreezeAlarmReceiver.canDrawOverlays(this)
+        val usageReady = UsageStatsCollector.hasUsageStatsAccess(this)
+
+        ClaudeTheme.makeBottomSheetDialog(
+            this,
+            title = "系统权限与后台保活体检",
+            subtitle = "确保锁屏外弹窗拉起、闹钟准时复冻与分 App 用时统计正常工作",
+        ) { col, dialog ->
+            col.addView(
+                ClaudeTheme.makeIndexedRowItem(
+                    this, dark, "01", "Shizuku 静默冻结授权",
+                    if (shReady) "在线运行中，可按单 App 精准放风" else "状态：$shCode（未激活时仍可使用伴侣模式）",
+                    if (shReady) "● 在线" else "去激活",
+                ) {
+                    dialog.dismiss()
+                    if (!EntertainmentFreezeController.openShizukuApp(this)) {
+                        Toast.makeText(this, "请先安装 Shizuku", Toast.LENGTH_SHORT).show()
+                    }
+                },
+            )
+            col.addView(ClaudeTheme.makeHairlineDivider(this, dark))
+            col.addView(
+                ClaudeTheme.makeIndexedRowItem(
+                    this, dark, "02", "精确闹钟与提醒权限",
+                    if (exactReady) "已授权，放风到期与专注局准时触发" else "未开启可能导致 OriginOS 推迟自动复冻",
+                    if (exactReady) "● 就绪" else "去开启",
+                ) {
+                    dialog.dismiss()
+                    RefreezeAlarmReceiver.openExactAlarmSettings(this)
+                },
+            )
+            col.addView(ClaudeTheme.makeHairlineDivider(this, dark))
+            col.addView(
+                ClaudeTheme.makeIndexedRowItem(
+                    this, dark, "03", "悬浮窗（显示在其他应用上层）",
+                    if (overlayReady) "已授权，可主动把思考与功能弹窗推到最前" else "未开启则仅能发通知栏提醒",
+                    if (overlayReady) "● 就绪" else "去开启",
+                ) {
+                    dialog.dismiss()
+                    RefreezeAlarmReceiver.openOverlaySettings(this)
+                },
+            )
+            col.addView(ClaudeTheme.makeHairlineDivider(this, dark))
+            col.addView(
+                ClaudeTheme.makeIndexedRowItem(
+                    this, dark, "04", "使用情况访问权限 (UsageStats)",
+                    if (usageReady) "已授权，实时审计正事/灰区/Gemini时长" else "开启后才可统计分 App 分钟与亮屏狙击",
+                    if (usageReady) "● 就绪" else "去授权",
+                ) {
+                    dialog.dismiss()
+                    UsageStatsCollector.openUsageAccessSettings(this)
+                },
+            )
+            col.addView(
+                ClaudeTheme.makeMutedText(
+                    this,
+                    dark,
+                    "vivo / OriginOS 额外必看：点下方按钮进系统「应用详情 → 权限 → 允许后台弹出界面」，并在「耗电管理」开启「允许后台高耗电」。",
+                    12f,
+                ).apply { setPadding(0, dp(10), 0, dp(8)) },
+            )
+            col.addView(
+                ClaudeTheme.makeTerracottaButton(this, "打开系统应用详情（OriginOS 后台弹出）").apply {
+                    setOnClickListener {
+                        dialog.dismiss()
+                        RefreezeAlarmReceiver.openAppDetailsSettings(this@ToolHubActivity)
+                    }
+                },
+            )
+        }.show()
     }
 
     private fun showPopupGallerySheet() {
@@ -785,13 +911,36 @@ class ToolHubActivity : Activity() {
         )
         bodyCol.addView(diagCard)
 
-        // Card 4: Clipboard Two-Way Bridge & Recent Gemini Sync Records
+        // Card 4: Clipboard / Share Two-Way Bridge, Gem Blueprint & Queued Pushes
         val bridgeCard = ClaudeTheme.makeCard(this, dark)
-        bridgeCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "剪贴板【语锚指令】双向回执桥"))
+        bridgeCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "无 API 官方 Gemini 双向回流与 Gem 设定"))
+        val queuedNow = YumaoPrefs.queuedAiPushes(this)
+        bridgeCard.addView(
+            ClaudeTheme.makePillBadge(
+                this,
+                dark,
+                "● 当前待弹活弹窗队列：${queuedNow.size} 张（【推面】写入后自动替代固定模板）",
+                if (queuedNow.isNotEmpty()) ClaudeTheme.signalAccent() else ClaudeTheme.inkMuted(dark),
+            ).apply {
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                    .apply { bottomMargin = dp(8) }
+            },
+        )
+        bridgeCard.addView(
+            ClaudeTheme.makeStoneButton(this, dark, "复制「语锚参谋」Gemini Gem 永久设定稿").apply {
+                setOnClickListener {
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    cm?.setPrimaryClip(ClipData.newPlainText("语锚参谋 Gem 设定", GeminiBridgeParser.buildGeminiGemBlueprint()))
+                    Toast.makeText(this@ToolHubActivity, "已复制 Gem 系统设定：贴进 Gemini 新建 Gem 即可产出【推面】与指令", Toast.LENGTH_LONG).show()
+                }
+            },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                .apply { bottomMargin = dp(10) },
+        )
         val clipStatus = when {
             report.clipboardHasDirective -> "检测到剪贴板中有待核销的【语锚指令】，点击下方按钮立刻入账！"
             report.clipboardHasBrief -> "剪贴板已备好最新【外脑工单】，可直接打开 Gemini 粘贴开聊。"
-            else -> "剪贴板空闲：点顶部「复制最新账本并启动」带出数据，从 Gemini 复制口令回来会自动弹出核销。"
+            else -> "支持系统「分享 → 语锚」直接回传 Gemini 回复，或离开 Gemini 后自动弹 10 秒落账卡。"
         }
         bridgeCard.addView(
             ClaudeTheme.makeBodyText(this, dark, clipStatus, 13f).apply {
@@ -806,13 +955,19 @@ class ToolHubActivity : Activity() {
                         val clipText = if (cm != null && cm.hasPrimaryClip()) {
                             cm.primaryClip?.getItemAt(0)?.coerceToText(this@ToolHubActivity)?.toString().orEmpty().trim()
                         } else ""
-                        val dir = AgentProtocol.parseYumaoDirective(clipText)
-                        if (dir == null) {
-                            Toast.makeText(this@ToolHubActivity, "未解析到有效【语锚指令】", Toast.LENGTH_SHORT).show()
+                        val parsed = GeminiBridgeParser.parseSharedText(clipText)
+                        val dir = parsed.directive
+                        if (dir == null && parsed.queuedPushes.isEmpty()) {
+                            Toast.makeText(this@ToolHubActivity, "未解析到有效【语锚指令】或【推面】", Toast.LENGTH_SHORT).show()
                         } else {
-                            val (_, msg, badges) = YumaoApiAgent.executeDirective(this@ToolHubActivity, dir)
-                            YumaoDb.get(this@ToolHubActivity).appendChatMessage("assistant", msg, toolBadges = badges, moodTag = "外脑核销")
-                            Toast.makeText(this@ToolHubActivity, msg, Toast.LENGTH_LONG).show()
+                            if (dir != null) {
+                                val (_, msg, badges) = YumaoApiAgent.executeDirective(this@ToolHubActivity, dir)
+                                YumaoDb.get(this@ToolHubActivity).appendChatMessage("assistant", msg, toolBadges = badges, moodTag = "外脑核销")
+                            }
+                            if (parsed.queuedPushes.isNotEmpty()) {
+                                YumaoPrefs.enqueueAiPushes(this@ToolHubActivity, parsed.queuedPushes)
+                            }
+                            Toast.makeText(this@ToolHubActivity, "已核销入库（含 ${parsed.queuedPushes.size} 张活弹窗）", Toast.LENGTH_LONG).show()
                             geminiLiveReport = null
                             render()
                         }
@@ -838,6 +993,210 @@ class ToolHubActivity : Activity() {
             }
         }
         bodyCol.addView(bridgeCard)
+    }
+
+    private fun triggerBridgeProbe() {
+        if (bridgeProbeInFlight) return
+        bridgeProbeInFlight = true
+        TailscaleBridgeClient.probeNodesAsync(this) { res ->
+            bridgeProbeResult = res
+            bridgeProbeInFlight = false
+            main.post {
+                if (!isFinishing && currentPage == PAGE_BRIDGE) render()
+            }
+        }
+    }
+
+    private fun renderBridgePage(dark: Boolean, dp: (Int) -> Int) {
+        val cfg = YumaoPrefs.tailscaleBridgeConfig(this)
+        if (!bridgeProbeAutoTriggered && TailscaleBridgeProtocol.normalizeHost(cfg.host).isNotEmpty()) {
+            bridgeProbeAutoTriggered = true
+            triggerBridgeProbe()
+        }
+
+        // Card 1: Host & Ports Config
+        val cfgCard = ClaudeTheme.makeCard(this, dark)
+        cfgCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "Tailscale / 局域网电脑节点"))
+        cfgCard.addView(
+            ClaudeTheme.makeMutedText(
+                this,
+                dark,
+                "填入电脑的 Tailscale IP（100.x.y.z / *.ts.net）或家庭 Wi-Fi IP，外出走 4G/5G 也能安全直连电脑 DeepTutor 与 Obsidian 仓库。",
+                12.5f,
+            ).apply { setPadding(0, 0, 0, dp(8)) },
+        )
+        val hostEt = ClaudeTheme.makeEditText(this, dark, "主机 IP 或域名（例：100.88.12.34）").apply {
+            setText(cfg.host)
+        }
+        cfgCard.addView(hostEt, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
+
+        val portRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val apiPortEt = ClaudeTheme.makeEditText(this, dark, "Tutor API 8001").apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+            setText(cfg.deepTutorApiPort.toString())
+        }
+        val webPortEt = ClaudeTheme.makeEditText(this, dark, "Tutor 网页 3782").apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+            setText(cfg.deepTutorWebPort.toString())
+        }
+        val obsPortEt = ClaudeTheme.makeEditText(this, dark, "Obsidian 8765").apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+            setText(cfg.obsidianBridgePort.toString())
+        }
+        portRow.addView(apiPortEt, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) })
+        portRow.addView(webPortEt, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) })
+        portRow.addView(obsPortEt, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        cfgCard.addView(portRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
+
+        val tokenEt = ClaudeTheme.makeEditText(this, dark, "可选鉴权口令 X-Yumao-Token（留空表示免校验）").apply {
+            setText(cfg.authToken)
+        }
+        cfgCard.addView(tokenEt, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) })
+
+        val autoSyncSw = Switch(this).apply {
+            text = "晚间封账 / 分享回流后自动同步到 Obsidian 01_Inbox_Raw/"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            typeface = ClaudeTheme.thickBodyTypeface()
+            isChecked = cfg.autoSyncEnabled
+            setTextColor(ClaudeTheme.inkPrimary(dark))
+            setPadding(0, dp(6), 0, dp(10))
+        }
+        cfgCard.addView(autoSyncSw)
+
+        cfgCard.addView(
+            ClaudeTheme.makeTerracottaButton(this, "保存配置并探测三节点").apply {
+                setOnClickListener {
+                    val cleanHost = TailscaleBridgeProtocol.normalizeHost(hostEt.text.toString())
+                    if (hostEt.text.toString().isNotBlank() && cleanHost.isEmpty()) {
+                        Toast.makeText(this@ToolHubActivity, "主机格式无效，请填纯 IP 或域名（不含 http://）", Toast.LENGTH_SHORT).show()
+                        return@setOnClickListener
+                    }
+                    val nextCfg = TailscaleBridgeConfig(
+                        host = cleanHost,
+                        deepTutorApiPort = apiPortEt.text.toString().toIntOrNull()?.coerceIn(1, 65535) ?: 8001,
+                        deepTutorWebPort = webPortEt.text.toString().toIntOrNull()?.coerceIn(1, 65535) ?: 3782,
+                        obsidianBridgePort = obsPortEt.text.toString().toIntOrNull()?.coerceIn(1, 65535) ?: 8765,
+                        authToken = tokenEt.text.toString().trim(),
+                        autoSyncEnabled = autoSyncSw.isChecked,
+                    )
+                    YumaoPrefs.saveTailscaleBridgeConfig(this@ToolHubActivity, nextCfg)
+                    bridgeProbeAutoTriggered = true
+                    triggerBridgeProbe()
+                    Toast.makeText(this@ToolHubActivity, "已保存配置，正在测通…", Toast.LENGTH_SHORT).show()
+                    render()
+                }
+            },
+        )
+        bodyCol.addView(cfgCard)
+
+        // Card 2: Three-Node Live Probe & Cross-Device Actions
+        val probeCard = ClaudeTheme.makeCard(this, dark)
+        probeCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "三节点实时探活与同步控制台"))
+        val p = bridgeProbeResult
+        val vpnOn = p?.tailscaleVpnActive ?: TailscaleBridgeClient.hasVpnTransport(this)
+        val tsTag = if (TailscaleBridgeProtocol.isLikelyTailscaleIp(cfg.host)) "Tailscale 私网" else "普通地址"
+        probeCard.addView(
+            ClaudeTheme.makePillBadge(
+                this,
+                dark,
+                when {
+                    bridgeProbeInFlight -> "● 正在探测 DeepTutor 与 Obsidian 桥…"
+                    p != null -> "● ${p.summary}"
+                    else -> "○ ${if (vpnOn) "VPN 已开" else "未开 VPN"} · $tsTag"
+                },
+                when {
+                    p?.obsidianBridgeOk == true || p?.deepTutorApiOk == true -> ClaudeTheme.okGreen()
+                    else -> ClaudeTheme.warnAmber()
+                },
+            ).apply {
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                    .apply { bottomMargin = dp(10) }
+            },
+        )
+        probeCard.addView(
+            ClaudeTheme.makeIndexedRowItem(
+                this, dark, "01", "DeepTutor 后端 API (:${cfg.deepTutorApiPort})",
+                TailscaleBridgeProtocol.deepTutorApiHealthUrl(cfg).ifBlank { "未填写主机" },
+                if (p?.deepTutorApiOk == true) "${p.deepTutorApiMs ?: 0}ms" else "未通",
+            ) { triggerBridgeProbe(); render() },
+        )
+        probeCard.addView(ClaudeTheme.makeHairlineDivider(this, dark))
+        probeCard.addView(
+            ClaudeTheme.makeIndexedRowItem(
+                this, dark, "02", "DeepTutor Web 工作台 (:${cfg.deepTutorWebPort})",
+                TailscaleBridgeProtocol.deepTutorWebUrl(cfg).ifBlank { "未填写主机" },
+                if (p?.deepTutorWebOk == true) "可达" else "打开",
+            ) {
+                val (_, m) = TailscaleBridgeClient.openDeepTutorInBrowser(this@ToolHubActivity)
+                Toast.makeText(this@ToolHubActivity, m, Toast.LENGTH_SHORT).show()
+            },
+        )
+        probeCard.addView(ClaudeTheme.makeHairlineDivider(this, dark))
+        probeCard.addView(
+            ClaudeTheme.makeIndexedRowItem(
+                this, dark, "03", "Obsidian 仓库同步桥 (:${cfg.obsidianBridgePort})",
+                "上次同步：${YumaoPrefs.lastBridgeSyncStatus(this)}",
+                if (p?.obsidianBridgeOk == true) "${p.obsidianBridgeMs ?: 0}ms" else "待连",
+            ) { triggerBridgeProbe(); render() },
+        )
+        probeCard.addView(View(this).apply { minimumHeight = dp(10) })
+        probeCard.addView(
+            ClaudeTheme.makeTerracottaButton(this, "立即双向同步 Obsidian（写 01_Inbox_Raw + 拉取推面/题库）").apply {
+                setOnClickListener {
+                    Toast.makeText(this@ToolHubActivity, "正在同步今日账本与碎片到电脑…", Toast.LENGTH_SHORT).show()
+                    TailscaleBridgeClient.syncToObsidianPcAsync(this@ToolHubActivity) { _, msg ->
+                        main.post {
+                            Toast.makeText(this@ToolHubActivity, msg, Toast.LENGTH_LONG).show()
+                            if (!isFinishing && currentPage == PAGE_BRIDGE) render()
+                        }
+                    }
+                }
+            },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) },
+        )
+        val actRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        actRow.addView(
+            ClaudeTheme.makeStoneButton(this, dark, "浏览器打开 DeepTutor").apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                setOnClickListener {
+                    val (_, m) = TailscaleBridgeClient.openDeepTutorInBrowser(this@ToolHubActivity)
+                    Toast.makeText(this@ToolHubActivity, m, Toast.LENGTH_SHORT).show()
+                }
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.15f).apply { marginEnd = dp(6) },
+        )
+        actRow.addView(
+            ClaudeTheme.makeStoneButton(this, dark, "重测节点").apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                setOnClickListener { triggerBridgeProbe(); render() }
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.85f),
+        )
+        probeCard.addView(actRow)
+        bodyCol.addView(probeCard)
+
+        // Card 3: Zero-Dependency PC Python Bridge Generator
+        val scriptCard = ClaudeTheme.makeCard(this, dark)
+        scriptCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "电脑端零依赖同步服务 (yumao_pc_bridge.py)"))
+        scriptCard.addView(
+            ClaudeTheme.makeBodyText(
+                this,
+                dark,
+                "严格遵循防污染护栏：手机同步只写入电脑 Vault 的 `01_Inbox_Raw/Yumao_Sync_<日期>.md`（绝不篡改核心模型区）；" +
+                    "未来电脑端 Gemini/MCP/DeepTutor 只需往 `02_Staging_Review/yumao_outbound_pushes.json` 写入 `pending_pushes` 或 `quiz_items`，手机同步时自动拉回弹窗和题库。",
+                12.5f,
+            ).apply { setPadding(0, 0, 0, dp(10)) },
+        )
+        scriptCard.addView(
+            ClaudeTheme.makeStoneButton(this, dark, "一键复制 yumao_pc_bridge.py 源码").apply {
+                setOnClickListener {
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    cm?.setPrimaryClip(ClipData.newPlainText("yumao_pc_bridge.py", TailscaleBridgeProtocol.generatePcBridgePythonScript()))
+                    Toast.makeText(this@ToolHubActivity, "已复制脚本源码：在电脑保存为 yumao_pc_bridge.py 运行即可", Toast.LENGTH_LONG).show()
+                }
+            },
+        )
+        bodyCol.addView(scriptCard)
     }
 
     private fun renderStatsPage(dark: Boolean, dp: (Int) -> Int) {
@@ -1514,6 +1873,7 @@ class ToolHubActivity : Activity() {
         const val EXTRA_PAGE = "page"
         const val PAGE_HOME = "home"
         const val PAGE_GEMINI_LIVE = "gemini_live"
+        const val PAGE_BRIDGE = "tailscale_bridge"
         const val PAGE_STATS = "stats"
         const val PAGE_REAL_TASKS = "real_tasks"
         const val PAGE_CAMPAIGNS = "campaigns"

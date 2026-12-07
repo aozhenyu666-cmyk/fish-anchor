@@ -24,6 +24,7 @@ import android.widget.Toast
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AgentProtocol
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.BreakBankPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EnergyMode
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiBridgeParser
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GovernanceRules
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveCardEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RealWorldTaskEngine
@@ -34,6 +35,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.EntertainmentFreezeCont
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.MicroBlockService
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.ProactivePushRouter
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.RefreezeAlarmReceiver
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.TailscaleBridgeClient
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.UsageStatsCollector
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoApiAgent
 import java.text.SimpleDateFormat
@@ -264,6 +266,13 @@ class MainActivity : Activity() {
         )
 
         setContentView(root)
+        handleIncomingShareIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingShareIntent(intent)
     }
 
     override fun onResume() {
@@ -1033,6 +1042,109 @@ class MainActivity : Activity() {
         if (!cm.hasPrimaryClip()) return ""
         cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty().trim()
     }.getOrDefault("")
+
+    private fun handleIncomingShareIntent(incoming: Intent?) {
+        if (incoming?.action != Intent.ACTION_SEND) return
+        val mime = incoming.type.orEmpty()
+        if (!mime.startsWith("text/")) return
+        val raw = incoming.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
+        if (raw.isEmpty()) return
+        // Clear action so recreating activity won't re-trigger the same share popup
+        incoming.action = Intent.ACTION_VIEW
+
+        val parsed = GeminiBridgeParser.parseSharedText(raw)
+        val dark = ClaudeTheme.isDark(this)
+        val dp = { v: Int -> ClaudeTheme.dp(this, v) }
+        val summaryLines = buildString {
+            if (parsed.directive != null) {
+                append("● 检测到【语锚指令】：${parsed.directive.rawMatched.take(80)}\n")
+            }
+            if (parsed.queuedPushes.isNotEmpty()) {
+                append("● 检测到 ${parsed.queuedPushes.size} 张【推面】活弹窗（入队后将依次推给你）：\n")
+                parsed.queuedPushes.take(3).forEach { q ->
+                    append("   • [${q.targetShell}] ${q.title}\n")
+                }
+            }
+            if (parsed.extractedRealTasks.isNotEmpty()) {
+                append("● 自动提取现实事务：${parsed.extractedRealTasks.joinToString("；")}\n")
+            }
+            if (parsed.extractedTip.isNotBlank()) {
+                append("● 提取避坑口诀：${parsed.extractedTip}\n")
+            }
+            if (isEmpty()) {
+                append("● 纯文本摘要：${parsed.rawSummary.ifBlank { raw.take(64) }}\n")
+            }
+        }.trim()
+
+        ClaudeTheme.makeBottomSheetDialog(
+            this,
+            title = "收到 Gemini / 外脑分享 · 一键入账",
+            subtitle = "自动解析指令、活弹窗队列与现实待办",
+        ) { col, dialog ->
+            col.addView(
+                ClaudeTheme.makeBodyText(this, dark, summaryLines, 13.5f).apply {
+                    background = ClaudeTheme.softCardDrawable(this@MainActivity, dark, 14)
+                    setPadding(dp(12), dp(10), dp(12), dp(10))
+                },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                    .apply { bottomMargin = dp(12) },
+            )
+            col.addView(
+                ClaudeTheme.makeTerracottaButton(this, "核销指令并入队同步").apply {
+                    setOnClickListener {
+                        dialog.dismiss()
+                        val db = YumaoDb.get(this@MainActivity)
+                        val badges = ArrayList<String>()
+                        val msgs = ArrayList<String>()
+
+                        if (parsed.directive != null) {
+                            val (_, dMsg, dBadges) = YumaoApiAgent.executeDirective(this@MainActivity, parsed.directive)
+                            msgs.add(dMsg)
+                            badges.addAll(dBadges)
+                        }
+                        if (parsed.queuedPushes.isNotEmpty()) {
+                            val totalQ = YumaoPrefs.enqueueAiPushes(this@MainActivity, parsed.queuedPushes)
+                            badges.add("✨ +${parsed.queuedPushes.size}张活弹窗(共${totalQ})")
+                            msgs.add("已排入 ${parsed.queuedPushes.size} 张定制弹窗")
+                        }
+                        parsed.extractedRealTasks.forEach { t ->
+                            db.addRealWorldTask(t)
+                            badges.add("📌 现实事")
+                        }
+                        if (parsed.extractedTip.isNotBlank()) {
+                            db.saveMemory("mistake_tip", "分享口诀：${parsed.extractedTip.take(24)}", parsed.extractedTip)
+                            badges.add("📝 存口诀")
+                        }
+                        if (badges.isEmpty()) {
+                            db.saveMemory("fragment", "外脑分享碎片", raw.take(400))
+                            badges.add("📝 记入碎片")
+                            msgs.add("已作为外脑结论存入长期记忆")
+                        }
+                        db.appendChatMessage(
+                            role = "assistant",
+                            content = "📥 已消化外脑分享：${msgs.joinToString("；").ifBlank { parsed.rawSummary }}",
+                            toolBadges = badges.distinct(),
+                            moodTag = "分享回流",
+                        )
+                        TailscaleBridgeClient.autoSyncIfEnabled(this@MainActivity)
+                        refreshHeader(); refreshTimerBanner(); refreshChatList()
+                        Toast.makeText(this@MainActivity, "分享内容已全部核销入库", Toast.LENGTH_LONG).show()
+                    }
+                },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                    .apply { bottomMargin = dp(8) },
+            )
+            col.addView(
+                ClaudeTheme.makeStoneButton(this, dark, "仅存为碎片").apply {
+                    setOnClickListener {
+                        dialog.dismiss()
+                        YumaoDb.get(this@MainActivity).saveMemory("fragment", raw.take(28), raw.take(500))
+                        Toast.makeText(this@MainActivity, "已存为记忆碎片", Toast.LENGTH_SHORT).show()
+                    }
+                },
+            )
+        }.show()
+    }
 
     private fun requestNotificationPermissionIfNeeded() {
         if (Build.VERSION.SDK_INT >= 33 &&

@@ -5,7 +5,10 @@ import android.content.SharedPreferences
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorJson
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.BreakBankPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EyeThemeMode
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiBridgeParser
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.QueuedAiPush
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TailscaleBridgeConfig
 
 /**
  * Lightweight single-source SharedPreferences for V7 runtime clocks, API settings, and app lists.
@@ -357,5 +360,73 @@ object YumaoPrefs {
 
     fun setPendingFeatureStage(context: Context, stageCode: String) {
         prefs(context).edit().putString("pending_feature_stage", stageCode.trim()).apply()
+    }
+
+    // Live AI popup queue (authored by Gemini share or PC Bridge)
+    fun queuedAiPushes(context: Context): List<QueuedAiPush> {
+        val decoded = GeminiBridgeParser.decodeQueuedPushes(prefs(context).getString("queued_ai_pushes_json", null))
+        return GeminiBridgeParser.filterActiveQueuedPushes(decoded, System.currentTimeMillis())
+    }
+
+    fun enqueueAiPushes(context: Context, items: List<QueuedAiPush>): Int {
+        if (items.isEmpty()) return queuedAiPushes(context).size
+        val now = System.currentTimeMillis()
+        val combined = GeminiBridgeParser.filterActiveQueuedPushes(queuedAiPushes(context) + items, now)
+        prefs(context).edit().putString("queued_ai_pushes_json", GeminiBridgeParser.encodeQueuedPushes(combined)).apply()
+        return combined.size
+    }
+
+    fun popNextAiPush(context: Context): QueuedAiPush? {
+        val active = queuedAiPushes(context)
+        if (active.isEmpty()) return null
+        val first = active.first()
+        val rem = active.drop(1)
+        prefs(context).edit().putString("queued_ai_pushes_json", GeminiBridgeParser.encodeQueuedPushes(rem)).apply()
+        return first
+    }
+
+    fun lastGeminiDebriefWallMs(context: Context): Long =
+        prefs(context).getLong("last_gemini_debrief_wall_ms", 0L)
+
+    fun setLastGeminiDebriefWallMs(context: Context, wallMs: Long) {
+        prefs(context).edit().putLong("last_gemini_debrief_wall_ms", wallMs).apply()
+    }
+
+    // Tailscale Cross-Device Bridge Config (DeepTutor + Obsidian PC)
+    fun tailscaleBridgeConfig(context: Context): TailscaleBridgeConfig {
+        val p = prefs(context)
+        return TailscaleBridgeConfig(
+            host = p.getString("ts_host", "").orEmpty(),
+            deepTutorApiPort = p.getInt("ts_deeptutor_api_port", 8001),
+            deepTutorWebPort = p.getInt("ts_deeptutor_web_port", 3782),
+            obsidianBridgePort = p.getInt("ts_obsidian_port", 8765),
+            authToken = p.getString("ts_auth_token", "").orEmpty(),
+            autoSyncEnabled = p.getBoolean("ts_auto_sync_enabled", false),
+        )
+    }
+
+    fun saveTailscaleBridgeConfig(context: Context, cfg: TailscaleBridgeConfig) {
+        prefs(context).edit()
+            .putString("ts_host", cfg.host.trim())
+            .putInt("ts_deeptutor_api_port", cfg.deepTutorApiPort.coerceIn(1, 65535))
+            .putInt("ts_deeptutor_web_port", cfg.deepTutorWebPort.coerceIn(1, 65535))
+            .putInt("ts_obsidian_port", cfg.obsidianBridgePort.coerceIn(1, 65535))
+            .putString("ts_auth_token", cfg.authToken.trim())
+            .putBoolean("ts_auto_sync_enabled", cfg.autoSyncEnabled)
+            .apply()
+    }
+
+    fun lastBridgeSyncWallMs(context: Context): Long =
+        prefs(context).getLong("ts_last_sync_wall_ms", 0L)
+
+    fun setLastBridgeSyncWallMs(context: Context, wallMs: Long) {
+        prefs(context).edit().putLong("ts_last_sync_wall_ms", wallMs).apply()
+    }
+
+    fun lastBridgeSyncStatus(context: Context): String =
+        prefs(context).getString("ts_last_sync_status", "尚未同步过电脑端").orEmpty()
+
+    fun setLastBridgeSyncStatus(context: Context, msg: String) {
+        prefs(context).edit().putString("ts_last_sync_status", msg.take(180)).apply()
     }
 }

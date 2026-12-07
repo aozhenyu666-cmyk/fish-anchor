@@ -28,6 +28,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.BreakBankPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DailyUsageSummary
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EnergyMode
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.FeaturePushStage
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiBridgeParser
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GovernanceRules
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.CampaignRow
@@ -37,6 +38,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.EntertainmentFreezeCont
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.GeminiLiveProbe
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.MicroBlockService
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.RefreezeAlarmReceiver
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.TailscaleBridgeClient
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.UsageStatsCollector
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoApiAgent
 
@@ -49,6 +51,7 @@ class FeaturePushActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
     private lateinit var stage: FeaturePushStage
     private var previewMode = false
+    private var debriefMode = false
     private var depositBonusMin = 0
     private var authorizedExit = false
     private var appliedThemeSig = ""
@@ -61,6 +64,7 @@ class FeaturePushActivity : Activity() {
         appliedThemeSig = ClaudeTheme.activeThemeSignature(this)
         stage = FeaturePushStage.fromCode(intent?.getStringExtra(EXTRA_STAGE))
         previewMode = intent?.getBooleanExtra(EXTRA_PREVIEW_MODE, false) == true
+        debriefMode = intent?.getBooleanExtra(EXTRA_DEBRIEF_MODE, false) == true
         depositBonusMin = intent?.getIntExtra(EXTRA_DEPOSIT_BONUS_MIN, 0) ?: 0
         val triggerReason = intent?.getStringExtra(EXTRA_TRIGGER_REASON).orEmpty().trim()
         setFinishOnTouchOutside(previewMode)
@@ -380,6 +384,60 @@ class FeaturePushActivity : Activity() {
             },
         )
         box.addView(hero, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) })
+
+        if (debriefMode) {
+            val debriefCard = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = ClaudeTheme.softCardDrawable(this@FeaturePushActivity, dark, 14)
+                setPadding(dp(12), dp(12), dp(12), dp(12))
+            }
+            debriefCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "刚聊完 Gemini · 10 秒落账防忘"))
+            val debriefEt = ClaudeTheme.makeEditText(this, dark, "语音输入一句刚聊出的结论（或点下方直接粘贴剪贴板【语锚指令/推面】）").apply {
+                minLines = 2
+            }
+            snoozeReasonSource = { debriefEt.text.toString() }
+            debriefCard.addView(debriefEt, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
+            val dRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            dRow.addView(
+                ClaudeTheme.makeTerracottaButton(this, "记入结论并同步").apply {
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                    setOnClickListener {
+                        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        val clip = if (cm != null && cm.hasPrimaryClip()) cm.primaryClip?.getItemAt(0)?.coerceToText(this@FeaturePushActivity)?.toString().orEmpty().trim() else ""
+                        val raw = debriefEt.text.toString().trim().ifBlank { clip }
+                        if (raw.length < 4) {
+                            showInlineError("请语音说一句结论（≥4字）或先在 Gemini 复制回复再点此按钮。", debriefEt)
+                            return@setOnClickListener
+                        }
+                        if (!previewMode) {
+                            val parsed = GeminiBridgeParser.parseSharedText(raw)
+                            if (parsed.directive != null) YumaoApiAgent.executeDirective(this@FeaturePushActivity, parsed.directive)
+                            if (parsed.queuedPushes.isNotEmpty()) YumaoPrefs.enqueueAiPushes(this@FeaturePushActivity, parsed.queuedPushes)
+                            YumaoDb.get(this@FeaturePushActivity).saveMemory("unlock_gemini", "Gemini Live 10秒落账", raw.take(300))
+                            TailscaleBridgeClient.autoSyncIfEnabled(this@FeaturePushActivity)
+                            markFulfilled()
+                        }
+                        Toast.makeText(this@FeaturePushActivity, "已把 Gemini 结论落入语锚账本！", Toast.LENGTH_SHORT).show()
+                        authorizedExit = true
+                        finish()
+                    }
+                },
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.2f).apply { marginEnd = dp(6) },
+            )
+            dRow.addView(
+                ClaudeTheme.makeStoneButton(this, dark, "仅随手查资料").apply {
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                    setOnClickListener {
+                        if (!previewMode) markFulfilled()
+                        authorizedExit = true
+                        finish()
+                    }
+                },
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.8f),
+            )
+            debriefCard.addView(dRow)
+            box.addView(debriefCard, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) })
+        }
 
         box.addView(ClaudeTheme.makeDisplayTitle(this, dark, "带今日实测数据，开口说 3 分钟", 19.5f).apply { setPadding(0, 0, 0, dp(4)) })
         box.addView(
@@ -869,6 +927,7 @@ class FeaturePushActivity : Activity() {
                     )
                     YumaoPrefs.markEveningSettlementDoneToday(this@FeaturePushActivity)
                     markFulfilled()
+                    TailscaleBridgeClient.autoSyncIfEnabled(this@FeaturePushActivity)
                     RefreezeAlarmReceiver.scheduleNextProactivePopup(this@FeaturePushActivity)
                     Toast.makeText(this@FeaturePushActivity, "封账成功 (+5m 存款)，晚安！", Toast.LENGTH_LONG).show()
                     authorizedExit = true
@@ -888,5 +947,6 @@ class FeaturePushActivity : Activity() {
         const val EXTRA_TRIGGER_REASON = "trigger_reason"
         const val EXTRA_PREVIEW_MODE = "preview_mode"
         const val EXTRA_DEPOSIT_BONUS_MIN = "deposit_bonus_min"
+        const val EXTRA_DEBRIEF_MODE = "debrief_mode"
     }
 }

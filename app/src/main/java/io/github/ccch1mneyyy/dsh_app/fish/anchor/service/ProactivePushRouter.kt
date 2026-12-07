@@ -9,6 +9,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveCardKind
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PushContext
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PushDestinationType
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PushRouteDecision
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.QueuedAiPush
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RealWorldTaskEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
@@ -19,8 +20,8 @@ import java.util.TimeZone
 
 /**
  * Unified Zero-Initiative Push Dispatcher:
- * Routes alarms, unlock catch-ups, post-block completions, and idle-drift detections into either
- * the 5 boutique interactive Feature-Push consoles or the 6 cognitive accountability cards.
+ * 1) Consumes Gemini / PC-authored live popup payloads (`QueuedAiPush`) when available.
+ * 2) Otherwise runs `FeaturePushDeck` across 5 interactive Feature Stages and 6 cognitive cards.
  */
 object ProactivePushRouter {
 
@@ -31,6 +32,7 @@ object ProactivePushRouter {
         forceCognitiveKind: ProactiveCardKind? = null,
         depositBonusMin: Int = 0,
         rescueMode: Boolean = false,
+        debriefMode: Boolean = false,
     ) {
         val app = context.applicationContext ?: context
         val db = YumaoDb.get(app)
@@ -42,7 +44,13 @@ object ProactivePushRouter {
         val hasUrgent24h = topReal != null && topReal.dueWallMs <= now + 24 * 3600_000L
         val geminiMin = runCatching { GeminiLiveProbe.collectSnapshotSync(app).usage.todayMin }.getOrDefault(0)
 
+        var queuedItem: QueuedAiPush? = null
+        if (forceStage == null && forceCognitiveKind == null && !rescueMode && !debriefMode) {
+            queuedItem = YumaoPrefs.popNextAiPush(app)
+        }
+
         val decision = when {
+            queuedItem != null -> routeForQueuedPush(queuedItem)
             forceStage != null -> PushRouteDecision(
                 type = PushDestinationType.FEATURE_STAGE,
                 featureStage = forceStage,
@@ -75,11 +83,11 @@ object ProactivePushRouter {
         YumaoPrefs.recordPushHistory(app, decision.historyKey)
         YumaoPrefs.setLastPopupDispatchedWallMs(app, now)
 
-        val launchIntent = buildLaunchIntent(app, decision, reasonText, depositBonusMin, rescueMode)
-        val notifTitle = if (decision.type == PushDestinationType.FEATURE_STAGE && decision.featureStage != null) {
-            "⚡ 语锚 · ${decision.featureStage.label}"
-        } else {
-            "⚡ 语锚 · 主动思考突击"
+        val launchIntent = buildLaunchIntent(app, decision, reasonText, depositBonusMin, rescueMode, debriefMode, queuedItem)
+        val notifTitle = when {
+            queuedItem != null -> "⚡ 语锚 · ${queuedItem.title}"
+            decision.type == PushDestinationType.FEATURE_STAGE && decision.featureStage != null -> "⚡ 语锚 · ${decision.featureStage.label}"
+            else -> "⚡ 语锚 · 主动思考突击"
         }
 
         RefreezeAlarmReceiver.triggerGentleChimeAndVibrate(app)
@@ -126,12 +134,61 @@ object ProactivePushRouter {
         return false
     }
 
+    private fun routeForQueuedPush(q: QueuedAiPush): PushRouteDecision {
+        return when (q.targetShell) {
+            "focus" -> PushRouteDecision(
+                type = PushDestinationType.FEATURE_STAGE,
+                featureStage = FeaturePushStage.FOCUS_LAUNCHPAD,
+                historyKey = "ai:${q.id}",
+                triggerBadge = "${q.title} · ${q.body.take(36)}",
+            )
+            "gemini" -> PushRouteDecision(
+                type = PushDestinationType.FEATURE_STAGE,
+                featureStage = FeaturePushStage.GEMINI_VOICE_STAGE,
+                historyKey = "ai:${q.id}",
+                triggerBadge = "${q.title} · ${q.body.take(36)}",
+            )
+            "rhythm" -> PushRouteDecision(
+                type = PushDestinationType.FEATURE_STAGE,
+                featureStage = FeaturePushStage.USAGE_RHYTHM_STUDIO,
+                historyKey = "ai:${q.id}",
+                triggerBadge = "${q.title} · ${q.body.take(36)}",
+            )
+            "radar" -> PushRouteDecision(
+                type = PushDestinationType.COGNITIVE_CARD,
+                cognitiveKind = ProactiveCardKind.RADAR_CHECK,
+                historyKey = "ai:${q.id}",
+                triggerBadge = "Gemini/跨端定制排雷 · ${q.title}",
+            )
+            "usage" -> PushRouteDecision(
+                type = PushDestinationType.COGNITIVE_CARD,
+                cognitiveKind = ProactiveCardKind.USAGE_MIRROR,
+                historyKey = "ai:${q.id}",
+                triggerBadge = "Gemini/跨端用时复盘 · ${q.title}",
+            )
+            "real" -> PushRouteDecision(
+                type = PushDestinationType.COGNITIVE_CARD,
+                cognitiveKind = ProactiveCardKind.REAL_TASK_PUSH,
+                historyKey = "ai:${q.id}",
+                triggerBadge = "Gemini/跨端现实催办 · ${q.title}",
+            )
+            else -> PushRouteDecision(
+                type = PushDestinationType.COGNITIVE_CARD,
+                cognitiveKind = ProactiveCardKind.DEBATE_CHALLENGE,
+                historyKey = "ai:${q.id}",
+                triggerBadge = "Gemini/跨端定制追问 · ${q.title}",
+            )
+        }
+    }
+
     private fun buildLaunchIntent(
         app: Context,
         decision: PushRouteDecision,
         reasonText: String,
         depositBonusMin: Int,
         rescueMode: Boolean,
+        debriefMode: Boolean,
+        queuedItem: QueuedAiPush?,
     ): Intent {
         return if (decision.type == PushDestinationType.FEATURE_STAGE && decision.featureStage != null) {
             Intent(app, FeaturePushActivity::class.java).apply {
@@ -141,6 +198,9 @@ object ProactivePushRouter {
                 if (depositBonusMin > 0) {
                     putExtra(FeaturePushActivity.EXTRA_DEPOSIT_BONUS_MIN, depositBonusMin)
                 }
+                if (debriefMode) {
+                    putExtra(FeaturePushActivity.EXTRA_DEBRIEF_MODE, true)
+                }
             }
         } else {
             Intent(app, ProactivePopupActivity::class.java).apply {
@@ -149,6 +209,11 @@ object ProactivePushRouter {
                 putExtra(ProactivePopupActivity.EXTRA_RESCUE_MODE, rescueMode)
                 if (decision.cognitiveKind != null) {
                     putExtra(ProactivePopupActivity.EXTRA_FORCE_KIND, decision.cognitiveKind.name)
+                }
+                if (queuedItem != null) {
+                    putExtra(ProactivePopupActivity.EXTRA_CUSTOM_BADGE, "● Gemini/跨端定制活卡片")
+                    putExtra(ProactivePopupActivity.EXTRA_CUSTOM_TITLE, queuedItem.title)
+                    putExtra(ProactivePopupActivity.EXTRA_CUSTOM_BODY, queuedItem.body)
                 }
             }
         }
