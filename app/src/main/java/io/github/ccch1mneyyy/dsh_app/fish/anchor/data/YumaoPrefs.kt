@@ -8,6 +8,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EyeThemeMode
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiBridgeParser
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.QueuedAiPush
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SchedulePolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TailscaleBridgeConfig
 
 /**
@@ -464,5 +465,20 @@ object YumaoPrefs {
 
     fun setPushPausedUntilWallMs(context: Context, wallMs: Long) {
         prefs(context).edit().putLong("push_paused_until_wall_ms", wallMs).apply()
+    }
+
+    // Flexible Rule-Driven Schedule Policy (editable by user & Gemini)
+    fun schedulePolicy(context: Context): SchedulePolicy =
+        SchedulePolicy.decode(prefs(context).getString("schedule_policy_json", null))
+
+    fun saveSchedulePolicy(context: Context, policy: SchedulePolicy) {
+        prefs(context).edit().putString("schedule_policy_json", SchedulePolicy.encode(policy)).apply()
+    }
+
+    fun lastTailscaleOnlineWallMs(context: Context): Long =
+        prefs(context).getLong("last_ts_online_wall_ms", 0L)
+
+    fun setLastTailscaleOnlineWallMs(context: Context, wallMs: Long) {
+        prefs(context).edit().putLong("last_ts_online_wall_ms", wallMs).apply()
     }
 }

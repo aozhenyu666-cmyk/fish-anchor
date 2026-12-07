@@ -26,9 +26,13 @@ import android.widget.Toast
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AccountabilityEscalator
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AgentProtocol
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ApiProviderPresets
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.CustomRecurringTask
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchIntensityMode
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchLedgerAnalytics
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchOutcome
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EyeThemeMode
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SchedulePolicy
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TimeSlotTrack
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.FeaturePushStage
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiBridgeParser
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiLiveReport
@@ -999,8 +1003,8 @@ class ToolHubActivity : Activity() {
                         } else ""
                         val parsed = GeminiBridgeParser.parseSharedText(clipText)
                         val dir = parsed.directive
-                        if (dir == null && parsed.queuedPushes.isEmpty()) {
-                            Toast.makeText(this@ToolHubActivity, "未解析到有效【语锚指令】或【推面】", Toast.LENGTH_SHORT).show()
+                        if (dir == null && parsed.queuedPushes.isEmpty() && parsed.schedulePatch == null && parsed.customTasks.isEmpty()) {
+                            Toast.makeText(this@ToolHubActivity, "未解析到有效【语锚指令/推面/调度设定】", Toast.LENGTH_SHORT).show()
                         } else {
                             if (dir != null) {
                                 val (_, msg, badges) = YumaoApiAgent.executeDirective(this@ToolHubActivity, dir)
@@ -1009,7 +1013,18 @@ class ToolHubActivity : Activity() {
                             if (parsed.queuedPushes.isNotEmpty()) {
                                 YumaoPrefs.enqueueAiPushes(this@ToolHubActivity, parsed.queuedPushes)
                             }
-                            Toast.makeText(this@ToolHubActivity, "已核销入库（含 ${parsed.queuedPushes.size} 张活弹窗）", Toast.LENGTH_LONG).show()
+                            if (parsed.schedulePatch != null) {
+                                val curPol = YumaoPrefs.schedulePolicy(this@ToolHubActivity)
+                                if (curPol.allowGeminiOverride) {
+                                    YumaoPrefs.saveSchedulePolicy(this@ToolHubActivity, parsed.schedulePatch.applyTo(curPol))
+                                }
+                            }
+                            parsed.customTasks.forEach { t -> YumaoDb.get(this@ToolHubActivity).upsertCustomTaskSource(t) }
+                            Toast.makeText(
+                                this@ToolHubActivity,
+                                "已核销入库（含 ${parsed.queuedPushes.size} 活弹窗 / ${parsed.customTasks.size} 任务源）",
+                                Toast.LENGTH_LONG,
+                            ).show()
                             geminiLiveReport = null
                             render()
                         }
@@ -1244,9 +1259,162 @@ class ToolHubActivity : Activity() {
     private fun renderDispatchLedgerPage(dark: Boolean, dp: (Int) -> Int) {
         val db = YumaoDb.get(this)
         val now = System.currentTimeMillis()
+        val policy = YumaoPrefs.schedulePolicy(this)
         val todayStats = db.summarizeDispatchLogs(days = 1)
         val weekStats = db.summarizeDispatchLogs(days = 7)
         val usageToday = db.summarizeDays(1).firstOrNull()
+
+        // Card 0: Flexible Rule-Driven Orchestrator Policy & Custom Task Sources
+        val policyCard = ClaudeTheme.makeCard(this, dark)
+        policyCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "调度核规则、每日时段与自定义任务源"))
+        policyCard.addView(
+            ClaudeTheme.makeMutedText(
+                this,
+                dark,
+                "「主动说话」只是通知外壳；真正由下方规则决定什么时候调集什么任务（用户与 Gemini 【调度设定】/【任务源】均可改）。",
+                12f,
+            ).apply { setPadding(0, 0, 0, dp(8)) },
+        )
+
+        val modeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        DispatchIntensityMode.entries.forEachIndexed { idx, mode ->
+            val act = mode == policy.intensityMode
+            val b = ClaudeTheme.makeStoneButton(this, dark, mode.label).apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                setPadding(dp(4), dp(6), dp(4), dp(6))
+                if (act) {
+                    background = ClaudeTheme.buttonBackground(this@ToolHubActivity, ClaudeTheme.primaryCtaFill(dark), ClaudeTheme.primaryCtaPressed(dark))
+                    setTextColor(ClaudeTheme.primaryCtaInk(dark))
+                }
+                setOnClickListener {
+                    if (!act) {
+                        YumaoPrefs.saveSchedulePolicy(this@ToolHubActivity, policy.copy(intensityMode = mode))
+                        Toast.makeText(this@ToolHubActivity, "已切至 ${mode.label}", Toast.LENGTH_SHORT).show()
+                        render()
+                    }
+                }
+            }
+            modeRow.addView(b, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                if (idx < DispatchIntensityMode.entries.lastIndex) marginEnd = dp(5)
+            })
+        }
+        policyCard.addView(modeRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
+
+        val slotSummary = "上午主攻 ${policy.morningStart}:00-${policy.morningEnd}:00 · 午间缓冲 ${policy.morningEnd}-${policy.afternoonStart} · 午后交替 ${policy.afternoonStart}:00-${policy.afternoonEnd}:00 · 晚间封账 ${policy.eveningSettleStart}:00-${policy.sleepStart}:00"
+        policyCard.addView(
+            ClaudeTheme.makeIndexedRowItem(
+                this, dark, "00", "每日时段轨道设定",
+                slotSummary,
+                "修改",
+            ) { showEditScheduleHoursDialog(policy) },
+        )
+        policyCard.addView(ClaudeTheme.makeHairlineDivider(this, dark))
+
+        val ebbSw = Switch(this).apply {
+            text = "艾宾浩斯到期错题复习（1/3/7天 自动进调集池）"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            typeface = ClaudeTheme.thickBodyTypeface()
+            isChecked = policy.ebbinghausEnabled
+            setTextColor(ClaudeTheme.inkPrimary(dark))
+            setPadding(0, dp(6), 0, dp(4))
+            setOnCheckedChangeListener { _, c ->
+                YumaoPrefs.saveSchedulePolicy(this@ToolHubActivity, YumaoPrefs.schedulePolicy(this@ToolHubActivity).copy(ebbinghausEnabled = c))
+            }
+        }
+        policyCard.addView(ebbSw)
+        val dtSw = Switch(this).apply {
+            text = "Tailscale 电脑在线时自动置顶 DeepTutor 同步题"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            typeface = ClaudeTheme.thickBodyTypeface()
+            isChecked = policy.boostDeepTutorWhenOnline
+            setTextColor(ClaudeTheme.inkPrimary(dark))
+            setPadding(0, dp(2), 0, dp(4))
+            setOnCheckedChangeListener { _, c ->
+                YumaoPrefs.saveSchedulePolicy(this@ToolHubActivity, YumaoPrefs.schedulePolicy(this@ToolHubActivity).copy(boostDeepTutorWhenOnline = c))
+            }
+        }
+        policyCard.addView(dtSw)
+        val gemSw = Switch(this).apply {
+            text = "允许 Gemini 回复用【调度设定】动态调整规则"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            typeface = ClaudeTheme.thickBodyTypeface()
+            isChecked = policy.allowGeminiOverride
+            setTextColor(ClaudeTheme.inkPrimary(dark))
+            setPadding(0, dp(2), 0, dp(8))
+            setOnCheckedChangeListener { _, c ->
+                YumaoPrefs.saveSchedulePolicy(this@ToolHubActivity, YumaoPrefs.schedulePolicy(this@ToolHubActivity).copy(allowGeminiOverride = c))
+            }
+        }
+        policyCard.addView(gemSw)
+
+        val customList = db.listCustomTaskSources(onlyEnabled = false)
+        policyCard.addView(ClaudeTheme.makeEyebrow(this, dark, "固定任务源 / 学习 App 打卡池 (${customList.size} 项)").apply { setPadding(0, dp(4), 0, dp(4)) })
+        if (customList.isEmpty()) {
+            policyCard.addView(ClaudeTheme.makeMutedText(this, dark, "暂未添加固定任务源（可点下方新增每日刷题/App 打卡，或让 Gemini 发【任务源】）。", 12f).apply { setPadding(0, 0, 0, dp(8)) })
+        } else {
+            val todayStr = YumaoDb.todayKey(now)
+            customList.forEach { t ->
+                val doneToday = t.lastCompletedDay == todayStr
+                val appTxt = if (t.targetAppLabel.isNotBlank()) " · App:${t.targetAppLabel}" else ""
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(0, dp(4), 0, dp(4))
+                }
+                row.addView(
+                    ClaudeTheme.makeBodyText(
+                        this,
+                        dark,
+                        "**${t.title}** (${t.targetMin}m · ${t.preferredTrack.label}$appTxt)\n起手：${t.firstStep}",
+                        12.5f,
+                    ),
+                    LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) },
+                )
+                row.addView(
+                    ClaudeTheme.makeGhostChip(this, dark, if (doneToday) "✓今日已完" else "打卡完成") {
+                        if (!doneToday) {
+                            db.markCustomTaskCompletedToday(t.id, todayStr)
+                            db.logDispatchEvent("custom_recurring", t.title, DispatchOutcome.COMPLETED, durationSec = t.targetMin * 60, verdictText = "手动打卡完成")
+                            Toast.makeText(this@ToolHubActivity, "今日已打卡：${t.title}", Toast.LENGTH_SHORT).show()
+                            render()
+                        }
+                    },
+                    LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(4) },
+                )
+                row.addView(
+                    ClaudeTheme.makeGhostChip(this, dark, "删") {
+                        db.deleteCustomTaskSource(t.id)
+                        render()
+                    },
+                )
+                policyCard.addView(row)
+            }
+        }
+        val customBtnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        customBtnRow.addView(
+            ClaudeTheme.makeTerracottaButton(this, "＋ 新增固定任务/学习App").apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setOnClickListener { showAddCustomTaskDialog() }
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.15f).apply { marginEnd = dp(6) },
+        )
+        customBtnRow.addView(
+            ClaudeTheme.makeStoneButton(this, dark, "复制Gemini设定模板").apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setOnClickListener {
+                    val sample = "【调度设定】模式=AB | 上午=8-11 | 午后=14-17 | 晚间=21 | 艾宾浩斯=开 | DeepTutor置顶=开\n【任务源】标题=每日15m刷粉笔 | 起手=打开题本做5道资料分析 | 时长=15 | 时段=午后 | 应用=粉笔"
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    cm?.setPrimaryClip(ClipData.newPlainText("语锚调度定制模板", sample))
+                    Toast.makeText(this@ToolHubActivity, "已复制【调度设定】与【任务源】模板，可发给 Gemini 修改后分享回来", Toast.LENGTH_LONG).show()
+                }
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.95f),
+        )
+        policyCard.addView(
+            customBtnRow,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) },
+        )
+        bodyCol.addView(policyCard)
 
         // Card 1: Upcoming Schedule & Live Dispatch Control
         val schedCard = ClaudeTheme.makeCard(this, dark)
@@ -2095,6 +2263,163 @@ class ToolHubActivity : Activity() {
             }
             .setNegativeButton("取消", null)
             .show()
+    }
+
+    private fun showEditScheduleHoursDialog(cur: SchedulePolicy) {
+        val dark = ClaudeTheme.isDark(this)
+        val dp = { v: Int -> ClaudeTheme.dp(this, v) }
+        ClaudeTheme.makeBottomSheetDialog(
+            this,
+            title = "自定义每日时段轨道",
+            subtitle = "降压默认 8-11 与 14-17；可按你当天状态随时微调",
+        ) { col, dialog ->
+            val msEt = ClaudeTheme.makeEditText(this, dark, "上午开始 (默认 8)").apply {
+                inputType = InputType.TYPE_CLASS_NUMBER
+                setText(cur.morningStart.toString())
+            }
+            val meEt = ClaudeTheme.makeEditText(this, dark, "上午结束 (默认 11)").apply {
+                inputType = InputType.TYPE_CLASS_NUMBER
+                setText(cur.morningEnd.toString())
+            }
+            val asEt = ClaudeTheme.makeEditText(this, dark, "午后开始 (默认 14)").apply {
+                inputType = InputType.TYPE_CLASS_NUMBER
+                setText(cur.afternoonStart.toString())
+            }
+            val aeEt = ClaudeTheme.makeEditText(this, dark, "午后结束 (默认 17)").apply {
+                inputType = InputType.TYPE_CLASS_NUMBER
+                setText(cur.afternoonEnd.toString())
+            }
+            val evEt = ClaudeTheme.makeEditText(this, dark, "晚间封账起始 (默认 21)").apply {
+                inputType = InputType.TYPE_CLASS_NUMBER
+                setText(cur.eveningSettleStart.toString())
+            }
+            listOf(msEt, meEt, asEt, aeEt, evEt).forEach {
+                col.addView(it, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
+            }
+            col.addView(
+                ClaudeTheme.makeTerracottaButton(this, "保存时段轨道").apply {
+                    setOnClickListener {
+                        val next = cur.copy(
+                            morningStart = msEt.text.toString().toIntOrNull() ?: cur.morningStart,
+                            morningEnd = meEt.text.toString().toIntOrNull() ?: cur.morningEnd,
+                            afternoonStart = asEt.text.toString().toIntOrNull() ?: cur.afternoonStart,
+                            afternoonEnd = aeEt.text.toString().toIntOrNull() ?: cur.afternoonEnd,
+                            eveningSettleStart = evEt.text.toString().toIntOrNull() ?: cur.eveningSettleStart,
+                        ).normalized()
+                        YumaoPrefs.saveSchedulePolicy(this@ToolHubActivity, next)
+                        dialog.dismiss()
+                        Toast.makeText(this@ToolHubActivity, "已保存：${next.morningStart}-${next.morningEnd} / ${next.afternoonStart}-${next.afternoonEnd}", Toast.LENGTH_SHORT).show()
+                        render()
+                    }
+                },
+            )
+        }.show()
+    }
+
+    private fun showAddCustomTaskDialog() {
+        val dark = ClaudeTheme.isDark(this)
+        val dp = { v: Int -> ClaudeTheme.dp(this, v) }
+        var pickedTrack = TimeSlotTrack.MIXED_REVIEW_REAL
+        var pickedPkg = ""
+        var pickedLabel = ""
+
+        ClaudeTheme.makeBottomSheetDialog(
+            this,
+            title = "新增固定任务源 / 学习 App 打卡",
+            subtitle = "加入后每日对应时段将由调度核自动调集到你面前",
+        ) { col, dialog ->
+            val titleEt = ClaudeTheme.makeEditText(this, dark, "任务名称（如：资料分析速算练习 / Anki 词卡）")
+            val stepEt = ClaudeTheme.makeEditText(this, dark, "2 分钟物理起手动作（如：打开错题本重做前3题）")
+            val minEt = ClaudeTheme.makeEditText(this, dark, "单次锁机分钟数（默认 15）").apply {
+                inputType = InputType.TYPE_CLASS_NUMBER
+                setText("15")
+            }
+            col.addView(titleEt, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
+            col.addView(stepEt, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
+            col.addView(minEt, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
+
+            val trkRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val trkOptions = listOf(
+                TimeSlotTrack.CAMPAIGN_SPRINT to "上午攻坚",
+                TimeSlotTrack.MIXED_REVIEW_REAL to "午后交替",
+                TimeSlotTrack.EVENING_CLEANUP to "傍晚补漏",
+            )
+            val trkBtns = ArrayList<Pair<TimeSlotTrack, Button>>()
+            fun styleTracks() {
+                trkBtns.forEach { (tr, btn) ->
+                    val act = tr == pickedTrack
+                    btn.background = ClaudeTheme.buttonBackground(this, if (act) ClaudeTheme.primaryCtaFill(dark) else ClaudeTheme.softPillColor(dark), ClaudeTheme.rippleTintColor(dark))
+                    btn.setTextColor(if (act) ClaudeTheme.primaryCtaInk(dark) else ClaudeTheme.inkPrimary(dark))
+                }
+            }
+            trkOptions.forEachIndexed { idx, (tr, lbl) ->
+                val b = ClaudeTheme.makeStoneButton(this, dark, lbl).apply {
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    setOnClickListener { pickedTrack = tr; styleTracks() }
+                }
+                trkBtns.add(tr to b)
+                trkRow.addView(b, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (idx < trkOptions.lastIndex) marginEnd = dp(6)
+                })
+            }
+            styleTracks()
+            col.addView(trkRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
+
+            val appBtn = ClaudeTheme.makeStoneButton(this, dark, "可选：绑定要自动打开的学习 App（点此选择）").apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            }
+            appBtn.setOnClickListener {
+                val pm = packageManager
+                val pkgs = EntertainmentFreezeController.listInstalledThirdPartyPackages(this).sorted()
+                val labels = pkgs.map { pkg ->
+                    val name = runCatching {
+                        val ai = if (Build.VERSION.SDK_INT >= 33) pm.getApplicationInfo(pkg, PackageManager.ApplicationInfoFlags.of(0))
+                        else @Suppress("DEPRECATION") pm.getApplicationInfo(pkg, 0)
+                        pm.getApplicationLabel(ai).toString()
+                    }.getOrNull().orEmpty().ifBlank { pkg.substringAfterLast('.') }
+                    "$name ($pkg)" to name
+                }
+                AlertDialog.Builder(this)
+                    .setTitle("选择关联学习 App")
+                    .setItems(labels.map { it.first }.toTypedArray()) { _, which ->
+                        pickedPkg = pkgs[which]
+                        pickedLabel = labels[which].second
+                        appBtn.text = "已绑定：$pickedLabel（点击重选）"
+                    }
+                    .setNegativeButton("不绑定", null)
+                    .show()
+            }
+            col.addView(appBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) })
+
+            col.addView(
+                ClaudeTheme.makeTerracottaButton(this, "加入固定任务源").apply {
+                    setOnClickListener {
+                        val t = titleEt.text.toString().trim()
+                        if (t.length < 2) {
+                            Toast.makeText(this@ToolHubActivity, "请填写任务名称", Toast.LENGTH_SHORT).show()
+                            return@setOnClickListener
+                        }
+                        val step = stepEt.text.toString().trim().ifBlank { t }
+                        val dur = minEt.text.toString().toIntOrNull()?.coerceIn(5, 60) ?: 15
+                        YumaoDb.get(this@ToolHubActivity).upsertCustomTaskSource(
+                            CustomRecurringTask(
+                                id = "usr_${System.currentTimeMillis().toString(36)}",
+                                title = t,
+                                firstStep = step,
+                                targetMin = dur,
+                                preferredTrack = pickedTrack,
+                                targetAppPkg = pickedPkg,
+                                targetAppLabel = pickedLabel,
+                                enabled = true,
+                            ),
+                        )
+                        dialog.dismiss()
+                        Toast.makeText(this@ToolHubActivity, "已加入调集池：$t", Toast.LENGTH_SHORT).show()
+                        render()
+                    }
+                },
+            )
+        }.show()
     }
 
     companion object {

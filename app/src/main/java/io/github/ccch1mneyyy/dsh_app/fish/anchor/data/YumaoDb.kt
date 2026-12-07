@@ -6,11 +6,13 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorJson
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AppDailyUsage
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.CustomRecurringTask
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DailyUsageSummary
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchLedgerAnalytics
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchLogRow
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchOutcome
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchStatsSummary
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DueReviewItem
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EnergyMode
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GovernanceRuleEntry
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GovernanceRules
@@ -18,6 +20,9 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.OfflineSeedBank
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RealWorldTaskEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RealWorldTaskRow
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RuleAuditRow
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.StaleFragmentItem
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TaskOrchestratorEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TimeSlotTrack
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UsageBucket
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -244,6 +249,22 @@ class YumaoDb private constructor(context: Context) : SQLiteOpenHelper(context, 
             """.trimIndent(),
         )
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_dispatch_logs_day_created ON dispatch_schedule_logs(day, created_at DESC)")
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS custom_task_sources (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                first_step TEXT NOT NULL,
+                target_min INTEGER NOT NULL DEFAULT 15,
+                preferred_track TEXT NOT NULL DEFAULT 'mixed',
+                target_app_pkg TEXT NOT NULL DEFAULT '',
+                target_app_label TEXT NOT NULL DEFAULT '',
+                enabled INTEGER NOT NULL DEFAULT 1,
+                last_completed_day TEXT NOT NULL DEFAULT '',
+                created_at INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
         seedInitialData(db)
     }
 
@@ -1084,9 +1105,116 @@ class YumaoDb private constructor(context: Context) : SQLiteOpenHelper(context, 
         }.getOrDefault(0)
     }
 
+    // ==================== V8.0 Custom Task Sources, Ebbinghaus & Fragment Cleanup ====================
+
+    fun listCustomTaskSources(onlyEnabled: Boolean = false): List<CustomRecurringTask> {
+        val out = ArrayList<CustomRecurringTask>()
+        val sql = if (onlyEnabled) {
+            "SELECT id, title, first_step, target_min, preferred_track, target_app_pkg, target_app_label, enabled, last_completed_day FROM custom_task_sources WHERE enabled = 1 ORDER BY created_at DESC"
+        } else {
+            "SELECT id, title, first_step, target_min, preferred_track, target_app_pkg, target_app_label, enabled, last_completed_day FROM custom_task_sources ORDER BY created_at DESC"
+        }
+        readableDatabase.rawQuery(sql, null).use { c ->
+            while (c.moveToNext()) {
+                out.add(
+                    CustomRecurringTask(
+                        id = c.getString(0),
+                        title = c.getString(1),
+                        firstStep = c.getString(2),
+                        targetMin = c.getInt(3),
+                        preferredTrack = TimeSlotTrack.fromCode(c.getString(4)),
+                        targetAppPkg = c.getString(5),
+                        targetAppLabel = c.getString(6),
+                        enabled = c.getInt(7) == 1,
+                        lastCompletedDay = c.getString(8),
+                    ),
+                )
+            }
+        }
+        return out
+    }
+
+    fun upsertCustomTaskSource(task: CustomRecurringTask) {
+        val cv = ContentValues().apply {
+            put("id", task.id)
+            put("title", task.title.trim().take(60))
+            put("first_step", task.firstStep.trim().take(120))
+            put("target_min", task.targetMin.coerceIn(5, 60))
+            put("preferred_track", task.preferredTrack.code)
+            put("target_app_pkg", task.targetAppPkg.trim().take(120))
+            put("target_app_label", task.targetAppLabel.trim().take(48))
+            put("enabled", if (task.enabled) 1 else 0)
+            put("last_completed_day", task.lastCompletedDay.trim())
+            put("created_at", System.currentTimeMillis())
+        }
+        writableDatabase.insertWithOnConflict("custom_task_sources", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    fun markCustomTaskCompletedToday(id: String, day: String = todayKey()) {
+        writableDatabase.execSQL(
+            "UPDATE custom_task_sources SET last_completed_day = ? WHERE id = ?",
+            arrayOf<Any>(day, id),
+        )
+    }
+
+    fun deleteCustomTaskSource(id: String) {
+        writableDatabase.delete("custom_task_sources", "id = ?", arrayOf(id))
+    }
+
+    fun pickDueReviewCandidates(nowWallMs: Long = System.currentTimeMillis(), limit: Int = 5): List<DueReviewItem> {
+        val out = ArrayList<DueReviewItem>()
+        readableDatabase.rawQuery(
+            "SELECT id, bank_name, topic, stem, wrong_count, last_seen_at FROM quiz_questions ORDER BY wrong_count DESC, last_seen_at ASC LIMIT 60",
+            null,
+        ).use { c ->
+            while (c.moveToNext()) {
+                val id = c.getString(0)
+                val bank = c.getString(1)
+                val topic = c.getString(2)
+                val stem = c.getString(3)
+                val wrongs = c.getInt(4)
+                val lastSeen = c.getLong(5)
+                val (due, elapsed) = TaskOrchestratorEngine.isDueForEbbinghaus(wrongs, lastSeen, nowWallMs)
+                val isDt = bank == "cross_device_sync" || topic.contains("DeepTutor", ignoreCase = true)
+                if (due || (isDt && lastSeen <= 0L)) {
+                    out.add(
+                        DueReviewItem(
+                            id = id,
+                            bankName = bank,
+                            topic = topic,
+                            stemPreview = stem.take(56),
+                            wrongCount = wrongs,
+                            lastSeenAt = lastSeen,
+                            overdueDays = elapsed,
+                            isDeepTutorSync = isDt,
+                        ),
+                    )
+                }
+            }
+        }
+        return out.take(limit)
+    }
+
+    fun listStaleUnresolvedFragments(olderThanHours: Int = 48, limit: Int = 5): List<StaleFragmentItem> {
+        val now = System.currentTimeMillis()
+        val cutoff = now - olderThanHours.coerceIn(12, 240) * 3600_000L
+        val out = ArrayList<StaleFragmentItem>()
+        readableDatabase.rawQuery(
+            "SELECT id, title, created_at FROM memory_and_fragments WHERE kind = 'fragment' AND resolved = 0 AND created_at <= ? ORDER BY created_at ASC LIMIT ?",
+            arrayOf(cutoff.toString(), limit.coerceIn(1, 20).toString()),
+        ).use { c ->
+            while (c.moveToNext()) {
+                val created = c.getLong(2)
+                val ageH = ((now - created) / 3600_000L).toInt().coerceAtLeast(olderThanHours)
+                out.add(StaleFragmentItem(id = c.getString(0), title = c.getString(1), ageHours = ageH))
+            }
+        }
+        return out
+    }
+
     companion object {
         private const val DB_NAME = "yumao_v7.db"
-        private const val DB_VERSION = 5
+        private const val DB_VERSION = 6
 
         @Volatile private var instance: YumaoDb? = null
 

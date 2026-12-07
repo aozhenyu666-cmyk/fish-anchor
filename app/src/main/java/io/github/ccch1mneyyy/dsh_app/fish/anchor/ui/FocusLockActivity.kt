@@ -43,6 +43,7 @@ class FocusLockActivity : Activity() {
     private var lockDurMin = 15
     private var lockGoal = "专注推进"
     private var verdictScript = ""
+    private var customTaskId = ""
 
     private lateinit var statusPillTv: TextView
     private lateinit var countdownTv: TextView
@@ -134,6 +135,10 @@ class FocusLockActivity : Activity() {
         val reqGoal = src?.getStringExtra(EXTRA_GOAL_LABEL).orEmpty().trim()
         val reqVerdict = src?.getStringExtra(EXTRA_VERDICT_SCRIPT).orEmpty().trim()
         val autoFreeze = src?.getBooleanExtra(EXTRA_AUTO_FREEZE, true) ?: true
+        val reqCustomId = src?.getStringExtra(EXTRA_CUSTOM_TASK_ID).orEmpty().trim()
+        if (reqCustomId.isNotEmpty()) {
+            customTaskId = reqCustomId
+        }
 
         val existingEnd = YumaoPrefs.microBlockEndWallMs(this)
         if (existingEnd > now) {
@@ -433,6 +438,9 @@ class FocusLockActivity : Activity() {
                     title = "锁机完工：$lockGoal (${lockDurMin}m | +${reward}m)",
                     content = "严格完成 ${lockDurMin}m 锁机，放风余额增至 ${newBalance}m。",
                 )
+                if (customTaskId.isNotBlank()) {
+                    db.markCustomTaskCompletedToday(customTaskId)
+                }
                 RefreezeAlarmReceiver.triggerGentleChimeAndVibrate(this)
                 YumaoVoiceSpeaker.speak(this, "恭喜，${lockDurMin}分钟专注锁机全部完成！放风金库入账${reward}分钟。")
             }
@@ -491,6 +499,9 @@ class FocusLockActivity : Activity() {
                                 verdictText = raw,
                             )
                             db.saveMemory("micro_block", "锁机提前交卷 (${elapsedMin}m | +${reward}m)", raw)
+                            if (customTaskId.isNotBlank()) {
+                                db.markCustomTaskCompletedToday(customTaskId)
+                            }
                             YumaoVoiceSpeaker.speak(this@FocusLockActivity, "已收到实推进度，奖励${reward}分钟放风存款。")
                             activePanel.visibility = View.GONE
                             donePanel.visibility = View.VISIBLE
@@ -563,5 +574,6 @@ class FocusLockActivity : Activity() {
         const val EXTRA_GOAL_LABEL = "goal_label"
         const val EXTRA_VERDICT_SCRIPT = "verdict_script"
         const val EXTRA_AUTO_FREEZE = "auto_freeze"
+        const val EXTRA_CUSTOM_TASK_ID = "custom_task_id"
     }
 }

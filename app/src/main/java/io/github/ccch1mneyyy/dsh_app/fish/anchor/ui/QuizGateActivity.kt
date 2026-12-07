@@ -12,10 +12,13 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchOutcome
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GovernanceRules
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.OfflineSeedBank
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.EntertainmentFreezeController
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoVoiceSpeaker
 
 /**
  * Pure-local high-friction Quiz Gate (RULE_07):
@@ -30,6 +33,8 @@ class QuizGateActivity : Activity() {
     private var targetCorrect = 10
     private var cooldownSec = 3
     private var defaultBreakMin = 15
+    private var reviewOnlyMode = false
+    private var openedWallMs = 0L
     private var solvedCount = 0
     private var currentCooldown = 0
     private val seenIds = HashSet<String>()
@@ -58,7 +63,16 @@ class QuizGateActivity : Activity() {
 
         val db = YumaoDb.get(this)
         val rules = db.rulesMap()
-        targetCorrect = GovernanceRules.resolveInt(rules, GovernanceRules.KEY_QUIZ_TARGET_COUNT, 10)
+        openedWallMs = System.currentTimeMillis()
+        reviewOnlyMode = intent?.getBooleanExtra(EXTRA_REVIEW_ONLY, false) == true
+        val reqTarget = intent?.getIntExtra(EXTRA_TARGET_COUNT, 0) ?: 0
+        targetCorrect = if (reqTarget > 0) {
+            reqTarget.coerceIn(1, 20)
+        } else if (reviewOnlyMode) {
+            3
+        } else {
+            GovernanceRules.resolveInt(rules, GovernanceRules.KEY_QUIZ_TARGET_COUNT, 10)
+        }
         cooldownSec = GovernanceRules.resolveInt(rules, GovernanceRules.KEY_QUIZ_COOLDOWN_SEC, 3)
         defaultBreakMin = GovernanceRules.resolveInt(rules, GovernanceRules.KEY_DEFAULT_BREAK_MIN, 15)
 
@@ -107,47 +121,54 @@ class QuizGateActivity : Activity() {
             },
         )
         topBar.addView(
-            ClaudeTheme.makeDisplayTitle(this, dark, "本地题库硬门禁", 20f),
+            ClaudeTheme.makeDisplayTitle(
+                this,
+                dark,
+                if (reviewOnlyMode) "艾宾浩斯 · 到期错题复习" else "本地题库硬门禁",
+                20f,
+            ),
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
         )
         rootCol.addView(topBar)
 
-        // Pre-flight Shizuku alive guard BEFORE wasting effort answering questions
-        val (ready, statusCode) = EntertainmentFreezeController.isShizukuReady()
-        if (!ready) {
-            val guardCard = ClaudeTheme.makeCard(this, dark)
-            guardCard.addView(ClaudeTheme.makePillBadge(this, dark, "前置防呆 · Shizuku 未在线", ClaudeTheme.warnAmber()))
-            guardCard.addView(
-                ClaudeTheme.makeDisplayTitle(this, dark, "请先激活 Shizuku 再刷题解锁", 19f)
-                    .apply { setPadding(0, dp(10), 0, dp(8)) },
-            )
-            guardCard.addView(
-                ClaudeTheme.makeBodyText(
-                    this,
-                    dark,
-                    "检测到当前状态为 `$statusCode`（常见于手机重启后）。为避免你答对 $targetCorrect 题后却解冻失败，请先打开 Shizuku 激活并授权，再回来作答。",
-                    14f,
-                ).apply { setPadding(0, 0, 0, dp(14)) },
-            )
-            guardCard.addView(
-                ClaudeTheme.makeTerracottaButton(this, "打开 Shizuku 去激活").apply {
-                    setOnClickListener {
-                        if (!EntertainmentFreezeController.openShizukuApp(this@QuizGateActivity)) {
-                            Toast.makeText(this@QuizGateActivity, "未检测到 Shizuku App", Toast.LENGTH_SHORT).show()
+        // Pre-flight Shizuku alive guard ONLY for entertainment unfreeze gate (not review-only mode)
+        if (!reviewOnlyMode) {
+            val (ready, statusCode) = EntertainmentFreezeController.isShizukuReady()
+            if (!ready) {
+                val guardCard = ClaudeTheme.makeCard(this, dark)
+                guardCard.addView(ClaudeTheme.makePillBadge(this, dark, "前置防呆 · Shizuku 未在线", ClaudeTheme.warnAmber()))
+                guardCard.addView(
+                    ClaudeTheme.makeDisplayTitle(this, dark, "请先激活 Shizuku 再刷题解锁", 19f)
+                        .apply { setPadding(0, dp(10), 0, dp(8)) },
+                )
+                guardCard.addView(
+                    ClaudeTheme.makeBodyText(
+                        this,
+                        dark,
+                        "检测到当前状态为 `$statusCode`（常见于手机重启后）。为避免你答对 $targetCorrect 题后却解冻失败，请先打开 Shizuku 激活并授权，再回来作答。",
+                        14f,
+                    ).apply { setPadding(0, 0, 0, dp(14)) },
+                )
+                guardCard.addView(
+                    ClaudeTheme.makeTerracottaButton(this, "打开 Shizuku 去激活").apply {
+                        setOnClickListener {
+                            if (!EntertainmentFreezeController.openShizukuApp(this@QuizGateActivity)) {
+                                Toast.makeText(this@QuizGateActivity, "未检测到 Shizuku App", Toast.LENGTH_SHORT).show()
+                            }
                         }
-                    }
-                },
-                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                    bottomMargin = dp(8)
-                },
-            )
-            guardCard.addView(
-                ClaudeTheme.makeStoneButton(this, dark, "我已激活，重新检测").apply {
-                    setOnClickListener { renderCurrentState() }
-                },
-            )
-            rootCol.addView(guardCard)
-            return
+                    },
+                    LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                        bottomMargin = dp(8)
+                    },
+                )
+                guardCard.addView(
+                    ClaudeTheme.makeStoneButton(this, dark, "我已激活，重新检测").apply {
+                        setOnClickListener { renderCurrentState() }
+                    },
+                )
+                rootCol.addView(guardCard)
+                return
+            }
         }
 
         val q = YumaoDb.get(this).pickNextQuizQuestion(seenIds)
@@ -171,8 +192,16 @@ class QuizGateActivity : Activity() {
         infoCard.addView(badgeRow)
 
         infoCard.addView(
-            ClaudeTheme.makeMutedText(this, dark, "答对 $targetCorrect 题后解冻娱乐黑名单 $defaultBreakMin 分钟，闹钟到点自动复冻（答错不计数）。", 12.5f)
-                .apply { setPadding(0, 0, 0, dp(10)) },
+            ClaudeTheme.makeMutedText(
+                this,
+                dark,
+                if (reviewOnlyMode) {
+                    "答对 $targetCorrect 题到期复习或 DeepTutor 错题，完成巩固并奖励 +5m 放风存款（不解冻娱乐）。"
+                } else {
+                    "答对 $targetCorrect 题后解冻娱乐黑名单 $defaultBreakMin 分钟，闹钟到点自动复冻（答错不计数）。"
+                },
+                12.5f,
+            ).apply { setPadding(0, 0, 0, dp(10)) },
         )
 
         val cdTv = ClaudeTheme.makePillBadge(this, dark, "防盲点冷却 ${cooldownSec}s…", ClaudeTheme.warnAmber())
@@ -249,7 +278,35 @@ class QuizGateActivity : Activity() {
             feedbackLabel?.setTextColor(ClaudeTheme.okGreen())
             feedbackLabel?.text = "✓ 回答正确！（$solvedCount/$targetCorrect）\n解析：${q.analysis}"
             if (solvedCount >= targetCorrect) {
+                val elapsedSec = ((System.currentTimeMillis() - openedWallMs) / 1000L).toInt().coerceAtLeast(1)
+                if (reviewOnlyMode) {
+                    val newBal = YumaoPrefs.addBreakBankMinutes(this, 5)
+                    db.logDispatchEvent(
+                        channel = "ebbinghaus_review",
+                        target = "到期错题复刷 ${targetCorrect} 题",
+                        outcome = DispatchOutcome.COMPLETED,
+                        durationSec = elapsedSec,
+                        bankDeltaMin = 5,
+                        verdictText = "艾宾浩斯/DeepTutor 复习通关（+5m存款）",
+                    )
+                    db.saveMemory(
+                        kind = "review",
+                        title = "到期错题巩固 +5m (${q.topic})",
+                        content = "完成 $targetCorrect 题复刷，放风存款余额增至 ${newBal}m。",
+                    )
+                    YumaoVoiceSpeaker.speak(this, "到期错题复习过关！放风金库入账5分钟。")
+                    Toast.makeText(this, "复习过关！入账 +5m 放风存款（余 ${newBal}m）", Toast.LENGTH_LONG).show()
+                    finish()
+                    return
+                }
                 EntertainmentFreezeController.tempUnfreezeForMinutes(this, defaultBreakMin, "quiz_gate_$targetCorrect") { ok, msg ->
+                    db.logDispatchEvent(
+                        channel = "quiz_gate",
+                        target = "硬门禁刷题 ${targetCorrect} 题",
+                        outcome = DispatchOutcome.COMPLETED,
+                        durationSec = elapsedSec,
+                        verdictText = msg,
+                    )
                     db.saveMemory(
                         kind = "unlock_quiz",
                         title = "本地题库答对 ${targetCorrect} 题放风 ${defaultBreakMin}m",
@@ -271,5 +328,10 @@ class QuizGateActivity : Activity() {
             feedbackLabel?.text = "✗ 答错了（进度仍为 $solvedCount/$targetCorrect），正确答案：${q.answer}\n解析：${q.analysis}"
         }
         nextQuestionBtn?.visibility = android.view.View.VISIBLE
+    }
+
+    companion object {
+        const val EXTRA_REVIEW_ONLY = "review_only"
+        const val EXTRA_TARGET_COUNT = "target_count"
     }
 }

@@ -71,6 +71,9 @@ object TailscaleBridgeClient {
             val (apiOk, apiMs) = probeHttp(TailscaleBridgeProtocol.deepTutorApiHealthUrl(cfg))
             val (webOk, _) = probeHttp(TailscaleBridgeProtocol.deepTutorWebUrl(cfg))
             val (obsOk, obsMs) = probeHttp(TailscaleBridgeProtocol.obsidianHealthUrl(cfg))
+            if (apiOk || webOk || obsOk) {
+                YumaoPrefs.setLastTailscaleOnlineWallMs(app, System.currentTimeMillis())
+            }
             val parts = ArrayList<String>()
             if (apiOk) parts.add("DeepTutor API (${apiMs}ms)")
             if (obsOk) parts.add("Obsidian 桥 (${obsMs}ms)")
@@ -191,6 +194,7 @@ object TailscaleBridgeClient {
                     ).joinToString(" · ")
                     val summary = if (extras.isNotEmpty()) "${inbound.serverMessage}（$extras）" else inbound.serverMessage
                     YumaoPrefs.setLastBridgeSyncWallMs(app, now)
+                    YumaoPrefs.setLastTailscaleOnlineWallMs(app, now)
                     true to summary
                 }
             }.getOrElse { t ->
