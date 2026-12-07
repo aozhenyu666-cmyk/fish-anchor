@@ -2,6 +2,8 @@ package io.github.ccch1mneyyy.dsh_app.fish.anchor.service
 
 import android.content.Context
 import android.content.Intent
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AgentProtocol
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchOutcome
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.FeaturePushDeck
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.FeaturePushStage
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveCardEngine
@@ -37,6 +39,17 @@ object ProactivePushRouter {
         val app = context.applicationContext ?: context
         val db = YumaoDb.get(app)
         val now = System.currentTimeMillis()
+        val isAutoPush = forceStage == null && forceCognitiveKind == null && triggerReasonOverride.isBlank() && !rescueMode && !debriefMode
+        if (isAutoPush && YumaoPrefs.pushPausedUntilWallMs(app) > now) {
+            db.logDispatchEvent(
+                channel = "auto_push_paused",
+                target = "推面暂停窗口内",
+                outcome = DispatchOutcome.OVERRIDDEN,
+                verdictText = "用户已开启 2 小时免打扰暂停",
+                nowWallMs = now,
+            )
+            return
+        }
         val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai")).apply { timeInMillis = now }
         val today = YumaoDb.todayKey(now)
         val todaySum = db.summarizeDays(1).firstOrNull()
@@ -82,6 +95,24 @@ object ProactivePushRouter {
         val reasonText = triggerReasonOverride.ifBlank { decision.triggerBadge }
         YumaoPrefs.recordPushHistory(app, decision.historyKey)
         YumaoPrefs.setLastPopupDispatchedWallMs(app, now)
+        val chName = when {
+            queuedItem != null -> "ai_queued_push"
+            decision.type == PushDestinationType.FEATURE_STAGE -> "feature_push"
+            else -> "cognitive_popup"
+        }
+        val targetLabel = when {
+            queuedItem != null -> queuedItem.title
+            decision.featureStage != null -> decision.featureStage.label
+            decision.cognitiveKind != null -> decision.cognitiveKind.label
+            else -> "主动调度"
+        }
+        db.logDispatchEvent(
+            channel = chName,
+            target = targetLabel,
+            outcome = DispatchOutcome.DISPATCHED,
+            verdictText = reasonText,
+            nowWallMs = now,
+        )
 
         val launchIntent = buildLaunchIntent(app, decision, reasonText, depositBonusMin, rescueMode, debriefMode, queuedItem)
         val notifTitle = when {

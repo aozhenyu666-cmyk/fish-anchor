@@ -14,6 +14,7 @@ import android.os.IBinder
 import android.os.Looper
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.R
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.BreakBankPolicy
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchOutcome
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.MainActivity
@@ -43,7 +44,16 @@ class MicroBlockService : Service() {
                 val reward = if (dur >= 40) BreakBankPolicy.REWARD_SESSION_45_MIN else BreakBankPolicy.REWARD_MICRO_15_20_MIN
                 val newBal = YumaoPrefs.addBreakBankMinutes(this@MicroBlockService, reward)
                 RefreezeAlarmReceiver.triggerGentleChimeAndVibrate(this@MicroBlockService)
-                YumaoDb.get(this@MicroBlockService).saveMemory(
+                val db = YumaoDb.get(this@MicroBlockService)
+                db.logDispatchEvent(
+                    channel = "focus_lock",
+                    target = "${dur}m · $label",
+                    outcome = DispatchOutcome.COMPLETED,
+                    durationSec = dur * 60,
+                    bankDeltaMin = reward,
+                    verdictText = "微块计时到点完工 +${reward}m",
+                )
+                db.saveMemory(
                     kind = "micro_block",
                     title = "微块完成：$label (${dur}m | +${reward}m存款)",
                     content = "催命哨按时响铃，自动累积 +${reward}m 放风存款（当前余额 ${newBal}m），请回对话台或 Gemini 交出物理进度。",

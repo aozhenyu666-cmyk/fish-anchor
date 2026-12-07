@@ -429,4 +429,40 @@ object YumaoPrefs {
     fun setLastBridgeSyncStatus(context: Context, msg: String) {
         prefs(context).edit().putString("ts_last_sync_status", msg.take(180)).apply()
     }
+
+    // Active Opening Verdict, TTS Speech & Focus-Lock Scheduling Preferences
+    fun voiceBroadcastEnabled(context: Context): Boolean =
+        prefs(context).getBoolean("voice_broadcast_enabled", true)
+
+    fun setVoiceBroadcastEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean("voice_broadcast_enabled", enabled).apply()
+    }
+
+    fun entryVerdictEnabled(context: Context): Boolean =
+        prefs(context).getBoolean("entry_verdict_enabled", true)
+
+    fun setEntryVerdictEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean("entry_verdict_enabled", enabled).apply()
+    }
+
+    fun lastEntryVerdictWallMs(context: Context): Long =
+        prefs(context).getLong("last_entry_verdict_wall_ms", 0L)
+
+    fun setLastEntryVerdictWallMs(context: Context, wallMs: Long) {
+        prefs(context).edit().putLong("last_entry_verdict_wall_ms", wallMs).apply()
+    }
+
+    fun lastAllowedLockExitWallMs(context: Context): Long =
+        prefs(context).getLong("last_allowed_lock_exit_wall_ms", 0L)
+
+    fun setLastAllowedLockExitWallMs(context: Context, wallMs: Long) {
+        prefs(context).edit().putLong("last_allowed_lock_exit_wall_ms", wallMs).apply()
+    }
+
+    fun pushPausedUntilWallMs(context: Context): Long =
+        prefs(context).getLong("push_paused_until_wall_ms", 0L)
+
+    fun setPushPausedUntilWallMs(context: Context, wallMs: Long) {
+        prefs(context).edit().putLong("push_paused_until_wall_ms", wallMs).apply()
+    }
 }

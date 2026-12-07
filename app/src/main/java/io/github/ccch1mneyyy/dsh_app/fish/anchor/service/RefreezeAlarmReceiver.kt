@@ -20,6 +20,7 @@ import android.os.VibratorManager
 import android.provider.Settings
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.R
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.BreakBankPolicy
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchOutcome
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.FeaturePushStage
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveCardEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveCardKind
@@ -54,6 +55,7 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                 }
                 Handler(Looper.getMainLooper()).postDelayed({ finishOnce() }, 8_000L)
                 val audit = UsageStatsCollector.auditActiveBreakHoppingSync(app)
+                val breakLabel = YumaoPrefs.activeBreakLabel(app).ifBlank { "放风黑名单" }
                 var penaltyNote = ""
                 if (audit != null && audit.violated && !YumaoPrefs.activeBreakPenaltyApplied(app)) {
                     YumaoPrefs.markActiveBreakPenaltyApplied(app)
@@ -63,7 +65,21 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                         title = "⚠️ 放风结束审计扣款 -${audit.penaltyMin}m",
                         content = "${audit.reason} 余额剩余 ${newBal}m。",
                     )
+                    YumaoDb.get(app).logDispatchEvent(
+                        channel = "break_refreeze",
+                        target = breakLabel,
+                        outcome = DispatchOutcome.PENALIZED,
+                        bankDeltaMin = -audit.penaltyMin,
+                        verdictText = audit.reason,
+                    )
                     penaltyNote = "\n⚠️ ${audit.reason}"
+                } else {
+                    YumaoDb.get(app).logDispatchEvent(
+                        channel = "break_refreeze",
+                        target = breakLabel,
+                        outcome = DispatchOutcome.COMPLETED,
+                        verdictText = "放风到期准时自动复冻",
+                    )
                 }
                 YumaoPrefs.clearActiveBreakDeclaration(app)
                 YumaoPrefs.setTempUnfreezeUntilWallMs(app, 0L)
@@ -90,6 +106,16 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                 app.stopService(Intent(app, MicroBlockService::class.java))
                 val reward = if (dur >= 40) BreakBankPolicy.REWARD_SESSION_45_MIN else BreakBankPolicy.REWARD_MICRO_15_20_MIN
                 val newBal = if (wasActive) YumaoPrefs.addBreakBankMinutes(app, reward) else YumaoPrefs.breakBankBalanceMin(app)
+                if (wasActive) {
+                    YumaoDb.get(app).logDispatchEvent(
+                        channel = "focus_lock",
+                        target = "${dur}m · $label",
+                        outcome = DispatchOutcome.COMPLETED,
+                        durationSec = dur * 60,
+                        bankDeltaMin = reward,
+                        verdictText = "到点闹钟结算 +${reward}m",
+                    )
+                }
                 val pm = app.getSystemService(Context.POWER_SERVICE) as? PowerManager
                 val interactive = pm?.isInteractive ?: true
                 if (wasActive && interactive) {
@@ -127,6 +153,12 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                     val pm = app.getSystemService(Context.POWER_SERVICE) as? PowerManager
                     val interactive = pm?.isInteractive ?: true
                     val reason = "🎯 45m专注局 · 第 $doneCount 个 ${interval}m 短期目标验收"
+                    YumaoDb.get(app).logDispatchEvent(
+                        channel = "session_checkpoint",
+                        target = "45m 第${doneCount}轮打点",
+                        outcome = DispatchOutcome.DISPATCHED,
+                        verdictText = reason,
+                    )
                     triggerGentleChimeAndVibrate(app)
                     postPopupNotification(app, reason, "花 15 秒打点报出本段实推进度（禁止长文），马上接下一段！")
                     if (interactive && canDrawOverlays(app)) {

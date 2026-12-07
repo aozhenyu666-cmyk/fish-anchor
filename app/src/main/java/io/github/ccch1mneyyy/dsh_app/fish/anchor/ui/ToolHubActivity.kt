@@ -26,6 +26,8 @@ import android.widget.Toast
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AccountabilityEscalator
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AgentProtocol
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ApiProviderPresets
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchLedgerAnalytics
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchOutcome
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EyeThemeMode
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.FeaturePushStage
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiBridgeParser
@@ -74,6 +76,7 @@ class ToolHubActivity : Activity() {
     private var bridgeProbeResult: BridgeProbeResult? = null
     private var bridgeProbeInFlight = false
     private var bridgeProbeAutoTriggered = false
+    private var dispatchFilterMode = "all"
     private lateinit var titleTv: TextView
     private lateinit var bodyCol: LinearLayout
 
@@ -157,6 +160,7 @@ class ToolHubActivity : Activity() {
         titleTv.text = when (currentPage) {
             PAGE_GEMINI_LIVE -> "Gemini Live 与共享回流"
             PAGE_BRIDGE -> "Tailscale 跨端联通"
+            PAGE_DISPATCH -> "调度记录与时间统计"
             PAGE_STATS -> "用时账本与 24h 趋势"
             PAGE_REAL_TASKS -> "现实事务雷达"
             PAGE_CAMPAIGNS -> "长期战役"
@@ -169,6 +173,7 @@ class ToolHubActivity : Activity() {
         when (currentPage) {
             PAGE_GEMINI_LIVE -> renderGeminiLivePage(dark, dp)
             PAGE_BRIDGE -> renderBridgePage(dark, dp)
+            PAGE_DISPATCH -> renderDispatchLedgerPage(dark, dp)
             PAGE_STATS -> renderStatsPage(dark, dp)
             PAGE_REAL_TASKS -> renderRealTasksPage(dark, dp)
             PAGE_CAMPAIGNS -> renderCampaignsPage(dark, dp)
@@ -387,6 +392,30 @@ class ToolHubActivity : Activity() {
             }
         }
         prefCard.addView(guardSw)
+        val entryVerdictSw = Switch(this).apply {
+            text = "进应用主动裁决（开屏亮红绿灯 + 推入锁机主流程）"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            typeface = ClaudeTheme.thickBodyTypeface()
+            isChecked = YumaoPrefs.entryVerdictEnabled(this@ToolHubActivity)
+            setTextColor(ClaudeTheme.inkPrimary(dark))
+            setPadding(0, 0, 0, dp(8))
+            setOnCheckedChangeListener { _, checked ->
+                YumaoPrefs.setEntryVerdictEnabled(this@ToolHubActivity, checked)
+            }
+        }
+        prefCard.addView(entryVerdictSw)
+        val ttsSw = Switch(this).apply {
+            text = "离线语音主动开口播报 (TTS 裁决与锁机督战)"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            typeface = ClaudeTheme.thickBodyTypeface()
+            isChecked = YumaoPrefs.voiceBroadcastEnabled(this@ToolHubActivity)
+            setTextColor(ClaudeTheme.inkPrimary(dark))
+            setPadding(0, 0, 0, dp(10))
+            setOnCheckedChangeListener { _, checked ->
+                YumaoPrefs.setVoiceBroadcastEnabled(this@ToolHubActivity, checked)
+            }
+        }
+        prefCard.addView(ttsSw)
         prefCard.addView(
             ClaudeTheme.makeTerracottaButton(this, "全功能弹窗展厅（12 种形态预览）").apply {
                 setOnClickListener { showPopupGallerySheet() }
@@ -432,11 +461,24 @@ class ToolHubActivity : Activity() {
         // Group B: Daily Execution & Anti-Drift
         bodyCol.addView(ClaudeTheme.makeEyebrow(this, dark, "日常推进与防爆雷").apply { setPadding(dp(4), dp(2), 0, dp(6)) })
         val execCard = ClaudeTheme.makeCard(this, dark).apply { setPadding(dp(16), dp(6), dp(16), dp(6)) }
+        val todayDispatch = db.summarizeDispatchLogs(days = 1)
+        val nextPushStr = DispatchLedgerAnalytics.formatUpcomingCountdown(YumaoPrefs.nextProactivePopupWallMs(this))
         execCard.addView(
             ClaudeTheme.makeIndexedRowItem(
                 this,
                 dark,
                 "03",
+                "调度记录与时间统计",
+                "今日触发 ${todayDispatch.totalDispatched} 次 · 履约 ${todayDispatch.fulfillmentRatePct}% · 锁机 ${todayDispatch.totalFocusMin}m · 下轮 $nextPushStr",
+                "${todayDispatch.fulfillmentRatePct}%",
+            ) { currentPage = PAGE_DISPATCH; render() },
+        )
+        execCard.addView(ClaudeTheme.makeHairlineDivider(this, dark))
+        execCard.addView(
+            ClaudeTheme.makeIndexedRowItem(
+                this,
+                dark,
+                "04",
                 "用时账本与 24h 节律",
                 if (usageAccess) "分 App 精细时长 · 24h 时间轴 · 近 30 天均值" else "尚未授权使用情况访问 · 点此去授权",
                 if (usageAccess) "已就绪" else "待授权",
@@ -449,7 +491,7 @@ class ToolHubActivity : Activity() {
             ClaudeTheme.makeIndexedRowItem(
                 this,
                 dark,
-                "04",
+                "05",
                 "现实事务防爆雷雷达",
                 if (topReal != null) {
                     "最近：${topReal.title.take(18)} (${RealWorldTaskEngine.formatUrgencyTag(topReal)}) · 起手：${topReal.firstStep.take(14)}"
@@ -464,7 +506,7 @@ class ToolHubActivity : Activity() {
             ClaudeTheme.makeIndexedRowItem(
                 this,
                 dark,
-                "05",
+                "06",
                 "长期规划与多战役库",
                 "${c.name} (${c.doneUnits}/${c.targetUnits}${c.unitLabel}) · 备考/求职/上班切换",
             ) { currentPage = PAGE_CAMPAIGNS; render() },
@@ -478,7 +520,7 @@ class ToolHubActivity : Activity() {
             ClaudeTheme.makeIndexedRowItem(
                 this,
                 dark,
-                "06",
+                "07",
                 "娱乐冻结与题库门禁",
                 "黑名单 ${YumaoPrefs.blacklistPackages(this).size} 个 · 题库 ${db.quizBankCount()} 题",
             ) { currentPage = PAGE_LOCK_QUIZ; render() },
@@ -488,7 +530,7 @@ class ToolHubActivity : Activity() {
             ClaudeTheme.makeIndexedRowItem(
                 this,
                 dark,
-                "07",
+                "08",
                 "动态治理条例库",
                 "${db.listRules().size} 条生效规则 · AI 调校审计日志",
             ) { currentPage = PAGE_RULES; render() },
@@ -498,7 +540,7 @@ class ToolHubActivity : Activity() {
             ClaudeTheme.makeIndexedRowItem(
                 this,
                 dark,
-                "08",
+                "09",
                 "记忆档案与 Obsidian 导出",
                 "碎片 · 口诀 · 72h 死线 · 手动 Markdown 复制",
             ) { currentPage = PAGE_MEMORY; render() },
@@ -508,7 +550,7 @@ class ToolHubActivity : Activity() {
             ClaudeTheme.makeIndexedRowItem(
                 this,
                 dark,
-                "09",
+                "10",
                 "可选模型 API 配置",
                 if (YumaoPrefs.apiKey(this).isNotBlank()) "模型：${YumaoPrefs.apiModel(this)}" else "不配 API 也可全功能配合官方 Gemini App 使用",
             ) { currentPage = PAGE_API; render() },
@@ -1199,6 +1241,184 @@ class ToolHubActivity : Activity() {
         bodyCol.addView(scriptCard)
     }
 
+    private fun renderDispatchLedgerPage(dark: Boolean, dp: (Int) -> Int) {
+        val db = YumaoDb.get(this)
+        val now = System.currentTimeMillis()
+        val todayStats = db.summarizeDispatchLogs(days = 1)
+        val weekStats = db.summarizeDispatchLogs(days = 7)
+        val usageToday = db.summarizeDays(1).firstOrNull()
+
+        // Card 1: Upcoming Schedule & Live Dispatch Control
+        val schedCard = ClaudeTheme.makeCard(this, dark)
+        schedCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "主动排程与锁机调度控制台"))
+        val nextPushAt = YumaoPrefs.nextProactivePopupWallMs(this)
+        val lockEndAt = YumaoPrefs.microBlockEndWallMs(this)
+        val refreezeAt = YumaoPrefs.tempUnfreezeUntilWallMs(this)
+        val pausedUntil = YumaoPrefs.pushPausedUntilWallMs(this)
+
+        schedCard.addView(
+            ClaudeTheme.makeIndexedRowItem(
+                this, dark, "01", "下次主动推面闹钟",
+                if (pausedUntil > now) "已手动静音暂停：${DispatchLedgerAnalytics.formatUpcomingCountdown(pausedUntil, now)}" else "按当前节奏窗自动调度弹窗与功能台",
+                DispatchLedgerAnalytics.formatUpcomingCountdown(nextPushAt, now),
+            ) {
+                RefreezeAlarmReceiver.scheduleNextProactivePopup(this)
+                Toast.makeText(this, "已重新计算并布防下一轮推面时间", Toast.LENGTH_SHORT).show()
+                render()
+            },
+        )
+        schedCard.addView(ClaudeTheme.makeHairlineDivider(this, dark))
+        schedCard.addView(
+            ClaudeTheme.makeIndexedRowItem(
+                this, dark, "02", "当前专注锁机状态",
+                if (lockEndAt > now) "目标：${YumaoPrefs.microBlockLabel(this)}（点击直接回到锁机页）" else "当前无运行中锁机（点击立刻开 15m 锁机）",
+                if (lockEndAt > now) DispatchLedgerAnalytics.formatUpcomingCountdown(lockEndAt, now) else "空闲",
+            ) {
+                startActivity(
+                    Intent(this, FocusLockActivity::class.java).apply {
+                        if (lockEndAt <= now) {
+                            putExtra(FocusLockActivity.EXTRA_START_DURATION_MIN, 15)
+                        }
+                    },
+                )
+            },
+        )
+        schedCard.addView(ClaudeTheme.makeHairlineDivider(this, dark))
+        schedCard.addView(
+            ClaudeTheme.makeIndexedRowItem(
+                this, dark, "03", "放风窗口自动复冻",
+                if (refreezeAt > now) "当前放风：${YumaoPrefs.activeBreakLabel(this)}（点击提前收兵冻结）" else "当前娱乐黑名单处于受控压制状态",
+                if (refreezeAt > now) DispatchLedgerAnalytics.formatUpcomingCountdown(refreezeAt, now) else "已冻结",
+            ) {
+                if (refreezeAt > now) {
+                    YumaoPrefs.setTempUnfreezeUntilWallMs(this, 0L)
+                    RefreezeAlarmReceiver.cancelRefreezeAlarm(this)
+                    EntertainmentFreezeController.freezeBlacklist(this, "dispatch_console_early_refreeze") { _, m ->
+                        main.post { Toast.makeText(this@ToolHubActivity, m, Toast.LENGTH_SHORT).show(); render() }
+                    }
+                } else {
+                    Toast.makeText(this, "当前无需复冻", Toast.LENGTH_SHORT).show()
+                }
+            },
+        )
+
+        val ctrlRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        ctrlRow.addView(
+            ClaudeTheme.makeTerracottaButton(this, "立刻进 15m 锁机").apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                setOnClickListener {
+                    startActivity(
+                        Intent(this@ToolHubActivity, FocusLockActivity::class.java).apply {
+                            putExtra(FocusLockActivity.EXTRA_START_DURATION_MIN, 15)
+                        },
+                    )
+                }
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.15f).apply { marginEnd = dp(6) },
+        )
+        val isPaused = pausedUntil > now
+        ctrlRow.addView(
+            ClaudeTheme.makeStoneButton(this, dark, if (isPaused) "恢复自动推面" else "暂停推面 2h").apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                setOnClickListener {
+                    if (isPaused) {
+                        YumaoPrefs.setPushPausedUntilWallMs(this@ToolHubActivity, 0L)
+                        Toast.makeText(this@ToolHubActivity, "已恢复自动推面", Toast.LENGTH_SHORT).show()
+                    } else {
+                        YumaoPrefs.setPushPausedUntilWallMs(this@ToolHubActivity, System.currentTimeMillis() + 2 * 3600_000L)
+                        Toast.makeText(this@ToolHubActivity, "已暂停自动推面 2 小时（重要手触发仍可用）", Toast.LENGTH_SHORT).show()
+                    }
+                    render()
+                }
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.95f),
+        )
+        schedCard.addView(
+            ctrlRow,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                .apply { topMargin = dp(10) },
+        )
+        bodyCol.addView(schedCard)
+
+        // Card 2: Today vs 7-Day Dispatch & Time Telemetry
+        val metricCard = ClaudeTheme.makeCard(this, dark)
+        metricCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "调度效率与时间统计总览"))
+        val usageLine = usageToday?.toBriefLine() ?: "今日尚无分 App 时长（需开启使用情况访问）"
+        metricCard.addView(
+            ClaudeTheme.makeBodyText(
+                this,
+                dark,
+                "**今日调度**：触发 ${todayStats.totalDispatched} 次 · 履约率 **${todayStats.fulfillmentRatePct}%**（完成 ${todayStats.completedCount} / 进锁 ${todayStats.lockedInCount} / 延后 ${todayStats.snoozedCount} / 逃逸 ${todayStats.escapedCount}）\n" +
+                    "**今日时间**：专注锁机完工 **${todayStats.totalFocusMin}m** · 放风兑付 ${todayStats.totalBreakSpentMin}m · 金库净变化 **${if (todayStats.netBankDeltaMin >= 0) "+" else ""}${todayStats.netBankDeltaMin}m** · 平均响应 ${todayStats.avgResponseSec}s\n" +
+                    "**今日设备用时**：$usageLine\n" +
+                    "**近 7 日累计**：总调度 ${weekStats.totalDispatched} 次 · 履约率 ${weekStats.fulfillmentRatePct}% · 锁机累计 ${weekStats.totalFocusMin}m · 净存款 ${if (weekStats.netBankDeltaMin >= 0) "+" else ""}${weekStats.netBankDeltaMin}m",
+                13.5f,
+            ),
+        )
+        bodyCol.addView(metricCard)
+
+        // Card 3: Filterable Dispatch History Ledger
+        val logCard = ClaudeTheme.makeCard(this, dark)
+        logCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "调度与裁决流水账（近 7 日）"))
+        val filterRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        listOf("all" to "全部记录", "good" to "完成/锁机", "miss" to "延后/逃逸/罚扣").forEachIndexed { idx, (code, lbl) ->
+            val act = dispatchFilterMode == code
+            val btn = ClaudeTheme.makeStoneButton(this, dark, lbl).apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setPadding(dp(6), dp(6), dp(6), dp(6))
+                if (act) {
+                    background = ClaudeTheme.buttonBackground(this@ToolHubActivity, ClaudeTheme.primaryCtaFill(dark), ClaudeTheme.primaryCtaPressed(dark))
+                    setTextColor(ClaudeTheme.primaryCtaInk(dark))
+                }
+                setOnClickListener {
+                    if (!act) {
+                        dispatchFilterMode = code
+                        render()
+                    }
+                }
+            }
+            filterRow.addView(btn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                if (idx < 2) marginEnd = dp(6)
+            })
+        }
+        logCard.addView(
+            filterRow,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                .apply { bottomMargin = dp(10) },
+        )
+
+        val rawLogs = db.listDispatchLogs(limit = 80, days = 7)
+        val filteredLogs = when (dispatchFilterMode) {
+            "good" -> rawLogs.filter { it.outcome == DispatchOutcome.COMPLETED || it.outcome == DispatchOutcome.LOCKED_IN }
+            "miss" -> rawLogs.filter { it.outcome == DispatchOutcome.SNOOZED || it.outcome == DispatchOutcome.ESCAPED || it.outcome == DispatchOutcome.PENALIZED }
+            else -> rawLogs
+        }
+        if (filteredLogs.isEmpty()) {
+            logCard.addView(ClaudeTheme.makeMutedText(this, dark, "暂无匹配的调度记录；开局锁机、接住弹窗或进行现场裁决后会自动写入。"))
+        } else {
+            val timeFmt = SimpleDateFormat("MM-dd HH:mm", Locale.US)
+            filteredLogs.take(40).forEachIndexed { idx, row ->
+                if (idx > 0) logCard.addView(ClaudeTheme.makeHairlineDivider(this, dark))
+                val durStr = if (row.durationSec > 0) " · ${row.durationSec}s" else ""
+                val deltaStr = when {
+                    row.bankDeltaMin > 0 -> " · +${row.bankDeltaMin}m存款"
+                    row.bankDeltaMin < 0 -> " · ${row.bankDeltaMin}m存款"
+                    else -> ""
+                }
+                val ts = timeFmt.format(Date(row.createdAt))
+                logCard.addView(
+                    ClaudeTheme.makeBodyText(
+                        this,
+                        dark,
+                        "**[$ts · ${row.outcome.label}]** ${row.target} (`${row.channel}$durStr$deltaStr`)\n${row.verdictText.take(90)}",
+                        12.5f,
+                    ).apply { setPadding(0, dp(6), 0, dp(6)) },
+                )
+            }
+        }
+        bodyCol.addView(logCard)
+    }
+
     private fun renderStatsPage(dark: Boolean, dp: (Int) -> Int) {
         val hasPerm = UsageStatsCollector.hasUsageStatsAccess(this)
         if (!hasPerm) {
@@ -1220,6 +1440,14 @@ class ToolHubActivity : Activity() {
                 }
             }
         })
+        actionCard.addView(
+            ClaudeTheme.makeStoneButton(this, dark, "📅 查看调度记录、锁机履约与放风收支统计 ›").apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                setOnClickListener { currentPage = PAGE_DISPATCH; render() }
+            },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                .apply { topMargin = dp(8) },
+        )
         bodyCol.addView(actionCard)
 
         val db = YumaoDb.get(this)
@@ -1874,6 +2102,7 @@ class ToolHubActivity : Activity() {
         const val PAGE_HOME = "home"
         const val PAGE_GEMINI_LIVE = "gemini_live"
         const val PAGE_BRIDGE = "tailscale_bridge"
+        const val PAGE_DISPATCH = "dispatch_ledger"
         const val PAGE_STATS = "stats"
         const val PAGE_REAL_TASKS = "real_tasks"
         const val PAGE_CAMPAIGNS = "campaigns"

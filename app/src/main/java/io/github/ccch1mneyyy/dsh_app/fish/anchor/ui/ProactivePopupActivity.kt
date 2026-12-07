@@ -33,6 +33,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveCardKind
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RealWorldTaskEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RealWorldTaskRow
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchOutcome
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.CampaignRow
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
@@ -67,9 +68,11 @@ class ProactivePopupActivity : Activity() {
     private var appliedThemeSig = ""
     private var debateBtnRef: Button? = null
     private var todaySummaryCache: DailyUsageSummary? = null
+    private var openedAtWallMs = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        openedAtWallMs = System.currentTimeMillis()
         appliedThemeSig = ClaudeTheme.activeThemeSignature(this)
         previewMode = intent?.getBooleanExtra(EXTRA_PREVIEW_MODE, false) == true
         rescueMode = intent?.getBooleanExtra(EXTRA_RESCUE_MODE, false) == true ||
@@ -411,19 +414,39 @@ class ProactivePopupActivity : Activity() {
             title = "主动弹窗急事延后 ${decision.delayMin}m (${card.title})",
             content = inputEt.text.toString().trim().ifBlank { decision.message },
         )
+        val elapsedSec = ((System.currentTimeMillis() - openedAtWallMs) / 1000L).toInt().coerceAtLeast(1)
+        YumaoDb.get(this).logDispatchEvent(
+            channel = "cognitive_popup",
+            target = card.title,
+            outcome = DispatchOutcome.SNOOZED,
+            durationSec = elapsedSec,
+            bankDeltaMin = -decision.penaltyMin,
+            verdictText = inputEt.text.toString().trim().ifBlank { decision.message },
+        )
         RefreezeAlarmReceiver.scheduleNextProactivePopup(this, overrideDelayMin = decision.delayMin)
         Toast.makeText(this, decision.message, Toast.LENGTH_LONG).show()
         authorizedExit = true
         finish()
     }
 
-    private fun markAccountabilityFulfilled() {
+    private fun markAccountabilityFulfilled(bankDeltaMin: Int = 0) {
         if (previewMode) return
+        val now = System.currentTimeMillis()
+        val elapsedSec = ((now - openedAtWallMs) / 1000L).toInt().coerceAtLeast(1)
+        YumaoDb.get(this).logDispatchEvent(
+            channel = "cognitive_popup",
+            target = card.title,
+            outcome = DispatchOutcome.COMPLETED,
+            durationSec = elapsedSec,
+            bankDeltaMin = bankDeltaMin,
+            verdictText = "通过思考/验收弹窗",
+            nowWallMs = now,
+        )
         YumaoPrefs.setUnansweredPopupStreak(this, 0)
         YumaoPrefs.setLastPopupDispatchedWallMs(this, 0L)
         YumaoPrefs.updateDriftAnchor(
             this,
-            System.currentTimeMillis(),
+            now,
             todaySummaryCache?.coreInvestedMin ?: 0,
             todaySummaryCache?.unlockCount ?: 0,
         )
@@ -1026,6 +1049,15 @@ class ProactivePopupActivity : Activity() {
                 kind = "fragment",
                 title = "⚠️ ${outcome.tier.label} (${card.title})",
                 content = outcome.bannerMessage,
+            )
+            val elapsedSec = ((System.currentTimeMillis() - openedAtWallMs) / 1000L).toInt().coerceAtLeast(1)
+            YumaoDb.get(this).logDispatchEvent(
+                channel = "cognitive_popup",
+                target = card.title,
+                outcome = if (outcome.breakBankPenaltyMin > 0) DispatchOutcome.PENALIZED else DispatchOutcome.ESCAPED,
+                durationSec = elapsedSec,
+                bankDeltaMin = -outcome.breakBankPenaltyMin,
+                verdictText = outcome.bannerMessage,
             )
             RefreezeAlarmReceiver.scheduleNextProactivePopup(this, overrideDelayMin = outcome.retryDelayMin)
         }

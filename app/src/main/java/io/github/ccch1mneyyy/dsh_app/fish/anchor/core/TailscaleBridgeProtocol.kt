@@ -75,10 +75,12 @@ object TailscaleBridgeProtocol {
         openRealTasks: List<String>,
         recentMemories: List<String>,
         updatedIso: String,
+        dispatchSummaryLine: String = "",
     ): String {
         val safeCamp = campaignName.replace("\"", "'")
         val realBlock = if (openRealTasks.isEmpty()) "- 无积压现实待办" else openRealTasks.joinToString("\n") { "- [ ] $it" }
         val memBlock = if (recentMemories.isEmpty()) "- 暂无新增记忆碎片" else recentMemories.joinToString("\n") { "- $it" }
+        val dispatchRow = if (dispatchSummaryLine.isNotBlank()) "\n- **调度与锁机统计**：$dispatchSummaryLine" else ""
         return """
 ---
 title: "语锚每日同步 $day"
@@ -96,7 +98,7 @@ summary: "$safeCamp | $usageLine | 放风存款 ${breakBankMin}m"
 - **主战役**：$campaignName
 - **当前 3 日死任务**：${task3d.ifBlank { "待定" }}
 - **今日 4 栏实测用时**：$usageLine
-- **放风存款余额**：${breakBankMin}m
+- **放风存款余额**：${breakBankMin}m$dispatchRow
 
 ## 未结现实事务
 $realBlock

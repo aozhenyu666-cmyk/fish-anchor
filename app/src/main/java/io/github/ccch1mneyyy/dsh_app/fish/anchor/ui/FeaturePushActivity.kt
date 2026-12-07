@@ -26,6 +26,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AgentProtocol
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AntiFluffValidator
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.BreakBankPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DailyUsageSummary
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchOutcome
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EnergyMode
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.FeaturePushStage
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiBridgeParser
@@ -58,9 +59,11 @@ class FeaturePushActivity : Activity() {
     private var feedbackTv: TextView? = null
     private var snoozeReasonSource: (() -> String)? = null
     private var todaySumCache: DailyUsageSummary? = null
+    private var openedAtWallMs = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        openedAtWallMs = System.currentTimeMillis()
         appliedThemeSig = ClaudeTheme.activeThemeSignature(this)
         stage = FeaturePushStage.fromCode(intent?.getStringExtra(EXTRA_STAGE))
         previewMode = intent?.getBooleanExtra(EXTRA_PREVIEW_MODE, false) == true
@@ -170,6 +173,15 @@ class FeaturePushActivity : Activity() {
                 title = "⚠️ ${outcome.tier.label} (${stage.label})",
                 content = outcome.bannerMessage,
             )
+            val elapsedSec = ((System.currentTimeMillis() - openedAtWallMs) / 1000L).toInt().coerceAtLeast(1)
+            YumaoDb.get(this).logDispatchEvent(
+                channel = "feature_push",
+                target = stage.label,
+                outcome = if (outcome.breakBankPenaltyMin > 0) DispatchOutcome.PENALIZED else DispatchOutcome.ESCAPED,
+                durationSec = elapsedSec,
+                bankDeltaMin = -outcome.breakBankPenaltyMin,
+                verdictText = outcome.bannerMessage,
+            )
             RefreezeAlarmReceiver.scheduleNextProactivePopup(this, overrideDelayMin = outcome.retryDelayMin)
         }
     }
@@ -184,13 +196,28 @@ class FeaturePushActivity : Activity() {
         Toast.makeText(this, "请选一个开局动作，或点下方「急事延后」", Toast.LENGTH_SHORT).show()
     }
 
-    private fun markFulfilled() {
+    private fun markFulfilled(
+        outcome: DispatchOutcome = DispatchOutcome.COMPLETED,
+        bankDeltaMin: Int = 0,
+        note: String = stage.subtitle,
+    ) {
         if (previewMode) return
+        val now = System.currentTimeMillis()
+        val elapsedSec = ((now - openedAtWallMs) / 1000L).toInt().coerceAtLeast(1)
+        YumaoDb.get(this).logDispatchEvent(
+            channel = "feature_push",
+            target = stage.label,
+            outcome = outcome,
+            durationSec = elapsedSec,
+            bankDeltaMin = bankDeltaMin,
+            verdictText = note,
+            nowWallMs = now,
+        )
         YumaoPrefs.setUnansweredPopupStreak(this, 0)
         YumaoPrefs.setLastPopupDispatchedWallMs(this, 0L)
         YumaoPrefs.updateDriftAnchor(
             this,
-            System.currentTimeMillis(),
+            now,
             todaySumCache?.coreInvestedMin ?: 0,
             todaySumCache?.unlockCount ?: 0,
         )
@@ -231,6 +258,15 @@ class FeaturePushActivity : Activity() {
                 if (decision.penaltyMin > 0) {
                     YumaoPrefs.addBreakBankMinutes(this@FeaturePushActivity, -decision.penaltyMin)
                 }
+                val elapsedSec = ((System.currentTimeMillis() - openedAtWallMs) / 1000L).toInt().coerceAtLeast(1)
+                YumaoDb.get(this@FeaturePushActivity).logDispatchEvent(
+                    channel = "feature_push",
+                    target = stage.label,
+                    outcome = DispatchOutcome.SNOOZED,
+                    durationSec = elapsedSec,
+                    bankDeltaMin = -decision.penaltyMin,
+                    verdictText = reason.ifBlank { decision.message },
+                )
                 YumaoPrefs.setUnansweredPopupStreak(this@FeaturePushActivity, 0)
                 RefreezeAlarmReceiver.scheduleNextProactivePopup(this@FeaturePushActivity, overrideDelayMin = decision.delayMin)
                 Toast.makeText(this@FeaturePushActivity, decision.message, Toast.LENGTH_LONG).show()
@@ -322,13 +358,17 @@ class FeaturePushActivity : Activity() {
                         finish()
                         return@setOnClickListener
                     }
-                    val ckInterval = if (selectedMin >= 40) 10 else 0
-                    MicroBlockService.startOrResume(this@FeaturePushActivity, selectedMin, goal, checkpointIntervalMin = ckInterval)
                     YumaoPrefs.markMorningKickoffDoneToday(this@FeaturePushActivity)
-                    markFulfilled()
+                    markFulfilled(DispatchOutcome.LOCKED_IN, note = "从启动台转入 ${selectedMin}m 锁机：$goal")
                     RefreezeAlarmReceiver.scheduleNextProactivePopup(this@FeaturePushActivity)
-                    Toast.makeText(this@FeaturePushActivity, "已开启 ${selectedMin}m 专注：$goal", Toast.LENGTH_LONG).show()
                     authorizedExit = true
+                    startActivity(
+                        Intent(this@FeaturePushActivity, FocusLockActivity::class.java).apply {
+                            putExtra(FocusLockActivity.EXTRA_START_DURATION_MIN, selectedMin)
+                            putExtra(FocusLockActivity.EXTRA_GOAL_LABEL, goal)
+                            putExtra(FocusLockActivity.EXTRA_VERDICT_SCRIPT, "已开启${selectedMin}分钟专注锁机，死守目标：$goal。")
+                        },
+                    )
                     finish()
                 }
             },

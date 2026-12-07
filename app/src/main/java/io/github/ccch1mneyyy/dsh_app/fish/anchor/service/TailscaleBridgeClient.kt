@@ -130,6 +130,9 @@ object TailscaleBridgeClient {
             val memLines = db.listMemories(limit = 8).filter { it.day == day || !it.resolved }
                 .map { "[${it.kind}] ${it.title}：${it.content.take(80)}" }
 
+            val dStats = db.summarizeDispatchLogs(days = 1)
+            val dispatchSummaryLine = "触发${dStats.totalDispatched}次 · 履约${dStats.fulfillmentRatePct}% · 锁机${dStats.totalFocusMin}m"
+
             val md = TailscaleBridgeProtocol.buildObsidianDailyNoteMarkdown(
                 day = day,
                 campaignName = c.name,
@@ -139,6 +142,7 @@ object TailscaleBridgeClient {
                 openRealTasks = realLines,
                 recentMemories = memLines,
                 updatedIso = iso,
+                dispatchSummaryLine = dispatchSummaryLine,
             )
 
             val payload = AnchorJson.encode(

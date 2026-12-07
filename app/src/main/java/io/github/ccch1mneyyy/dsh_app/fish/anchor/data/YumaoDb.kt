@@ -7,6 +7,10 @@ import android.database.sqlite.SQLiteOpenHelper
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorJson
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AppDailyUsage
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DailyUsageSummary
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchLedgerAnalytics
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchLogRow
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchOutcome
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchStatsSummary
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EnergyMode
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GovernanceRuleEntry
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GovernanceRules
@@ -224,6 +228,22 @@ class YumaoDb private constructor(context: Context) : SQLiteOpenHelper(context, 
             )
             """.trimIndent(),
         )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS dispatch_schedule_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                day TEXT NOT NULL,
+                channel TEXT NOT NULL,
+                target TEXT NOT NULL,
+                outcome TEXT NOT NULL,
+                duration_sec INTEGER NOT NULL DEFAULT 0,
+                bank_delta_min INTEGER NOT NULL DEFAULT 0,
+                verdict_text TEXT NOT NULL DEFAULT '',
+                created_at INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_dispatch_logs_day_created ON dispatch_schedule_logs(day, created_at DESC)")
         seedInitialData(db)
     }
 
@@ -997,9 +1017,76 @@ class YumaoDb private constructor(context: Context) : SQLiteOpenHelper(context, 
         }
     }
 
+    fun logDispatchEvent(
+        channel: String,
+        target: String,
+        outcome: DispatchOutcome,
+        durationSec: Int = 0,
+        bankDeltaMin: Int = 0,
+        verdictText: String = "",
+        nowWallMs: Long = System.currentTimeMillis(),
+    ): Long {
+        val cv = ContentValues().apply {
+            put("day", todayKey(nowWallMs))
+            put("channel", channel.trim().take(48))
+            put("target", target.trim().take(120))
+            put("outcome", outcome.code)
+            put("duration_sec", durationSec.coerceAtLeast(0))
+            put("bank_delta_min", bankDeltaMin)
+            put("verdict_text", verdictText.trim().take(240))
+            put("created_at", nowWallMs)
+        }
+        return runCatching { writableDatabase.insert("dispatch_schedule_logs", null, cv) }.getOrDefault(-1L)
+    }
+
+    fun listDispatchLogs(limit: Int = 80, days: Int = 7): List<DispatchLogRow> {
+        val sinceMs = System.currentTimeMillis() - days.coerceIn(1, 90) * 86_400_000L
+        val out = ArrayList<DispatchLogRow>()
+        readableDatabase.rawQuery(
+            "SELECT id, day, channel, target, outcome, duration_sec, bank_delta_min, verdict_text, created_at " +
+                "FROM dispatch_schedule_logs WHERE created_at >= ? ORDER BY created_at DESC LIMIT ?",
+            arrayOf(sinceMs.toString(), limit.coerceIn(1, 300).toString()),
+        ).use { c ->
+            while (c.moveToNext()) {
+                out.add(
+                    DispatchLogRow(
+                        id = c.getLong(0),
+                        day = c.getString(1),
+                        channel = c.getString(2),
+                        target = c.getString(3),
+                        outcome = DispatchOutcome.fromCode(c.getString(4)),
+                        durationSec = c.getInt(5),
+                        bankDeltaMin = c.getInt(6),
+                        verdictText = c.getString(7),
+                        createdAt = c.getLong(8),
+                    ),
+                )
+            }
+        }
+        return out
+    }
+
+    fun summarizeDispatchLogs(days: Int = 1): DispatchStatsSummary {
+        val cleanDays = days.coerceIn(1, 90)
+        val rows = if (cleanDays == 1) {
+            val today = todayKey()
+            listDispatchLogs(limit = 300, days = 2).filter { it.day == today }
+        } else {
+            listDispatchLogs(limit = 300, days = cleanDays)
+        }
+        return DispatchLedgerAnalytics.summarize(rows, dayCount = cleanDays)
+    }
+
+    fun pruneOldDispatchLogs(keepDays: Int = 30): Int {
+        val cutoff = System.currentTimeMillis() - keepDays.coerceIn(7, 365) * 86_400_000L
+        return runCatching {
+            writableDatabase.delete("dispatch_schedule_logs", "created_at < ?", arrayOf(cutoff.toString()))
+        }.getOrDefault(0)
+    }
+
     companion object {
         private const val DB_NAME = "yumao_v7.db"
-        private const val DB_VERSION = 4
+        private const val DB_VERSION = 5
 
         @Volatile private var instance: YumaoDb? = null
 

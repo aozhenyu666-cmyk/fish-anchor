@@ -1,0 +1,567 @@
+package io.github.ccch1mneyyy.dsh_app.fish.anchor.ui
+
+import android.app.Activity
+import android.content.Intent
+import android.graphics.drawable.GradientDrawable
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.view.WindowManager
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AntiFluffValidator
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.BreakBankPolicy
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchOutcome
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.FeaturePushStage
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.EntertainmentFreezeController
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.GeminiLiveProbe
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.MicroBlockService
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.RefreezeAlarmReceiver
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoVoiceSpeaker
+
+/**
+ * Dedicated Immersive Focus-Lock Screen (伴侣+黑名单压制专注锁机台):
+ * - Keeps screen awake cleanly with soft eye-protection palettes (zero Accessibility/Device Owner).
+ * - Displays live MM:SS countdown, elapsed focus telemetry, 10m checkpoint status, and live TTS coach.
+ * - Allows constitutional whitelisted Gemini Live jump without penalty; gates early breakouts behind anti-fluff + -5m bank penalty.
+ */
+class FocusLockActivity : Activity() {
+    private val main = Handler(Looper.getMainLooper())
+    private var appliedThemeSig = ""
+    private var authorizedExit = false
+    private var completedSettled = false
+
+    private var lockStartWallMs = 0L
+    private var lockDurMin = 15
+    private var lockGoal = "专注推进"
+    private var verdictScript = ""
+
+    private lateinit var statusPillTv: TextView
+    private lateinit var countdownTv: TextView
+    private lateinit var subStatsTv: TextView
+    private lateinit var lockProgress: ProgressBar
+    private lateinit var activePanel: LinearLayout
+    private lateinit var donePanel: LinearLayout
+    private lateinit var doneSummaryTv: TextView
+    private lateinit var voiceToggleChip: TextView
+
+    private val ticker = object : Runnable {
+        override fun run() {
+            updateCountdownUi()
+            main.postDelayed(this, 1000L)
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        appliedThemeSig = ClaudeTheme.activeThemeSignature(this)
+        val dark = ClaudeTheme.isDark(this)
+        ClaudeTheme.applyEdgeBars(window, dark)
+
+        handleStartOrResumeIntent(intent)
+        buildContent(dark)
+        updateCountdownUi()
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleStartOrResumeIntent(intent)
+        updateCountdownUi()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (appliedThemeSig != ClaudeTheme.activeThemeSignature(this)) {
+            recreate()
+            return
+        }
+        main.removeCallbacks(ticker)
+        main.post(ticker)
+    }
+
+    override fun onPause() {
+        main.removeCallbacks(ticker)
+        super.onPause()
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        val now = System.currentTimeMillis()
+        if (!authorizedExit && !completedSettled && !isFinishing && YumaoPrefs.microBlockEndWallMs(this) > now) {
+            val elapsedSec = ((now - lockStartWallMs) / 1000L).toInt().coerceAtLeast(1)
+            YumaoDb.get(this).logDispatchEvent(
+                channel = "focus_lock",
+                target = "${lockDurMin}m · $lockGoal",
+                outcome = DispatchOutcome.ESCAPED,
+                durationSec = elapsedSec,
+                verdictText = "锁机期间切出应用",
+            )
+            val lockIntent = Intent(this, FocusLockActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            }
+            RefreezeAlarmReceiver.postPopupNotification(
+                this,
+                "🔒 专注锁机仍在计时 · ${lockGoal.take(18)}",
+                "不要切去刷信息流，点此直接回到锁机台完成倒计时。",
+                lockIntent,
+            )
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (completedSettled || YumaoPrefs.microBlockEndWallMs(this) <= System.currentTimeMillis()) {
+            authorizedExit = true
+            finish()
+            return
+        }
+        showBreakoutPenaltySheet()
+    }
+
+    private fun handleStartOrResumeIntent(src: Intent?) {
+        val now = System.currentTimeMillis()
+        val reqDur = src?.getIntExtra(EXTRA_START_DURATION_MIN, 0) ?: 0
+        val reqGoal = src?.getStringExtra(EXTRA_GOAL_LABEL).orEmpty().trim()
+        val reqVerdict = src?.getStringExtra(EXTRA_VERDICT_SCRIPT).orEmpty().trim()
+        val autoFreeze = src?.getBooleanExtra(EXTRA_AUTO_FREEZE, true) ?: true
+
+        val existingEnd = YumaoPrefs.microBlockEndWallMs(this)
+        if (existingEnd > now) {
+            lockDurMin = YumaoPrefs.microBlockDurationMin(this).coerceIn(5, 60)
+            lockGoal = YumaoPrefs.microBlockLabel(this).ifBlank { reqGoal.ifBlank { "专注锁机" } }
+            lockStartWallMs = existingEnd - lockDurMin * 60_000L
+        } else if (reqDur > 0) {
+            lockDurMin = reqDur.coerceIn(5, 60)
+            val camp = YumaoDb.get(this).activeCampaign()
+            lockGoal = reqGoal.ifBlank {
+                camp.tomorrowFirstStep.ifBlank { camp.task3dTitle }.ifBlank { "${lockDurMin}m 专注锁机" }
+            }.take(48)
+            val ckInterval = if (lockDurMin >= 40) 10 else 0
+            val (_, endWall) = MicroBlockService.startOrResume(this, lockDurMin, lockGoal, checkpointIntervalMin = ckInterval)
+            lockStartWallMs = endWall - lockDurMin * 60_000L
+
+            verdictScript = reqVerdict.ifBlank {
+                "已进入${lockDurMin}分钟专注锁机，目标$lockGoal。请放下无关软件，做完这局再领放风。"
+            }
+            YumaoDb.get(this).logDispatchEvent(
+                channel = "focus_lock",
+                target = "${lockDurMin}m · $lockGoal",
+                outcome = DispatchOutcome.LOCKED_IN,
+                verdictText = verdictScript,
+            )
+            if (autoFreeze && YumaoPrefs.shizukuFreezeEnabled(this)) {
+                EntertainmentFreezeController.freezeBlacklist(this, "focus_lock_start") { ok, _ ->
+                    main.post {
+                        if (!isFinishing && ::statusPillTv.isInitialized) {
+                            statusPillTv.text = if (ok) {
+                                "🔒 专注锁机守卫中 · 娱乐黑名单已压制"
+                            } else {
+                                "🔒 伴侣专注锁机中（请自觉勿碰黑名单）"
+                            }
+                        }
+                    }
+                }
+            }
+            YumaoVoiceSpeaker.speak(this, verdictScript)
+        } else {
+            val camp = YumaoDb.get(this).activeCampaign()
+            lockDurMin = 15
+            lockGoal = camp.tomorrowFirstStep.ifBlank { camp.task3dTitle }.ifBlank { "15m 破冰锁机" }
+            val (_, endWall) = MicroBlockService.startOrResume(this, lockDurMin, lockGoal, checkpointIntervalMin = 0)
+            lockStartWallMs = endWall - lockDurMin * 60_000L
+            verdictScript = "已启动15分钟专注锁机，目标$lockGoal。"
+            YumaoDb.get(this).logDispatchEvent(
+                channel = "focus_lock",
+                target = "15m · $lockGoal",
+                outcome = DispatchOutcome.LOCKED_IN,
+                verdictText = verdictScript,
+            )
+            YumaoVoiceSpeaker.speak(this, verdictScript)
+        }
+
+        if (verdictScript.isBlank()) {
+            verdictScript = reqVerdict.ifBlank { "当前正在执行「$lockGoal」，保持节奏不要分心。" }
+        }
+    }
+
+    private fun buildContent(dark: Boolean) {
+        val dp = { v: Int -> ClaudeTheme.dp(this, v) }
+        val root = ScrollView(this).apply {
+            setBackgroundColor(ClaudeTheme.bgColor(dark))
+            isFillViewport = true
+        }
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(20), dp(24), dp(20), dp(24))
+        }
+
+        val topBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        statusPillTv = ClaudeTheme.makePillBadge(
+            this,
+            dark,
+            if (YumaoPrefs.shizukuFreezeEnabled(this)) "🔒 专注锁机守卫中 · 正在压制黑名单" else "🔒 伴侣专注锁机中",
+            ClaudeTheme.signalAccent(),
+        )
+        topBar.addView(statusPillTv, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        voiceToggleChip = ClaudeTheme.makeGhostChip(
+            this,
+            dark,
+            if (YumaoPrefs.voiceBroadcastEnabled(this)) "🔊 语音开" else "🔇 已静音",
+        ) {
+            val next = !YumaoPrefs.voiceBroadcastEnabled(this)
+            YumaoPrefs.setVoiceBroadcastEnabled(this, next)
+            voiceToggleChip.text = if (next) "🔊 语音开" else "🔇 已静音"
+            if (next) {
+                YumaoVoiceSpeaker.speak(this, verdictScript, forceEvenIfQuiet = true)
+            } else {
+                YumaoVoiceSpeaker.stop()
+            }
+        }
+        topBar.addView(voiceToggleChip)
+        wrap.addView(
+            topBar,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                .apply { bottomMargin = dp(14) },
+        )
+
+        val heroCard = ClaudeTheme.makeCard(this, dark)
+        heroCard.addView(ClaudeTheme.makeEyebrow(this, dark, "ACTIVE FOCUS LOCK · 死守目标"))
+        heroCard.addView(
+            ClaudeTheme.makeDisplayTitle(this, dark, lockGoal, 21f).apply {
+                setPadding(0, dp(4), 0, dp(10))
+            },
+        )
+
+        countdownTv = TextView(this).apply {
+            text = "%02d:00".format(lockDurMin)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 52f)
+            typeface = ClaudeTheme.monoBoldTypeface()
+            letterSpacing = -0.02f
+            gravity = Gravity.CENTER
+            setTextColor(ClaudeTheme.inkPrimary(dark))
+            setPadding(0, dp(6), 0, dp(6))
+        }
+        heroCard.addView(countdownTv)
+
+        lockProgress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 1000
+            progress = 0
+            progressDrawable = GradientDrawable().apply {
+                cornerRadius = dp(4).toFloat()
+            }
+        }
+        heroCard.addView(
+            lockProgress,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(8))
+                .apply { topMargin = dp(4); bottomMargin = dp(12) },
+        )
+
+        subStatsTv = ClaudeTheme.makeMutedText(this, dark, "已专注 0m · 完工奖 +5m 放风", 12.5f).apply {
+            typeface = ClaudeTheme.monoBoldTypeface()
+            gravity = Gravity.CENTER
+        }
+        heroCard.addView(subStatsTv)
+
+        val verdictCard = ClaudeTheme.makeBodyText(this, dark, "🗣 裁决指令：$verdictScript", 13.5f).apply {
+            background = ClaudeTheme.softCardDrawable(this@FocusLockActivity, dark, 12)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            setOnClickListener {
+                YumaoVoiceSpeaker.speak(this@FocusLockActivity, verdictScript, forceEvenIfQuiet = true)
+            }
+        }
+        heroCard.addView(
+            verdictCard,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                .apply { topMargin = dp(12) },
+        )
+        wrap.addView(heroCard)
+
+        // Active Controls Panel
+        activePanel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        activePanel.addView(
+            ClaudeTheme.makeTerracottaButton(this, "🤖 进 Gemini Live 查题/语音（宪章白名单免罚）").apply {
+                setOnClickListener {
+                    authorizedExit = true
+                    YumaoPrefs.setLastAllowedLockExitWallMs(this@FocusLockActivity, System.currentTimeMillis())
+                    val (_, msg) = GeminiLiveProbe.launchGeminiApp(this@FocusLockActivity, copyBriefFirst = true)
+                    Toast.makeText(this@FocusLockActivity, "$msg（锁机计时仍在后台运行）", Toast.LENGTH_LONG).show()
+                }
+            },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                .apply { bottomMargin = dp(10) },
+        )
+        val actRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        actRow.addView(
+            ClaudeTheme.makeStoneButton(this, dark, "✅ 提前完工交卷").apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                setOnClickListener { showEarlyFinishSheet() }
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) },
+        )
+        actRow.addView(
+            ClaudeTheme.makeStoneButton(this, dark, "⚠ 申请破锁 (-5m)").apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                setTextColor(ClaudeTheme.errRed())
+                setOnClickListener { showBreakoutPenaltySheet() }
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        activePanel.addView(actRow)
+        wrap.addView(activePanel)
+
+        // Completion Panel (shown when countdown finishes or early deliverable accepted)
+        donePanel = ClaudeTheme.makeCard(this, dark).apply { visibility = View.GONE }
+        donePanel.addView(ClaudeTheme.makeSectionTitle(this, dark, "🎉 本轮锁机验收通过"))
+        doneSummaryTv = ClaudeTheme.makeBodyText(this, dark, "", 14f).apply {
+            setPadding(0, 0, 0, dp(12))
+        }
+        donePanel.addView(doneSummaryTv)
+        donePanel.addView(
+            ClaudeTheme.makeTerracottaButton(this, "🏦 去放风金库兑换休息 / 申报单 App").apply {
+                setOnClickListener {
+                    authorizedExit = true
+                    startActivity(
+                        Intent(this@FocusLockActivity, FeaturePushActivity::class.java).apply {
+                            putExtra(FeaturePushActivity.EXTRA_STAGE, FeaturePushStage.BREAK_BANK_VAULT.code)
+                            putExtra(FeaturePushActivity.EXTRA_TRIGGER_REASON, "锁机完工入账 · 现场核验兑换")
+                        },
+                    )
+                    finish()
+                }
+            },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                .apply { bottomMargin = dp(8) },
+        )
+        val doneRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        doneRow.addView(
+            ClaudeTheme.makeStoneButton(this, dark, "🔒 再连开 20m").apply {
+                setOnClickListener {
+                    completedSettled = false
+                    donePanel.visibility = View.GONE
+                    activePanel.visibility = View.VISIBLE
+                    handleStartOrResumeIntent(
+                        Intent().apply {
+                            putExtra(EXTRA_START_DURATION_MIN, 20)
+                            putExtra(EXTRA_GOAL_LABEL, lockGoal)
+                            putExtra(EXTRA_VERDICT_SCRIPT, "顺着当前手感再锁机20分钟，不要断开。")
+                        },
+                    )
+                    updateCountdownUi()
+                }
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) },
+        )
+        doneRow.addView(
+            ClaudeTheme.makeStoneButton(this, dark, "返回主控台").apply {
+                setOnClickListener {
+                    authorizedExit = true
+                    YumaoPrefs.setLastAllowedLockExitWallMs(this@FocusLockActivity, System.currentTimeMillis())
+                    finish()
+                }
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        donePanel.addView(doneRow)
+        wrap.addView(donePanel)
+
+        root.addView(wrap)
+        setContentView(root)
+    }
+
+    private fun updateCountdownUi() {
+        if (completedSettled) return
+        val now = System.currentTimeMillis()
+        val endWall = YumaoPrefs.microBlockEndWallMs(this)
+        if (endWall <= 0L) {
+            onCountdownCompleted()
+            return
+        }
+        val remMs = (endWall - now).coerceAtLeast(0L)
+        if (remMs == 0L) {
+            onCountdownCompleted()
+            return
+        }
+        val remSec = (remMs / 1000L).toInt()
+        val totalSec = (lockDurMin * 60).coerceAtLeast(60)
+        val elapsedSec = (totalSec - remSec).coerceAtLeast(0)
+        countdownTv.text = "%02d:%02d".format(remSec / 60, remSec % 60)
+        lockProgress.progress = ((elapsedSec * 1000L) / totalSec).toInt().coerceIn(0, 1000)
+
+        val expectedReward = if (lockDurMin >= 40) BreakBankPolicy.REWARD_SESSION_45_MIN else BreakBankPolicy.REWARD_MICRO_15_20_MIN
+        val ckDone = YumaoPrefs.sessionCheckpointsDone(this)
+        val ckStr = if (YumaoPrefs.sessionCheckpointIntervalMin(this) > 0) " · 打点已完成 $ckDone 次" else ""
+        subStatsTv.text = "已专注 ${elapsedSec / 60}m · 完工奖 +${expectedReward}m 放风$ckStr"
+    }
+
+    private fun onCountdownCompleted() {
+        var awardedMin = 0
+        var newBalance = YumaoPrefs.breakBankBalanceMin(this)
+        synchronized(SETTLE_LOCK) {
+            if (completedSettled) return
+            completedSettled = true
+            val wasActive = YumaoPrefs.microBlockEndWallMs(this) > 0L
+            val reward = if (lockDurMin >= 40) BreakBankPolicy.REWARD_SESSION_45_MIN else BreakBankPolicy.REWARD_MICRO_15_20_MIN
+            MicroBlockService.stop(this)
+            if (wasActive) {
+                awardedMin = reward
+                newBalance = YumaoPrefs.addBreakBankMinutes(this, reward)
+                val db = YumaoDb.get(this)
+                db.logDispatchEvent(
+                    channel = "focus_lock",
+                    target = "${lockDurMin}m · $lockGoal",
+                    outcome = DispatchOutcome.COMPLETED,
+                    durationSec = lockDurMin * 60,
+                    bankDeltaMin = reward,
+                    verdictText = "锁机倒计时完工",
+                )
+                db.saveMemory(
+                    kind = "micro_block",
+                    title = "锁机完工：$lockGoal (${lockDurMin}m | +${reward}m)",
+                    content = "严格完成 ${lockDurMin}m 锁机，放风余额增至 ${newBalance}m。",
+                )
+                RefreezeAlarmReceiver.triggerGentleChimeAndVibrate(this)
+                YumaoVoiceSpeaker.speak(this, "恭喜，${lockDurMin}分钟专注锁机全部完成！放风金库入账${reward}分钟。")
+            }
+        }
+        countdownTv.text = "00:00"
+        lockProgress.progress = 1000
+        activePanel.visibility = View.GONE
+        donePanel.visibility = View.VISIBLE
+        doneSummaryTv.text = if (awardedMin > 0) {
+            "本轮「$lockGoal」已稳稳守住 ${lockDurMin}m，奖励 +${awardedMin}m 放风存款（当前余额 ${newBalance}m）。"
+        } else {
+            "本轮「$lockGoal」已交由后台闹钟完成结算，当前放风存款余额 ${newBalance}m。"
+        }
+    }
+
+    private fun showEarlyFinishSheet() {
+        val dark = ClaudeTheme.isDark(this)
+        val dp = { v: Int -> ClaudeTheme.dp(this, v) }
+        val elapsedMin = (((System.currentTimeMillis() - lockStartWallMs).coerceAtLeast(0L)) / 60_000L).toInt()
+        ClaudeTheme.makeBottomSheetDialog(
+            this,
+            title = "提前完工交卷（已锁 ${elapsedMin}m）",
+            subtitle = "请写下你实际完成的具体页码或产出物，拒绝空话敷衍",
+        ) { col, dialog ->
+            val et = ClaudeTheme.makeEditText(this, dark, "例：已写完资料分析P14第1-8题并对完错因").apply {
+                minLines = 2
+            }
+            col.addView(et, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) })
+            col.addView(
+                ClaudeTheme.makeTerracottaButton(this, "提交成果并结算").apply {
+                    setOnClickListener {
+                        val raw = et.text.toString().trim()
+                        val check = AntiFluffValidator.validate(raw, minChars = 10, requireConcreteFact = false)
+                        if (!check.passed) {
+                            Toast.makeText(this@FocusLockActivity, check.reason, Toast.LENGTH_LONG).show()
+                            return@setOnClickListener
+                        }
+                        dialog.dismiss()
+                        synchronized(SETTLE_LOCK) {
+                            completedSettled = true
+                            val elapsedSec = ((System.currentTimeMillis() - lockStartWallMs) / 1000L).toInt().coerceAtLeast(60)
+                            val reward = when {
+                                elapsedMin >= 35 -> BreakBankPolicy.REWARD_SESSION_45_MIN
+                                elapsedMin >= 10 -> BreakBankPolicy.REWARD_MICRO_15_20_MIN
+                                else -> 2
+                            }
+                            MicroBlockService.stop(this@FocusLockActivity)
+                            val newBal = YumaoPrefs.addBreakBankMinutes(this@FocusLockActivity, reward)
+                            val db = YumaoDb.get(this@FocusLockActivity)
+                            db.logDispatchEvent(
+                                channel = "focus_lock",
+                                target = "提前交卷 ${elapsedMin}m · $lockGoal",
+                                outcome = DispatchOutcome.COMPLETED,
+                                durationSec = elapsedSec,
+                                bankDeltaMin = reward,
+                                verdictText = raw,
+                            )
+                            db.saveMemory("micro_block", "锁机提前交卷 (${elapsedMin}m | +${reward}m)", raw)
+                            YumaoVoiceSpeaker.speak(this@FocusLockActivity, "已收到实推进度，奖励${reward}分钟放风存款。")
+                            activePanel.visibility = View.GONE
+                            donePanel.visibility = View.VISIBLE
+                            doneSummaryTv.text = "已记录成果「$raw」，实专注 ${elapsedMin}m，入账 +${reward}m（余 ${newBal}m）。"
+                        }
+                    }
+                },
+            )
+        }.show()
+    }
+
+    private fun showBreakoutPenaltySheet() {
+        val dark = ClaudeTheme.isDark(this)
+        val dp = { v: Int -> ClaudeTheme.dp(this, v) }
+        val elapsedSec = ((System.currentTimeMillis() - lockStartWallMs) / 1000L).toInt().coerceAtLeast(1)
+        ClaudeTheme.makeBottomSheetDialog(
+            this,
+            title = "⚠ 破锁撤退裁决（罚扣 -5m 存款）",
+            subtitle = "倒计时未到不得免费退出；若确有突发急事，写明具体原因后记录破锁档案",
+        ) { col, dialog ->
+            val et = ClaudeTheme.makeEditText(this, dark, "写明真实中断原因（如：家人来电需下楼取快递，≥8字）").apply {
+                minLines = 2
+            }
+            col.addView(et, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) })
+            col.addView(
+                ClaudeTheme.makeTerracottaButton(this, "继续死守锁机（不退）").apply {
+                    setOnClickListener { dialog.dismiss() }
+                },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                    .apply { bottomMargin = dp(8) },
+            )
+            col.addView(
+                ClaudeTheme.makeStoneButton(this, dark, "接受 -5m 罚扣并破锁退出").apply {
+                    setTextColor(ClaudeTheme.errRed())
+                    setOnClickListener {
+                        val reason = et.text.toString().trim()
+                        val check = AntiFluffValidator.validate(reason, minChars = 8, requireConcreteFact = false)
+                        if (!check.passed) {
+                            Toast.makeText(this@FocusLockActivity, "原因太敷衍：${check.reason}", Toast.LENGTH_LONG).show()
+                            return@setOnClickListener
+                        }
+                        dialog.dismiss()
+                        authorizedExit = true
+                        completedSettled = true
+                        MicroBlockService.stop(this@FocusLockActivity)
+                        val newBal = YumaoPrefs.addBreakBankMinutes(this@FocusLockActivity, -5)
+                        val db = YumaoDb.get(this@FocusLockActivity)
+                        db.logDispatchEvent(
+                            channel = "focus_lock",
+                            target = "破锁退场 · $lockGoal",
+                            outcome = DispatchOutcome.PENALIZED,
+                            durationSec = elapsedSec,
+                            bankDeltaMin = -5,
+                            verdictText = reason,
+                        )
+                        db.saveMemory("fragment", "⚠️ 锁机破锁罚扣 -5m", "已坚持 ${elapsedSec / 60}m，破锁原因：$reason（余 ${newBal}m）")
+                        YumaoVoiceSpeaker.speak(this@FocusLockActivity, "已记录破锁并扣除5分钟放风存款，办完急事立刻回来补齐。")
+                        YumaoPrefs.setLastAllowedLockExitWallMs(this@FocusLockActivity, System.currentTimeMillis())
+                        Toast.makeText(this@FocusLockActivity, "已破锁并罚扣 -5m（余 ${newBal}m）", Toast.LENGTH_LONG).show()
+                        finish()
+                    }
+                },
+            )
+        }.show()
+    }
+
+    companion object {
+        private val SETTLE_LOCK = Any()
+        const val EXTRA_START_DURATION_MIN = "start_duration_min"
+        const val EXTRA_GOAL_LABEL = "goal_label"
+        const val EXTRA_VERDICT_SCRIPT = "verdict_script"
+        const val EXTRA_AUTO_FREEZE = "auto_freeze"
+    }
+}
