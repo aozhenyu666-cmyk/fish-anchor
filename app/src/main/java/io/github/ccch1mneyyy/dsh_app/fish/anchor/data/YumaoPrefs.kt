@@ -3,6 +3,7 @@ package io.github.ccch1mneyyy.dsh_app.fish.anchor.data
 import android.content.Context
 import android.content.SharedPreferences
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorJson
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AppTierGuardEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.BreakBankPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DefensiveLockPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EyeThemeMode
@@ -62,7 +63,7 @@ object YumaoPrefs {
 
     fun studyToolPackages(context: Context): List<String> {
         val raw = prefs(context).getString("study_tool_pkgs", null)
-            ?: return ProtectedAppPolicy.DEFAULT_L1_STUDY_TOOLS
+            ?: return AppTierGuardEngine.DEFAULT_STUDY_WORK_PACKAGES
         val parsed = (runCatching { AnchorJson.parse(raw) as? List<*> }.getOrNull() ?: emptyList<Any?>())
             .mapNotNull { it as? String }
         return ProtectedAppPolicy.sanitizePackageList(parsed, 128)
@@ -434,7 +435,7 @@ object YumaoPrefs {
 
     // Active Opening Verdict, TTS Speech & Focus-Lock Scheduling Preferences
     fun voiceBroadcastEnabled(context: Context): Boolean =
-        prefs(context).getBoolean("voice_broadcast_enabled", true)
+        prefs(context).getBoolean("voice_broadcast_enabled", false)
 
     fun setVoiceBroadcastEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean("voice_broadcast_enabled", enabled).apply()
@@ -542,5 +543,138 @@ object YumaoPrefs {
 
     fun setLastDefensiveFreezeEnforceWallMs(context: Context, wallMs: Long) {
         prefs(context).edit().putLong("last_defensive_freeze_enforce_wall_ms", wallMs).apply()
+    }
+
+    // ==================== V9 Dual-Layer Guard, Three-Tier Apps, Live Quota & Auto Obsidian ====================
+
+    fun lifeUtilityPackages(context: Context): List<String> {
+        val raw = prefs(context).getString("life_utility_pkgs_v9", null)
+            ?: return (AppTierGuardEngine.DEFAULT_LIFE_UTILITY_PACKAGES + controlledUtilityPackages(context)).distinct()
+        val parsed = (runCatching { AnchorJson.parse(raw) as? List<*> }.getOrNull() ?: emptyList<Any?>())
+            .mapNotNull { it as? String }
+        return ProtectedAppPolicy.sanitizePackageList(parsed, 128)
+    }
+
+    fun setLifeUtilityPackages(context: Context, pkgs: List<String>) {
+        val clean = ProtectedAppPolicy.sanitizePackageList(pkgs, 128)
+        prefs(context).edit().putString("life_utility_pkgs_v9", AnchorJson.encode(clean)).apply()
+    }
+
+    fun a11yGuardEnabled(context: Context): Boolean =
+        prefs(context).getBoolean("a11y_guard_enabled_v9", true)
+
+    fun setA11yGuardEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean("a11y_guard_enabled_v9", enabled).apply()
+    }
+
+    fun floatingCapsuleEnabled(context: Context): Boolean =
+        prefs(context).getBoolean("floating_capsule_enabled_v9", true)
+
+    fun setFloatingCapsuleEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean("floating_capsule_enabled_v9", enabled).apply()
+    }
+
+    fun liveCompanionEnabled(context: Context): Boolean =
+        prefs(context).getBoolean("live_companion_enabled_v9", true)
+
+    fun setLiveCompanionEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean("live_companion_enabled_v9", enabled).apply()
+    }
+
+    fun todayLiveOnlineSec(context: Context): Int {
+        val day = YumaoDb.todayKey()
+        val p = prefs(context)
+        return if (p.getString("v9_live_day", "") == day) p.getInt("v9_live_online_sec", 0) else 0
+    }
+
+    fun addTodayLiveOnlineSec(context: Context, deltaSec: Int): Int {
+        if (deltaSec <= 0) return todayLiveOnlineSec(context)
+        val day = YumaoDb.todayKey()
+        val next = (todayLiveOnlineSec(context) + deltaSec).coerceAtMost(24 * 3600)
+        prefs(context).edit()
+            .putString("v9_live_day", day)
+            .putInt("v9_live_online_sec", next)
+            .apply()
+        return next
+    }
+
+    fun todayGeminiTextUsedSec(context: Context): Int {
+        val day = YumaoDb.todayKey()
+        val p = prefs(context)
+        return if (p.getString("v9_gemini_text_day", "") == day) p.getInt("v9_gemini_text_sec", 0) else 0
+    }
+
+    fun addTodayGeminiTextUsedSec(context: Context, deltaSec: Int): Int {
+        if (deltaSec <= 0) return todayGeminiTextUsedSec(context)
+        val day = YumaoDb.todayKey()
+        val next = (todayGeminiTextUsedSec(context) + deltaSec).coerceAtMost(24 * 3600)
+        prefs(context).edit()
+            .putString("v9_gemini_text_day", day)
+            .putInt("v9_gemini_text_sec", next)
+            .apply()
+        return next
+    }
+
+    fun todayUtilityPassCount(context: Context): Int {
+        val day = YumaoDb.todayKey()
+        val p = prefs(context)
+        return if (p.getString("v9_util_pass_day", "") == day) p.getInt("v9_util_pass_count", 0) else 0
+    }
+
+    fun incrementTodayUtilityPassCount(context: Context): Int {
+        val day = YumaoDb.todayKey()
+        val next = todayUtilityPassCount(context) + 1
+        prefs(context).edit()
+            .putString("v9_util_pass_day", day)
+            .putInt("v9_util_pass_count", next)
+            .apply()
+        return next
+    }
+
+    fun activePassType(context: Context): String =
+        prefs(context).getString("active_pass_type_v9", "entertainment").orEmpty()
+
+    fun setActivePassType(context: Context, type: String) {
+        prefs(context).edit().putString("active_pass_type_v9", type).apply()
+    }
+
+    fun liveCalibratedCoords(context: Context): Pair<Float, Float> {
+        val p = prefs(context)
+        return p.getFloat("live_tap_x", 0.88f) to p.getFloat("live_tap_y", 0.90f)
+    }
+
+    fun setLiveCalibratedCoords(context: Context, xRatio: Float, yRatio: Float) {
+        prefs(context).edit()
+            .putFloat("live_tap_x", xRatio.coerceIn(0.05f, 0.96f))
+            .putFloat("live_tap_y", yRatio.coerceIn(0.05f, 0.96f))
+            .apply()
+    }
+
+    fun obsidianSafTreeUri(context: Context): String =
+        prefs(context).getString("obsidian_saf_tree_uri", "").orEmpty()
+
+    fun setObsidianSafTreeUri(context: Context, uriStr: String) {
+        prefs(context).edit().putString("obsidian_saf_tree_uri", uriStr.trim()).apply()
+    }
+
+    fun lastObsidianAutoWriteStatus(context: Context): String =
+        prefs(context).getString("last_obsidian_auto_write_status", "未绑定手机 Obsidian 目录（可在档案页绑定）").orEmpty()
+
+    fun setLastObsidianAutoWriteStatus(context: Context, msg: String) {
+        prefs(context).edit().putString("last_obsidian_auto_write_status", msg.take(180)).apply()
+    }
+
+    fun lastVoiceActivityWallMs(context: Context): Long =
+        prefs(context).getLong("last_live_voice_activity_ms", 0L)
+
+    fun setLastVoiceActivityWallMs(context: Context, wallMs: Long) {
+        prefs(context).edit().putLong("last_live_voice_activity_ms", wallMs).apply()
+    }
+
+    fun lastHeartbeatSpokenWallMs(context: Context): Long =
+        prefs(context).getLong("last_live_heartbeat_spoken_ms", 0L)
+
+    fun setLastHeartbeatSpokenWallMs(context: Context, wallMs: Long) {
+        prefs(context).edit().putLong("last_live_heartbeat_spoken_ms", wallMs).apply()
     }
 }

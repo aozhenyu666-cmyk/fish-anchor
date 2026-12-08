@@ -6,6 +6,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorJson
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LifeLedgerModels
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TailscaleBridgeConfig
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TailscaleBridgeProtocol
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
@@ -136,17 +137,33 @@ object TailscaleBridgeClient {
             val dStats = db.summarizeDispatchLogs(days = 1)
             val dispatchSummaryLine = "触发${dStats.totalDispatched}次 · 履约${dStats.fulfillmentRatePct}% · 锁机${dStats.totalFocusMin}m"
 
-            val md = TailscaleBridgeProtocol.buildObsidianDailyNoteMarkdown(
-                day = day,
-                campaignName = c.name,
-                task3d = c.task3dTitle,
-                usageLine = usageLine,
-                breakBankMin = bankMin,
-                openRealTasks = realLines,
-                recentMemories = memLines,
-                updatedIso = iso,
-                dispatchSummaryLine = dispatchSummaryLine,
-            )
+            val md = run {
+                val entries = db.listLifeLedgerByPrefix(day, limit = 80)
+                if (entries.isNotEmpty()) {
+                    LifeLedgerModels.buildDailyMarkdown(
+                        day = day,
+                        entries = entries,
+                        usageSummary = todaySum,
+                        liveMin = YumaoPrefs.todayLiveOnlineSec(app) / 60,
+                        studyPackages = YumaoPrefs.studyToolPackages(app).toSet(),
+                        utilityPackages = YumaoPrefs.lifeUtilityPackages(app).toSet(),
+                        entertainmentPackages = YumaoPrefs.blacklistPackages(app).toSet(),
+                        energyModeLabel = c.energyMode.label,
+                    )
+                } else {
+                    TailscaleBridgeProtocol.buildObsidianDailyNoteMarkdown(
+                        day = day,
+                        campaignName = c.name,
+                        task3d = c.task3dTitle,
+                        usageLine = usageLine,
+                        breakBankMin = bankMin,
+                        openRealTasks = realLines,
+                        recentMemories = memLines,
+                        updatedIso = iso,
+                        dispatchSummaryLine = dispatchSummaryLine,
+                    )
+                }
+            }
 
             val payload = AnchorJson.encode(
                 linkedMapOf<String, Any?>(

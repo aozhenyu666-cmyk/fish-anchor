@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">语锚</string>
+    <string name="a11y_service_label">语锚双层守卫与 Live 伴航</string>
+    <string name="a11y_service_desc">识别当前前台应用类型（学习/刚需/娱乐），保护桌面与图库文件管理永不误锁，并识别 Gemini Live 共享屏状态以防止静默断连。</string>
+    <string name="notif_listener_label">语锚 Live 通知状态识别</string>
 </resources>

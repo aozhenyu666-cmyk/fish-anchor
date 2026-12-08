@@ -12,6 +12,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchOutcome
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.overlay.WindowOverlayGuard
 import java.util.Calendar
 import java.util.TimeZone
 import java.util.concurrent.Executors
@@ -77,7 +78,7 @@ object EntertainmentFreezeController {
             return
         }
         val targets = ProtectedAppPolicy.sanitizeFreezeTargets(
-            configuredBlacklist = YumaoPrefs.blacklistPackages(app) + YumaoPrefs.controlledUtilityPackages(app),
+            configuredBlacklist = YumaoPrefs.blacklistPackages(app) + YumaoPrefs.lifeUtilityPackages(app),
             ownPackage = app.packageName,
             extraSafePkgs = YumaoPrefs.extraSafePackages(app) + YumaoPrefs.studyToolPackages(app),
         )
@@ -137,7 +138,7 @@ object EntertainmentFreezeController {
         }
 
         val allTargets = ProtectedAppPolicy.sanitizeFreezeTargets(
-            configuredBlacklist = YumaoPrefs.blacklistPackages(app) + YumaoPrefs.controlledUtilityPackages(app),
+            configuredBlacklist = YumaoPrefs.blacklistPackages(app) + YumaoPrefs.lifeUtilityPackages(app),
             ownPackage = app.packageName,
             extraSafePkgs = YumaoPrefs.extraSafePackages(app) + YumaoPrefs.studyToolPackages(app),
         )
@@ -176,7 +177,7 @@ object EntertainmentFreezeController {
         }
         val safeMin = minutes.coerceIn(1, 45)
         val targets = ProtectedAppPolicy.sanitizeFreezeTargets(
-            configuredBlacklist = YumaoPrefs.blacklistPackages(app) + YumaoPrefs.controlledUtilityPackages(app),
+            configuredBlacklist = YumaoPrefs.blacklistPackages(app) + YumaoPrefs.lifeUtilityPackages(app),
             ownPackage = app.packageName,
             extraSafePkgs = YumaoPrefs.extraSafePackages(app) + YumaoPrefs.studyToolPackages(app),
         )
@@ -201,8 +202,12 @@ object EntertainmentFreezeController {
         val app = context.applicationContext ?: context
         val until = YumaoPrefs.tempUnfreezeUntilWallMs(app)
         if (until > 0L && System.currentTimeMillis() >= until) {
+            val prevLabel = YumaoPrefs.activeBreakLabel(app).ifBlank { "限时应用" }
             YumaoPrefs.setTempUnfreezeUntilWallMs(app, 0L)
+            YumaoPrefs.clearActiveBreakDeclaration(app)
             RefreezeAlarmReceiver.cancelRefreezeAlarm(app)
+            WindowOverlayGuard.forceTakeoverOnExpiry(app, prevLabel)
+            WindowOverlayGuard.showOrUpdateCapsule(app)
             freezeBlacklist(app, "overdue_refreeze_recovery")
         }
     }
@@ -292,9 +297,40 @@ object EntertainmentFreezeController {
         val now = System.currentTimeMillis()
         val decision = evaluateCurrentDefensiveLock(app)
         if (!decision.shouldKeepLocked) return
-        if (now - YumaoPrefs.lastDefensiveFreezeEnforceWallMs(app) < 8 * 60_000L) return
+        if (now - YumaoPrefs.lastDefensiveFreezeEnforceWallMs(app) < 90_000L) return
         YumaoPrefs.setLastDefensiveFreezeEnforceWallMs(app, now)
         freezeBlacklist(app, "defensive_$reason")
+    }
+
+    fun grantTimedPassForApp(
+        context: Context,
+        targetPkg: String,
+        targetLabel: String,
+        minutes: Int,
+        passType: String,
+        purpose: String,
+        onDone: ((Boolean, String) -> Unit)? = null,
+    ) {
+        val app = context.applicationContext ?: context
+        YumaoPrefs.setActivePassType(app, passType)
+        if (passType == "utility") {
+            YumaoPrefs.incrementTodayUtilityPassCount(app)
+        }
+        YumaoDb.get(app).logDispatchEvent(
+            channel = if (passType == "utility") "utility_timed_pass" else "entertainment_pass",
+            target = "$targetLabel ${minutes}m",
+            outcome = DispatchOutcome.COMPLETED,
+            durationSec = minutes * 60,
+            verdictText = purpose,
+        )
+        tempUnfreezeSingleAppForMinutes(
+            context = app,
+            targetPkg = targetPkg,
+            targetLabel = targetLabel,
+            minutes = minutes,
+            purpose = purpose,
+            onDone = onDone,
+        )
     }
 
     fun grantControlledUtilityMicroPass(
@@ -305,24 +341,12 @@ object EntertainmentFreezeController {
         purpose: String,
         onDone: ((Boolean, String) -> Unit)? = null,
     ) {
-        val app = context.applicationContext ?: context
-        YumaoDb.get(app).logDispatchEvent(
-            channel = "micro_pass",
-            target = "$targetLabel ${minutes}m",
-            outcome = DispatchOutcome.COMPLETED,
-            durationSec = minutes * 60,
-            verdictText = purpose,
-        )
-        YumaoDb.get(app).saveMemory(
-            kind = "fragment",
-            title = "🔑 办事通行证 ${minutes}m -> $targetLabel",
-            content = "目的：$purpose（到点自动重锁，不耗放风存款）",
-        )
-        tempUnfreezeSingleAppForMinutes(
-            context = app,
+        grantTimedPassForApp(
+            context = context,
             targetPkg = targetPkg,
             targetLabel = targetLabel,
             minutes = minutes,
+            passType = "utility",
             purpose = "办事：$purpose",
             onDone = onDone,
         )

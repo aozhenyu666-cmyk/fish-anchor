@@ -26,6 +26,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveCardEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveCardKind
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.overlay.WindowOverlayGuard
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FeaturePushActivity
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.MainActivity
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.ProactivePopupActivity
@@ -83,6 +84,9 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                 }
                 YumaoPrefs.clearActiveBreakDeclaration(app)
                 YumaoPrefs.setTempUnfreezeUntilWallMs(app, 0L)
+                triggerGentleChimeAndVibrate(app)
+                WindowOverlayGuard.forceTakeoverOnExpiry(app, breakLabel)
+                WindowOverlayGuard.showOrUpdateCapsule(app)
                 EntertainmentFreezeController.freezeBlacklist(app, "alarm_expired_refreeze") { ok, _ ->
                     try {
                         val text = if (ok) {

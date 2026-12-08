@@ -16,7 +16,12 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DueReviewItem
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EnergyMode
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GovernanceRuleEntry
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GovernanceRules
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LedgerCategory
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LedgerEntryType
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LifeLedgerEntry
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.OfflineSeedBank
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PeriodLedgerSummary
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveQuestionRow
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RealWorldTaskEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RealWorldTaskRow
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RuleAuditRow
@@ -282,6 +287,42 @@ class YumaoDb private constructor(context: Context) : SQLiteOpenHelper(context, 
             """.trimIndent(),
         )
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_verif_day_created ON verification_units(day, created_at DESC)")
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS life_ledger_entries (
+                id TEXT PRIMARY KEY,
+                day TEXT NOT NULL,
+                year_month TEXT NOT NULL,
+                year TEXT NOT NULL,
+                entry_type TEXT NOT NULL,
+                category TEXT NOT NULL,
+                title TEXT NOT NULL,
+                done_slot TEXT NOT NULL DEFAULT '',
+                thought_slot TEXT NOT NULL DEFAULT '',
+                next_slot TEXT NOT NULL DEFAULT '',
+                screenshot_uri TEXT NOT NULL DEFAULT '',
+                screenshot_ahash TEXT NOT NULL DEFAULT '',
+                duration_min INTEGER NOT NULL DEFAULT 0,
+                processed_by_ai INTEGER NOT NULL DEFAULT 0,
+                created_at INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_life_day_created ON life_ledger_entries(day, created_at DESC)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_life_ym_cat ON life_ledger_entries(year_month, category)")
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS gemini_proactive_questions (
+                id TEXT PRIMARY KEY,
+                question_text TEXT NOT NULL,
+                source TEXT NOT NULL DEFAULT 'gemini',
+                answered_text TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'open',
+                created_at INTEGER NOT NULL,
+                answered_at INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent(),
+        )
         seedInitialData(db)
     }
 
@@ -1312,9 +1353,226 @@ class YumaoDb private constructor(context: Context) : SQLiteOpenHelper(context, 
         return out
     }
 
+    // ==================== V9 Long-Term Execution Collector & Proactive Questions ====================
+
+    fun insertLifeLedgerEntry(
+        entryType: LedgerEntryType,
+        category: LedgerCategory,
+        title: String,
+        doneSlot: String = "",
+        thoughtSlot: String = "",
+        nextSlot: String = "",
+        screenshotUri: String = "",
+        screenshotAHash: String = "",
+        durationMin: Int = 0,
+        nowWallMs: Long = System.currentTimeMillis(),
+    ): String {
+        val day = todayKey(nowWallMs)
+        val ym = day.take(7)
+        val yr = day.take(4)
+        val id = "ll_${nowWallMs.toString(36)}_${(Math.random() * 9999).toInt()}"
+        val cv = ContentValues().apply {
+            put("id", id)
+            put("day", day)
+            put("year_month", ym)
+            put("year", yr)
+            put("entry_type", entryType.code)
+            put("category", category.code)
+            put("title", title.trim().take(80))
+            put("done_slot", doneSlot.trim().take(400))
+            put("thought_slot", thoughtSlot.trim().take(400))
+            put("next_slot", nextSlot.trim().take(240))
+            put("screenshot_uri", screenshotUri.trim().take(260))
+            put("screenshot_ahash", screenshotAHash.trim().take(32))
+            put("duration_min", durationMin.coerceIn(0, 240))
+            put("processed_by_ai", 0)
+            put("created_at", nowWallMs)
+        }
+        writableDatabase.insertWithOnConflict("life_ledger_entries", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+        return id
+    }
+
+    private fun cursorToLifeEntry(c: android.database.Cursor): LifeLedgerEntry = LifeLedgerEntry(
+        id = c.getString(0),
+        day = c.getString(1),
+        yearMonth = c.getString(2),
+        year = c.getString(3),
+        entryType = LedgerEntryType.fromCode(c.getString(4)),
+        category = LedgerCategory.fromCode(c.getString(5)),
+        title = c.getString(6),
+        doneSlot = c.getString(7),
+        thoughtSlot = c.getString(8),
+        nextSlot = c.getString(9),
+        screenshotUri = c.getString(10),
+        screenshotAHash = c.getString(11),
+        durationMin = c.getInt(12),
+        processedByAi = c.getInt(13) == 1,
+        createdAt = c.getLong(14),
+    )
+
+    fun listLifeLedgerByPrefix(
+        prefix: String,
+        categoryFilter: LedgerCategory? = null,
+        limit: Int = 120,
+    ): List<LifeLedgerEntry> {
+        val out = ArrayList<LifeLedgerEntry>()
+        val likeArg = "${prefix.trim()}%"
+        val sql = if (categoryFilter == null) {
+            "SELECT id, day, year_month, year, entry_type, category, title, done_slot, thought_slot, next_slot, screenshot_uri, screenshot_ahash, duration_min, processed_by_ai, created_at FROM life_ledger_entries WHERE day LIKE ? ORDER BY created_at DESC LIMIT ?"
+        } else {
+            "SELECT id, day, year_month, year, entry_type, category, title, done_slot, thought_slot, next_slot, screenshot_uri, screenshot_ahash, duration_min, processed_by_ai, created_at FROM life_ledger_entries WHERE day LIKE ? AND category = ? ORDER BY created_at DESC LIMIT ?"
+        }
+        val args = if (categoryFilter == null) {
+            arrayOf(likeArg, limit.coerceIn(1, 300).toString())
+        } else {
+            arrayOf(likeArg, categoryFilter.code, limit.coerceIn(1, 300).toString())
+        }
+        readableDatabase.rawQuery(sql, args).use { c ->
+            while (c.moveToNext()) out.add(cursorToLifeEntry(c))
+        }
+        return out
+    }
+
+    fun listUnprocessedLedgerEntries(limit: Int = 35): List<LifeLedgerEntry> {
+        val out = ArrayList<LifeLedgerEntry>()
+        readableDatabase.rawQuery(
+            "SELECT id, day, year_month, year, entry_type, category, title, done_slot, thought_slot, next_slot, screenshot_uri, screenshot_ahash, duration_min, processed_by_ai, created_at FROM life_ledger_entries WHERE processed_by_ai = 0 ORDER BY created_at DESC LIMIT ?",
+            arrayOf(limit.coerceIn(1, 100).toString()),
+        ).use { c ->
+            while (c.moveToNext()) out.add(cursorToLifeEntry(c))
+        }
+        return out
+    }
+
+    fun markLedgerEntriesProcessed(ids: Collection<String>) {
+        if (ids.isEmpty()) return
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            for (id in ids) {
+                db.execSQL("UPDATE life_ledger_entries SET processed_by_ai = 1 WHERE id = ?", arrayOf<Any>(id))
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    fun summarizeLedgerPeriod(prefix: String): PeriodLedgerSummary {
+        val clean = prefix.trim()
+        val entries = listLifeLedgerByPrefix(clean, categoryFilter = null, limit = 300)
+        val daySet = LinkedHashSet<String>()
+        var verifyUnits = 0
+        var totalMin = 0
+        var fragCount = 0
+        var qaCount = 0
+        val catCounts = HashMap<LedgerCategory, Int>()
+        entries.forEach { e ->
+            daySet.add(e.day)
+            catCounts[e.category] = (catCounts[e.category] ?: 0) + 1
+            when (e.entryType) {
+                LedgerEntryType.VERIFY_10M -> {
+                    verifyUnits++
+                    totalMin += e.durationMin.coerceAtLeast(10)
+                    if (e.thoughtSlot.isNotBlank() && e.thoughtSlot != "无新卡点") fragCount++
+                }
+                LedgerEntryType.FRAGMENT -> fragCount++
+                LedgerEntryType.QUESTION_ANSWER -> qaCount++
+                else -> {}
+            }
+        }
+        return PeriodLedgerSummary(
+            prefix = clean,
+            activeDays = daySet.size,
+            totalVerifyUnits = verifyUnits,
+            totalFocusMin = totalMin,
+            totalFragments = fragCount,
+            totalQuestionAnswers = qaCount,
+            countByCategory = catCounts,
+        )
+    }
+
+    fun listRecentVerificationAHashes(limit: Int = 12): List<String> {
+        val out = ArrayList<String>()
+        readableDatabase.rawQuery(
+            "SELECT screenshot_ahash FROM life_ledger_entries WHERE entry_type = 'verify_10m' AND screenshot_ahash != '' ORDER BY created_at DESC LIMIT ?",
+            arrayOf(limit.coerceIn(1, 30).toString()),
+        ).use { c ->
+            while (c.moveToNext()) out.add(c.getString(0))
+        }
+        return out
+    }
+
+    fun lastVerificationWallMs(): Long {
+        readableDatabase.rawQuery(
+            "SELECT MAX(created_at) FROM verification_units WHERE day = ?",
+            arrayOf(todayKey()),
+        ).use { c ->
+            return if (c.moveToFirst()) c.getLong(0) else 0L
+        }
+    }
+
+    fun addProactiveQuestion(questionText: String, source: String = "gemini"): String {
+        val clean = questionText.trim().take(180)
+        if (clean.length < 4) return ""
+        val now = System.currentTimeMillis()
+        val id = "pq_${now.toString(36)}_${(Math.random() * 9999).toInt()}"
+        val cv = ContentValues().apply {
+            put("id", id)
+            put("question_text", clean)
+            put("source", source.trim().take(32))
+            put("answered_text", "")
+            put("status", "open")
+            put("created_at", now)
+            put("answered_at", 0L)
+        }
+        writableDatabase.insertWithOnConflict("gemini_proactive_questions", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+        return id
+    }
+
+    fun listOpenProactiveQuestions(limit: Int = 8): List<ProactiveQuestionRow> {
+        val out = ArrayList<ProactiveQuestionRow>()
+        readableDatabase.rawQuery(
+            "SELECT id, question_text, source, answered_text, status, created_at, answered_at FROM gemini_proactive_questions WHERE status = 'open' ORDER BY created_at DESC LIMIT ?",
+            arrayOf(limit.coerceIn(1, 30).toString()),
+        ).use { c ->
+            while (c.moveToNext()) {
+                out.add(
+                    ProactiveQuestionRow(
+                        id = c.getString(0),
+                        questionText = c.getString(1),
+                        source = c.getString(2),
+                        answeredText = c.getString(3),
+                        status = c.getString(4),
+                        createdAt = c.getLong(5),
+                        answeredAt = c.getLong(6),
+                    ),
+                )
+            }
+        }
+        return out
+    }
+
+    fun answerProactiveQuestion(id: String, answer: String, questionPrompt: String) {
+        val now = System.currentTimeMillis()
+        val cleanAns = answer.trim().take(400)
+        if (cleanAns.isEmpty()) return
+        writableDatabase.execSQL(
+            "UPDATE gemini_proactive_questions SET answered_text = ?, status = 'answered', answered_at = ? WHERE id = ?",
+            arrayOf<Any>(cleanAns, now, id),
+        )
+        insertLifeLedgerEntry(
+            entryType = LedgerEntryType.QUESTION_ANSWER,
+            category = LedgerCategory.REVIEW,
+            title = questionPrompt.take(70),
+            doneSlot = cleanAns,
+            nowWallMs = now,
+        )
+    }
+
     companion object {
         private const val DB_NAME = "yumao_v7.db"
-        private const val DB_VERSION = 7
+        private const val DB_VERSION = 8
 
         @Volatile private var instance: YumaoDb? = null
 

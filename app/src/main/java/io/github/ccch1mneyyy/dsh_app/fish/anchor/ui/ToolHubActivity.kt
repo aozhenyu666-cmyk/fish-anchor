@@ -50,6 +50,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UsageModels
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.CampaignRow
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorA11yService
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorGuardianService
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.BridgeProbeResult
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.EntertainmentFreezeController
@@ -137,6 +138,7 @@ class ToolHubActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        AnchorA11yService.ownUiResumed = true
         if (appliedThemeSig != ClaudeTheme.activeThemeSignature(this)) {
             recreate()
             return
@@ -148,6 +150,11 @@ class ToolHubActivity : Activity() {
             bridgeProbeAutoTriggered = false
         }
         render()
+    }
+
+    override fun onPause() {
+        AnchorA11yService.ownUiResumed = false
+        super.onPause()
     }
 
     @Suppress("DEPRECATION")
@@ -1510,7 +1517,7 @@ class ToolHubActivity : Activity() {
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.15f).apply { marginEnd = dp(6) },
         )
         defBtnRow.addView(
-            ClaudeTheme.makeStoneButton(this, dark, "🔑 闲鱼办事(3-5m)").apply {
+            ClaudeTheme.makeStoneButton(this, dark, "🔑 生活刚需限时(3-5m)").apply {
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                 setOnClickListener { MicroPassSheetHelper.showDialog(this@ToolHubActivity) { render() } }
             },

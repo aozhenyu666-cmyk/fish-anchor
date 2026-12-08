@@ -15,6 +15,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.QueuedAiPush
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RealWorldTaskEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.overlay.WindowOverlayGuard
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FeaturePushActivity
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.ProactivePopupActivity
 import java.util.Calendar
@@ -124,7 +125,9 @@ object ProactivePushRouter {
         RefreezeAlarmReceiver.triggerGentleChimeAndVibrate(app)
         RefreezeAlarmReceiver.postPopupNotification(app, notifTitle, reasonText, launchIntent)
 
-        if (RefreezeAlarmReceiver.canDrawOverlays(app)) {
+        if (WindowOverlayGuard.canRenderOverlay(app)) {
+            WindowOverlayGuard.showProactivePromptOverlay(app, notifTitle, reasonText)
+        } else if (RefreezeAlarmReceiver.canDrawOverlays(app)) {
             runCatching { app.startActivity(launchIntent) }
         }
     }

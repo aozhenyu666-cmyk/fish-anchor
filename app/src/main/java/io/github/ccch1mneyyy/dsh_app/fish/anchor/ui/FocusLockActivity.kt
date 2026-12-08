@@ -25,6 +25,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.FeaturePushStage
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TailscaleBridgeProtocol
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorA11yService
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.EntertainmentFreezeController
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.GeminiLiveProbe
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.MicroBlockService
@@ -87,6 +88,7 @@ class FocusLockActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        AnchorA11yService.ownUiResumed = true
         if (appliedThemeSig != ClaudeTheme.activeThemeSignature(this)) {
             recreate()
             return
@@ -96,6 +98,7 @@ class FocusLockActivity : Activity() {
     }
 
     override fun onPause() {
+        AnchorA11yService.ownUiResumed = false
         main.removeCallbacks(ticker)
         super.onPause()
     }
@@ -391,7 +394,7 @@ class FocusLockActivity : Activity() {
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.15f).apply { marginEnd = dp(8) },
         )
         proofRow.addView(
-            ClaudeTheme.makeStoneButton(this, dark, "🔑 闲鱼办事(3-5m)").apply {
+            ClaudeTheme.makeStoneButton(this, dark, "🔑 生活刚需限时(3-5m)").apply {
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
                 setOnClickListener {
                     MicroPassSheetHelper.showDialog(this@FocusLockActivity) {

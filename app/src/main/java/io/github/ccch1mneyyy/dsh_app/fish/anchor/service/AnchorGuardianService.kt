@@ -10,6 +10,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -19,10 +21,14 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.R
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AccountabilityEscalator
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.FeaturePushStage
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GovernanceRules
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LiveCompanionEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LiveHeartbeatDecision
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveCardEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveCardKind
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.overlay.WindowOverlayGuard
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.MainActivity
 import java.util.Calendar
 import java.util.TimeZone
@@ -58,6 +64,74 @@ class AnchorGuardianService : Service() {
             }
         }
     }
+
+    private val liveHeartbeat = object : Runnable {
+        override fun run() {
+            if (!YumaoPrefs.guardianEnabled(this@AnchorGuardianService)) return
+            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+            val interactive = pm?.isInteractive ?: true
+            EntertainmentFreezeController.checkAndEnforceOverdueRefreeze(this@AnchorGuardianService)
+            if (interactive && YumaoPrefs.floatingCapsuleEnabled(this@AnchorGuardianService)) {
+                WindowOverlayGuard.showOrUpdateCapsule(this@AnchorGuardianService)
+            }
+            if (interactive && YumaoPrefs.liveCompanionEnabled(this@AnchorGuardianService)) {
+                bgExec.execute { runLiveHeartbeatTick(System.currentTimeMillis()) }
+            }
+            main.postDelayed(this, LIVE_TICK_INTERVAL_MS)
+        }
+    }
+
+    private fun runLiveHeartbeatTick(now: Long) {
+        val snap = runCatching { GeminiLiveProbe.collectSnapshotSync(this) }.getOrNull()
+        val liveOn = LiveCompanionEngine.isLiveReallyOnline(
+            audioInComm = snap?.audioInComm == true,
+            hasLiveNotification = AnchorLiveNotifListener.liveNotificationActive,
+            hasFloatingLiveOrShareChip = AnchorA11yService.latestShareChipActive || AnchorA11yService.latestGeminiFloatingLive,
+        )
+        AnchorA11yService.latestLiveOnline = liveOn
+        if (liveOn) {
+            YumaoPrefs.addTodayLiveOnlineSec(this, 15)
+            val prevVoice = YumaoPrefs.lastVoiceActivityWallMs(this)
+            if (prevVoice <= 0L) {
+                YumaoPrefs.setLastVoiceActivityWallMs(this, now)
+            } else {
+                val headset = isHeadsetConnected()
+                val decision = LiveCompanionEngine.decideSilenceHeartbeat(
+                    nowMs = now,
+                    liveOnline = true,
+                    lastVoiceOrAudioActiveMs = prevVoice,
+                    lastHeartbeatMs = YumaoPrefs.lastHeartbeatSpokenWallMs(this),
+                    headsetConnected = headset,
+                )
+                when (decision) {
+                    is LiveHeartbeatDecision.SPEAK_SHORT_KEEPALIVE -> {
+                        YumaoPrefs.setLastHeartbeatSpokenWallMs(this, now)
+                        YumaoVoiceSpeaker.speak(this, decision.phrase, forceEvenIfQuiet = true)
+                    }
+                    is LiveHeartbeatDecision.HEADSET_WHISPER -> {
+                        YumaoPrefs.setLastHeartbeatSpokenWallMs(this, now)
+                        YumaoVoiceSpeaker.speak(this, decision.phrase, forceEvenIfQuiet = true)
+                    }
+                    LiveHeartbeatDecision.NONE -> {}
+                }
+            }
+        } else {
+            YumaoPrefs.setLastVoiceActivityWallMs(this, 0L)
+            if (AnchorA11yService.latestFrontPackage == ProtectedAppPolicy.GEMINI_PACKAGE) {
+                YumaoPrefs.addTodayGeminiTextUsedSec(this, 15)
+            }
+        }
+    }
+
+    private fun isHeadsetConnected(): Boolean = runCatching {
+        val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false
+        am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any {
+            it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
+        }
+    }.getOrDefault(false)
 
     private val periodicCheck = object : Runnable {
         override fun run() {
@@ -113,13 +187,19 @@ class AnchorGuardianService : Service() {
             startForeground(NOTIF_ID, notif)
         }
         main.removeCallbacks(periodicCheck)
+        main.removeCallbacks(liveHeartbeat)
         main.postDelayed(periodicCheck, 20_000L)
+        main.postDelayed(liveHeartbeat, LIVE_TICK_INTERVAL_MS)
+        if (YumaoPrefs.floatingCapsuleEnabled(this)) {
+            WindowOverlayGuard.showOrUpdateCapsule(this)
+        }
         return START_STICKY
     }
 
     override fun onDestroy() {
         isRunningFlag.set(false)
         main.removeCallbacks(periodicCheck)
+        main.removeCallbacks(liveHeartbeat)
         if (receiverRegistered) {
             runCatching { unregisterReceiver(screenReceiver) }
             receiverRegistered = false
@@ -365,6 +445,7 @@ class AnchorGuardianService : Service() {
         private const val CHANNEL_ID = "yumao_guardian_channel"
         private const val NOTIF_ID = 7309
         private const val CHECK_INTERVAL_MS = 3 * 60_000L
+        private const val LIVE_TICK_INTERVAL_MS = 15_000L
         private val isRunningFlag = AtomicBoolean(false)
 
         fun isRunning(): Boolean = isRunningFlag.get()
