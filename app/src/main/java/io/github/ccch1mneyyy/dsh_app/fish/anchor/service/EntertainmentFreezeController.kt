@@ -9,6 +9,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DefensiveLockContext
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DefensiveLockDecision
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DefensiveVerificationEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchOutcome
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.FocusArbiterEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
@@ -77,10 +78,12 @@ object EntertainmentFreezeController {
             onDone?.invoke(false, lastStatus)
             return
         }
-        val targets = ProtectedAppPolicy.sanitizeFreezeTargets(
-            configuredBlacklist = YumaoPrefs.blacklistPackages(app) + YumaoPrefs.lifeUtilityPackages(app),
+        val targets = FocusArbiterEngine.sanitizeTier3OnlyFreezeTargets(
+            blacklistPackages = YumaoPrefs.blacklistPackages(app),
+            lifeUtilityPackages = YumaoPrefs.lifeUtilityPackages(app),
+            studyWorkPackages = YumaoPrefs.studyToolPackages(app),
+            extraSafePackages = YumaoPrefs.extraSafePackages(app),
             ownPackage = app.packageName,
-            extraSafePkgs = YumaoPrefs.extraSafePackages(app) + YumaoPrefs.studyToolPackages(app),
         )
         if (targets.isEmpty()) {
             lastStatus = "娱乐黑名单为空"
@@ -137,10 +140,12 @@ object EntertainmentFreezeController {
             return
         }
 
-        val allTargets = ProtectedAppPolicy.sanitizeFreezeTargets(
-            configuredBlacklist = YumaoPrefs.blacklistPackages(app) + YumaoPrefs.lifeUtilityPackages(app),
+        val allTargets = FocusArbiterEngine.sanitizeTier3OnlyFreezeTargets(
+            blacklistPackages = YumaoPrefs.blacklistPackages(app),
+            lifeUtilityPackages = YumaoPrefs.lifeUtilityPackages(app),
+            studyWorkPackages = YumaoPrefs.studyToolPackages(app),
+            extraSafePackages = YumaoPrefs.extraSafePackages(app),
             ownPackage = app.packageName,
-            extraSafePkgs = YumaoPrefs.extraSafePackages(app) + YumaoPrefs.studyToolPackages(app),
         )
         val otherTargets = allTargets.filterNot { it == targetPkg }
         exec.execute {
@@ -176,10 +181,12 @@ object EntertainmentFreezeController {
             return
         }
         val safeMin = minutes.coerceIn(1, 45)
-        val targets = ProtectedAppPolicy.sanitizeFreezeTargets(
-            configuredBlacklist = YumaoPrefs.blacklistPackages(app) + YumaoPrefs.lifeUtilityPackages(app),
+        val targets = FocusArbiterEngine.sanitizeTier3OnlyFreezeTargets(
+            blacklistPackages = YumaoPrefs.blacklistPackages(app),
+            lifeUtilityPackages = YumaoPrefs.lifeUtilityPackages(app),
+            studyWorkPackages = YumaoPrefs.studyToolPackages(app),
+            extraSafePackages = YumaoPrefs.extraSafePackages(app),
             ownPackage = app.packageName,
-            extraSafePkgs = YumaoPrefs.extraSafePackages(app) + YumaoPrefs.studyToolPackages(app),
         )
         val untilWall = System.currentTimeMillis() + safeMin * 60_000L
         exec.execute {
@@ -210,6 +217,14 @@ object EntertainmentFreezeController {
             WindowOverlayGuard.showOrUpdateCapsule(app)
             freezeBlacklist(app, "overdue_refreeze_recovery")
         }
+    }
+
+    fun unsuspendTier2AndStudyIfNeeded(context: Context, onDone: ((Boolean, String) -> Unit)? = null) {
+        val app = context.applicationContext ?: context
+        val releasePkgs = (YumaoPrefs.lifeUtilityPackages(app) + YumaoPrefs.studyToolPackages(app) + YumaoPrefs.extraSafePackages(app))
+            .distinct()
+            .filterNot { it in YumaoPrefs.blacklistPackages(app) }
+        unsuspendSpecificPackages(app, releasePkgs, "tier2_calibrate", onDone)
     }
 
     fun unsuspendSpecificPackages(

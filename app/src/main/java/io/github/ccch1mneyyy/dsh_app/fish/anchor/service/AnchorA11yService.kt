@@ -7,6 +7,9 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Path
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
@@ -29,6 +32,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.overlay.WindowOverlayGuard
  * - Supports Gemini Text Homepage, Screen Share, and Guided Vision ("随行视界") companion tracking.
  */
 class AnchorA11yService : AccessibilityService() {
+    private val main = Handler(Looper.getMainLooper())
     private val circuitBreaker = InterceptCircuitBreaker()
     private val hoppingDetector = AppHoppingDetector()
     @Volatile private var detectedHomes: Set<String> = emptySet()
@@ -37,14 +41,52 @@ class AnchorA11yService : AccessibilityService() {
     @Volatile private var lastBlockedPkg: String = ""
     @Volatile private var lastBlockedAtMs: Long = 0L
 
+    private val arbiterWatchdog = object : Runnable {
+        override fun run() {
+            val app = applicationContext ?: this@AnchorA11yService
+            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+            val interactive = pm?.isInteractive ?: true
+            lastWatchdogTickMs = System.currentTimeMillis()
+            if (!interactive) {
+                main.postDelayed(this, 5_000L)
+                return
+            }
+            val now = lastWatchdogTickMs
+            EntertainmentFreezeController.checkAndEnforceOverdueRefreeze(app)
+            val flipUntil = YumaoPrefs.silentFlipUntilWallMs(app)
+            if (flipUntil > 0L && now >= flipUntil) {
+                YumaoPrefs.setSilentFlipUntilWallMs(app, 0L)
+                YumaoPrefs.resetConsecutiveLockHits(app)
+            }
+            val needsWatch = !ownUiResumed && YumaoPrefs.a11yGuardEnabled(app) && (
+                YumaoPrefs.companionEnforced(app) ||
+                    YumaoPrefs.tempUnfreezeUntilWallMs(app) > now ||
+                    YumaoPrefs.microBlockEndWallMs(app) > now ||
+                    YumaoPrefs.silentFlipUntilWallMs(app) > now
+                )
+            if (needsWatch) {
+                val activePkg = runCatching { rootInActiveWindow?.packageName?.toString()?.trim() }.getOrNull()
+                if (!activePkg.isNullOrEmpty() && activePkg != app.packageName && !isInputMethodPackage(activePkg)) {
+                    latestFrontPackage = activePkg
+                }
+                scanLiveSignals(force = false)
+                evaluateAndEnforce(app, now, fromWatchdog = true)
+            }
+            main.postDelayed(this, 2_000L)
+        }
+    }
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        watchdogAlive = true
         val app = applicationContext ?: this
         detectedHomes = resolveInstalledHomePackages(app)
         AnchorLiveSignalSensor.ensureWatchers(app)
         AnchorGuardianService.startIfEnabled(app)
         WindowOverlayGuard.showOrUpdateCapsule(app)
+        main.removeCallbacks(arbiterWatchdog)
+        main.postDelayed(arbiterWatchdog, 2_000L)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -75,23 +117,36 @@ class AnchorA11yService : AccessibilityService() {
         }
 
         if (!YumaoPrefs.a11yGuardEnabled(app)) return
+        evaluateAndEnforce(app, nowWall, fromWatchdog = false)
+    }
+
+    private fun evaluateAndEnforce(app: Context, nowWall: Long, fromWatchdog: Boolean) {
         val front = latestFrontPackage ?: return
 
-        // Debounce same-window spam (<220ms) while preserving immediate dismissal if switching into own UI
-        if (!ownUiResumed && (nowWall - lastArbiterEvalMs) < 220L && WindowOverlayGuard.isInterceptShowing()) {
+        // Debounce same-window spam (<220ms) while keeping watchdog responsive every 2s
+        if (!ownUiResumed && !fromWatchdog && (nowWall - lastArbiterEvalMs) < 220L && WindowOverlayGuard.isInterceptShowing()) {
             return
         }
         lastArbiterEvalMs = nowWall
 
         val hw = AnchorLiveSignalSensor.collectSync(app)
-        latestLiveOnline = hw.effectiveMicOrVoice || hw.effectiveScreenShare || hw.effectiveCamera
+        latestLiveOnline = hw.effectiveMicOrVoice || hw.effectiveScreenShare || hw.effectiveCamera || latestGuidedVisionOverlay
 
         val ignoredForHop = detectedHomes + ProtectedAppPolicy.GEMINI_PACKAGES + setOf(app.packageName, "com.android.systemui")
-        val (hopped, hopCount) = hoppingDetector.recordForeground(front, ignoredForHop, nowWall)
+        val (hopped, hopCount) = if (fromWatchdog) {
+            false to 0
+        } else {
+            hoppingDetector.recordForeground(front, ignoredForHop, nowWall)
+        }
 
         val microEnd = YumaoPrefs.microBlockEndWallMs(app)
         val focusRunning = microEnd > nowWall
         val lockDec = EntertainmentFreezeController.evaluateCurrentDefensiveLock(app)
+        val persistedFlipUntil = YumaoPrefs.silentFlipUntilWallMs(app)
+        if (persistedFlipUntil > 0L && nowWall >= persistedFlipUntil) {
+            YumaoPrefs.setSilentFlipUntilWallMs(app, 0L)
+            YumaoPrefs.resetConsecutiveLockHits(app)
+        }
 
         val ctx = ArbiterContext(
             frontPackage = front,
@@ -120,6 +175,8 @@ class AnchorA11yService : AccessibilityService() {
             hoppingDriftDetected = hopped,
             recentHopCount = hopCount,
             consecutiveLockHits = YumaoPrefs.consecutiveLockHits(app),
+            silentFlipUntilMs = YumaoPrefs.silentFlipUntilWallMs(app),
+            guidedVisionOverlayActive = latestGuidedVisionOverlay,
             nowMs = nowWall,
         )
 
@@ -164,10 +221,13 @@ class AnchorA11yService : AccessibilityService() {
                     WindowOverlayGuard.dismissInterceptOverlays()
                     return
                 }
-                if (lastBlockedPkg != front || (nowWall - lastBlockedAtMs) > 6_000L) {
+                if (!fromWatchdog && (lastBlockedPkg != front || (nowWall - lastBlockedAtMs) > 6_000L)) {
                     lastBlockedPkg = front
                     lastBlockedAtMs = nowWall
                     YumaoPrefs.incrementConsecutiveLockHits(app)
+                }
+                if (decision.forceSilentFlipSec > 0 && YumaoPrefs.silentFlipUntilWallMs(app) <= nowWall) {
+                    YumaoPrefs.setSilentFlipUntilWallMs(app, nowWall + decision.forceSilentFlipSec * 1000L)
                 }
                 val label = resolveLabel(app, front)
                 WindowOverlayGuard.showHardInterceptOverlay(
@@ -184,6 +244,8 @@ class AnchorA11yService : AccessibilityService() {
     override fun onInterrupt() = Unit
 
     override fun onDestroy() {
+        watchdogAlive = false
+        main.removeCallbacks(arbiterWatchdog)
         if (instance === this) instance = null
         super.onDestroy()
     }
@@ -217,6 +279,7 @@ class AnchorA11yService : AccessibilityService() {
         val wins = runCatching { windows }.getOrNull().orEmpty()
         var shareFound = false
         var floatingGemini = false
+        var guidedVisionFound = false
         try {
             for (w in wins) {
                 val root = runCatching { w.root }.getOrNull() ?: continue
@@ -225,13 +288,19 @@ class AnchorA11yService : AccessibilityService() {
                     val isGemini = pkg == ProtectedAppPolicy.GEMINI_PACKAGE || pkg == ProtectedAppPolicy.GOOGLE_LIVE_HOST_PACKAGE
                     if (isGemini && (w.type == AccessibilityWindowInfo.TYPE_SYSTEM || pkg != latestFrontPackage)) {
                         val txt = collectCompactText(root)
-                        if (txt.contains("live", ignoreCase = true) || txt.contains("静音") || txt.contains("结束") || txt.contains("随行")) {
+                        if (txt.contains("随行视界") || txt.contains("引导视界")) {
+                            guidedVisionFound = true
+                            floatingGemini = true
+                        } else if (txt.contains("live", ignoreCase = true) || txt.contains("静音") || txt.contains("结束")) {
                             floatingGemini = true
                         }
                     } else if (pkg == "com.android.systemui" || pkg == "android") {
                         val txt = collectCompactText(root)
                         if (txt.contains("屏幕共享") || txt.contains("正在投屏") || txt.contains("sharing screen", ignoreCase = true)) {
                             shareFound = true
+                        }
+                        if (txt.contains("随行视界")) {
+                            guidedVisionFound = true
                         }
                     }
                 } finally {
@@ -245,6 +314,7 @@ class AnchorA11yService : AccessibilityService() {
         }
         latestShareChipActive = shareFound
         latestGeminiFloatingLive = floatingGemini
+        latestGuidedVisionOverlay = guidedVisionFound
     }
 
     private fun collectCompactText(node: AccessibilityNodeInfo?, depth: Int = 0): String {
@@ -296,7 +366,10 @@ class AnchorA11yService : AccessibilityService() {
         @Volatile var latestFrontPackage: String? = null
         @Volatile var latestShareChipActive: Boolean = false
         @Volatile var latestGeminiFloatingLive: Boolean = false
+        @Volatile var latestGuidedVisionOverlay: Boolean = false
         @Volatile var latestLiveOnline: Boolean = false
+        @Volatile var watchdogAlive: Boolean = false
+        @Volatile var lastWatchdogTickMs: Long = 0L
 
         fun isEnabledInSettings(context: Context): Boolean {
             if (instance != null) return true

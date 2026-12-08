@@ -17,6 +17,7 @@ import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.R
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AntiFluffValidator
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.BreakBankPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DefensiveVerificationEngine
@@ -120,7 +121,7 @@ class FocusLockActivity : Activity() {
             }
             RefreezeAlarmReceiver.postPopupNotification(
                 this,
-                "🔒 专注锁机仍在计时 · ${lockGoal.take(18)}",
+                "专注锁机仍在计时 · ${lockGoal.take(18)}",
                 "不要切去刷信息流，点此直接回到锁机台完成倒计时。",
                 lockIntent,
             )
@@ -181,9 +182,9 @@ class FocusLockActivity : Activity() {
                     main.post {
                         if (!isFinishing && ::statusPillTv.isInitialized) {
                             statusPillTv.text = if (ok) {
-                                "🔒 专注锁机守卫中 · 娱乐黑名单已压制"
+                                "专注锁机守卫中 · 娱乐黑名单已压制"
                             } else {
-                                "🔒 伴侣专注锁机中（请自觉勿碰黑名单）"
+                                "伴侣专注锁机中（无障碍守卫）"
                             }
                         }
                     }
@@ -214,7 +215,7 @@ class FocusLockActivity : Activity() {
     private fun buildContent(dark: Boolean) {
         val dp = { v: Int -> ClaudeTheme.dp(this, v) }
         val root = ScrollView(this).apply {
-            setBackgroundColor(ClaudeTheme.bgColor(dark))
+            background = ClaudeTheme.canvasGradientDrawable()
             isFillViewport = true
         }
         val wrap = LinearLayout(this).apply {
@@ -227,21 +228,22 @@ class FocusLockActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
+        val profLabel = YumaoPrefs.activeWorkProfile(this).label
         statusPillTv = ClaudeTheme.makePillBadge(
             this,
-            dark,
-            if (YumaoPrefs.shizukuFreezeEnabled(this)) "🔒 专注锁机守卫中 · 正在压制黑名单" else "🔒 伴侣专注锁机中",
+            false,
+            if (YumaoPrefs.shizukuFreezeEnabled(this)) "守卫中 · $profLabel" else "专注锁机 · $profLabel",
             ClaudeTheme.signalAccent(),
         )
         topBar.addView(statusPillTv, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         voiceToggleChip = ClaudeTheme.makeGhostChip(
             this,
-            dark,
-            if (YumaoPrefs.voiceBroadcastEnabled(this)) "🔊 语音开" else "🔇 已静音",
+            false,
+            if (YumaoPrefs.voiceBroadcastEnabled(this)) "语音开" else "已静音",
         ) {
             val next = !YumaoPrefs.voiceBroadcastEnabled(this)
             YumaoPrefs.setVoiceBroadcastEnabled(this, next)
-            voiceToggleChip.text = if (next) "🔊 语音开" else "🔇 已静音"
+            voiceToggleChip.text = if (next) "语音开" else "已静音"
             if (next) {
                 YumaoVoiceSpeaker.speak(this, verdictScript, forceEvenIfQuiet = true)
             } else {
@@ -255,11 +257,17 @@ class FocusLockActivity : Activity() {
                 .apply { bottomMargin = dp(14) },
         )
 
-        val heroCard = ClaudeTheme.makeCard(this, dark)
-        heroCard.addView(ClaudeTheme.makeEyebrow(this, dark, "ACTIVE FOCUS LOCK · 死守目标"))
+        val heroCard = ClaudeTheme.makePorcelainCard(this, tintedMist = true)
+        val lockHeaderRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        lockHeaderRow.addView(ClaudeTheme.makeCeramicIconWell(this, R.drawable.ic_v10_lock, ClaudeTheme.sapphire()), LinearLayout.LayoutParams(dp(30), dp(30)).apply { marginEnd = dp(8) })
+        lockHeaderRow.addView(ClaudeTheme.makeEyebrow(this, false, "ACTIVE FOCUS LOCK · 白名单已收窄：$profLabel"))
+        heroCard.addView(lockHeaderRow)
         heroCard.addView(
-            ClaudeTheme.makeDisplayTitle(this, dark, lockGoal, 21f).apply {
-                setPadding(0, dp(4), 0, dp(10))
+            ClaudeTheme.makeDisplayTitle(this, false, lockGoal, 21f).apply {
+                setPadding(0, dp(8), 0, dp(10))
             },
         )
 
@@ -269,7 +277,7 @@ class FocusLockActivity : Activity() {
             typeface = ClaudeTheme.monoBoldTypeface()
             letterSpacing = -0.02f
             gravity = Gravity.CENTER
-            setTextColor(ClaudeTheme.inkPrimary(dark))
+            setTextColor(ClaudeTheme.inkPrimary(false))
             setPadding(0, dp(6), 0, dp(6))
         }
         heroCard.addView(countdownTv)
@@ -287,14 +295,14 @@ class FocusLockActivity : Activity() {
                 .apply { topMargin = dp(4); bottomMargin = dp(12) },
         )
 
-        subStatsTv = ClaudeTheme.makeMutedText(this, dark, "已专注 0m · 完工奖 +5m 放风", 12.5f).apply {
+        subStatsTv = ClaudeTheme.makeMutedText(this, false, "已专注 0m · 完工奖 +5m 放风", 12.5f).apply {
             typeface = ClaudeTheme.monoBoldTypeface()
             gravity = Gravity.CENTER
         }
         heroCard.addView(subStatsTv)
 
-        val verdictCard = ClaudeTheme.makeBodyText(this, dark, "🗣 裁决指令：$verdictScript", 13.5f).apply {
-            background = ClaudeTheme.softCardDrawable(this@FocusLockActivity, dark, 12)
+        val verdictCard = ClaudeTheme.makeBodyText(this, false, "裁决指令：$verdictScript", 13.5f).apply {
+            background = ClaudeTheme.softCardDrawable(this@FocusLockActivity, false, 12)
             setPadding(dp(12), dp(10), dp(12), dp(10))
             setOnClickListener {
                 YumaoVoiceSpeaker.speak(this@FocusLockActivity, verdictScript, forceEvenIfQuiet = true)
@@ -311,12 +319,13 @@ class FocusLockActivity : Activity() {
         activePanel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
         // Study Whitelist Exclusive Quick Dock (Safe launch during lock without escape penalty)
-        val wlCard = ClaudeTheme.makeCard(this, dark)
-        wlCard.addView(ClaudeTheme.makeEyebrow(this, dark, "STUDY WHITELIST · 锁机专用安全直达区").apply { setPadding(0, 0, 0, dp(6)) })
+        val wlCard = ClaudeTheme.makePorcelainCard(this)
+        wlCard.addView(ClaudeTheme.makeEyebrow(this, false, "锁机专用安全直达区").apply { setPadding(0, 0, 0, dp(6)) })
         wlCard.addView(
-            ClaudeTheme.makeTerracottaButton(this, "🤖 进 Gemini Live 查题/语音（宪章白名单免罚）").apply {
+            ClaudeTheme.makeTerracottaButton(this, "进 Gemini 随行伴航（宪章白名单免罚）").apply {
                 setOnClickListener {
                     authorizedExit = true
+                    YumaoPrefs.armConnectingProtectWindow(this@FocusLockActivity, 25)
                     YumaoPrefs.setLastAllowedLockExitWallMs(this@FocusLockActivity, System.currentTimeMillis())
                     val (_, msg) = GeminiLiveProbe.launchGeminiApp(this@FocusLockActivity, copyBriefFirst = true)
                     Toast.makeText(this@FocusLockActivity, "$msg（锁机计时仍在后台运行）", Toast.LENGTH_LONG).show()
@@ -364,7 +373,7 @@ class FocusLockActivity : Activity() {
             }
             dockEntries.forEachIndexed { idx, (lbl, act) ->
                 val targetRow = if (idx < 3) dockRow1 else dockRow2
-                val chip = ClaudeTheme.makeGhostChip(this, dark, "📚 $lbl") { act() }
+                val chip = ClaudeTheme.makeGhostChip(this, false, lbl) { act() }
                 targetRow.addView(
                     chip,
                     LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
@@ -383,18 +392,23 @@ class FocusLockActivity : Activity() {
 
         val proofRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         proofRow.addView(
-            ClaudeTheme.makeStoneButton(this, dark, "📸 交 10m 截图/交流验收").apply {
+            ClaudeTheme.makeStoneButton(this, false, "交 10m 极简验收").apply {
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
                 setOnClickListener {
                     authorizedExit = true
                     YumaoPrefs.setLastAllowedLockExitWallMs(this@FocusLockActivity, System.currentTimeMillis())
-                    startActivity(Intent(this@FocusLockActivity, VerificationSubmitActivity::class.java))
+                    startActivity(
+                        Intent(this@FocusLockActivity, VerificationSubmitActivity::class.java).apply {
+                            putExtra(VerificationSubmitActivity.EXTRA_PREFILL_NOTE, lockGoal)
+                            putExtra(VerificationSubmitActivity.EXTRA_TARGET_STAR_ID, YumaoPrefs.activeFocusSliceStarNodeId(this@FocusLockActivity))
+                        },
+                    )
                 }
             },
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.15f).apply { marginEnd = dp(8) },
         )
         proofRow.addView(
-            ClaudeTheme.makeStoneButton(this, dark, "🔑 生活刚需限时(3-5m)").apply {
+            ClaudeTheme.makeStoneButton(this, false, "刚需限时 (3-5m)").apply {
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
                 setOnClickListener {
                     MicroPassSheetHelper.showDialog(this@FocusLockActivity) {
@@ -413,14 +427,14 @@ class FocusLockActivity : Activity() {
 
         val actRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         actRow.addView(
-            ClaudeTheme.makeStoneButton(this, dark, "✅ 提前完工交卷").apply {
+            ClaudeTheme.makeStoneButton(this, false, "提前完工交卷").apply {
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                 setOnClickListener { showEarlyFinishSheet() }
             },
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) },
         )
         actRow.addView(
-            ClaudeTheme.makeStoneButton(this, dark, "⚠ 申请破锁 (-5m)").apply {
+            ClaudeTheme.makeStoneButton(this, false, "申请破锁 (-5m)").apply {
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                 setTextColor(ClaudeTheme.errRed())
                 setOnClickListener { showBreakoutPenaltySheet() }
@@ -431,20 +445,20 @@ class FocusLockActivity : Activity() {
         wrap.addView(activePanel)
 
         // Completion Panel (shown when countdown finishes or early deliverable accepted)
-        donePanel = ClaudeTheme.makeCard(this, dark).apply { visibility = View.GONE }
-        donePanel.addView(ClaudeTheme.makeSectionTitle(this, dark, "🎉 本轮锁机验收通过"))
-        doneSummaryTv = ClaudeTheme.makeBodyText(this, dark, "", 14f).apply {
+        donePanel = ClaudeTheme.makePorcelainCard(this, tintedMist = true).apply { visibility = View.GONE }
+        donePanel.addView(ClaudeTheme.makeSectionTitle(this, false, "本轮锁机验收通过 · 已自动勾销切片"))
+        doneSummaryTv = ClaudeTheme.makeBodyText(this, false, "", 14f).apply {
             setPadding(0, 0, 0, dp(12))
         }
         donePanel.addView(doneSummaryTv)
         donePanel.addView(
-            ClaudeTheme.makeTerracottaButton(this, "🏦 去放风金库兑换休息 / 申报单 App").apply {
+            ClaudeTheme.makeTerracottaButton(this, "立即进 10m 硬验收（带入本切片 & 点亮星图）").apply {
                 setOnClickListener {
                     authorizedExit = true
                     startActivity(
-                        Intent(this@FocusLockActivity, FeaturePushActivity::class.java).apply {
-                            putExtra(FeaturePushActivity.EXTRA_STAGE, FeaturePushStage.BREAK_BANK_VAULT.code)
-                            putExtra(FeaturePushActivity.EXTRA_TRIGGER_REASON, "锁机完工入账 · 现场核验兑换")
+                        Intent(this@FocusLockActivity, VerificationSubmitActivity::class.java).apply {
+                            putExtra(VerificationSubmitActivity.EXTRA_PREFILL_NOTE, lockGoal)
+                            putExtra(VerificationSubmitActivity.EXTRA_TARGET_STAR_ID, YumaoPrefs.activeFocusSliceStarNodeId(this@FocusLockActivity))
                         },
                     )
                     finish()
@@ -455,7 +469,7 @@ class FocusLockActivity : Activity() {
         )
         val doneRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         doneRow.addView(
-            ClaudeTheme.makeStoneButton(this, dark, "🔒 再连开 20m").apply {
+            ClaudeTheme.makeStoneButton(this, false, "再连开 20m").apply {
                 setOnClickListener {
                     completedSettled = false
                     donePanel.visibility = View.GONE
@@ -543,6 +557,11 @@ class FocusLockActivity : Activity() {
                 if (customTaskId.isNotBlank()) {
                     db.markCustomTaskCompletedToday(customTaskId)
                 }
+                val sliceId = YumaoPrefs.activeFocusSliceId(this)
+                if (sliceId.isNotBlank()) {
+                    db.markPlanSliceDone(sliceId, true)
+                    YumaoPrefs.setActiveFocusSliceId(this, "")
+                }
                 RefreezeAlarmReceiver.triggerGentleChimeAndVibrate(this)
                 YumaoVoiceSpeaker.speak(this, "恭喜，${lockDurMin}分钟专注锁机全部完成！放风金库入账${reward}分钟。")
             }
@@ -604,6 +623,11 @@ class FocusLockActivity : Activity() {
                             if (customTaskId.isNotBlank()) {
                                 db.markCustomTaskCompletedToday(customTaskId)
                             }
+                            val sliceId = YumaoPrefs.activeFocusSliceId(this@FocusLockActivity)
+                            if (sliceId.isNotBlank()) {
+                                db.markPlanSliceDone(sliceId, true)
+                                YumaoPrefs.setActiveFocusSliceId(this@FocusLockActivity, "")
+                            }
                             YumaoVoiceSpeaker.speak(this@FocusLockActivity, "已收到实推进度，奖励${reward}分钟放风存款。")
                             activePanel.visibility = View.GONE
                             donePanel.visibility = View.VISIBLE
@@ -621,7 +645,7 @@ class FocusLockActivity : Activity() {
         val elapsedSec = ((System.currentTimeMillis() - lockStartWallMs) / 1000L).toInt().coerceAtLeast(1)
         ClaudeTheme.makeBottomSheetDialog(
             this,
-            title = "⚠ 破锁撤退裁决（罚扣 -5m 存款）",
+            title = "破锁撤退裁决（罚扣 -5m 存款）",
             subtitle = "倒计时未到不得免费退出；若确有突发急事，写明具体原因后记录破锁档案",
         ) { col, dialog ->
             val et = ClaudeTheme.makeEditText(this, dark, "写明真实中断原因（如：家人来电需下楼取快递，≥8字）").apply {
@@ -659,7 +683,7 @@ class FocusLockActivity : Activity() {
                             bankDeltaMin = -5,
                             verdictText = reason,
                         )
-                        db.saveMemory("fragment", "⚠️ 锁机破锁罚扣 -5m", "已坚持 ${elapsedSec / 60}m，破锁原因：$reason（余 ${newBal}m）")
+                        db.saveMemory("fragment", "锁机破锁罚扣 -5m", "已坚持 ${elapsedSec / 60}m，破锁原因：$reason（余 ${newBal}m）")
                         YumaoVoiceSpeaker.speak(this@FocusLockActivity, "已记录破锁并扣除5分钟放风存款，办完急事立刻回来补齐。")
                         YumaoPrefs.setLastAllowedLockExitWallMs(this@FocusLockActivity, System.currentTimeMillis())
                         Toast.makeText(this@FocusLockActivity, "已破锁并罚扣 -5m（余 ${newBal}m）", Toast.LENGTH_LONG).show()

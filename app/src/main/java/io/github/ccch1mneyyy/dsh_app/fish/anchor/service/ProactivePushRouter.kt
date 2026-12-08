@@ -6,6 +6,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AgentProtocol
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchOutcome
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.FeaturePushDeck
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.FeaturePushStage
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.FocusArbiterEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveCardEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveCardKind
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PushContext
@@ -117,16 +118,31 @@ object ProactivePushRouter {
 
         val launchIntent = buildLaunchIntent(app, decision, reasonText, depositBonusMin, rescueMode, debriefMode, queuedItem)
         val notifTitle = when {
-            queuedItem != null -> "⚡ 语锚 · ${queuedItem.title}"
-            decision.type == PushDestinationType.FEATURE_STAGE && decision.featureStage != null -> "⚡ 语锚 · ${decision.featureStage.label}"
-            else -> "⚡ 语锚 · 主动思考突击"
+            queuedItem != null -> "语锚 · ${queuedItem.title}"
+            decision.type == PushDestinationType.FEATURE_STAGE && decision.featureStage != null -> "语锚 · ${decision.featureStage.label}"
+            else -> "语锚 · 主动思考突击"
         }
 
-        RefreezeAlarmReceiver.triggerGentleChimeAndVibrate(app)
-        RefreezeAlarmReceiver.postPopupNotification(app, notifTitle, reasonText, launchIntent)
-
-        if (WindowOverlayGuard.canRenderOverlay(app)) {
-            WindowOverlayGuard.showRewardWheelOverlay(app)
+        val pm = app.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+        val interactive = pm?.isInteractive ?: true
+        if (interactive && WindowOverlayGuard.canRenderOverlay(app) && !AnchorA11yService.ownUiResumed) {
+            RefreezeAlarmReceiver.triggerGentleChimeAndVibrate(app)
+            val modalKind = FocusArbiterEngine.resolveContextualRewardKind(
+                stageCode = decision.featureStage?.code,
+                cognitiveKindName = decision.cognitiveKind?.name,
+                triggerReason = reasonText,
+                hasCustomPayload = queuedItem != null,
+            )
+            WindowOverlayGuard.showContextualRewardModal(
+                context = app,
+                kind = modalKind,
+                badgeOverride = "智能触达 · ${targetLabel}",
+                titleOverride = queuedItem?.title ?: targetLabel,
+                bodyOverride = queuedItem?.body ?: reasonText,
+            )
+        } else {
+            RefreezeAlarmReceiver.triggerGentleChimeAndVibrate(app)
+            RefreezeAlarmReceiver.postPopupNotification(app, notifTitle, reasonText, launchIntent)
         }
     }
 

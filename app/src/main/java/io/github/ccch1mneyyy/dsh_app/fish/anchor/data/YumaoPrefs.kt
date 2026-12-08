@@ -796,4 +796,20 @@ object YumaoPrefs {
             .apply()
         return next
     }
+
+    // ==================== V11 Persisted Silent Flip & Slice-Star Link ====================
+
+    fun silentFlipUntilWallMs(context: Context): Long =
+        prefs(context).getLong("v11_silent_flip_until_ms", 0L)
+
+    fun setSilentFlipUntilWallMs(context: Context, wallMs: Long) {
+        prefs(context).edit().putLong("v11_silent_flip_until_ms", wallMs.coerceAtLeast(0L)).apply()
+    }
+
+    fun activeFocusSliceStarNodeId(context: Context): String =
+        prefs(context).getString("v11_active_slice_star_id", "").orEmpty()
+
+    fun setActiveFocusSliceStarNodeId(context: Context, nodeId: String) {
+        prefs(context).edit().putString("v11_active_slice_star_id", nodeId.trim()).apply()
+    }
 }

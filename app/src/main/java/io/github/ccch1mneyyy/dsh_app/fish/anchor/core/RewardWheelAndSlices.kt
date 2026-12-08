@@ -109,7 +109,45 @@ data class StarScreenPoint(
     val y: Float,
 )
 
+data class PeriodChartStats(
+    val periodPrefix: String,
+    val hourlyStudyMin: List<Int>,
+    val hourlyGreyMin: List<Int>,
+    val studyMin: Int,
+    val liveMin: Int,
+    val entMin: Int,
+)
+
 object RewardWheelAndSlices {
+    fun aggregatePeriodStats(
+        prefix: String,
+        days: List<DailyUsageSummary>,
+        todayKey: String,
+        todayLiveMin: Int,
+    ): PeriodChartStats {
+        val matched = days.filter { it.day.startsWith(prefix) }
+        val hStudy = IntArray(24)
+        val hGrey = IntArray(24)
+        var sMin = 0
+        var eMin = 0
+        for (d in matched) {
+            sMin += d.studyMin
+            eMin += d.entertainmentMin
+            for (h in 0 until 24) {
+                hStudy[h] += d.hourlyStudyMin.getOrElse(h) { 0 }
+                hGrey[h] += d.hourlyGreyMin.getOrElse(h) { 0 }
+            }
+        }
+        val live = if (todayKey.startsWith(prefix)) todayLiveMin.coerceAtLeast(0) else 0
+        return PeriodChartStats(
+            periodPrefix = prefix,
+            hourlyStudyMin = hStudy.toList(),
+            hourlyGreyMin = hGrey.toList(),
+            studyMin = sMin,
+            liveMin = live,
+            entMin = eMin,
+        )
+    }
     fun pickNextRewardModal(ctx: RewardWheelContext): RewardModalKind {
         if (ctx.openProactiveQuestionsCount > 0 && ctx.rollSeed.mod(3) == 0) {
             return RewardModalKind.PROACTIVE_QA

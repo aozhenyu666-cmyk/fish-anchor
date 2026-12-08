@@ -13,6 +13,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.widget.EditText
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -49,7 +50,9 @@ class VerificationSubmitActivity : Activity() {
     private var pickedAHash: String = ""
     private var pickedModifiedWallMs: Long = 0L
     private var selectedCategory: LedgerCategory = LedgerCategory.STUDY
+    private var selectedStarId: String = ""
     private var promptSeed: Int = 0
+    private val starViews = ArrayList<Pair<String, TextView>>()
 
     private lateinit var bodyEt: EditText
     private lateinit var auditCol: LinearLayout
@@ -98,6 +101,12 @@ class VerificationSubmitActivity : Activity() {
 
         val db = YumaoDb.get(this)
         val now = System.currentTimeMillis()
+        val starNodes = db.listStarNodes().filter { it.ringLayer >= 1 }
+        val reqStar = intent?.getStringExtra(EXTRA_TARGET_STAR_ID).orEmpty().trim()
+        val prefStar = YumaoPrefs.activeFocusSliceStarNodeId(this)
+        selectedStarId = reqStar.ifBlank { prefStar }
+            .takeIf { id -> starNodes.any { it.id == id } }
+            ?: starNodes.firstOrNull()?.id.orEmpty()
         val lastMs = db.lastVerificationWallMs()
         val elapsedMin = if (lastMs > 0L) ((now - lastMs) / 60_000L).toInt() else 99
         val wallOk = lastMs == 0L || elapsedMin >= HardVerificationEngine.MIN_ELAPSED_WALL_MIN
@@ -259,6 +268,42 @@ class VerificationSubmitActivity : Activity() {
             },
         )
 
+        if (starNodes.isNotEmpty()) {
+            card.addView(ClaudeTheme.makeEyebrow(this, false, "关联「万世铭」星图节点（通过即自动加 1 格镌刻度）").apply {
+                setPadding(0, 0, 0, dp(6))
+            })
+            val starRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            starNodes.forEach { n ->
+                val tv = TextView(this).apply {
+                    text = n.title.take(10)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                    typeface = ClaudeTheme.thickTitleTypeface()
+                    setPadding(dp(10), dp(5), dp(10), dp(5))
+                    setOnClickListener {
+                        selectedStarId = n.id
+                        refreshStarChips()
+                    }
+                }
+                starViews.add(n.id to tv)
+                starRow.addView(
+                    tv,
+                    LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                        marginEnd = dp(6)
+                    },
+                )
+            }
+            refreshStarChips()
+            card.addView(
+                HorizontalScrollView(this).apply {
+                    isHorizontalScrollBarEnabled = false
+                    addView(starRow)
+                },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(12)
+                },
+            )
+        }
+
         card.addView(
             ClaudeTheme.makeTerracottaButton(this, "提交 10m 硬验收 (+4m & 点亮星图)").apply {
                 setOnClickListener { submitOneBox() }
@@ -277,6 +322,19 @@ class VerificationSubmitActivity : Activity() {
             tv.background = ClaudeTheme.buttonBackground(
                 this,
                 if (active) ClaudeTheme.signalAccent() else ClaudeTheme.softPillColor(false),
+                ClaudeTheme.rippleTintColor(false),
+                radiusDp = 999,
+            )
+        }
+    }
+
+    private fun refreshStarChips() {
+        starViews.forEach { (id, tv) ->
+            val active = id == selectedStarId
+            tv.setTextColor(if (active) Color.WHITE else ClaudeTheme.inkBody(false))
+            tv.background = ClaudeTheme.buttonBackground(
+                this,
+                if (active) ClaudeTheme.sapphire() else ClaudeTheme.softPillColor(false),
                 ClaudeTheme.rippleTintColor(false),
                 radiusDp = 999,
             )
@@ -343,6 +401,12 @@ class VerificationSubmitActivity : Activity() {
     private fun submitOneBox() {
         val db = YumaoDb.get(this)
         val now = System.currentTimeMillis()
+        val starNodes = db.listStarNodes().filter { it.ringLayer >= 1 }
+        val reqStar = intent?.getStringExtra(EXTRA_TARGET_STAR_ID).orEmpty().trim()
+        val prefStar = YumaoPrefs.activeFocusSliceStarNodeId(this)
+        selectedStarId = reqStar.ifBlank { prefStar }
+            .takeIf { id -> starNodes.any { it.id == id } }
+            ?: starNodes.firstOrNull()?.id.orEmpty()
         val hasPic = pickedSha256.isNotEmpty()
         val res = HardVerificationEngine.validateOneBox(
             OneBoxVerificationInput(
@@ -399,9 +463,16 @@ class VerificationSubmitActivity : Activity() {
             durationMin = 10,
             nowWallMs = now,
         )
-        db.incrementStarNodeOnVerification(addLiveMin = 0)
+        db.incrementStarNodeOnVerification(nodeId = selectedStarId, addLiveMin = 10)
+        val activeSliceId = YumaoPrefs.activeFocusSliceId(this)
+        if (activeSliceId.isNotBlank()) {
+            db.markPlanSliceDone(activeSliceId, true)
+            YumaoPrefs.setActiveFocusSliceId(this, "")
+            YumaoPrefs.setActiveFocusSliceStarNodeId(this, "")
+        }
         YumaoPrefs.recordVerificationVisualType(this, hasScreenshot = hasPic)
         YumaoPrefs.resetConsecutiveLockHits(this)
+        YumaoPrefs.setSilentFlipUntilWallMs(this, 0L)
         val newBal = YumaoPrefs.addBreakBankMinutes(this, res.bonusBankMin)
         db.logDispatchEvent(
             channel = "one_box_verify_10m",
@@ -425,5 +496,6 @@ class VerificationSubmitActivity : Activity() {
     companion object {
         private const val REQ_PICK_IMAGE = 8101
         const val EXTRA_PREFILL_NOTE = "prefill_note"
+        const val EXTRA_TARGET_STAR_ID = "target_star_id"
     }
 }

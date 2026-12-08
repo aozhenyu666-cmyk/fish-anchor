@@ -1,5 +1,6 @@
 package io.github.ccch1mneyyy.dsh_app.fish.anchor.overlay
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
@@ -16,16 +17,18 @@ import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.R
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.BreakBankPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.CompanionMode
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HardVerificationEngine
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HardVerificationInput
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LedgerCategory
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LedgerEntryType
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.OneBoxVerificationInput
@@ -34,6 +37,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PorcelainTokens
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RewardModalKind
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RewardWheelAndSlices
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RewardWheelContext
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.WorkProfile
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorA11yService
@@ -46,29 +50,34 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.QuizGateActivity
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.VerificationSubmitActivity
 
 /**
- * V10 Unified Single-Slot Native Porcelain Overlay Engine (Zero Emoji, Zero Flicker, Zero Overlap):
- * - Enforces strictly 1 interactive modal slot (`modalView`) so overlays never double-stack or fight.
- * - Maintains 1 draggable light liquid-glass edge capsule (`capsuleView`) for 1-tap mode toggle, fragments & reward wheel.
- * - `isInterceptShowing()` allows AnchorA11yService to avoid self-dismiss flicker.
+ * V11 Unified Single-Slot Native Porcelain Overlay Engine (Zero Emoji, Zero Flicker, Magnetic Snap):
+ * - Enforces strictly 1 interactive modal slot (`modalView`) so overlays never stack or fight.
+ * - Maintains 1 draggable magnetic left/right-snapping liquid-glass edge capsule (`capsuleView`)
+ *   opening a 2x3 ceramic-well quick control sheet + inline categorized fragment composer.
+ * - Drives live 3-minute silent flip countdowns & 15-second emergency hold progress bars cleanly.
  */
 object WindowOverlayGuard {
     private val main = Handler(Looper.getMainLooper())
 
     private var capsuleWm: WindowManager? = null
-    private var capsuleView: View? = null
+    private var capsuleView: LinearLayout? = null
     private var capsuleLp: WindowManager.LayoutParams? = null
     private var capsuleExpanded = false
+    private var capsuleOnRight = true
     private var capsuleY = 260
     private var capsuleLabelTv: TextView? = null
     private var capsuleDotView: View? = null
     private var capsuleDrawerCol: LinearLayout? = null
     private var capsuleSubCol: LinearLayout? = null
+    private var capsuleSnapAnim: ValueAnimator? = null
 
     private var modalWm: WindowManager? = null
     @Volatile private var modalView: View? = null
     private var activeModalTag: String = ""
     @Volatile private var modalStickyNoAutoDismiss: Boolean = false
     @Volatile private var escapeHoldStartMs: Long = 0L
+    private var activeModalTicker: Runnable? = null
+    private var activeHoldTicker: Runnable? = null
 
     fun isInterceptShowing(): Boolean = modalView != null
 
@@ -93,7 +102,7 @@ object WindowOverlayGuard {
 
     private fun dp(ctx: Context, v: Int): Int = (v * ctx.resources.displayMetrics.density + 0.5f).toInt()
 
-    // ==================== 1. Liquid-Glass Floating Edge Capsule ====================
+    // ==================== 1. Magnetic Liquid-Glass Edge Capsule ====================
 
     fun showOrUpdateCapsule(context: Context) {
         val app = context.applicationContext ?: context
@@ -116,6 +125,8 @@ object WindowOverlayGuard {
     }
 
     private fun dismissCapsuleInternal() {
+        capsuleSnapAnim?.cancel()
+        capsuleSnapAnim = null
         val v = capsuleView ?: return
         capsuleView = null
         capsuleLp = null
@@ -136,9 +147,39 @@ object WindowOverlayGuard {
         runCatching { capsuleWm?.updateViewLayout(v, lp) }
     }
 
+    private fun snapCapsuleToEdge(ctx: Context, root: LinearLayout, wm: WindowManager, lp: WindowManager.LayoutParams, animate: Boolean) {
+        val screenW = ctx.resources.displayMetrics.widthPixels
+        val edgePad = dp(ctx, 8)
+        val w = root.width.takeIf { it > 0 } ?: dp(ctx, 118)
+        val targetX = if (capsuleOnRight) (screenW - w - edgePad).coerceAtLeast(edgePad) else edgePad
+        root.gravity = if (capsuleOnRight) Gravity.END else Gravity.START
+        if (!animate) {
+            lp.x = targetX
+            runCatching { wm.updateViewLayout(root, lp) }
+            return
+        }
+        capsuleSnapAnim?.cancel()
+        val startX = lp.x
+        capsuleSnapAnim = ValueAnimator.ofInt(startX, targetX).apply {
+            duration = 200L
+            interpolator = DecelerateInterpolator()
+            addUpdateListener { anim ->
+                if (capsuleView !== root) {
+                    anim.cancel()
+                    return@addUpdateListener
+                }
+                lp.x = anim.animatedValue as Int
+                runCatching { wm.updateViewLayout(root, lp) }
+            }
+            start()
+        }
+    }
+
     private fun buildCapsule(ctx: Context, windowType: Int, app: Context) {
         val wm = ctx.getSystemService(WindowManager::class.java) ?: return
         capsuleWm = wm
+        val screenW = ctx.resources.displayMetrics.widthPixels
+        val edgePad = dp(ctx, 8)
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -146,15 +187,15 @@ object WindowOverlayGuard {
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT,
         ).apply {
-            gravity = Gravity.TOP or Gravity.END
-            x = dp(ctx, 10)
+            gravity = Gravity.TOP or Gravity.START
+            x = (screenW - dp(ctx, 118) - edgePad).coerceAtLeast(edgePad)
             y = capsuleY
         }
         capsuleLp = lp
 
         val root = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.END
+            gravity = if (capsuleOnRight) Gravity.END else Gravity.START
         }
 
         val pill = LinearLayout(ctx).apply {
@@ -163,7 +204,7 @@ object WindowOverlayGuard {
             setPadding(dp(ctx, 12), dp(ctx, 8), dp(ctx, 12), dp(ctx, 8))
             background = GradientDrawable().apply {
                 cornerRadius = dp(ctx, 999).toFloat()
-                setColor(Color.argb(232, 252, 252, 254))
+                setColor(Color.argb(236, 252, 252, 254))
                 setStroke(dp(ctx, 1), Color.argb(46, 24, 28, 38))
             }
             elevation = dp(ctx, 6).toFloat()
@@ -185,35 +226,53 @@ object WindowOverlayGuard {
         capsuleLabelTv = labelTv
         pill.addView(labelTv)
 
+        var downX = 0f
         var downY = 0f
+        var startX = 0
         var startY = 0
         var dragged = false
         pill.setOnTouchListener { _, ev ->
+            val maxY = (ctx.resources.displayMetrics.heightPixels - dp(ctx, 120)).coerceAtLeast(dp(ctx, 200))
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    capsuleSnapAnim?.cancel()
+                    downX = ev.rawX
                     downY = ev.rawY
+                    startX = lp.x
                     startY = lp.y
                     dragged = false
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
+                    val dx = (ev.rawX - downX).toInt()
                     val dy = (ev.rawY - downY).toInt()
-                    if (kotlin.math.abs(dy) > dp(ctx, 6)) dragged = true
+                    if (kotlin.math.abs(dx) > dp(ctx, 6) || kotlin.math.abs(dy) > dp(ctx, 6)) {
+                        dragged = true
+                    }
                     if (dragged) {
-                        lp.y = (startY + dy).coerceIn(dp(ctx, 48), dp(ctx, 700))
+                        val maxX = (screenW - root.width.coerceAtLeast(dp(ctx, 96)) - edgePad).coerceAtLeast(edgePad)
+                        lp.x = (startX + dx).coerceIn(edgePad, maxX)
+                        lp.y = (startY + dy).coerceIn(dp(ctx, 42), maxY)
                         capsuleY = lp.y
                         runCatching { wm.updateViewLayout(root, lp) }
                     }
                     true
                 }
                 MotionEvent.ACTION_UP -> {
-                    if (!dragged) {
+                    if (dragged) {
+                        val centerX = lp.x + (root.width / 2)
+                        capsuleOnRight = centerX >= screenW / 2
+                        snapCapsuleToEdge(ctx, root, wm, lp, animate = true)
+                    } else {
                         capsuleExpanded = !capsuleExpanded
                         if (!capsuleExpanded) {
                             setCapsuleFocusable(false)
                             capsuleSubCol?.removeAllViews()
                         }
                         refreshCapsuleUi(app)
+                        root.post {
+                            if (capsuleView === root) snapCapsuleToEdge(ctx, root, wm, lp, animate = false)
+                        }
                     }
                     true
                 }
@@ -225,18 +284,20 @@ object WindowOverlayGuard {
         val drawer = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
-            val p = dp(ctx, 13)
+            val p = dp(ctx, 14)
             setPadding(p, p, p, p)
-            background = GradientDrawable().apply {
-                cornerRadius = dp(ctx, 20).toFloat()
-                setColor(Color.argb(244, 252, 252, 254))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.argb(248, 255, 255, 255), Color.argb(246, 247, 248, 251)),
+            ).apply {
+                cornerRadius = dp(ctx, 22).toFloat()
                 setStroke(dp(ctx, 1), Color.argb(38, 24, 28, 38))
             }
-            elevation = dp(ctx, 8).toFloat()
+            elevation = dp(ctx, 10).toFloat()
         }
         capsuleDrawerCol = drawer
         capsuleSubCol = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        root.addView(drawer, LinearLayout.LayoutParams(dp(ctx, 286), LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(ctx, 6) })
+        root.addView(drawer, LinearLayout.LayoutParams(dp(ctx, 298), LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(ctx, 6) })
 
         capsuleView = root
         runCatching { wm.addView(root, lp) }.onFailure {
@@ -244,6 +305,9 @@ object WindowOverlayGuard {
             capsuleWm = null
         }
         refreshCapsuleUi(app)
+        root.post {
+            if (capsuleView === root) snapCapsuleToEdge(ctx, root, wm, lp, animate = false)
+        }
     }
 
     private fun refreshCapsuleUi(app: Context) {
@@ -252,6 +316,7 @@ object WindowOverlayGuard {
         val drawer = capsuleDrawerCol ?: return
         val now = System.currentTimeMillis()
         val compMode = YumaoPrefs.companionMode(app)
+        val enforced = YumaoPrefs.companionEnforced(app)
         val liveOn = AnchorA11yService.latestLiveOnline
         val passUntil = YumaoPrefs.tempUnfreezeUntilWallMs(app)
         val microEnd = YumaoPrefs.microBlockEndWallMs(app)
@@ -259,7 +324,13 @@ object WindowOverlayGuard {
         val defDec = EntertainmentFreezeController.evaluateCurrentDefensiveLock(app)
 
         (dotView.background as? GradientDrawable)?.setColor(
-            Color.parseColor(if (liveOn) PorcelainTokens.SIGNAL_SAGE else if (YumaoPrefs.companionEnforced(app)) PorcelainTokens.SIGNAL_VERMILION else PorcelainTokens.ACCENT_SAPPHIRE),
+            Color.parseColor(
+                when {
+                    liveOn -> PorcelainTokens.SIGNAL_SAGE
+                    enforced -> PorcelainTokens.SIGNAL_VERMILION
+                    else -> PorcelainTokens.ACCENT_SAPPHIRE
+                },
+            ),
         )
         val shortMode = when (compMode) {
             CompanionMode.TEXT_HOME -> "主页"
@@ -281,74 +352,189 @@ object WindowOverlayGuard {
         drawer.removeAllViews()
         val ctx = drawer.context
 
-        drawer.addView(
+        // Top Header + Close
+        val hRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(ctx, 10))
+        }
+        hRow.addView(
             TextView(ctx).apply {
                 text = "语锚随行 · ${compMode.label}"
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
                 typeface = Typeface.DEFAULT_BOLD
                 setTextColor(Color.parseColor(PorcelainTokens.INK_PRIMARY))
-                setPadding(0, 0, 0, dp(ctx, 8))
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        hRow.addView(
+            TextView(ctx).apply {
+                text = "收起"
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(Color.parseColor(PorcelainTokens.INK_MUTED))
+                setPadding(dp(ctx, 8), dp(ctx, 4), dp(ctx, 8), dp(ctx, 4))
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(ctx, 999).toFloat()
+                    setColor(Color.parseColor("#EEF0F4"))
+                }
+                setOnClickListener {
+                    capsuleExpanded = false
+                    capsuleSubCol?.removeAllViews()
+                    setCapsuleFocusable(false)
+                    refreshCapsuleUi(app)
+                    capsuleView?.let { r -> capsuleWm?.let { w -> capsuleLp?.let { l -> r.post { snapCapsuleToEdge(ctx, r, w, l, animate = false) } } } }
+                }
             },
         )
+        drawer.addView(hRow)
 
-        fun addBarBtn(txt: String, fillHex: String, textHex: String, onTap: () -> Unit) {
-            drawer.addView(
-                TextView(ctx).apply {
-                    text = txt
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-                    typeface = Typeface.DEFAULT_BOLD
-                    setTextColor(Color.parseColor(textHex))
-                    setPadding(dp(ctx, 11), dp(ctx, 9), dp(ctx, 11), dp(ctx, 9))
-                    background = GradientDrawable().apply {
-                        cornerRadius = dp(ctx, 12).toFloat()
-                        setColor(Color.parseColor(fillHex))
-                        setStroke(dp(ctx, 1), Color.argb(20, 24, 28, 38))
-                    }
-                    setOnClickListener { onTap() }
-                },
-                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                    bottomMargin = dp(ctx, 6)
-                },
-            )
+        fun makeTile(iconRes: Int, tintHex: String, title: String, badge: String, bgHex: String = "#FFFFFF", onTap: () -> Unit): LinearLayout {
+            return LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(ctx, 10), dp(ctx, 9), dp(ctx, 10), dp(ctx, 9))
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(ctx, 14).toFloat()
+                    setColor(Color.parseColor(bgHex))
+                    setStroke(dp(ctx, 1), Color.argb(22, 24, 28, 38))
+                }
+                setOnClickListener {
+                    performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    onTap()
+                }
+                val top = LinearLayout(ctx).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                top.addView(
+                    ClaudeTheme.makeCeramicIconWell(ctx, iconRes, Color.parseColor(tintHex)),
+                    LinearLayout.LayoutParams(dp(ctx, 26), dp(ctx, 26)).apply { marginEnd = dp(ctx, 6) },
+                )
+                top.addView(
+                    TextView(ctx).apply {
+                        text = badge
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+                        typeface = Typeface.MONOSPACE
+                        setTextColor(Color.parseColor(tintHex))
+                    },
+                )
+                addView(top, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 5) })
+                addView(
+                    TextView(ctx).apply {
+                        text = title
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                        typeface = Typeface.DEFAULT_BOLD
+                        setTextColor(Color.parseColor(PorcelainTokens.INK_PRIMARY))
+                    },
+                )
+            }
         }
 
-        addBarBtn("切换伴航模式（当前：${compMode.label}）", "#EEF3FC", "#192742") {
-            val all = CompanionMode.entries
-            val next = all[(all.indexOf(compMode) + 1) % all.size]
-            YumaoPrefs.setCompanionMode(app, next)
-            Toast.makeText(app, "已切至：${next.label}", Toast.LENGTH_SHORT).show()
-            refreshCapsuleUi(app)
-        }
+        val gridRow1 = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+        gridRow1.addView(
+            makeTile(
+                iconRes = R.drawable.ic_v10_radar,
+                tintHex = if (enforced) PorcelainTokens.SIGNAL_VERMILION else PorcelainTokens.SIGNAL_SAGE,
+                title = if (enforced) "伴航维持中" else "开启伴航锁",
+                badge = if (enforced) "8s抓" else "待命",
+                bgHex = if (enforced) "#FBF2EE" else "#FFFFFF",
+            ) {
+                val next = !enforced
+                YumaoPrefs.setCompanionEnforced(app, next)
+                if (next) YumaoPrefs.setLastCompanionSeenWallMs(app, System.currentTimeMillis())
+                Toast.makeText(app, if (next) "已开启 8s 离开抓回维持" else "已关闭伴航强制维持", Toast.LENGTH_SHORT).show()
+                refreshCapsuleUi(app)
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(ctx, 6) },
+        )
+        gridRow1.addView(
+            makeTile(
+                iconRes = R.drawable.ic_v10_screen,
+                tintHex = PorcelainTokens.ACCENT_SAPPHIRE,
+                title = "切伴航模式",
+                badge = shortMode,
+                bgHex = "#EEF3FC",
+            ) {
+                val all = CompanionMode.entries
+                val next = all[(all.indexOf(compMode) + 1) % all.size]
+                YumaoPrefs.setCompanionMode(app, next)
+                Toast.makeText(app, "伴航模式：${next.label}", Toast.LENGTH_SHORT).show()
+                refreshCapsuleUi(app)
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        drawer.addView(gridRow1, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 6) })
 
-        addBarBtn("抽 1 张奖励弹窗（挣 +3~4m 存款）", "#E6F3ED", "#1F5B42") {
-            capsuleExpanded = false
-            setCapsuleFocusable(false)
-            refreshCapsuleUi(app)
-            showRewardWheelOverlay(app)
-        }
+        val gridRow2 = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+        gridRow2.addView(
+            makeTile(
+                iconRes = R.drawable.ic_v10_live,
+                tintHex = PorcelainTokens.ACCENT_SAPPHIRE,
+                title = "直连 Gemini",
+                badge = "25s护",
+            ) {
+                capsuleExpanded = false
+                capsuleSubCol?.removeAllViews()
+                setCapsuleFocusable(false)
+                refreshCapsuleUi(app)
+                val nonce = HardVerificationEngine.generateBriefNonce(System.currentTimeMillis())
+                YumaoPrefs.setLastBriefNonce(app, nonce)
+                YumaoPrefs.armConnectingProtectWindow(app, 25)
+                GeminiLiveProbe.launchGeminiApp(app, copyBriefFirst = true)
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(ctx, 6) },
+        )
+        gridRow2.addView(
+            makeTile(
+                iconRes = R.drawable.ic_v10_fragment,
+                tintHex = PorcelainTokens.SIGNAL_VERMILION,
+                title = "抽奖励卡片",
+                badge = "+3~4m",
+            ) {
+                capsuleExpanded = false
+                capsuleSubCol?.removeAllViews()
+                setCapsuleFocusable(false)
+                refreshCapsuleUi(app)
+                showRewardWheelOverlay(app)
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        drawer.addView(gridRow2, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 6) })
 
-        addBarBtn("随手扔 1 句碎片（就地输入）", "#FFFFFF", "#181B22") {
-            showInlineFragmentEditor(app)
-        }
-
-        addBarBtn("直连 Gemini（自动复制3天流水）", "#181B22", "#FFFFFF") {
-            capsuleExpanded = false
-            setCapsuleFocusable(false)
-            refreshCapsuleUi(app)
-            YumaoPrefs.armConnectingProtectWindow(app, 20)
-            GeminiLiveProbe.launchGeminiApp(app, copyBriefFirst = true)
-        }
+        val gridRow3 = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+        gridRow3.addView(
+            makeTile(
+                iconRes = R.drawable.ic_v10_verify,
+                tintHex = PorcelainTokens.SIGNAL_SAGE,
+                title = "10m 硬验收",
+                badge = "+4m",
+            ) {
+                capsuleExpanded = false
+                capsuleSubCol?.removeAllViews()
+                setCapsuleFocusable(false)
+                refreshCapsuleUi(app)
+                runCatching {
+                    app.startActivity(Intent(app, VerificationSubmitActivity::class.java).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
+                }
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(ctx, 6) },
+        )
+        gridRow3.addView(
+            makeTile(
+                iconRes = R.drawable.ic_v10_plus,
+                tintHex = PorcelainTokens.INK_PRIMARY,
+                title = "随手记碎片",
+                badge = "归档",
+            ) {
+                showInlineFragmentEditor(app)
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        drawer.addView(gridRow3)
 
         capsuleSubCol?.let { sub ->
             (sub.parent as? LinearLayout)?.removeView(sub)
             drawer.addView(sub)
-        }
-
-        addBarBtn("收起随行胶囊", "#F4F5F8", "#525866") {
-            capsuleExpanded = false
-            capsuleSubCol?.removeAllViews()
-            setCapsuleFocusable(false)
-            refreshCapsuleUi(app)
         }
     }
 
@@ -358,6 +544,38 @@ object WindowOverlayGuard {
         sub.removeAllViews()
         setCapsuleFocusable(true)
         var pickedCat = LedgerCategory.THOUGHT
+
+        val catRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(ctx, 8), 0, dp(ctx, 6))
+        }
+        val pills = ArrayList<Pair<LedgerCategory, TextView>>()
+        LedgerCategory.entries.forEachIndexed { idx, cat ->
+            val tv = TextView(ctx).apply {
+                text = cat.label.take(2)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+                typeface = Typeface.DEFAULT_BOLD
+                setPadding(dp(ctx, 7), dp(ctx, 4), dp(ctx, 7), dp(ctx, 4))
+                setOnClickListener {
+                    pickedCat = cat
+                    pills.forEach { (c, v) ->
+                        val active = c == pickedCat
+                        v.setTextColor(if (active) Color.WHITE else Color.parseColor(PorcelainTokens.INK_SECONDARY))
+                        v.background = GradientDrawable().apply {
+                            cornerRadius = dp(ctx, 999).toFloat()
+                            setColor(Color.parseColor(if (active) PorcelainTokens.SIGNAL_SAGE else "#EEF0F4"))
+                        }
+                    }
+                }
+            }
+            pills.add(cat to tv)
+            catRow.addView(tv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                if (idx < LedgerCategory.entries.size - 1) marginEnd = dp(ctx, 4)
+            })
+        }
+        pills.first().second.performClick()
+        sub.addView(catRow)
+
         val et = EditText(ctx).apply {
             hint = "记一句卡点 / 灵感 / 待查信息…"
             setTextColor(Color.parseColor(PorcelainTokens.INK_PRIMARY))
@@ -374,7 +592,7 @@ object WindowOverlayGuard {
         sub.addView(et, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 6) })
         sub.addView(
             TextView(ctx).apply {
-                text = "保存进档案并落盘 Obsidian"
+                text = "写入「${pickedCat.label}」并同步 Obsidian"
                 gravity = Gravity.CENTER
                 setTextColor(Color.WHITE)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
@@ -391,7 +609,7 @@ object WindowOverlayGuard {
                         db.insertLifeLedgerEntry(LedgerEntryType.FRAGMENT, pickedCat, txt.take(40), doneSlot = txt)
                         db.saveMemory("fragment", txt.take(32), txt)
                         LifeLedgerExporter.autoExportTodayAsync(app)
-                        Toast.makeText(app, "已存入档案", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(app, "已按「${pickedCat.label}」写入档案", Toast.LENGTH_SHORT).show()
                     }
                     sub.removeAllViews()
                     setCapsuleFocusable(false)
@@ -434,8 +652,9 @@ object WindowOverlayGuard {
             val backdrop = LinearLayout(ctx).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                setBackgroundColor(Color.argb(176, 226, 228, 236))
+                setBackgroundColor(Color.argb(180, 226, 228, 236))
                 setPadding(dp(ctx, 20), dp(ctx, 28), dp(ctx, 20), dp(ctx, 28))
+                alpha = 0f
             }
             val card = LinearLayout(ctx).apply {
                 orientation = LinearLayout.VERTICAL
@@ -448,12 +667,18 @@ object WindowOverlayGuard {
                     setStroke(dp(ctx, 1), Color.argb(24, 24, 28, 38))
                 }
                 elevation = dp(ctx, 12).toFloat()
+                scaleX = 0.94f
+                scaleY = 0.94f
             }
             builder(ctx, card)
             backdrop.addView(card, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
 
             modalView = backdrop
-            runCatching { wm.addView(backdrop, lp) }.onFailure {
+            runCatching {
+                wm.addView(backdrop, lp)
+                backdrop.animate().alpha(1f).setDuration(180L).start()
+                card.animate().scaleX(1f).scaleY(1f).setDuration(180L).start()
+            }.onFailure {
                 modalView = null
                 modalWm = null
                 activeModalTag = ""
@@ -467,6 +692,10 @@ object WindowOverlayGuard {
     }
 
     private fun dismissModalInternal() {
+        activeModalTicker?.let { main.removeCallbacks(it) }
+        activeModalTicker = null
+        activeHoldTicker?.let { main.removeCallbacks(it) }
+        activeHoldTicker = null
         val v = modalView ?: return
         modalView = null
         activeModalTag = ""
@@ -532,7 +761,7 @@ object WindowOverlayGuard {
 
             card.addView(
                 buildPorcelainBtn(ctx, "立即返回 Gemini 续连（保持 2:1 配额）", PorcelainTokens.INK_PRIMARY, "#FFFFFF") {
-                    YumaoPrefs.armConnectingProtectWindow(app, 20)
+                    YumaoPrefs.armConnectingProtectWindow(app, 25)
                     dismissModalInternal()
                     GeminiLiveProbe.launchGeminiApp(app, copyBriefFirst = false)
                 },
@@ -559,21 +788,30 @@ object WindowOverlayGuard {
     fun showHoppingSniperOverlay(context: Context, hopCount: Int, reason: String) {
         val app = context.applicationContext ?: context
         presentModal(app, tag = "hop_$hopCount", stickyNoAutoDismiss = true) { ctx, card ->
-            card.addView(TextView(ctx).apply {
-                text = "切屏震荡反逃逸截停"
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
-                typeface = Typeface.DEFAULT_BOLD
-                setTextColor(Color.parseColor(PorcelainTokens.SIGNAL_VERMILION))
-            })
+            val topRow = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            topRow.addView(ClaudeTheme.makeCeramicIconWell(ctx, R.drawable.ic_v10_radar, Color.parseColor(PorcelainTokens.SIGNAL_VERMILION)))
+            topRow.addView(
+                TextView(ctx).apply {
+                    text = "切屏震荡反逃逸截停"
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+                    typeface = Typeface.DEFAULT_BOLD
+                    setTextColor(Color.parseColor(PorcelainTokens.SIGNAL_VERMILION))
+                    setPadding(dp(ctx, 10), 0, 0, 0)
+                },
+            )
+            card.addView(topRow)
             card.addView(TextView(ctx).apply {
                 text = "$reason\n在可用应用之间来回切屏是在逃避启动阻力。选 1 个最小动作落定下来："
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                 setTextColor(Color.parseColor(PorcelainTokens.INK_SECONDARY))
-                setPadding(0, dp(ctx, 8), 0, dp(ctx, 14))
+                setPadding(0, dp(ctx, 10), 0, dp(ctx, 14))
             })
             card.addView(
                 buildPorcelainBtn(ctx, "停下来 · 开启「刷题台」10m 窄白名单切片", PorcelainTokens.INK_PRIMARY, "#FFFFFF") {
-                    YumaoPrefs.setActiveWorkProfile(app, io.github.ccch1mneyyy.dsh_app.fish.anchor.core.WorkProfile.DRILL_EXAM)
+                    YumaoPrefs.setActiveWorkProfile(app, WorkProfile.DRILL_EXAM)
                     dismissModalInternal()
                     runCatching { app.startActivity(Intent(app, MainActivity::class.java).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }) }
                 },
@@ -690,34 +928,113 @@ object WindowOverlayGuard {
         silentFlipSec: Int,
     ) {
         presentModal(app, tag = tag, stickyNoAutoDismiss = true) { ctx, card ->
-            card.addView(TextView(ctx).apply {
+            val topRow = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            topRow.addView(ClaudeTheme.makeCeramicIconWell(ctx, R.drawable.ic_v10_lock, Color.parseColor(PorcelainTokens.SIGNAL_VERMILION)))
+            val headCol = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(ctx, 10), 0, 0, 0)
+            }
+            headCol.addView(TextView(ctx).apply {
                 text = badge
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                 typeface = Typeface.DEFAULT_BOLD
                 setTextColor(Color.parseColor(PorcelainTokens.SIGNAL_VERMILION))
             })
-            card.addView(TextView(ctx).apply {
+            headCol.addView(TextView(ctx).apply {
                 text = title
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 18.5f)
                 typeface = Typeface.DEFAULT_BOLD
                 setTextColor(Color.parseColor(PorcelainTokens.INK_PRIMARY))
-                setPadding(0, dp(ctx, 4), 0, dp(ctx, 6))
             })
+            topRow.addView(headCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            card.addView(topRow)
+
             card.addView(TextView(ctx).apply {
                 text = detail
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                 setTextColor(Color.parseColor(PorcelainTokens.INK_SECONDARY))
-                setPadding(0, 0, 0, dp(ctx, 14))
+                setPadding(0, dp(ctx, 8), 0, dp(ctx, 12))
             })
 
-            if (silentFlipSec > 0) {
-                val silentHint = TextView(ctx).apply {
-                    text = "无跳过保护：连续撞锁触发 ${silentFlipSec}s 冷静窗。如确遇极端急事，可按住底部文字 15 秒记入应急审计退出。"
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-                    setTextColor(Color.parseColor(PorcelainTokens.WARN_AMBER))
-                    setPadding(0, 0, 0, dp(ctx, 12))
+            var flipUnlocked = silentFlipSec <= 0
+            val returnBtn = buildPorcelainBtn(
+                ctx,
+                if (silentFlipSec > 0) "冷静计时中 · 暂不可跳过" else "返回桌面 / 恢复冷静",
+                "#F4F5F8",
+                PorcelainTokens.INK_SECONDARY,
+            ) {
+                if (flipUnlocked) {
+                    dismissModalInternal()
+                    goHome(app)
+                } else {
+                    Toast.makeText(app, "冷静窗口内不提供直接跳过，请等待归零", Toast.LENGTH_SHORT).show()
                 }
-                card.addView(silentHint)
+            }
+
+            if (silentFlipSec > 0) {
+                val untilMs = YumaoPrefs.silentFlipUntilWallMs(app).let { stored ->
+                    if (stored > System.currentTimeMillis()) stored else (System.currentTimeMillis() + silentFlipSec * 1000L).also {
+                        YumaoPrefs.setSilentFlipUntilWallMs(app, it)
+                    }
+                }
+                val timerBox = LinearLayout(ctx).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(ctx, 12), dp(ctx, 10), dp(ctx, 12), dp(ctx, 10))
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(ctx, 14).toFloat()
+                        setColor(Color.parseColor("#FDF1EC"))
+                        setStroke(dp(ctx, 1), Color.argb(46, 214, 90, 56))
+                    }
+                }
+                val timerTv = TextView(ctx).apply {
+                    text = "%02d:%02d".format(silentFlipSec / 60, silentFlipSec % 60)
+                    gravity = Gravity.CENTER
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 28f)
+                    typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                    setTextColor(Color.parseColor(PorcelainTokens.SIGNAL_VERMILION))
+                }
+                val timerSub = TextView(ctx).apply {
+                    text = "连续撞锁触发冷静倒计时 · 归零后自动解除拦截"
+                    gravity = Gravity.CENTER
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                    setTextColor(Color.parseColor(PorcelainTokens.INK_SECONDARY))
+                    setPadding(0, dp(ctx, 2), 0, dp(ctx, 8))
+                }
+                val flipProgress = ProgressBar(ctx, null, android.R.attr.progressBarStyleHorizontal).apply {
+                    max = silentFlipSec.coerceAtLeast(1)
+                    progress = silentFlipSec
+                }
+                timerBox.addView(timerTv)
+                timerBox.addView(timerSub)
+                timerBox.addView(flipProgress, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(ctx, 6)))
+                card.addView(timerBox, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 12) })
+
+                val ticker = object : Runnable {
+                    override fun run() {
+                        if (modalView == null) return
+                        val rem = ((untilMs - System.currentTimeMillis() + 999L) / 1000L).toInt().coerceAtLeast(0)
+                        timerTv.text = "%02d:%02d".format(rem / 60, rem % 60)
+                        flipProgress.progress = rem.coerceAtMost(flipProgress.max)
+                        if (rem <= 0) {
+                            flipUnlocked = true
+                            YumaoPrefs.setSilentFlipUntilWallMs(app, 0L)
+                            YumaoPrefs.resetConsecutiveLockHits(app)
+                            timerSub.text = "冷静期已结束 · 可安全退出"
+                            timerTv.setTextColor(Color.parseColor(PorcelainTokens.SIGNAL_SAGE))
+                            returnBtn.text = "3 分钟冷静已完成 · 立即退出"
+                            returnBtn.setTextColor(Color.WHITE)
+                            (returnBtn.background as? GradientDrawable)?.setColor(Color.parseColor(PorcelainTokens.INK_PRIMARY))
+                            Toast.makeText(app, "3 分钟冷静已完成，已解除拦截", Toast.LENGTH_SHORT).show()
+                        } else {
+                            main.postDelayed(this, 1000L)
+                        }
+                    }
+                }
+                activeModalTicker = ticker
+                main.post(ticker)
             } else {
                 card.addView(
                     buildPorcelainBtn(ctx, "去做 1 段极简硬验收 / 抽奖励卡", PorcelainTokens.INK_PRIMARY, "#FFFFFF") {
@@ -745,63 +1062,92 @@ object WindowOverlayGuard {
             }
 
             card.addView(
-                buildPorcelainBtn(ctx, "返回桌面 / 恢复冷静", "#F4F5F8", PorcelainTokens.INK_SECONDARY) {
-                    if (silentFlipSec == 0) {
-                        dismissModalInternal()
-                        goHome(app)
-                    } else {
-                        Toast.makeText(app, "冷静窗口内不提供直接跳过", Toast.LENGTH_SHORT).show()
-                    }
-                },
+                returnBtn,
                 LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 10) },
             )
 
-            // High-friction 15-second corner emergency escape audit
-            card.addView(
-                TextView(ctx).apply {
-                    text = "应急出口：长按此处 15 秒记录审计账本并暂放（本月已用 ${YumaoPrefs.emergency15sEscapeCountMonth(app)} 次）"
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-                    setTextColor(Color.parseColor(PorcelainTokens.INK_MUTED))
-                    gravity = Gravity.CENTER
-                    setPadding(0, dp(ctx, 4), 0, dp(ctx, 2))
-                    setOnTouchListener { v, ev ->
-                        when (ev.actionMasked) {
-                            MotionEvent.ACTION_DOWN -> {
-                                escapeHoldStartMs = System.currentTimeMillis()
-                                true
-                            }
-                            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                                val held = System.currentTimeMillis() - escapeHoldStartMs
-                                if (held >= 14_500L) {
-                                    v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                                    val cnt = YumaoPrefs.incrementEmergency15sEscapeCountMonth(app)
-                                    YumaoPrefs.resetConsecutiveLockHits(app)
-                                    YumaoPrefs.activateTodayEmergencyExempt(app, 10)
-                                    YumaoDb.get(app).insertLifeLedgerEntry(
-                                        LedgerEntryType.FRAGMENT,
-                                        LedgerCategory.REVIEW,
-                                        "15s 应急强退审计（本月第 $cnt 次）",
-                                        doneSlot = "触发于 $appLabel",
-                                    )
-                                    LifeLedgerExporter.autoExportTodayAsync(app)
-                                    dismissModalInternal()
-                                    Toast.makeText(app, "已记录不可删减审计（本月第 $cnt 次），放行 10 分钟", Toast.LENGTH_LONG).show()
-                                } else {
-                                    Toast.makeText(app, "按住时间不足 15 秒（仅 ${held / 1000}s）", Toast.LENGTH_SHORT).show()
-                                }
-                                true
-                            }
-                            else -> false
-                        }
+            // High-friction 15-second live progress-bar emergency audit escape
+            val escapeWrap = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(ctx, 10), dp(ctx, 8), dp(ctx, 10), dp(ctx, 8))
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(ctx, 12).toFloat()
+                    setColor(Color.parseColor("#F4F5F8"))
+                }
+            }
+            val escapeTv = TextView(ctx).apply {
+                text = "按住此条 15 秒记录审计账本并暂放（本月已用 ${YumaoPrefs.emergency15sEscapeCountMonth(app)} 次）"
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                setTextColor(Color.parseColor(PorcelainTokens.INK_MUTED))
+                gravity = Gravity.CENTER
+            }
+            val holdBar = ProgressBar(ctx, null, android.R.attr.progressBarStyleHorizontal).apply {
+                max = 150
+                progress = 0
+                visibility = View.GONE
+            }
+            escapeWrap.addView(escapeTv)
+            escapeWrap.addView(holdBar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(ctx, 5)).apply { topMargin = dp(ctx, 5) })
+
+            val holdRunnable = object : Runnable {
+                override fun run() {
+                    if (escapeHoldStartMs <= 0L || modalView == null) return
+                    val elapsedMs = System.currentTimeMillis() - escapeHoldStartMs
+                    val steps = (elapsedMs / 100L).toInt().coerceIn(0, 150)
+                    holdBar.progress = steps
+                    val remSec = ((15_000L - elapsedMs + 999L) / 1000L).coerceAtLeast(0)
+                    escapeTv.text = if (remSec > 0) "正在按住应急审计 · 还剩 ${remSec}s…" else "已达 15 秒，正在写入不可删减审计…"
+                    if (elapsedMs >= 15_000L) {
+                        escapeHoldStartMs = 0L
+                        escapeWrap.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                        val cnt = YumaoPrefs.incrementEmergency15sEscapeCountMonth(app)
+                        YumaoPrefs.resetConsecutiveLockHits(app)
+                        YumaoPrefs.setSilentFlipUntilWallMs(app, 0L)
+                        YumaoPrefs.activateTodayEmergencyExempt(app, 10)
+                        YumaoDb.get(app).insertLifeLedgerEntry(
+                            LedgerEntryType.FRAGMENT,
+                            LedgerCategory.REVIEW,
+                            "15s 应急强退审计（本月第 $cnt 次）",
+                            doneSlot = "触发于 $appLabel",
+                        )
+                        LifeLedgerExporter.autoExportTodayAsync(app)
+                        dismissModalInternal()
+                        Toast.makeText(app, "已记录不可删减审计（本月第 $cnt 次），放行 10 分钟", Toast.LENGTH_LONG).show()
+                    } else {
+                        main.postDelayed(this, 100L)
                     }
-                },
-            )
+                }
+            }
+            activeHoldTicker = holdRunnable
+
+            escapeWrap.setOnTouchListener { _, ev ->
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        escapeHoldStartMs = System.currentTimeMillis()
+                        holdBar.visibility = View.VISIBLE
+                        holdBar.progress = 0
+                        main.removeCallbacks(holdRunnable)
+                        main.post(holdRunnable)
+                        true
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        main.removeCallbacks(holdRunnable)
+                        if (escapeHoldStartMs > 0L) {
+                            val heldSec = ((System.currentTimeMillis() - escapeHoldStartMs) / 1000L).toInt()
+                            escapeHoldStartMs = 0L
+                            holdBar.progress = 0
+                            holdBar.visibility = View.GONE
+                            escapeTv.text = "按住此条 15 秒记录审计账本并暂放（刚才仅按住 ${heldSec}s）"
+                        }
+                        true
+                    }
+                    else -> false
+                }
+            }
+            card.addView(escapeWrap)
         }
     }
 
-    /**
-     * Innovation #3: Dynamic Reward Wheel Overlay (actively complete small tasks to earn bank minutes).
-     */
     fun showRewardWheelOverlay(context: Context, forceKind: RewardModalKind? = null) {
         val app = context.applicationContext ?: context
         val db = YumaoDb.get(app)
@@ -818,32 +1164,63 @@ object WindowOverlayGuard {
                 rollSeed = (System.currentTimeMillis() / 1000L).toInt(),
             ),
         )
+        showContextualRewardModal(app, kind)
+    }
 
-        presentModal(app, tag = "reward_${kind.code}", stickyNoAutoDismiss = true, focusableInput = true) { ctx, card ->
-            card.addView(TextView(ctx).apply {
-                text = "主动激励轮盘 · 奖励 +${kind.rewardMin}m 存款"
+    /**
+     * Unified Contextual Reward Modal (called by both Reward Wheel & ProactivePushRouter so pushes carry exact context).
+     */
+    fun showContextualRewardModal(
+        context: Context,
+        kind: RewardModalKind,
+        badgeOverride: String = "",
+        titleOverride: String = "",
+        bodyOverride: String = "",
+        promptOverride: String = "",
+    ) {
+        val app = context.applicationContext ?: context
+        val db = YumaoDb.get(app)
+        val openQs = db.listOpenProactiveQuestions(3)
+        val tagKey = if (titleOverride.isNotBlank()) "push_${titleOverride.hashCode()}" else "reward_${kind.code}"
+
+        presentModal(app, tag = tagKey, stickyNoAutoDismiss = true, focusableInput = true) { ctx, card ->
+            val topRow = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            topRow.addView(ClaudeTheme.makeCeramicIconWell(ctx, R.drawable.ic_v10_fragment, Color.parseColor(PorcelainTokens.SIGNAL_SAGE)))
+            val headCol = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(ctx, 10), 0, 0, 0)
+            }
+            headCol.addView(TextView(ctx).apply {
+                text = badgeOverride.ifBlank { "主动激励轮盘 · 奖励 +${kind.rewardMin}m 存款" }
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                 typeface = Typeface.DEFAULT_BOLD
                 setTextColor(Color.parseColor(PorcelainTokens.SIGNAL_SAGE))
             })
-            card.addView(TextView(ctx).apply {
-                text = kind.title
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+            headCol.addView(TextView(ctx).apply {
+                text = titleOverride.ifBlank { kind.title }
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 17.5f)
                 typeface = Typeface.DEFAULT_BOLD
                 setTextColor(Color.parseColor(PorcelainTokens.INK_PRIMARY))
-                setPadding(0, dp(ctx, 4), 0, dp(ctx, 6))
             })
+            topRow.addView(headCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            card.addView(topRow)
+
             card.addView(TextView(ctx).apply {
-                text = kind.subtitle
+                text = bodyOverride.ifBlank { kind.subtitle }
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                 setTextColor(Color.parseColor(PorcelainTokens.INK_SECONDARY))
-                setPadding(0, 0, 0, dp(ctx, 10))
+                setPadding(0, dp(ctx, 8), 0, dp(ctx, 10))
             })
 
-            val promptText = if (kind == RewardModalKind.PROACTIVE_QA && openQs.isNotEmpty()) {
-                "追问：${openQs.first().questionText}"
-            } else {
-                HardVerificationEngine.pickPromptQuestion((System.currentTimeMillis() / 1000L).toInt(), openQs.map { it.questionText })
+            val promptText = promptOverride.ifBlank {
+                if (kind == RewardModalKind.PROACTIVE_QA && openQs.isNotEmpty()) {
+                    "追问：${openQs.first().questionText}"
+                } else {
+                    HardVerificationEngine.pickPromptQuestion((System.currentTimeMillis() / 1000L).toInt(), openQs.map { it.questionText })
+                }
             }
             card.addView(TextView(ctx).apply {
                 text = promptText
@@ -886,7 +1263,7 @@ object WindowOverlayGuard {
                             db.insertLifeLedgerEntry(LedgerEntryType.FRAGMENT, LedgerCategory.THOUGHT, txt.take(40), doneSlot = txt)
                         }
                         YumaoPrefs.addBreakBankMinutes(app, kind.rewardMin)
-                        YumaoPrefs.armConnectingProtectWindow(app, 20)
+                        YumaoPrefs.armConnectingProtectWindow(app, 25)
                         dismissModalInternal()
                         GeminiLiveProbe.launchGeminiApp(app, copyBriefFirst = true)
                         return@buildPorcelainBtn
@@ -957,7 +1334,7 @@ object WindowOverlayGuard {
     fun showProactivePromptOverlay(context: Context, title: String, body: String, actionLabel: String = "立即处理") {
         val app = context.applicationContext ?: context
         if (title.contains("配额") || title.contains("Live")) {
-            showRewardWheelOverlay(app, RewardModalKind.FORCE_GEMINI_HANDOFF)
+            showContextualRewardModal(app, RewardModalKind.FORCE_GEMINI_HANDOFF, titleOverride = title, bodyOverride = body)
         } else {
             showRewardWheelOverlay(app)
         }

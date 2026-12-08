@@ -103,6 +103,8 @@ data class ArbiterContext(
     val hoppingDriftDetected: Boolean = false,
     val recentHopCount: Int = 0,
     val consecutiveLockHits: Int = 0,
+    val silentFlipUntilMs: Long = 0L,
+    val guidedVisionOverlayActive: Boolean = false,
     val nowMs: Long = System.currentTimeMillis(),
 )
 
@@ -196,10 +198,72 @@ object FocusArbiterEngine {
     fun isCompanionSatisfied(ctx: ArbiterContext): Boolean {
         val frontInGemini = (ctx.frontPackage?.trim().orEmpty()) in ProtectedAppPolicy.GEMINI_PACKAGES
         return when (ctx.companionMode) {
-            CompanionMode.TEXT_HOME -> frontInGemini || ctx.micOrVoiceLiveActive || ctx.screenShareActive || ctx.cameraLiveActive
-            CompanionMode.SCREEN_SHARE -> ctx.screenShareActive || ctx.micOrVoiceLiveActive
-            CompanionMode.GUIDED_VISION -> ctx.cameraLiveActive || ctx.screenShareActive || ctx.micOrVoiceLiveActive
+            CompanionMode.TEXT_HOME -> frontInGemini || ctx.micOrVoiceLiveActive || ctx.screenShareActive || ctx.cameraLiveActive || ctx.guidedVisionOverlayActive
+            CompanionMode.SCREEN_SHARE -> ctx.screenShareActive
+            CompanionMode.GUIDED_VISION -> ctx.cameraLiveActive || ctx.screenShareActive || ctx.micOrVoiceLiveActive || ctx.guidedVisionOverlayActive
         }
+    }
+
+    fun computeRemainingSilentFlipSec(
+        silentFlip3mEnabled: Boolean,
+        consecutiveLockHits: Int,
+        silentFlipUntilMs: Long,
+        nowMs: Long,
+    ): Int {
+        if (!silentFlip3mEnabled) return 0
+        if (silentFlipUntilMs > nowMs) {
+            return ((silentFlipUntilMs - nowMs + 999L) / 1000L).toInt().coerceAtLeast(1)
+        }
+        return if (consecutiveLockHits >= 3) SILENT_FLIP_DURATION_SEC else 0
+    }
+
+    /**
+     * Strictly strips Tier 1 (study/work) & Tier 2 (life utility) from OS-level Shizuku pm suspend targets,
+     * ensuring Tier 2 utility apps launch cleanly so Accessibility can show the 3m/5m Porcelain timed pass.
+     */
+    fun sanitizeTier3OnlyFreezeTargets(
+        blacklistPackages: Collection<String>,
+        lifeUtilityPackages: Collection<String>,
+        studyWorkPackages: Collection<String>,
+        extraSafePackages: Collection<String>,
+        ownPackage: String,
+    ): List<String> = ProtectedAppPolicy.sanitizeFreezeTargets(
+        configuredBlacklist = blacklistPackages,
+        ownPackage = ownPackage,
+        extraSafePkgs = extraSafePackages + studyWorkPackages + lifeUtilityPackages,
+    )
+
+    fun resolveContextualRewardKind(
+        stageCode: String?,
+        cognitiveKindName: String?,
+        triggerReason: String,
+        hasCustomPayload: Boolean,
+    ): RewardModalKind {
+        if (hasCustomPayload) {
+            return when {
+                triggerReason.contains("排雷") || triggerReason.contains("现实") -> RewardModalKind.INFO_RADAR_CAPTURE
+                triggerReason.contains("Gemini") -> RewardModalKind.FORCE_GEMINI_HANDOFF
+                triggerReason.contains("专注") -> RewardModalKind.PLAN_SLICE_EDIT
+                else -> RewardModalKind.PROACTIVE_QA
+            }
+        }
+        if (!stageCode.isNullOrBlank()) {
+            return when (stageCode) {
+                FeaturePushStage.FOCUS_LAUNCHPAD.code -> RewardModalKind.PLAN_SLICE_EDIT
+                FeaturePushStage.GEMINI_VOICE_STAGE.code -> RewardModalKind.FORCE_GEMINI_HANDOFF
+                FeaturePushStage.BREAK_BANK_VAULT.code -> RewardModalKind.ONE_BOX_VERIFY
+                else -> RewardModalKind.PROACTIVE_QA
+            }
+        }
+        if (!cognitiveKindName.isNullOrBlank()) {
+            return when (cognitiveKindName) {
+                ProactiveCardKind.REAL_TASK_PUSH.name, ProactiveCardKind.RADAR_CHECK.name -> RewardModalKind.INFO_RADAR_CAPTURE
+                ProactiveCardKind.SCHEDULE_COMMIT.name -> RewardModalKind.PLAN_SLICE_EDIT
+                ProactiveCardKind.USAGE_MIRROR.name -> RewardModalKind.ONE_BOX_VERIFY
+                else -> RewardModalKind.PROACTIVE_QA
+            }
+        }
+        return RewardModalKind.ONE_BOX_VERIFY
     }
 
     fun arbitrate(ctx: ArbiterContext): ArbiterDecision {
@@ -306,7 +370,7 @@ object FocusArbiterEngine {
                         reason = "当前为「${ctx.activeWorkProfile.label}」切片：仅限本场景核心工具，刚需可申请 3/5m 放行",
                     )
                 } else {
-                    val flip = if (ctx.silentFlip3mEnabled && ctx.consecutiveLockHits >= 3) SILENT_FLIP_DURATION_SEC else 0
+                    val flip = computeRemainingSilentFlipSec(ctx.silentFlip3mEnabled, ctx.consecutiveLockHits, ctx.silentFlipUntilMs, ctx.nowMs)
                     ArbiterDecision(
                         kind = ArbiterDecisionKind.SHOW_HARD_BRICK_BLOCK,
                         tier = tier,
@@ -359,7 +423,7 @@ object FocusArbiterEngine {
                 )
             }
             AppTier.ENTERTAINMENT_STRICT -> {
-                val flip = if (ctx.silentFlip3mEnabled && ctx.consecutiveLockHits >= 3) SILENT_FLIP_DURATION_SEC else 0
+                val flip = computeRemainingSilentFlipSec(ctx.silentFlip3mEnabled, ctx.consecutiveLockHits, ctx.silentFlipUntilMs, ctx.nowMs)
                 ArbiterDecision(
                     kind = ArbiterDecisionKind.SHOW_HARD_BRICK_BLOCK,
                     tier = tier,
@@ -371,7 +435,7 @@ object FocusArbiterEngine {
                 )
             }
             AppTier.UNCLASSIFIED_THIRD_PARTY -> if (ctx.defensiveLockActive) {
-                val flip = if (ctx.silentFlip3mEnabled && ctx.consecutiveLockHits >= 3) SILENT_FLIP_DURATION_SEC else 0
+                val flip = computeRemainingSilentFlipSec(ctx.silentFlip3mEnabled, ctx.consecutiveLockHits, ctx.silentFlipUntilMs, ctx.nowMs)
                 ArbiterDecision(
                     kind = ArbiterDecisionKind.SHOW_HARD_BRICK_BLOCK,
                     tier = tier,

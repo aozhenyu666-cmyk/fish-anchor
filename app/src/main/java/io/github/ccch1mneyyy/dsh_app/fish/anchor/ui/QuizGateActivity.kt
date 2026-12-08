@@ -12,6 +12,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.R
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchOutcome
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GovernanceRules
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.OfflineSeedBank
@@ -77,7 +78,7 @@ class QuizGateActivity : Activity() {
         defaultBreakMin = GovernanceRules.resolveInt(rules, GovernanceRules.KEY_DEFAULT_BREAK_MIN, 15)
 
         val scroll = ScrollView(this).apply {
-            setBackgroundColor(ClaudeTheme.bgColor(dark))
+            background = ClaudeTheme.canvasGradientDrawable()
             isFillViewport = true
         }
         val dp = { v: Int -> ClaudeTheme.dp(this, v) }
@@ -113,7 +114,7 @@ class QuizGateActivity : Activity() {
             setPadding(0, 0, 0, dp(14))
         }
         topBar.addView(
-            ClaudeTheme.makeStoneButton(this, dark, "← 返回").apply {
+            ClaudeTheme.makeStoneButton(this, false, "返回").apply {
                 setOnClickListener { finish() }
             },
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
@@ -123,88 +124,51 @@ class QuizGateActivity : Activity() {
         topBar.addView(
             ClaudeTheme.makeDisplayTitle(
                 this,
-                dark,
+                false,
                 if (reviewOnlyMode) "艾宾浩斯 · 到期错题复习" else "本地题库硬门禁",
-                20f,
+                19.5f,
             ),
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
         )
+        topBar.addView(ClaudeTheme.makeCeramicIconWell(this, R.drawable.ic_v10_shield, ClaudeTheme.sapphire()))
         rootCol.addView(topBar)
 
-        // Pre-flight Shizuku alive guard ONLY for entertainment unfreeze gate (not review-only mode)
-        if (!reviewOnlyMode) {
-            val (ready, statusCode) = EntertainmentFreezeController.isShizukuReady()
-            if (!ready) {
-                val guardCard = ClaudeTheme.makeCard(this, dark)
-                guardCard.addView(ClaudeTheme.makePillBadge(this, dark, "前置防呆 · Shizuku 未在线", ClaudeTheme.warnAmber()))
-                guardCard.addView(
-                    ClaudeTheme.makeDisplayTitle(this, dark, "请先激活 Shizuku 再刷题解锁", 19f)
-                        .apply { setPadding(0, dp(10), 0, dp(8)) },
-                )
-                guardCard.addView(
-                    ClaudeTheme.makeBodyText(
-                        this,
-                        dark,
-                        "检测到当前状态为 `$statusCode`（常见于手机重启后）。为避免你答对 $targetCorrect 题后却解冻失败，请先打开 Shizuku 激活并授权，再回来作答。",
-                        14f,
-                    ).apply { setPadding(0, 0, 0, dp(14)) },
-                )
-                guardCard.addView(
-                    ClaudeTheme.makeTerracottaButton(this, "打开 Shizuku 去激活").apply {
-                        setOnClickListener {
-                            if (!EntertainmentFreezeController.openShizukuApp(this@QuizGateActivity)) {
-                                Toast.makeText(this@QuizGateActivity, "未检测到 Shizuku App", Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                    },
-                    LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                        bottomMargin = dp(8)
-                    },
-                )
-                guardCard.addView(
-                    ClaudeTheme.makeStoneButton(this, dark, "我已激活，重新检测").apply {
-                        setOnClickListener { renderCurrentState() }
-                    },
-                )
-                rootCol.addView(guardCard)
-                return
-            }
-        }
+        val (shizukuReady, _) = EntertainmentFreezeController.isShizukuReady()
 
         val q = YumaoDb.get(this).pickNextQuizQuestion(seenIds)
         currentQ = q
         seenIds.add(q.id)
 
-        val infoCard = ClaudeTheme.makeCard(this, dark)
+        val infoCard = ClaudeTheme.makePorcelainCard(this)
         val badgeRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, 0, 0, dp(10))
         }
         badgeRow.addView(
-            ClaudeTheme.makePillBadge(this, dark, "进度 $solvedCount / $targetCorrect 题", ClaudeTheme.terracotta())
+            ClaudeTheme.makePillBadge(this, false, "进度 $solvedCount / $targetCorrect 题", ClaudeTheme.sapphire())
                 .apply {
                     layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
                         .apply { marginEnd = dp(8) }
                 },
         )
-        badgeRow.addView(ClaudeTheme.makePillBadge(this, dark, q.topic, ClaudeTheme.okGreen()))
+        badgeRow.addView(ClaudeTheme.makePillBadge(this, false, q.topic, ClaudeTheme.signalAccent()))
         infoCard.addView(badgeRow)
 
         infoCard.addView(
             ClaudeTheme.makeMutedText(
                 this,
-                dark,
-                if (reviewOnlyMode) {
-                    "答对 $targetCorrect 题到期复习或 DeepTutor 错题，完成巩固并奖励 +5m 放风存款（不解冻娱乐）。"
-                } else {
-                    "答对 $targetCorrect 题后解冻娱乐黑名单 $defaultBreakMin 分钟，闹钟到点自动复冻（答错不计数）。"
+                false,
+                when {
+                    reviewOnlyMode -> "答对 $targetCorrect 题到期错题，巩固记忆并奖励 +5m 放风存款（不解冻娱乐）。"
+                    shizukuReady -> "答对 $targetCorrect 题后解冻娱乐黑名单 $defaultBreakMin 分钟，闹钟到点自动复冻。"
+                    else -> "无障碍伴航模式：答对 $targetCorrect 题直接奖励 +$defaultBreakMin m 放风存款并清零连续撞锁。"
                 },
                 12.5f,
             ).apply { setPadding(0, 0, 0, dp(10)) },
         )
 
-        val cdTv = ClaudeTheme.makePillBadge(this, dark, "防盲点冷却 ${cooldownSec}s…", ClaudeTheme.warnAmber())
+        val cdTv = ClaudeTheme.makePillBadge(this, false, "防盲点冷却 ${cooldownSec}s…", ClaudeTheme.warnAmber())
         cooldownLabel = cdTv
         infoCard.addView(cdTv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
             bottomMargin = dp(12)
@@ -257,7 +221,7 @@ class QuizGateActivity : Activity() {
 
     private fun updateCooldownUi() {
         val ready = currentCooldown <= 0
-        cooldownLabel?.text = if (ready) "✓ 冷静期已过，请认真作答" else "⏳ 防盲点冷静阅读：${currentCooldown}s"
+        cooldownLabel?.text = if (ready) "冷静期已过，请认真作答" else "防盲点冷静阅读：${currentCooldown}s"
         for (btn in optionButtons) {
             btn.isEnabled = ready
             btn.alpha = if (ready) 1f else 0.45f
@@ -276,7 +240,7 @@ class QuizGateActivity : Activity() {
         if (correct) {
             solvedCount++
             feedbackLabel?.setTextColor(ClaudeTheme.okGreen())
-            feedbackLabel?.text = "✓ 回答正确！（$solvedCount/$targetCorrect）\n解析：${q.analysis}"
+            feedbackLabel?.text = "回答正确！（$solvedCount/$targetCorrect）\n解析：${q.analysis}"
             if (solvedCount >= targetCorrect) {
                 val elapsedSec = ((System.currentTimeMillis() - openedWallMs) / 1000L).toInt().coerceAtLeast(1)
                 if (reviewOnlyMode) {
@@ -299,33 +263,57 @@ class QuizGateActivity : Activity() {
                     finish()
                     return
                 }
-                EntertainmentFreezeController.tempUnfreezeForMinutes(this, defaultBreakMin, "quiz_gate_$targetCorrect") { ok, msg ->
+                val (shizukuOnline, _) = EntertainmentFreezeController.isShizukuReady()
+                if (shizukuOnline) {
+                    EntertainmentFreezeController.tempUnfreezeForMinutes(this, defaultBreakMin, "quiz_gate_$targetCorrect") { ok, msg ->
+                        YumaoPrefs.resetConsecutiveLockHits(this@QuizGateActivity)
+                        YumaoPrefs.setSilentFlipUntilWallMs(this@QuizGateActivity, 0L)
+                        db.logDispatchEvent(
+                            channel = "quiz_gate",
+                            target = "硬门禁刷题 ${targetCorrect} 题",
+                            outcome = DispatchOutcome.COMPLETED,
+                            durationSec = elapsedSec,
+                            verdictText = msg,
+                        )
+                        db.saveMemory(
+                            kind = "unlock_quiz",
+                            title = "本地题库答对 ${targetCorrect} 题放风 ${defaultBreakMin}m",
+                            content = msg,
+                        )
+                        main.post {
+                            Toast.makeText(
+                                this@QuizGateActivity,
+                                if (ok) "通关！已临时放风 $defaultBreakMin 分钟，闹钟到点自动复冻" else msg,
+                                Toast.LENGTH_LONG,
+                            ).show()
+                            finish()
+                        }
+                    }
+                } else {
+                    val newBal = YumaoPrefs.addBreakBankMinutes(this, defaultBreakMin)
+                    YumaoPrefs.resetConsecutiveLockHits(this)
+                    YumaoPrefs.setSilentFlipUntilWallMs(this, 0L)
                     db.logDispatchEvent(
                         channel = "quiz_gate",
-                        target = "硬门禁刷题 ${targetCorrect} 题",
+                        target = "无障碍伴航刷题 ${targetCorrect} 题",
                         outcome = DispatchOutcome.COMPLETED,
                         durationSec = elapsedSec,
-                        verdictText = msg,
+                        bankDeltaMin = defaultBreakMin,
+                        verdictText = "无障碍伴航通关奖 +${defaultBreakMin}m",
                     )
                     db.saveMemory(
                         kind = "unlock_quiz",
-                        title = "本地题库答对 ${targetCorrect} 题放风 ${defaultBreakMin}m",
-                        content = msg,
+                        title = "本地题库答对 ${targetCorrect} 题奖 +${defaultBreakMin}m",
+                        content = "放风存款增至 ${newBal}m，已重置撞锁记录。",
                     )
-                    main.post {
-                        Toast.makeText(
-                            this@QuizGateActivity,
-                            if (ok) "通关！已临时放风 $defaultBreakMin 分钟，闹钟到点自动复冻" else msg,
-                            Toast.LENGTH_LONG,
-                        ).show()
-                        finish()
-                    }
+                    Toast.makeText(this, "通关！放风存款入账 +${defaultBreakMin}m（余 ${newBal}m）", Toast.LENGTH_LONG).show()
+                    finish()
                 }
                 return
             }
         } else {
-            feedbackLabel?.setTextColor(Color.parseColor("#B83227"))
-            feedbackLabel?.text = "✗ 答错了（进度仍为 $solvedCount/$targetCorrect），正确答案：${q.answer}\n解析：${q.analysis}"
+            feedbackLabel?.setTextColor(ClaudeTheme.vermilion())
+            feedbackLabel?.text = "答错了（进度仍为 $solvedCount/$targetCorrect），正确答案：${q.answer}\n解析：${q.analysis}"
         }
         nextQuestionBtn?.visibility = android.view.View.VISIBLE
     }

@@ -83,7 +83,7 @@ class AnchorGuardianService : Service() {
 
     private fun runLiveHeartbeatTick(now: Long) {
         val hw = AnchorLiveSignalSensor.collectSync(this)
-        val liveOn = hw.effectiveMicOrVoice || hw.effectiveScreenShare || hw.effectiveCamera
+        val liveOn = hw.effectiveMicOrVoice || hw.effectiveScreenShare || hw.effectiveCamera || AnchorA11yService.latestGuidedVisionOverlay
         val inGeminiText = AnchorA11yService.latestFrontPackage in ProtectedAppPolicy.GEMINI_PACKAGES
         AnchorA11yService.latestLiveOnline = liveOn
         if (liveOn || inGeminiText) {
