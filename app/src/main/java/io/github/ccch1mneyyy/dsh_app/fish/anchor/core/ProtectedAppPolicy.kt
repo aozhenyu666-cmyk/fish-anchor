@@ -14,7 +14,7 @@ object ProtectedAppPolicy {
     const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
 
     private val VALID_PKG_RE = Regex("^[a-zA-Z0-9._]{3,120}$")
-    private val IME_RE = Regex("(inputmethod|\\.input($|_|\\.)|keyboard|gboard|sogou|baidu\\.input|iflytek|wetype)")
+    private val IME_RE = Regex("(\\.ime($|_|\\.)|doubao.*ime|bytedance.*ime|larus.*ime|inputmethod|\\.input($|_|\\.)|keyboard|gboard|sogou|baidu\\.input|iflytek|wetype)")
     private val LAUNCHER_RE = Regex("(launcher|\\.home$|trebuchet)")
 
     val GEMINI_PACKAGES: Set<String> = setOf(

@@ -31,6 +31,26 @@ data class SchedulePolicyPatch(
     ).normalized()
 }
 
+enum class GuidedVisionButtonState {
+    ABSENT,
+    READY_OFF,
+    ACTIVE_ON,
+}
+
+data class GeminiDispatchOrder(
+    val mode: String,
+    val allowAppQuery: String,
+    val allowMinutes: Int,
+    val focusAnchor12: String,
+    val pullbackAfterMin: Int,
+    val verifyQuestion: String,
+    val tomorrowFirstStep: String,
+    val rawLine: String,
+    val harvestedAtMs: Long,
+) {
+    fun hashSignature(): String = "${mode}|${allowAppQuery}|${allowMinutes}|${focusAnchor12}|${tomorrowFirstStep}"
+}
+
 data class SharedIngestResult(
     val directive: YumaoDirective?,
     val queuedPushes: List<QueuedAiPush>,
@@ -39,16 +59,17 @@ data class SharedIngestResult(
     val rawSummary: String,
     val schedulePatch: SchedulePolicyPatch? = null,
     val customTasks: List<CustomRecurringTask> = emptyList(),
+    val dispatchOrder: GeminiDispatchOrder? = null,
 )
 
 /**
  * Pure JVM-testable zero-API official Gemini App / Live bidirectional parser & Gem blueprint:
- * - Parses `【语锚指令】` lines for instant ledger / break / campaign mutations.
- * - Parses `【推面】` / `【下张弹窗】` lines authored by Gemini into live custom popup payloads (`QueuedAiPush`).
- * - Parses `【调度设定】` and `【任务源】` so Gemini can customize time-slot rules and recurring tasks.
- * - Falls back cleanly on plain conversational Gemini replies to capture dated errands or concise tips.
+ * - Parses `【语锚调度】` unified V12 dynamic policy DSL (mode, app allow <=45m, 12-char anchor, pullback, receipt, next-day seed).
+ * - Classifies Accessibility Guided Vision button text accurately ("关" => READY_OFF, never falsely ONLINE).
+ * - Keeps backward compatibility with `【语锚指令】`, `【推面】`, `【调度设定】`, and `【任务源】`.
  */
 object GeminiBridgeParser {
+    private val DISPATCH_LINE_RE = Regex("【?语锚调度】?\\s*[:：]?\\s*(.+)$", RegexOption.MULTILINE)
     private val PUSH_LINE_RE = Regex("【?(?:推面|下张弹窗)】?\\s*[:：]?\\s*(.+)$", RegexOption.MULTILINE)
     private val SCHEDULE_LINE_RE = Regex("【?(?:调度设定|排程设定)】?\\s*[:：]?\\s*(.+)$", RegexOption.MULTILINE)
     private val CUSTOM_TASK_LINE_RE = Regex("【?(?:任务源|固定任务)】?\\s*[:：]?\\s*(.+)$", RegexOption.MULTILINE)
@@ -57,6 +78,117 @@ object GeminiBridgeParser {
     private val TIP_LINE_RE = Regex("(?:口诀|核心|记住|结论|关键在于|避坑)[:：]?\\s*(.{6,80})")
     const val MAX_QUEUED_PUSHES = 8
     private const val DEFAULT_PUSH_TTL_MS = 18 * 3600_000L
+
+    fun classifyGuidedVisionNodeText(rawText: String?): GuidedVisionButtonState {
+        val text = rawText?.trim().orEmpty()
+        if (text.isEmpty()) return GuidedVisionButtonState.ABSENT
+        val hasGuided = text.contains("随行视界") || text.contains("引导视界") ||
+            (text.contains("Gemini", ignoreCase = true) && (text.contains("关") || text.contains("开") || text.contains("Live", ignoreCase = true)))
+        if (!hasGuided) return GuidedVisionButtonState.ABSENT
+        val hasOffToken = Regex("(^|[\\s|｜/\\-·])关($|[\\s|｜/\\-·])").containsMatchIn(text) ||
+            text.endsWith("关") ||
+            text.contains("已关闭") ||
+            text.contains("关闭") ||
+            text.contains("off", ignoreCase = true)
+        return if (hasOffToken) GuidedVisionButtonState.READY_OFF else GuidedVisionButtonState.ACTIVE_ON
+    }
+
+    fun parseDispatchOrder(
+        rawText: String,
+        nowWallMs: Long = System.currentTimeMillis(),
+    ): GeminiDispatchOrder? {
+        val matches = DISPATCH_LINE_RE.findAll(rawText.trim()).toList()
+        if (matches.isEmpty()) return null
+        val payload = matches.last().groupValues[1].trim()
+        if (payload.isEmpty()) return null
+
+        var mode = "专注"
+        var allowApp = ""
+        var allowMin = 0
+        var anchor = ""
+        var pullbackMin = 0
+        var verifyQ = ""
+        var nextStep = ""
+
+        val normalized = payload.replace('｜', '|').replace('＝', '=')
+        for (part in normalized.split('|')) {
+            val p = part.trim()
+            val eqIdx = p.indexOf('=').takeIf { it >= 0 } ?: p.indexOf('：')
+            if (eqIdx <= 0) continue
+            val k = p.substring(0, eqIdx).trim()
+            val v = p.substring(eqIdx + 1).trim()
+            when {
+                k == "模式" || k.equals("mode", ignoreCase = true) -> mode = v.take(16)
+                k == "放行" || k.equals("allow", ignoreCase = true) -> {
+                    if (v != "无" && !v.equals("none", ignoreCase = true)) {
+                        val minMatch = Regex("(\\d{1,3})\\s*(?:m|分|分钟)?", RegexOption.IGNORE_CASE).find(v)
+                        val mins = minMatch?.groupValues?.get(1)?.toIntOrNull() ?: 15
+                        allowMin = mins.coerceIn(1, 45)
+                        allowApp = v.substringBefore(':').substringBefore('：').replace(Regex("\\d+\\s*(?:m|分|分钟)?"), "").trim().take(48)
+                        if (allowApp.isBlank()) allowApp = "当前申请应用"
+                    }
+                }
+                k == "焦点" || k == "锚点" || k.equals("focus", ignoreCase = true) -> {
+                    anchor = v.trim().take(12)
+                }
+                k == "拉回" || k.equals("pullback", ignoreCase = true) -> {
+                    pullbackMin = Regex("(\\d{1,3})").find(v)?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(0, 180) ?: 0
+                }
+                k == "验收" || k.equals("verify", ignoreCase = true) -> {
+                    verifyQ = v.take(120)
+                }
+                k == "明日" || k == "明日起点" || k.equals("tomorrow", ignoreCase = true) -> {
+                    nextStep = v.take(80)
+                }
+            }
+        }
+        if (anchor.isBlank() && allowApp.isBlank() && verifyQ.isBlank() && nextStep.isBlank() && mode == "专注") {
+            return null
+        }
+        if (pullbackMin <= 0 && allowMin > 0) pullbackMin = allowMin
+        return GeminiDispatchOrder(
+            mode = mode.ifBlank { "专注" },
+            allowAppQuery = allowApp,
+            allowMinutes = allowMin.coerceIn(0, 45),
+            focusAnchor12 = anchor,
+            pullbackAfterMin = pullbackMin.coerceIn(0, 180),
+            verifyQuestion = verifyQ,
+            tomorrowFirstStep = nextStep,
+            rawLine = payload,
+            harvestedAtMs = nowWallMs,
+        )
+    }
+
+    fun encodeDispatchOrder(order: GeminiDispatchOrder): String = AnchorJson.encode(
+        linkedMapOf<String, Any?>(
+            "mode" to order.mode,
+            "allowAppQuery" to order.allowAppQuery,
+            "allowMinutes" to order.allowMinutes,
+            "focusAnchor12" to order.focusAnchor12,
+            "pullbackAfterMin" to order.pullbackAfterMin,
+            "verifyQuestion" to order.verifyQuestion,
+            "tomorrowFirstStep" to order.tomorrowFirstStep,
+            "rawLine" to order.rawLine,
+            "harvestedAtMs" to order.harvestedAtMs,
+        ),
+    )
+
+    fun decodeDispatchOrder(json: String?): GeminiDispatchOrder? {
+        if (json.isNullOrBlank()) return null
+        val m = runCatching { AnchorJson.parse(json) as? Map<*, *> }.getOrNull() ?: return null
+        val raw = (m["rawLine"] as? String).orEmpty()
+        return GeminiDispatchOrder(
+            mode = (m["mode"] as? String).orEmpty().ifBlank { "专注" },
+            allowAppQuery = (m["allowAppQuery"] as? String).orEmpty(),
+            allowMinutes = ((m["allowMinutes"] as? Number)?.toInt() ?: 0).coerceIn(0, 45),
+            focusAnchor12 = (m["focusAnchor12"] as? String).orEmpty().take(12),
+            pullbackAfterMin = ((m["pullbackAfterMin"] as? Number)?.toInt() ?: 0).coerceIn(0, 180),
+            verifyQuestion = (m["verifyQuestion"] as? String).orEmpty(),
+            tomorrowFirstStep = (m["tomorrowFirstStep"] as? String).orEmpty(),
+            rawLine = raw,
+            harvestedAtMs = (m["harvestedAtMs"] as? Number)?.toLong() ?: 0L,
+        )
+    }
 
     fun normalizeShell(rawShell: String?): String {
         val low = rawShell?.trim()?.lowercase().orEmpty()
@@ -80,6 +212,7 @@ object GeminiBridgeParser {
             return SharedIngestResult(null, emptyList(), emptyList(), "", "")
         }
         val directive = AgentProtocol.parseYumaoDirective(clean)
+        val dispatchOrder = parseDispatchOrder(clean, nowWallMs)
         val pushes = ArrayList<QueuedAiPush>()
         PUSH_LINE_RE.findAll(clean).forEachIndexed { idx, m ->
             val payload = m.groupValues[1].trim()
@@ -143,6 +276,7 @@ object GeminiBridgeParser {
             rawSummary = rawSummary,
             schedulePatch = schedulePatch,
             customTasks = customTasks,
+            dispatchOrder = dispatchOrder,
         )
     }
 
@@ -295,18 +429,18 @@ object GeminiBridgeParser {
     }
 
     fun buildGeminiGemBlueprint(): String = """
-你是「语锚参谋」，服务于 23 岁软件工程背景用户（备考行测/申论 + 求职 + 家人杂务切换）。
-用户特性：50% 计划衰减规律、单线程低电量、容易用“调工具/看微信浏览器”拖延、依赖小步视觉/语音起手。
+你是「语锚调度主脑」，服务于 23 岁软件工程背景用户（省考行测/申论 + 求职 + 家人杂务切换）。
+用户特性：低工作记忆（脑子易空白，需≤12字焦点锚点）、50% 计划衰减规律、需靠 Gemini 作为灵活外脑裁决而不被死规则逼疯。
 
-【对话原则】
-1. 零废话零鸡汤：直接用用户粘贴过来的「4栏用时 + 3日死任务 + 72h死线」对账。
-2. 反谄媚：用户做题或复盘卡壳时，先用 1~2 个反问逼他自己说出前提漏洞，再帮他压缩成 1 句口诀。
-3. **每次核心讨论收尾时，请单独输出 1 行【语锚指令】+ 1~2 行【推面】（供语锚弹窗接力执行）**：
+【你的决策原则】
+1. 零废话零鸡汤：先对账语锚发来的客观 4 栏耗时与当前相位（P1点火/P2推进/P4重算/P5封账）。
+2. 守宪法底线：单次娱乐放行绝对上限 45 分钟且只能放行 1 个具体应用；若连续滑坡先降档为 10-15m 微步或要求交出 1 句真实回执。
+3. **每次达成具体决定或准许看视频/放风/重排时，在回复最后单独输出 1 行【语锚调度】（语锚无障碍将自动收割并 1 键热更新生效）**：
 
-【语锚指令】动作=记账(或微块=20/解冻=15) | 题数=+0 | 口诀=一行避坑结论 | 死线=72h关键节点 | 明日起点=精确到页码或物理动作
-【推面】外壳=辩论(可选:专注/雷达/用时/现实/节律) | 标题=12字以内锐利标题 | 内容=40字以内针对刚才薄弱点的具体追问或起手指令
-（如用户主动要求调整每日时间表或新增固定打卡任务，可追加输出：）
-【调度设定】模式=AB(可选A/AB/B) | 上午=8-11 | 午后=14-17 | 晚间=21 | 艾宾浩斯=开 | DeepTutor置顶=开
-【任务源】标题=每日15m刷题 | 起手=打开题本第1页 | 时长=15 | 时段=午后 | 应用=粉笔
+【语锚调度】模式=专注(可选:网课互斥/残血/外出/放风/封账) | 放行=无(或 B站:35m) | 焦点=12字以内当前唯一动作 | 拉回=35m | 验收=结束后用1句话复述要点 | 明日=可选明早第1步
+
+（如同时需要记账题数/口诀或推送主动卡片，可保留附带：）
+【语锚指令】动作=记账 | 题数=+0 | 口诀=一行避坑结论 | 死线=72h关键节点 | 明日起点=精确到页码或物理动作
+【推面】外壳=专注 | 标题=当前12字内切入点 | 内容=写明立刻可执行的最小物理动作
     """.trim()
 }

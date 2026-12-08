@@ -157,6 +157,8 @@ class ProactivePopupActivity : Activity() {
         }
         val wrap = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            clipChildren = false
+            clipToPadding = false
             gravity = if (archetype == PopupVisualArchetype.PULSE_STRIP_10M) Gravity.BOTTOM else Gravity.CENTER_VERTICAL
             setPadding(
                 dp(if (archetype == PopupVisualArchetype.PULSE_STRIP_10M) 14 else 18),
@@ -166,7 +168,7 @@ class ProactivePopupActivity : Activity() {
             )
         }
 
-        val box = ClaudeTheme.makeCard(this, dark)
+        val box = ClaudeTheme.makePorcelainCard(this)
         if (previewMode) {
             box.addView(
                 ClaudeTheme.makePillBadge(this, dark, "● 视觉预览 · 按返回键直接退出", ClaudeTheme.signalAccent()).apply {
@@ -241,9 +243,15 @@ class ProactivePopupActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorA11yService.ownUiResumed = true
         if (appliedThemeSig != ClaudeTheme.activeThemeSignature(this)) {
             recreate()
         }
+    }
+
+    override fun onPause() {
+        io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorA11yService.ownUiResumed = false
+        super.onPause()
     }
 
     private fun attachRescueStrip(box: LinearLayout, dark: Boolean, dp: (Int) -> Int) {

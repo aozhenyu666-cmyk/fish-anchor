@@ -118,7 +118,10 @@ class MainActivity : Activity() {
         requestNotificationPermissionIfNeeded()
 
         AnchorLiveSignalSensor.ensureWatchers(this)
+        RefreezeAlarmReceiver.performLogicalRolloverIfNeeded(this)
         RefreezeAlarmReceiver.scheduleNextNightReminder(this)
+        RefreezeAlarmReceiver.scheduleNextDayPhaseAlarm(this)
+        RefreezeAlarmReceiver.scheduleNextDayWatchdogTick(this)
         if (YumaoPrefs.nextProactivePopupWallMs(this) <= System.currentTimeMillis()) {
             RefreezeAlarmReceiver.scheduleNextProactivePopup(this)
         }
@@ -127,45 +130,60 @@ class MainActivity : Activity() {
         selectedCalDayKey = YumaoDb.todayKey()
 
         val dp = { v: Int -> ClaudeTheme.dp(this, v) }
-        val frame = android.widget.FrameLayout(this).apply {
+        val frame = FrameLayout(this).apply {
             background = ClaudeTheme.canvasGradientDrawable()
+            clipChildren = false
+            clipToPadding = false
         }
 
         // Scrollable L0 Viewport
         contentCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(14), dp(16), dp(104))
+            clipChildren = false
+            clipToPadding = false
+            setPadding(dp(16), dp(14), dp(16), dp(108))
         }
         frame.addView(
             ScrollView(this).apply {
                 isFillViewport = true
                 isVerticalScrollBarEnabled = false
+                clipChildren = false
+                clipToPadding = false
                 addView(contentCol)
             },
-            android.widget.FrameLayout.LayoutParams(
-                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
-                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT,
             ),
         )
 
-        // Bottom Liquid-Glass 3-Tab Pill + Right Floating Command Orb
+        // Bottom Liquid-Glass 3-Tab Pill (`调度` | `防线` | `账本`) + Right Floating `⌘` Orb
         val dockWrap = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            clipChildren = false
+            clipToPadding = false
             setPadding(dp(16), dp(8), dp(16), dp(16))
         }
+        val glassContainer = FrameLayout(this).apply {
+            clipChildren = false
+            clipToPadding = false
+            elevation = dp(8).toFloat()
+        }
+        glassContainer.addView(
+            ClaudeTheme.createFrostedBlurBackdropView(this, 28),
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT),
+        )
         val glassDock = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = ClaudeTheme.liquidGlassDrawable(this@MainActivity, 28)
-            elevation = dp(8).toFloat()
             setPadding(dp(6), dp(6), dp(6), dp(6))
         }
 
         listOf(
-            Triple(TAB_NOW, "此刻", R.drawable.ic_v10_now),
-            Triple(TAB_ARCHIVE, "档案", R.drawable.ic_v10_archive),
+            Triple(TAB_NOW, "调度", R.drawable.ic_v10_now),
             Triple(TAB_SHIELD, "防线", R.drawable.ic_v10_shield),
+            Triple(TAB_ARCHIVE, "账本", R.drawable.ic_v10_archive),
         ).forEach { (tabId, label, iconRes) ->
             val tabCell = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
@@ -191,7 +209,8 @@ class MainActivity : Activity() {
             navTabIcons.add(tabId to iv)
             glassDock.addView(tabCell, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         }
-        dockWrap.addView(glassDock, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(10) })
+        glassContainer.addView(glassDock)
+        dockWrap.addView(glassContainer, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(10) })
 
         val cmdOrb = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -212,9 +231,9 @@ class MainActivity : Activity() {
 
         frame.addView(
             dockWrap,
-            android.widget.FrameLayout.LayoutParams(
-                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
-                android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM,
             ),
         )
@@ -254,35 +273,50 @@ class MainActivity : Activity() {
 
     private fun refreshLiveTelemetryInPlace() {
         val now = System.currentTimeMillis()
-        val hw = AnchorLiveSignalSensor.collectSync(this)
+        val (hw, eval) = GeminiLiveProbe.resolveLiveEvaluationSync(this, AnchorA11yService.latestFrontPackage, now)
         val liveActive = hw.effectiveMicOrVoice || hw.effectiveScreenShare || hw.effectiveCamera || AnchorA11yService.latestGuidedVisionOverlay
         AnchorA11yService.latestLiveOnline = liveActive
+        AnchorA11yService.latestLiveFrameworkState = eval.state
+        AnchorA11yService.latestLiveYieldReason = eval.yieldReason
 
-        liveWaveRef?.setLiveActive(liveActive)
+        liveWaveRef?.setLiveActive(liveActive || eval.mediaYieldActiveNow)
         liveRingRef?.let { ring ->
             val lastHb = YumaoPrefs.lastHeartbeatSpokenWallMs(this)
             val secSince = if (lastHb > 0L) ((now - lastHb) / 1000L).toInt() else 18
             ring.setProgress((90 - secSince.mod(90)).coerceIn(0, 90), liveActive)
         }
         liveHwTvRef?.let { tv ->
-            val hwLine = listOf(
-                "麦" to hw.effectiveMicOrVoice,
-                "屏" to hw.effectiveScreenShare,
-                "镜" to hw.effectiveCamera,
-                "视界" to AnchorA11yService.latestGuidedVisionOverlay,
-                "核" to hw.shizukuKernelUsed,
-            ).joinToString(" ") { (k, on) -> "$k:${if (on) "在线" else "待"}" }
-            val frontTag = AnchorA11yService.latestFrontPackage?.substringAfterLast('.')?.ifBlank { "无" } ?: "无"
-            tv.text = "信号  $hwLine · 前台:$frontTag"
+            val gvTag = when (AnchorA11yService.guidedVisionButtonState) {
+                io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GuidedVisionButtonState.ACTIVE_ON -> "视界开"
+                io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GuidedVisionButtonState.READY_OFF -> "视界关"
+                io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GuidedVisionButtonState.ABSENT -> "待检出"
+            }
+            val mediaTag = if (hw.playingMediaTitle.isNotBlank()) " · 播《${hw.playingMediaTitle.take(10)}》" else ""
+            tv.text = "${eval.state.label} | $gvTag | 麦:${if (hw.effectiveMicOrVoice) "开" else "停"}$mediaTag"
         }
         liveMinTvRef?.let { tv ->
-            tv.text = "${YumaoPrefs.todayLiveOnlineSec(this) / 60}m"
+            val passUntil = YumaoPrefs.tempUnfreezeUntilWallMs(this)
+            val microEnd = YumaoPrefs.microBlockEndWallMs(this)
+            tv.text = when {
+                passUntil > now -> {
+                    val s = ((passUntil - now) / 1000L).toInt()
+                    "%02d:%02d".format(s / 60, s % 60)
+                }
+                microEnd > now -> {
+                    val s = ((microEnd - now) / 1000L).toInt()
+                    "%02d:%02d".format(s / 60, s % 60)
+                }
+                else -> {
+                    val liveMin = YumaoPrefs.todayLiveOnlineSec(this) / 60
+                    "%02d:00".format(liveMin)
+                }
+            }
         }
         shieldWatchdogTvRef?.let { tv ->
             val wdOn = AnchorA11yService.watchdogAlive
             val frontPkg = AnchorA11yService.latestFrontPackage.orEmpty().ifBlank { "等待采样" }
-            val t3Count = YumaoPrefs.blacklistPackages(this).size
-            tv.text = "2s巡检:${if (wdOn) "在线" else "未就绪"}  |  三类冻结池:${t3Count}款  |  最近前台:$frontPkg"
+            val imeCnt = AnchorA11yService.detectedImePackages.size
+            tv.text = "2s巡检:${if (wdOn) "在线" else "未开"} · 动态免疫输入法:${imeCnt}款 · 前台:$frontPkg"
         }
     }
 
@@ -319,31 +353,33 @@ class MainActivity : Activity() {
         }
     }
 
-    // ==================== TAB 1: 此刻 ====================
+    // ==================== TAB 1: 调度 (Gemini 双向调度中枢 · 原型级呼吸感) ====================
 
     private fun renderNowTab(dp: (Int) -> Int) {
         val db = YumaoDb.get(this)
         val now = System.currentTimeMillis()
+        val camp = db.activeCampaign()
+        val dayPhase = GeminiLiveProbe.resolveCurrentDayPhase(this, now)
+        val (hw, liveEval) = GeminiLiveProbe.resolveLiveEvaluationSync(this, AnchorA11yService.latestFrontPackage, now)
         val a11yReady = AnchorA11yService.isEnabledInSettings(this)
         val overlayReady = RefreezeAlarmReceiver.canDrawOverlays(this)
         val notifReady = AnchorLiveNotifListener.isPermissionGranted(this)
+        val alarmReady = RefreezeAlarmReceiver.canScheduleExactAlarms(this)
+        val pmPower = getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val batReady = pmPower?.isIgnoringBatteryOptimizations(packageName) == true
         val (shizukuReady, _) = EntertainmentFreezeController.isShizukuReady()
-        val readyCoreCount = listOf(a11yReady, overlayReady, notifReady).count { it }
+        val readyCnt = listOf(a11yReady, overlayReady, notifReady, alarmReady, batReady, shizukuReady).count { it }
 
-        val enforced = YumaoPrefs.companionEnforced(this)
-        val microRunning = YumaoPrefs.microBlockEndWallMs(this) > now
-        val compMode = YumaoPrefs.companionMode(this)
-
-        // 1. Vital Top Header + 3+1 Health Pill + 3-State Mode Pill
+        // 1. Top Header: Phase Strip + 6-Dot OriginOS Health Pill + 3-Gear Energy Switch
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(2), dp(2), dp(2), dp(12))
         }
         val leftHead = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        leftHead.addView(ClaudeTheme.makeDisplayTitle(this, false, "语锚 v11", 20f))
+        leftHead.addView(ClaudeTheme.makeDisplayTitle(this, false, "语锚 v12 · 调度核", 20f))
 
-        val permPill = LinearLayout(this).apply {
+        val subPill = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(9), dp(4), dp(9), dp(4))
@@ -352,123 +388,189 @@ class MainActivity : Activity() {
                 setColor(Color.WHITE)
                 setStroke(dp(1), Color.argb(18, 24, 28, 38))
             }
-            setOnClickListener {
-                currentTab = TAB_SHIELD
-                renderAll()
-            }
+            setOnClickListener { currentTab = TAB_SHIELD; renderAll() }
         }
-        listOf(a11yReady, overlayReady, notifReady, shizukuReady).forEach { ok ->
-            val dot = View(this).apply {
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(if (ok) ClaudeTheme.signalAccent() else ClaudeTheme.warnAmber())
-                }
-            }
-            permPill.addView(dot, LinearLayout.LayoutParams(dp(6), dp(6)).apply { marginEnd = dp(3) })
+        listOf(a11yReady, notifReady, overlayReady, alarmReady, batReady, shizukuReady).forEach { ok ->
+            subPill.addView(
+                View(this).apply {
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(if (ok) ClaudeTheme.signalAccent() else ClaudeTheme.warnAmber())
+                    }
+                },
+                LinearLayout.LayoutParams(dp(5), dp(5)).apply { marginEnd = dp(3) },
+            )
         }
-        permPill.addView(ClaudeTheme.makeMutedText(this, false, "$readyCoreCount+1 通道", 10.5f).apply {
-            setTextColor(ClaudeTheme.inkBody(false))
-            setPadding(dp(3), 0, 0, 0)
-        })
-        leftHead.addView(permPill, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) })
+        subPill.addView(
+            ClaudeTheme.makeMutedText(this, false, "${dayPhase.shortTag} · 保活$readyCnt/6", 10.5f).apply {
+                setTextColor(ClaudeTheme.inkBody(false))
+                setPadding(dp(3), 0, 0, 0)
+            },
+        )
+        leftHead.addView(subPill, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) })
         header.addView(leftHead, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
 
-        // Right 3-state switch capsule (`伴航` | `专注` | `静默`)
-        val segWell = LinearLayout(this).apply {
+        val energyWell = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            background = GradientDrawable().apply {
-                cornerRadius = dp(14).toFloat()
-                setColor(Color.parseColor("#E3E4EA"))
-            }
+            background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(Color.parseColor("#E3E4EA")) }
             setPadding(dp(3), dp(3), dp(3), dp(3))
         }
-        val stateIdx = when {
-            enforced -> 0
-            microRunning -> 1
-            else -> 2
-        }
-        listOf("伴航", "专注", "静默").forEachIndexed { idx, lbl ->
-            val active = idx == stateIdx
-            segWell.addView(
+        listOf(
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EnergyMode.NORMAL_SPRINT to "满血",
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EnergyMode.LOW_BATTERY to "残血",
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EnergyMode.ERRAND_WORKDAY to "外出",
+        ).forEach { (mode, lbl) ->
+            val act = camp.energyMode == mode
+            energyWell.addView(
                 TextView(this).apply {
                     text = lbl
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
                     typeface = ClaudeTheme.thickTitleTypeface()
-                    setTextColor(if (active) ClaudeTheme.inkPrimary(false) else ClaudeTheme.inkBody(false))
-                    setPadding(dp(10), dp(6), dp(10), dp(6))
-                    if (active) {
-                        background = GradientDrawable().apply {
-                            cornerRadius = dp(11).toFloat()
-                            setColor(Color.WHITE)
-                        }
-                    }
+                    setTextColor(if (act) ClaudeTheme.inkPrimary(false) else ClaudeTheme.inkBody(false))
+                    setPadding(dp(9), dp(6), dp(9), dp(6))
+                    if (act) background = GradientDrawable().apply { cornerRadius = dp(11).toFloat(); setColor(Color.WHITE) }
                     setOnClickListener {
-                        when (idx) {
-                            0 -> {
-                                YumaoPrefs.setCompanionEnforced(this@MainActivity, true)
-                                YumaoPrefs.setLastCompanionSeenWallMs(this@MainActivity, System.currentTimeMillis())
-                                Toast.makeText(this@MainActivity, "已开启伴航维持（离开超 8s 弹窗抓回）", Toast.LENGTH_SHORT).show()
-                            }
-                            1 -> {
-                                YumaoPrefs.setCompanionEnforced(this@MainActivity, false)
-                                val topSlice = db.ensureDefaultTodaySlicesIfEmpty().firstOrNull { it.status == "open" }
-                                startSliceFocus(topSlice)
-                                return@setOnClickListener
-                            }
-                            else -> {
-                                YumaoPrefs.setCompanionEnforced(this@MainActivity, false)
-                                Toast.makeText(this@MainActivity, "已切至静默日常防线", Toast.LENGTH_SHORT).show()
-                            }
-                        }
+                        db.updateEnergyMode(mode)
+                        Toast.makeText(this@MainActivity, "已切换电量档：${mode.label}", Toast.LENGTH_SHORT).show()
                         renderAll()
                     }
                 },
             )
         }
-        header.addView(segWell)
+        header.addView(energyWell)
         contentCol.addView(header)
 
-        // 2. Swipeable Stacked Fan Hero Ticket Deck Slot (localized swaps, zero scroll reset)
-        val heroSlot = FrameLayout(this).apply {
-            clipChildren = false
-            clipToPadding = false
+        // 2. Hero 5-Layer Glazed Porcelain Dispatcher Card (Clean, Uncluttered Prototype Spec)
+        val heroCard = ClaudeTheme.makePorcelainCard(this)
+        val stateBadgeColor = when (liveEval.state) {
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LiveFrameworkState.LIVE_ONLINE -> ClaudeTheme.signalAccent()
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LiveFrameworkState.MEDIA_MUTUAL_YIELD,
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LiveFrameworkState.YIELD_COOLDOWN -> Color.parseColor("#0D7D8C")
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LiveFrameworkState.TEXT_BRAIN_ACTIVE -> ClaudeTheme.sapphire()
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LiveFrameworkState.LIVE_PULLBACK_REQUIRED -> ClaudeTheme.vermilion()
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LiveFrameworkState.NIGHT_OR_BUFFER_STANDBY -> ClaudeTheme.inkMuted(false)
         }
-        heroSlotRef = heroSlot
-        val swipeDetector = GestureDetector(
-            this,
-            object : GestureDetector.SimpleOnGestureListener() {
-                override fun onFling(e1: MotionEvent?, e2: MotionEvent, velocityX: Float, velocityY: Float): Boolean {
-                    val startX = e1?.x ?: return false
-                    val dx = e2.x - startX
-                    val dy = e2.y - (e1.y)
-                    if (abs(dx) > dp(42) && abs(dx) > abs(dy) * 1.25f) {
-                        val dir = if (dx < 0) 1 else -1
-                        swapHeroTicketSmooth(dir, dp)
-                        return true
-                    }
-                    return false
-                }
+        val gvStatusText = when (AnchorA11yService.guidedVisionButtonState) {
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GuidedVisionButtonState.ACTIVE_ON -> "随行视界:开"
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GuidedVisionButtonState.READY_OFF -> "随行视界:关"
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GuidedVisionButtonState.ABSENT -> "随行待测"
+        }
+        val heroTop = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        heroTop.addView(ClaudeTheme.makePillBadge(this, false, liveEval.state.label, stateBadgeColor))
+        heroTop.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        heroTop.addView(ClaudeTheme.makePillBadge(this, false, gvStatusText, if (AnchorA11yService.latestGuidedVisionOverlay) ClaudeTheme.signalAccent() else ClaudeTheme.inkMuted(false)))
+        heroCard.addView(heroTop, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) })
+
+        val pinnedAnchor = YumaoPrefs.pinnedFocusAnchor12(this).ifBlank { camp.tomorrowFirstStep.take(12) }.ifBlank { "点击锁定12字焦点" }
+        heroCard.addView(
+            ClaudeTheme.makeDisplayTitle(this, false, "此刻焦点 · $pinnedAnchor", 18.5f).apply {
+                setOnClickListener { showPinFocusAnchorDialog() }
             },
         )
-        heroSlot.setOnTouchListener { _, ev ->
-            swipeDetector.onTouchEvent(ev)
-            false
+        heroCard.addView(
+            ClaudeTheme.makeMutedText(this, false, "${dayPhase.subtitle}（点标题直接改 12 字焦点）", 11.5f)
+                .apply { setPadding(0, dp(3), 0, dp(10)) },
+        )
+
+        val teleStrip = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(11), dp(8), dp(11), dp(8))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat()
+                setColor(Color.parseColor("#F4F5F8"))
+            }
         }
-        renderHeroDeckInto(heroSlot, dp)
-        contentCol.addView(
-            heroSlot,
+        val wave = LiveWaveformView(this).apply { setLiveActive(AnchorA11yService.latestLiveOnline || liveEval.mediaYieldActiveNow) }
+        liveWaveRef = wave
+        teleStrip.addView(wave, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(10) })
+        val hwTv = ClaudeTheme.makeMutedText(this, false, liveEval.yieldReason.ifBlank { "${liveEval.state.label} · $gvStatusText" }, 11f).apply {
+            setTextColor(ClaudeTheme.inkBody(false))
+        }
+        liveHwTvRef = hwTv
+        teleStrip.addView(hwTv, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        heroCard.addView(teleStrip, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
+
+        heroCard.addView(
+            TicketPerforationView(this),
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = dp(12)
+                marginStart = -dp(16); marginEnd = -dp(16); bottomMargin = dp(6)
             },
         )
 
-        // 3. 2x2 Bento Thick-Card Command Grid
-        val liveSec = YumaoPrefs.todayLiveOnlineSec(this)
-        val quota = LiveCompanionEngine.computeTextQuota(liveSec, YumaoPrefs.todayGeminiTextUsedSec(this))
-        val bankMin = YumaoPrefs.breakBankBalanceMin(this)
-        val (unitsToday, _, _) = db.countTodayVerificationUnits()
-        val defDec = EntertainmentFreezeController.evaluateCurrentDefensiveLock(this)
-        val openSliceCnt = db.ensureDefaultTodaySlicesIfEmpty().count { it.status == "open" }
+        val passUntil = YumaoPrefs.tempUnfreezeUntilWallMs(this)
+        val microEnd = YumaoPrefs.microBlockEndWallMs(this)
+        val timerLabel = when {
+            passUntil > now -> {
+                val s = ((passUntil - now) / 1000L).toInt()
+                "%02d:%02d".format(s / 60, s % 60)
+            }
+            microEnd > now -> {
+                val s = ((microEnd - now) / 1000L).toInt()
+                "%02d:%02d".format(s / 60, s % 60)
+            }
+            else -> "%02d:00".format(YumaoPrefs.todayLiveOnlineSec(this) / 60)
+        }
+        val timerSub = when {
+            passUntil > now -> "放行中：${YumaoPrefs.activeBreakLabel(this)}"
+            microEnd > now -> "专注锁中：${YumaoPrefs.microBlockLabel(this)}"
+            else -> "今日 Live 常驻 ${YumaoPrefs.todayLiveOnlineSec(this) / 60}m · 银行 ${YumaoPrefs.breakBankBalanceMin(this)}m"
+        }
+
+        val midRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val tLeft = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val minTv = TextView(this).apply {
+            text = timerLabel
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 38f)
+            typeface = ClaudeTheme.monoBoldTypeface()
+            letterSpacing = -0.02f
+            setTextColor(ClaudeTheme.inkPrimary(false))
+        }
+        liveMinTvRef = minTv
+        tLeft.addView(minTv)
+        tLeft.addView(ClaudeTheme.makeMutedText(this, false, timerSub, 11f))
+        midRow.addView(tLeft, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        heroCard.addView(midRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) })
+
+        val ctaRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        ctaRow.addView(
+            ClaudeTheme.makeStoneButton(this, false, "进 Gemini 文字裁决").apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                setOnClickListener {
+                    YumaoPrefs.setCompanionEnforced(this@MainActivity, true)
+                    val (_, msg) = GeminiLiveProbe.copyContextAndLaunchGemini(this@MainActivity, "调度页直连 Gemini 主脑决策")
+                    Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+                }
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) },
+        )
+        ctaRow.addView(
+            ClaudeTheme.makeTerracottaButton(this, "一键唤起随行视界").apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                setOnClickListener {
+                    YumaoPrefs.setCompanionEnforced(this@MainActivity, true)
+                    YumaoPrefs.setLastCompanionSeenWallMs(this@MainActivity, System.currentTimeMillis())
+                    val (_, msg) = AnchorA11yService.triggerGuidedVisionShortcut(this@MainActivity)
+                    Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+                    renderAll()
+                }
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.15f),
+        )
+        heroCard.addView(ctaRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
+        heroCard.addView(CaliperRulerView(this).apply { setTicketIndex(0) })
+        contentCol.addView(heroCard)
+
+        // 3. Clean 2x2 Porcelain Bento Grid (Dynamic Contract, Harvester, Audio Yield, Full-Day Lifecycle Control)
+        val activeContract = GeminiBridgeParser.decodeDispatchOrder(YumaoPrefs.activeDynamicContractJson(this))
+        val pendingHarvest = AnchorA11yService.pendingHarvestedOrder
+        val mediaTitle = hw.playingMediaTitle.trim().take(12).ifBlank { if (hw.mediaAudioActive) "音频活跃" else "静默待命" }
 
         fun makeBentoCard(
             tinted: Boolean,
@@ -478,6 +580,7 @@ class MainActivity : Activity() {
             chip: String,
             bigValue: String,
             desc: String,
+            progressRatio: Float = 0.65f,
             onTap: () -> Unit,
         ): LinearLayout = ClaudeTheme.makePorcelainCard(this, tintedMist = tinted).apply {
             isClickable = true
@@ -488,108 +591,176 @@ class MainActivity : Activity() {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
             }
-            top.addView(ClaudeTheme.makeCeramicIconWell(this@MainActivity, iconRes, tintColor), LinearLayout.LayoutParams(dp(30), dp(30)).apply { marginEnd = dp(8) })
+            top.addView(ClaudeTheme.makeCeramicIconWell(this@MainActivity, iconRes, tintColor), LinearLayout.LayoutParams(dp(28), dp(28)).apply { marginEnd = dp(7) })
             top.addView(
                 TextView(this@MainActivity).apply {
                     text = title
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                     typeface = ClaudeTheme.thickTitleTypeface()
                     setTextColor(ClaudeTheme.inkBody(false))
                 },
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
             )
             top.addView(ClaudeTheme.makePillBadge(this@MainActivity, false, chip, tintColor))
-            addView(top, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
+            addView(top, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(7) })
             addView(
                 TextView(this@MainActivity).apply {
                     text = bigValue
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 19.5f)
                     typeface = ClaudeTheme.monoBoldTypeface()
                     setTextColor(ClaudeTheme.inkPrimary(false))
                 },
             )
-            addView(ClaudeTheme.makeMutedText(this@MainActivity, false, desc, 11f).apply { setPadding(0, dp(3), 0, 0) })
+            addView(ClaudeTheme.makeMutedText(this@MainActivity, false, desc, 11f).apply { setPadding(0, dp(3), 0, dp(8)) })
+            val track = FrameLayout(this@MainActivity).apply {
+                background = GradientDrawable().apply { cornerRadius = dp(99).toFloat(); setColor(Color.parseColor("#E6E9F2")) }
+            }
+            track.addView(
+                View(this@MainActivity).apply {
+                    background = GradientDrawable().apply { cornerRadius = dp(99).toFloat(); setColor(tintColor) }
+                },
+                FrameLayout.LayoutParams(dp((88 * progressRatio.coerceIn(0.12f, 1f)).toInt()), dp(5)),
+            )
+            addView(track, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(5)))
         }
 
-        val bentoRow1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        bentoRow1.addView(
+        val bRow1 = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            clipChildren = false; clipToPadding = false
+        }
+        bRow1.addView(
             makeBentoCard(
                 tinted = true,
-                iconRes = R.drawable.ic_v10_live,
-                tintColor = ClaudeTheme.sapphire(),
-                title = "存款与配额",
-                chip = "支取",
-                bigValue = "${bankMin}m",
-                desc = "2:1文字 ${quota.remainingTextSec / 60}m · 点此支取放风",
-            ) { showEntertainmentWithdrawDialog() },
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(10) },
-        )
-        bentoRow1.addView(
-            makeBentoCard(
-                tinted = false,
-                iconRes = R.drawable.ic_v10_verify,
-                tintColor = ClaudeTheme.signalAccent(),
-                title = "1 段硬验收",
-                chip = if (defDec.quotaMet) "达标" else "锁防中",
-                bigValue = "$unitsToday/${defDec.targetUnits}",
-                desc = "9m墙 · 随机抽查 · 点亮星图",
-            ) { startActivity(Intent(this@MainActivity, VerificationSubmitActivity::class.java)) },
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
-        )
-        contentCol.addView(bentoRow1)
-
-        val bentoRow2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        bentoRow2.addView(
-            makeBentoCard(
-                tinted = false,
                 iconRes = R.drawable.ic_v10_slice,
                 tintColor = ClaudeTheme.sapphire(),
-                title = "切片工作台",
-                chip = "可编辑",
-                bigValue = "${openSliceCnt} 块",
-                desc = "点进新建 / 拆10m / 换台",
+                title = "动态调度契约",
+                chip = activeContract?.mode ?: "接力",
+                bigValue = "${YumaoPrefs.breakBankBalanceMin(this)}m 存款",
+                desc = activeContract?.focusAnchor12?.ifBlank { "点此进下一棒接力或领放风" } ?: "点此进下一棒/开15m专注",
+                progressRatio = (YumaoPrefs.breakBankBalanceMin(this) / 45f).coerceIn(0.15f, 1f),
             ) {
-                heroTicketIdx = 1
-                heroSlotRef?.let { renderHeroDeckInto(it, dp) } ?: renderAll()
+                WindowOverlayGuard.showNextStepRelayOverlay(this@MainActivity, pinnedAnchor, 0)
             },
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(10) },
         )
-        bentoRow2.addView(
+        bRow1.addView(
+            makeBentoCard(
+                tinted = false,
+                iconRes = R.drawable.ic_v10_verify,
+                tintColor = Color.parseColor("#0D7D8C"),
+                title = "自动收割箱",
+                chip = if (pendingHarvest != null) "有新令" else "Gem",
+                bigValue = pendingHarvest?.mode ?: "待收割",
+                desc = pendingHarvest?.focusAnchor12?.ifBlank { "切出Gemini自动捕获；点此复制Gem设定" } ?: "点此收割剪贴板或复制 Gem 蓝图",
+                progressRatio = if (pendingHarvest != null) 1f else 0.35f,
+            ) {
+                if (pendingHarvest != null) {
+                    WindowOverlayGuard.showHarvestConfirmOverlay(this@MainActivity, pendingHarvest)
+                } else {
+                    val clip = (getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
+                        ?.primaryClip?.getItemAt(0)?.coerceToText(this@MainActivity)?.toString().orEmpty()
+                    val parsed = GeminiBridgeParser.parseDispatchOrder(clip)
+                    if (parsed != null) {
+                        WindowOverlayGuard.showHarvestConfirmOverlay(this@MainActivity, parsed)
+                    } else {
+                        val blueprint = GeminiBridgeParser.buildGeminiGemBlueprint()
+                        (getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
+                            ?.setPrimaryClip(ClipData.newPlainText("语锚调度 Gem 设定", blueprint))
+                        Toast.makeText(this@MainActivity, "已复制最新版 Gemini Gem 系统提示词", Toast.LENGTH_LONG).show()
+                    }
+                }
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        contentCol.addView(bRow1)
+
+        val bRow2 = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            clipChildren = false; clipToPadding = false
+        }
+        bRow2.addView(
+            makeBentoCard(
+                tinted = false,
+                iconRes = R.drawable.ic_v10_screen,
+                tintColor = if (liveEval.mediaYieldActiveNow) Color.parseColor("#0D7D8C") else ClaudeTheme.signalAccent(),
+                title = "音频互斥感知",
+                chip = if (liveEval.mediaYieldActiveNow) "让行中" else "常驻",
+                bigValue = mediaTitle,
+                desc = "一类网课/放行视频自动让行；点此互斥 30m",
+                progressRatio = if (liveEval.mediaYieldActiveNow) 0.9f else 0.45f,
+            ) {
+                YumaoPrefs.setManualYieldUntilWallMs(this@MainActivity, System.currentTimeMillis() + 30 * 60_000L)
+                WindowOverlayGuard.showOrUpdateCapsule(this@MainActivity)
+                Toast.makeText(this@MainActivity, "已声明 30 分钟音频互斥休眠", Toast.LENGTH_SHORT).show()
+                renderAll()
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(10) },
+        )
+        bRow2.addView(
             makeBentoCard(
                 tinted = false,
                 iconRes = R.drawable.ic_v10_fragment,
                 tintColor = ClaudeTheme.vermilion(),
-                title = "主动奖励轮盘",
-                chip = "+3~4m",
-                bigValue = "抽 1 张",
-                desc = "补计划/收情报/答追问拿时间",
-            ) { WindowOverlayGuard.showRewardWheelOverlay(this@MainActivity) },
+                title = "全天弹窗总台",
+                chip = "演练",
+                bigValue = "6相+4表",
+                desc = "P1点火/P4重算/P5封账/4类微报/硬锁实测",
+                progressRatio = 0.78f,
+            ) { showLifecycleAndPopupRehearsalSheet() },
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
         )
-        contentCol.addView(bentoRow2)
+        contentCol.addView(bRow2)
 
-        // Interactive Overlay Rehearsal Strip
-        val rehearsalCard = ClaudeTheme.makePorcelainCard(this)
-        rehearsalCard.addView(ClaudeTheme.makeEyebrow(this, false, "主动触达 & 原生系统浮层实景演练"))
-        val rRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        listOf(
-            "退出8s抓回" to { WindowOverlayGuard.showExitCatchBackOverlay(this@MainActivity, 9, compMode, "演练：离开伴航超 8 秒即弹此抓回卡") },
-            "刚需3·5m" to { WindowOverlayGuard.showUtilityTimedPassOverlay(this@MainActivity, "com.taobao.idlefish", "闲鱼(演练)") },
-            "防绕路截停" to { WindowOverlayGuard.showHoppingSniperOverlay(this@MainActivity, 6, "演练：3分钟内连续在多可用App间横跳") },
-        ).forEachIndexed { idx, (lbl, act) ->
-            rRow.addView(
-                ClaudeTheme.makeStoneButton(this, false, lbl).apply {
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-                    setPadding(dp(8), dp(8), dp(8), dp(8))
-                    setOnClickListener { act() }
+        MotionKit.staggerPorcelainEnter(listOf(heroCard, bRow1, bRow2))
+    }
+
+    private fun showPinFocusAnchorDialog() {
+        val dp = { v: Int -> ClaudeTheme.dp(this, v) }
+        ClaudeTheme.makeBottomSheetDialog(this, "钉入 12 字唯一焦点锚点", "全天常驻在悬浮胶囊与通知栏，专治脑子空白忘记要干嘛") { col, d ->
+            val et = ClaudeTheme.makeEditText(this, false, "12字以内（例：资料分析第2组前5题）").apply {
+                setText(YumaoPrefs.pinnedFocusAnchor12(this@MainActivity))
+            }
+            col.addView(et, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) })
+            col.addView(
+                ClaudeTheme.makeTerracottaButton(this, "锁定焦点并刷新胶囊").apply {
+                    setOnClickListener {
+                        val clean = et.text.toString().trim().take(12)
+                        if (clean.isNotEmpty()) {
+                            YumaoPrefs.setPinnedFocusAnchor12(this@MainActivity, clean)
+                            WindowOverlayGuard.showOrUpdateCapsule(this@MainActivity)
+                            renderAll()
+                        }
+                        d.dismiss()
+                    }
                 },
-                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { if (idx < 2) marginEnd = dp(6) },
             )
-        }
-        rehearsalCard.addView(rRow)
-        contentCol.addView(rehearsalCard)
+        }.show()
+    }
 
-        MotionKit.staggerPorcelainEnter(listOf(heroSlot, bentoRow1, bentoRow2, rehearsalCard))
+    private fun showLifecycleAndPopupRehearsalSheet() {
+        ClaudeTheme.makeBottomSheetDialog(this, "全天 6 相位与全强化弹窗演练台", "所有弹窗均走独立 UserModal / GuardLock 物理隔离通道") { col, d ->
+            val items = listOf(
+                "01" to ("P1 · 晨间点火卡" to { WindowOverlayGuard.showMorningIgnitionOverlay(this) }),
+                "02" to ("P2 · 零真空下一棒接力" to { WindowOverlayGuard.showNextStepRelayOverlay(this, "刚完成 20m 专注切片", 4) }),
+                "03" to ("P3 · 离屏 40m 归因抓回" to { WindowOverlayGuard.showIdleRetroCaptureOverlay(this, 40) }),
+                "04" to ("P4 · 13:45 午后半日重校准" to { WindowOverlayGuard.showMiddayRecalibrateOverlay(this) }),
+                "05" to ("P5 · 21:30 晚间封账与明日交接" to { WindowOverlayGuard.showEveningWrapUpOverlay(this) }),
+                "06" to ("4 类高密度结构化微报 (+3~5m)" to { WindowOverlayGuard.showMicroReportHubOverlay(this) }),
+                "07" to ("二类刚需限时闸（闲鱼演练）" to { WindowOverlayGuard.showUtilityTimedPassOverlay(this, "com.taobao.idlefish", "闲鱼(演练)") }),
+                "08" to ("新应用智能分诊台" to { WindowOverlayGuard.showUnclassifiedTriageOverlay(this, "com.example.demo", "未知新应用(演练)") }),
+                "09" to ("三类硬锁 + 紧急放松条例" to { WindowOverlayGuard.showHardInterceptOverlay(this, "com.ss.android.ugc.aweme", "抖音(演练)", "红区强锁演练", 0) }),
+                "10" to ("唤醒 / 刷新边缘随行胶囊" to { YumaoPrefs.setFloatingCapsuleEnabled(this, true); WindowOverlayGuard.showOrUpdateCapsule(this) }),
+            )
+            items.forEachIndexed { idx, (num, pair) ->
+                if (idx > 0) col.addView(ClaudeTheme.makeHairlineDivider(this, false))
+                col.addView(
+                    ClaudeTheme.makeIndexedRowItem(this, false, num, pair.first, "点击立即弹出实景卡片") {
+                        d.dismiss()
+                        pair.second()
+                    },
+                )
+            }
+        }.show()
     }
 
     private fun swapHeroTicketSmooth(dir: Int, dp: (Int) -> Int) {
@@ -1045,133 +1216,40 @@ class MainActivity : Activity() {
         chartCard.addView(barsRow)
         contentCol.addView(chartCard)
 
-        // 2. 「万世铭」Xuan-Paper Long-Term Constellation StarMap Preview Card
-        val starCard = ClaudeTheme.makePorcelainCard(this)
-        val starNodes = db.listStarNodes()
-        val engravedCount = starNodes.count { it.status == StarNodeStatus.ENGRAVED }
-        val starHead = LinearLayout(this).apply {
+        // 2. Dispatch Audit Stream (latest Gemini / auto-lock / relay decisions)
+        val auditLogs = db.listDispatchLogs(limit = 16, days = 3)
+        val auditCard = ClaudeTheme.makePorcelainCard(this)
+        val auditHead = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        starHead.addView(ClaudeTheme.makeCeramicIconWell(this, R.drawable.ic_v10_starmap, Color.parseColor(PorcelainTokens.GOLD_ENGRAVED)), LinearLayout.LayoutParams(dp(32), dp(32)).apply { marginEnd = dp(10) })
-        val shTxt = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        shTxt.addView(TextView(this).apply {
-            text = "万世铭 · 长期规划星图"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            typeface = ClaudeTheme.thickTitleTypeface()
-            setTextColor(ClaudeTheme.inkPrimary(false))
-        })
-        shTxt.addView(ClaudeTheme.makeMutedText(this, false, "${starNodes.size} 颗节点 · 已镌刻落印 $engravedCount 颗（点开缩放星域）", 11.5f))
-        starHead.addView(shTxt, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        starHead.addView(ClaudeTheme.makeGhostChip(this, false, "全屏展开") { showFullscreenStarMapDialog() })
-        starCard.addView(starHead, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) })
-
-        val miniStarMap = WanshimingStarMapView(this).apply {
-            bind(starNodes) { tapped ->
-                Toast.makeText(this@MainActivity, "${tapped.title} · 已过 ${tapped.verifiedCount} 次硬验收", Toast.LENGTH_SHORT).show()
-            }
-        }
-        starCard.addView(miniStarMap, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(175)))
-        contentCol.addView(starCard)
-
-        // 3. Entity Porcelain Month Calendar Grid (recent 14 days with matching weekday header & dot tiles)
-        val calCard = ClaudeTheme.makePorcelainCard(this)
-        calCard.addView(ClaudeTheme.makeSectionTitle(this, false, "近 14 日实体瓷砖日历（点按切换当天票据）"))
-        val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = TimeZone.getTimeZone("Asia/Shanghai") }
-        val dayFmt = SimpleDateFormat("dd", Locale.US).apply { timeZone = TimeZone.getTimeZone("Asia/Shanghai") }
-        val weekdayCal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai"))
-        val wkLabels = arrayOf("", "日", "一", "二", "三", "四", "五", "六")
-        val nowMs = System.currentTimeMillis()
-        val wkHeader = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(2), 0, dp(6))
-        }
-        for (cIdx in 0..6) {
-            val offset = 13 - cIdx
-            weekdayCal.timeInMillis = nowMs - offset * 86_400_000L
-            val wkChar = wkLabels.getOrElse(weekdayCal.get(Calendar.DAY_OF_WEEK)) { "" }
-            wkHeader.addView(
-                TextView(this).apply {
-                    text = wkChar
-                    gravity = Gravity.CENTER
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
-                    typeface = ClaudeTheme.thickTitleTypeface()
-                    setTextColor(ClaudeTheme.inkMuted(false))
-                },
-                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    if (cIdx < 6) marginEnd = dp(4)
-                },
-            )
-        }
-        calCard.addView(wkHeader)
-        for (rowIdx in 0..1) {
-            val calRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            for (cIdx in 0..6) {
-                val offset = 13 - (rowIdx * 7 + cIdx)
-                val ts = nowMs - offset * 86_400_000L
-                val key = fmt.format(Date(ts))
-                val labelDay = dayFmt.format(Date(ts))
-                val hasEntries = db.listLifeLedgerByPrefix(key, limit = 1).isNotEmpty()
-                val sel = key == selectedCalDayKey
-                val tile = LinearLayout(this).apply {
+        auditHead.addView(
+            TextView(this).apply {
+                text = "Gemini 与调度执行审计流 (${auditLogs.size})"
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
+                typeface = ClaudeTheme.thickTitleTypeface()
+                setTextColor(ClaudeTheme.inkPrimary(false))
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        auditHead.addView(ClaudeTheme.makeGhostChip(this, false, "星图/日历") { showFullscreenStarMapDialog() })
+        auditCard.addView(auditHead, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
+        if (auditLogs.isEmpty()) {
+            auditCard.addView(ClaudeTheme.makeMutedText(this, false, "暂无近期调度记录。", 12f))
+        } else {
+            val dFmt = SimpleDateFormat("MM-dd HH:mm", Locale.US).apply { timeZone = TimeZone.getTimeZone("Asia/Shanghai") }
+            auditLogs.take(8).forEachIndexed { idx, row ->
+                if (idx > 0) auditCard.addView(ClaudeTheme.makeHairlineDivider(this, false))
+                val rBox = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
-                    gravity = Gravity.CENTER
-                    setPadding(dp(4), dp(7), dp(4), dp(7))
-                    background = if (sel) {
-                        GradientDrawable(
-                            GradientDrawable.Orientation.TL_BR,
-                            intArrayOf(Color.parseColor("#34579B"), Color.parseColor("#4A6FB5")),
-                        ).apply {
-                            cornerRadius = dp(11).toFloat()
-                        }
-                    } else {
-                        GradientDrawable().apply {
-                            cornerRadius = dp(11).toFloat()
-                            setColor(if (hasEntries) Color.parseColor(PorcelainTokens.SIGNAL_SAGE_SOFT) else Color.parseColor("#F4F5F8"))
-                            if (hasEntries) setStroke(dp(1), Color.argb(46, 46, 125, 91))
-                        }
-                    }
-                    setOnClickListener {
-                        selectedCalDayKey = key
-                        archiveGranularity = GRAN_DAY
-                        renderAll()
-                    }
+                    setPadding(dp(2), dp(7), dp(2), dp(7))
                 }
-                tile.addView(
-                    TextView(this).apply {
-                        text = labelDay
-                        gravity = Gravity.CENTER
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                        typeface = ClaudeTheme.monoBoldTypeface()
-                        setTextColor(if (sel) Color.WHITE else if (hasEntries) ClaudeTheme.signalAccent() else ClaudeTheme.inkBody(false))
-                    },
-                )
-                tile.addView(
-                    View(this).apply {
-                        background = GradientDrawable().apply {
-                            shape = GradientDrawable.OVAL
-                            setColor(
-                                when {
-                                    sel -> Color.WHITE
-                                    hasEntries -> ClaudeTheme.signalAccent()
-                                    else -> Color.argb(40, 24, 28, 38)
-                                },
-                            )
-                        }
-                    },
-                    LinearLayout.LayoutParams(dp(4), dp(4)).apply { topMargin = dp(4) },
-                )
-                calRow.addView(
-                    tile,
-                    LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                        if (cIdx < 6) marginEnd = dp(4)
-                        bottomMargin = dp(5)
-                    },
-                )
+                rBox.addView(ClaudeTheme.makeMutedText(this, false, "${dFmt.format(Date(row.createdAt))} · ${row.channel} · ${row.outcome.label}", 10.5f))
+                rBox.addView(ClaudeTheme.makeBodyText(this, false, "**${row.target}**  ${row.verdictText.take(44)}", 12.5f))
+                auditCard.addView(rBox)
             }
-            calCard.addView(calRow)
         }
-        contentCol.addView(calCard)
+        contentCol.addView(auditCard)
 
         // 4. Obsidian Export & Timeline Entries
         val obsCard = ClaudeTheme.makePorcelainCard(this)
@@ -1310,42 +1388,49 @@ class MainActivity : Activity() {
         contentCol.addView(logCard)
     }
 
-    // ==================== TAB 3: 防线 (宪法 · 三类名单 · 规则开关) ====================
+    // ==================== TAB 2: 防线 (OriginOS 保活 · 第0层动态免疫 · 条例与题库) ====================
 
     private fun renderShieldTab(dp: (Int) -> Int) {
+        val db = YumaoDb.get(this)
         val a11yReady = AnchorA11yService.isEnabledInSettings(this)
         val overlayReady = RefreezeAlarmReceiver.canDrawOverlays(this)
         val (shizukuReady, shizukuCode) = EntertainmentFreezeController.isShizukuReady()
         val usageReady = UsageStatsCollector.hasUsageStatsAccess(this)
         val notifReady = AnchorLiveNotifListener.isPermissionGranted(this)
+        val alarmReady = RefreezeAlarmReceiver.canScheduleExactAlarms(this)
         val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
         val batIgnored = pm?.isIgnoringBatteryOptimizations(packageName) == true
 
-        // 1. Layer 0 Constitutional Guarantee Card
+        // 1. Layer 0 Dynamic Immunity Board (Shows exact discovered IMEs including Doubao!)
         val constCard = ClaudeTheme.makePorcelainCard(this)
         constCard.addView(
-            ClaudeTheme.makePillBadge(this, false, "第 0 层宪法 · 最高优先级永不锁死", ClaudeTheme.signalAccent()),
+            ClaudeTheme.makePillBadge(this, false, "第 0 层宪法 · OS 级动态输入法全免疫", ClaudeTheme.signalAccent()),
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) },
         )
+        val imes = AnchorA11yService.detectedImeDetails
+        val imeLine = if (imes.isEmpty()) {
+            "系统将在无障碍激活后自动枚举 InputMethodManager 全部输入法"
+        } else {
+            imes.joinToString("、") { (p, l) -> "$l ($p)" }
+        }
         constCard.addView(
             ClaudeTheme.makeBodyText(
                 this,
                 false,
-                "系统桌面、图库、文件管理、电话、短信、设置、微信、支付宝、VPN/Tailscale、Gemini 与语锚自身享有硬件级无条件免锁；并内置 3 秒 5 连拦防死循环自动退避 60s 熔断器。",
-                13f,
+                "**已动态免疫输入法**：$imeLine\n**底层窗口过滤**：严格忽略 TYPE_INPUT_METHOD / TYPE_SYSTEM / SystemUI 瞬态窗口。\n**系统保底免锁**：桌面、图库、文件、电话、短信、微信、支付宝、代理与 Gemini。",
+                12.5f,
             ),
         )
         contentCol.addView(constCard)
 
-        // 1.5 Real-Time Watchdog & Tier-2 Unfreeze Calibration Card
+        // 2. OriginOS 24h Keep-Alive Survival Meter
         val diagCard = ClaudeTheme.makePorcelainCard(this, tintedMist = true)
-        diagCard.addView(ClaudeTheme.makeSectionTitle(this, false, "防线实时运行自检与二类刚需校准"))
-        val t3Count = YumaoPrefs.blacklistPackages(this).size
+        diagCard.addView(ClaudeTheme.makeSectionTitle(this, false, "OriginOS 24h 全天保活体检仪"))
         val frontPkgNow = AnchorA11yService.latestFrontPackage.orEmpty().ifBlank { "等待采样" }
         val diagTv = ClaudeTheme.makeMutedText(
             this,
             false,
-            "2s巡检:${if (AnchorA11yService.watchdogAlive) "在线" else "未就绪"}  |  三类冻结池:${t3Count}款  |  最近前台:$frontPkgNow",
+            "2s巡检:${if (AnchorA11yService.watchdogAlive) "在线" else "未开"} · 动态免疫输入法:${AnchorA11yService.detectedImePackages.size}款 · 前台:$frontPkgNow",
             11.5f,
         ).apply {
             setTextColor(ClaudeTheme.inkBody(false))
@@ -1353,59 +1438,134 @@ class MainActivity : Activity() {
         }
         shieldWatchdogTvRef = diagTv
         diagCard.addView(diagTv)
+        listOf(
+            Triple("无障碍守卫 & 随行视界识别", if (a11yReady) "运行中（含 2s 自愈）" else "未开（点此直达无障碍）", a11yReady) to {
+                runCatching { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }; Unit
+            },
+            Triple("通知读取（解锁 MediaSession 音频互斥）", if (notifReady) "已开启（网课视频自动让行）" else "未开（影响自动识别正在播课）", notifReady) to {
+                runCatching { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }; Unit
+            },
+            Triple("顶层悬浮窗（物理双通道瓷感卡）", if (overlayReady) "已授权" else "未授权（点此开启）", overlayReady) to {
+                RefreezeAlarmReceiver.openOverlaySettings(this)
+            },
+            Triple("精确闹钟（04:00 日切与全天相位）", if (alarmReady) "已授权（Doze 不休眠）" else "未授权（点此开精确闹钟）", alarmReady) to {
+                RefreezeAlarmReceiver.openExactAlarmSettings(this)
+            },
+            Triple("电池无限制 + 用时统计", "用时:${if (usageReady) "开" else "关"}  白名单:${if (batIgnored) "开" else "关"}", usageReady && batIgnored) to {
+                if (!usageReady) runCatching { startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }
+                else runCatching { startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))) }
+                Unit
+            },
+            Triple("Shizuku 静态冻结 + appops", if (shizukuReady) "在线（强压制可用）" else "离线 ($shizukuCode · 可点此启)", shizukuReady) to {
+                EntertainmentFreezeController.openShizukuApp(this); Unit
+            },
+        ).forEachIndexed { idx, (triple, action) ->
+            if (idx > 0) diagCard.addView(ClaudeTheme.makeHairlineDivider(this, false))
+            diagCard.addView(
+                ClaudeTheme.makeIndexedRowItem(this, false, if (triple.third) "OK" else "!", triple.first, triple.second) { action() },
+            )
+        }
         diagCard.addView(
-            ClaudeTheme.makeTerracottaButton(this, "一键校准防线并解冻一/二类应用（仅锁红区）").apply {
+            ClaudeTheme.makeMutedText(
+                this,
+                false,
+                "vivo OriginOS 防杀建议：请去系统「i管家/应用管理」开启语锚自启动与高耗电允许，并在多任务界面下拉锁定语锚卡片。",
+                11f,
+            ).apply { setPadding(0, dp(8), 0, dp(10)) },
+        )
+        diagCard.addView(
+            ClaudeTheme.makeTerracottaButton(this, "校准防线并解冻一/二类应用（仅锁红区）").apply {
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
                 setOnClickListener {
                     EntertainmentFreezeController.unsuspendTier2AndStudyIfNeeded(this@MainActivity) { _, m ->
                         EntertainmentFreezeController.freezeBlacklist(this@MainActivity, "calibrate")
-                        main.post {
-                            Toast.makeText(this@MainActivity, m, Toast.LENGTH_LONG).show()
-                            renderAll()
-                        }
+                        main.post { Toast.makeText(this@MainActivity, m, Toast.LENGTH_LONG).show(); renderAll() }
                     }
                 }
             },
         )
         contentCol.addView(diagCard)
 
-        // 2. Permissions Diagnostic Card
-        val permCard = ClaudeTheme.makePorcelainCard(this)
-        permCard.addView(ClaudeTheme.makeSectionTitle(this, false, "双层权限健康诊断"))
-        listOf(
-            Triple("无障碍守卫 & 随行视界识别", if (a11yReady) "已运行" else "未开（点此直达设置）", a11yReady) to {
-                runCatching { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-                Unit
-            },
-            Triple("顶层悬浮窗（零频闪玻璃单槽）", if (overlayReady) "已授权" else "未授权（点此开启）", overlayReady) to {
-                RefreezeAlarmReceiver.openOverlaySettings(this)
-            },
-            Triple("通知读取（增强 Live 语音识别）", if (notifReady) "已开启" else "未开启（点此开启）", notifReady) to {
-                runCatching { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
-                Unit
-            },
-            Triple("Shizuku 静态冻结 + 硬件 appops", if (shizukuReady) "在线" else "离线 ($shizukuCode)", shizukuReady) to {
-                EntertainmentFreezeController.openShizukuApp(this)
-                Unit
-            },
-            Triple("使用情况统计 + 电池白名单", "用时:${if (usageReady) "开" else "关"}  白名单:${if (batIgnored) "开" else "关"}", usageReady && batIgnored) to {
-                if (!usageReady) runCatching { startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }
-                else runCatching { startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))) }
-                Unit
-            },
-        ).forEachIndexed { idx, (triple, action) ->
-            if (idx > 0) permCard.addView(ClaudeTheme.makeHairlineDivider(this, false))
-            permCard.addView(
-                ClaudeTheme.makeIndexedRowItem(this, false, if (triple.third) "OK" else "!", triple.first, triple.second) { action() },
+        // 3. Emergency Relaxation Policy & Local Quiz Bank Manager
+        val emgCard = ClaudeTheme.makePorcelainCard(this)
+        val logicalDay = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayLifecycleEngine.logicalDayKey(System.currentTimeMillis())
+        val uUsed = YumaoPrefs.emergencyUrgent10mUsedToday(this, logicalDay)
+        val oUsed = YumaoPrefs.emergencyOuting30mUsedToday(this, logicalDay)
+        val pendingRec = YumaoPrefs.emergencyPendingReceiptLabel(this)
+        val qCount = db.quizBankCount()
+
+        emgCard.addView(ClaudeTheme.makeSectionTitle(this, false, "紧急放松条例 & 本地自证题库 ($qCount 题)"))
+        emgCard.addView(
+            ClaudeTheme.makeBodyText(
+                this,
+                false,
+                "• **紧急配额 ($logicalDay)**：10m 紧急 `余${2 - uUsed}/2` ｜ 30m 外出 `余${1 - oUsed}/1`\n• **到点回执状态**：${if (pendingRec.isBlank()) "已清零无欠账" else "待交回执「$pendingRec」（交清前锁定新申请）"}",
+                12.5f,
+            ).apply { setPadding(0, 0, 0, dp(10)) },
+        )
+        if (pendingRec.isNotBlank()) {
+            emgCard.addView(
+                ClaudeTheme.makeTerracottaButton(this, "立即提交紧急回执解锁条例").apply {
+                    setOnClickListener { WindowOverlayGuard.showEmergencyReceiptOverlay(this@MainActivity, pendingRec) }
+                },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) },
             )
         }
-        contentCol.addView(permCard)
+        val qRow1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        qRow1.addView(
+            ClaudeTheme.makeStoneButton(this, false, "粘贴导入题库").apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setOnClickListener { showQuizImportPasteDialog() }
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) },
+        )
+        qRow1.addView(
+            ClaudeTheme.makeStoneButton(this, false, "选 .txt/.json 导入").apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setOnClickListener {
+                    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "*/*"
+                    }
+                    runCatching { startActivityForResult(intent, REQ_PICK_QUIZ_FILE) }
+                }
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        emgCard.addView(qRow1, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) })
 
-        // 3. Three-Tier App Classification & WorkProfile Card
+        val qRow2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        qRow2.addView(
+            ClaudeTheme.makeStoneButton(this, false, "复制让 Gemini 出题提示词").apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                setOnClickListener {
+                    val prompt = "请基于我近期行测/申论/软工薄弱点，出 10 道高质量四选一选择题，直接以 JSON 数组格式输出，字段包含 题型、题干、选项(A/B/C/D数组)、答案(单字母)、解析，供我直接导入语锚本地题库。"
+                    (getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
+                        ?.setPrimaryClip(ClipData.newPlainText("Gemini出题提示词", prompt))
+                    Toast.makeText(this@MainActivity, "已复制出题提示词，可在 Gemini 生成后粘贴导入", Toast.LENGTH_LONG).show()
+                }
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.3f).apply { marginEnd = dp(6) },
+        )
+        qRow2.addView(
+            ClaudeTheme.makeTerracottaButton(this, "练 5 题 (+3m)").apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setOnClickListener {
+                    startActivity(Intent(this@MainActivity, QuizGateActivity::class.java).apply {
+                        putExtra(QuizGateActivity.EXTRA_TARGET_COUNT, 5)
+                    })
+                }
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        emgCard.addView(qRow2)
+        contentCol.addView(emgCard)
+
+        // 4. Three-Tier App Classification & WorkProfile Card
         val tierCard = ClaudeTheme.makePorcelainCard(this)
-        tierCard.addView(ClaudeTheme.makeSectionTitle(this, false, "双层白名单与三类应用管理"))
+        tierCard.addView(ClaudeTheme.makeSectionTitle(this, false, "三类应用归类（含 Obsidian / Notion / QQ邮箱）"))
         tierCard.addView(
-            ClaudeTheme.makeIndexedRowItem(this, false, "1", "一类 · 普适学习工作白名单 (${YumaoPrefs.studyToolPackages(this).size} 个)", "平时防御锁放行；开具体切片局时收窄至当前工作台") {
+            ClaudeTheme.makeIndexedRowItem(this, false, "1", "一类 · 学习工作白名单 (${YumaoPrefs.studyToolPackages(this).size} 个)", "全天候放行；播学习视频自动触发 Gemini Live 音频互斥") {
                 showTierMultiPicker("一类 · 学习工作白名单", YumaoPrefs.studyToolPackages(this)) {
                     YumaoPrefs.setStudyToolPackages(this, it)
                     EntertainmentFreezeController.unsuspendSpecificPackages(this, it, "tier1_promote")
@@ -1415,7 +1575,7 @@ class MainActivity : Activity() {
         )
         tierCard.addView(ClaudeTheme.makeHairlineDivider(this, false))
         tierCard.addView(
-            ClaudeTheme.makeIndexedRowItem(this, false, "2", "二类 · 生活刚需限时类 (${YumaoPrefs.lifeUtilityPackages(this).size} 个)", "闲鱼/美团/淘宝/地图等 · 弹 3/5m 票据，到点强制盖屏收回") {
+            ClaudeTheme.makeIndexedRowItem(this, false, "2", "二类 · 生活刚需限时类 (${YumaoPrefs.lifeUtilityPackages(this).size} 个)", "闲鱼/美团/淘宝/浏览器等 · 填办事契约或刷5题换限时") {
                 showTierMultiPicker("二类 · 生活刚需限时类", YumaoPrefs.lifeUtilityPackages(this)) {
                     YumaoPrefs.setLifeUtilityPackages(this, it)
                     EntertainmentFreezeController.unsuspendSpecificPackages(this, it, "tier2_promote")
@@ -1425,7 +1585,7 @@ class MainActivity : Activity() {
         )
         tierCard.addView(ClaudeTheme.makeHairlineDivider(this, false))
         tierCard.addView(
-            ClaudeTheme.makeIndexedRowItem(this, false, "3", "三类 · 纯娱乐红区 (${YumaoPrefs.blacklistPackages(this).size} 个)", "双层冻结拦截 · 须用 10m 验收或奖励卡存款换取限时放行") {
+            ClaudeTheme.makeIndexedRowItem(this, false, "3", "三类 · 纯娱乐红区 (${YumaoPrefs.blacklistPackages(this).size} 个)", "踢回桌面 + 焦点拦截 · 须找 Gemini 裁决、刷题或走紧急条例") {
                 showTierMultiPicker("三类 · 纯娱乐红区", YumaoPrefs.blacklistPackages(this), excludeConstitutional = true) {
                     YumaoPrefs.setBlacklistPackages(this, it)
                     EntertainmentFreezeController.freezeBlacklist(this, "tier_edit")
@@ -1435,7 +1595,7 @@ class MainActivity : Activity() {
         )
         tierCard.addView(ClaudeTheme.makeHairlineDivider(this, false))
         tierCard.addView(
-            ClaudeTheme.makeIndexedRowItem(this, false, "0", "追加第 0 层宪法自选保命名单 (${YumaoPrefs.extraSafePackages(this).size} 个)", "除系统级豁免外，额外永不锁定应用") {
+            ClaudeTheme.makeIndexedRowItem(this, false, "0", "追加第 0 层自定义永不锁应用 (${YumaoPrefs.extraSafePackages(this).size} 个)", "除自动枚举的输入法/系统应用外额外免锁") {
                 showTierMultiPicker("追加第 0 层宪法保命应用", YumaoPrefs.extraSafePackages(this)) {
                     YumaoPrefs.setExtraSafePackages(this, it); renderAll()
                 }
@@ -1443,9 +1603,9 @@ class MainActivity : Activity() {
         )
         contentCol.addView(tierCard)
 
-        // 4. Core Guard Rules Switches + Recovery
+        // 5. Core Guard Rules Switches + Recovery
         val ruleCard = ClaudeTheme.makePorcelainCard(this)
-        ruleCard.addView(ClaudeTheme.makeSectionTitle(this, false, "核心守护规则开关"))
+        ruleCard.addView(ClaudeTheme.makeSectionTitle(this, false, "调度核与防线开关"))
         fun addSwitch(title: String, sub: String, checked: Boolean, onChange: (Boolean) -> Unit) {
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -1459,20 +1619,21 @@ class MainActivity : Activity() {
             row.addView(Switch(this).apply { isChecked = checked; setOnCheckedChangeListener { _, v -> onChange(v) } })
             ruleCard.addView(row)
         }
-        addSwitch("开启无障碍三类前台单仲裁拦截", "防频闪底层守卫总开关", YumaoPrefs.a11yGuardEnabled(this)) {
+        addSwitch("开启无障碍硬锁与智能分诊", "自动免疫输入法，三类娱乐强踢桌面防绕过", YumaoPrefs.a11yGuardEnabled(this)) {
             YumaoPrefs.setA11yGuardEnabled(this, it)
         }
-        addSwitch("伴航模式离开 8s 自动抓回纠偏", "在伴航态退出 Gemini 超 8 秒即弹雷达抓回浮层", YumaoPrefs.catchBack8sEnabled(this)) {
-            YumaoPrefs.setCatchBack8sEnabled(this, it)
+        addSwitch("保持 Gemini Live / 随行视界底层常驻", "脱离伴航超 8s 自动拉回（一类网课视频自动让行）", YumaoPrefs.companionEnforced(this)) {
+            YumaoPrefs.setCompanionEnforced(this, it)
+            if (it) YumaoPrefs.setLastCompanionSeenWallMs(this, System.currentTimeMillis())
         }
-        addSwitch("连续撞锁 3 次触发 3m 静默翻转", "防反复试探：强制冷静 3 分钟（保留 15s 应急审计长按）", YumaoPrefs.silentFlip3mEnabled(this)) {
+        addSwitch("连续撞锁 3 次触发 3m 静默翻转", "防反复试探：冷静 3 分钟后解限", YumaoPrefs.silentFlip3mEnabled(this)) {
             YumaoPrefs.setSilentFlip3mEnabled(this, it)
         }
-        addSwitch("显示边缘随行玻璃胶囊", "右侧悬浮球：1 键切伴航模式 / 抽奖励卡 / 扔碎片", YumaoPrefs.floatingCapsuleEnabled(this)) {
+        addSwitch("显示边缘随行玻璃胶囊", "实时显示 12 字焦点、Live/互斥色点与收割入口", YumaoPrefs.floatingCapsuleEnabled(this)) {
             YumaoPrefs.setFloatingCapsuleEnabled(this, it)
             if (it) WindowOverlayGuard.showOrUpdateCapsule(this) else WindowOverlayGuard.dismissCapsule()
         }
-        addSwitch("彻底静音防乱播 TTS", "推荐保持开启：平时绝不乱念经，仅静音防断心跳除外", !YumaoPrefs.voiceBroadcastEnabled(this)) { quiet ->
+        addSwitch("彻底静音防乱播 TTS", "推荐开启：平时不念经，仅保留保活必要声效", !YumaoPrefs.voiceBroadcastEnabled(this)) { quiet ->
             YumaoPrefs.setVoiceBroadcastEnabled(this, !quiet)
         }
 
@@ -1481,14 +1642,7 @@ class MainActivity : Activity() {
             setPadding(0, dp(10), 0, 0)
         }
         recRow.addView(
-            ClaudeTheme.makeStoneButton(this, false, "刷 18 题离线库").apply {
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                setOnClickListener { startActivity(Intent(this@MainActivity, QuizGateActivity::class.java)) }
-            },
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) },
-        )
-        recRow.addView(
-            ClaudeTheme.makeStoneButton(this, false, "Tailscale & 战役总库").apply {
+            ClaudeTheme.makeStoneButton(this, false, "Tailscale & 总库").apply {
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                 setOnClickListener { startActivity(Intent(this@MainActivity, ToolHubActivity::class.java)) }
             },
@@ -1509,11 +1663,37 @@ class MainActivity : Activity() {
         contentCol.addView(ruleCard)
     }
 
+    private fun showQuizImportPasteDialog() {
+        val dp = { v: Int -> ClaudeTheme.dp(this, v) }
+        ClaudeTheme.makeBottomSheetDialog(this, "粘贴导入本地题库", "支持 JSON 数组或 1. / A. B. C. D. 文本题库") { col, d ->
+            val bankEt = ClaudeTheme.makeEditText(this, false, "题库名称（如：资料分析错题集）").apply { setText("自定义强化题库") }
+            val bodyEt = ClaudeTheme.makeEditText(this, false, "粘贴题目正文或 JSON…").apply { minLines = 5 }
+            col.addView(bankEt, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
+            col.addView(bodyEt, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) })
+            col.addView(
+                ClaudeTheme.makeTerracottaButton(this, "解析并写入本地题库").apply {
+                    setOnClickListener {
+                        val bName = bankEt.text.toString().trim().ifBlank { "用户导入题库" }
+                        val res = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LocalQuizImporter.importQuestions(bodyEt.text.toString(), bName)
+                        if (res.questions.isEmpty()) {
+                            Toast.makeText(this@MainActivity, "未能识别有效选择题（请检查选项和答案格式）", Toast.LENGTH_LONG).show()
+                            return@setOnClickListener
+                        }
+                        YumaoDb.get(this@MainActivity).upsertQuizQuestions(res.bankName, res.questions)
+                        d.dismiss()
+                        Toast.makeText(this@MainActivity, "成功导入 ${res.questions.size} 道题到「${res.bankName}」", Toast.LENGTH_LONG).show()
+                        renderAll()
+                    }
+                },
+            )
+        }.show()
+    }
+
     // ==================== Global Command Drawer, Slices, StarMap & Helpers ====================
 
     private fun showGlobalCommandDrawer() {
         val dp = { v: Int -> ClaudeTheme.dp(this, v) }
-        ClaudeTheme.makeBottomSheetDialog(this, "语锚调度中枢", "选择高频动作或切换瓷感护眼混音") { col, dialog ->
+        ClaudeTheme.makeBottomSheetDialog(this, "⌘ 语锚 · Gemini 零脑力调度台", "脑子空白/看视频/有变数时直接按 1 下") { col, dialog ->
             fun makeCmdTile(iconRes: Int, tint: Int, title: String, sub: String, onClick: () -> Unit): LinearLayout =
                 ClaudeTheme.makePorcelainCard(this).apply {
                     setPadding(dp(12), dp(12), dp(12), dp(12))
@@ -1533,14 +1713,14 @@ class MainActivity : Activity() {
 
             val row1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             row1.addView(
-                makeCmdTile(R.drawable.ic_v10_fragment, ClaudeTheme.vermilion(), "抽奖励卡 (+4m)", "补切片/收情报/转Gemini") {
-                    WindowOverlayGuard.showRewardWheelOverlay(this)
+                makeCmdTile(R.drawable.ic_v10_live, ClaudeTheme.signalAccent(), "脑子空白求起手", "带账本进 Gemini 定 12 字焦点") {
+                    GeminiLiveProbe.copyContextAndLaunchGemini(this, "脑子空白不知道从哪动手，请结合客观用时只给 1 个最小物理动作")
                 },
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) },
             )
             row1.addView(
-                makeCmdTile(R.drawable.ic_v10_slice, ClaudeTheme.sapphire(), "一刀切 10m", "新建并拆成10m积木") {
-                    showSliceEditorDialog(null)
+                makeCmdTile(R.drawable.ic_v10_screen, Color.parseColor("#0D7D8C"), "看视频申请互斥", "请求 B站/网课 【语锚调度】 放行") {
+                    GeminiLiveProbe.copyContextAndLaunchGemini(this, "准备看学习视频或网课，请用 【语锚调度】 批音频互斥与具体放行时长")
                 },
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
             )
@@ -1548,21 +1728,32 @@ class MainActivity : Activity() {
 
             val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             row2.addView(
-                makeCmdTile(R.drawable.ic_v10_starmap, Color.parseColor(PorcelainTokens.GOLD_ENGRAVED), "万世铭星图", "全屏缩放点亮星域节点") {
-                    showFullscreenStarMapDialog()
+                makeCmdTile(R.drawable.ic_v10_radar, ClaudeTheme.vermilion(), "突发家事改规则", "不死扛固定条文，让大模型重排") {
+                    GeminiLiveProbe.copyContextAndLaunchGemini(this, "家里/现实突发变动，请动态调整今天计划与 【语锚调度】 权限")
                 },
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) },
             )
             row2.addView(
-                makeCmdTile(R.drawable.ic_v10_now, ClaudeTheme.signalAccent(), "瓷感护眼 3 档", "冷瓷/浅宣暖/薄雾青") {
-                    ClaudeTheme.showEyeThemeSheet(this)
+                makeCmdTile(R.drawable.ic_v10_verify, ClaudeTheme.sapphire(), "收割 Gemini 决定", "自动抓屏/剪贴板 1 键落地") {
+                    val order = AnchorA11yService.harvestNow(this) ?: run {
+                        val clip = (getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
+                            ?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
+                        GeminiBridgeParser.parseDispatchOrder(clip)
+                    }
+                    if (order != null) WindowOverlayGuard.showHarvestConfirmOverlay(this, order)
+                    else Toast.makeText(this, "暂未检测到新的【语锚调度】指令", Toast.LENGTH_SHORT).show()
                 },
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
             )
             col.addView(row2)
 
             col.addView(ClaudeTheme.makeHairlineDivider(this, false))
-            col.addView(ClaudeTheme.makeIndexedRowItem(this, false, "05", "打开深度工具总库 (Tailscale / API / 战役)", "保留全套低频高阶设定") {
+            col.addView(ClaudeTheme.makeIndexedRowItem(this, false, "05", "切换瓷感护眼 3 档色温", "冷瓷 / 浅宣暖 / 薄雾青") {
+                dialog.dismiss()
+                ClaudeTheme.showEyeThemeSheet(this)
+            })
+            col.addView(ClaudeTheme.makeHairlineDivider(this, false))
+            col.addView(ClaudeTheme.makeIndexedRowItem(this, false, "06", "打开深度工具总库 (Tailscale / API / 战役)", "保留全套低频高阶设定") {
                 dialog.dismiss()
                 startActivity(Intent(this, ToolHubActivity::class.java))
             })
@@ -2022,6 +2213,11 @@ class MainActivity : Activity() {
         val qs = LifeLedgerModels.parseProactiveQuestionsFromText(raw)
         qs.forEach { db.addProactiveQuestion(it, "gemini_share") }
         val parsed = GeminiBridgeParser.parseSharedText(raw)
+        if (parsed.dispatchOrder != null) {
+            WindowOverlayGuard.showHarvestConfirmOverlay(this, parsed.dispatchOrder)
+            renderAll()
+            return
+        }
         val guard = HardVerificationEngine.guardExternalDirective(parsed.directive, raw)
         if (!guard.allowed) {
             Toast.makeText(this, guard.reason, Toast.LENGTH_LONG).show()
@@ -2048,6 +2244,19 @@ class MainActivity : Activity() {
             LifeLedgerExporter.autoExportTodayAsync(this) { status ->
                 main.post { Toast.makeText(this@MainActivity, status, Toast.LENGTH_LONG).show(); renderAll() }
             }
+        } else if (requestCode == REQ_PICK_QUIZ_FILE && resultCode == RESULT_OK) {
+            val uri = data?.data ?: return
+            val text = runCatching {
+                contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            }.getOrDefault("")
+            val res = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LocalQuizImporter.importQuestions(text, "本地文件题库")
+            if (res.questions.isNotEmpty()) {
+                YumaoDb.get(this).upsertQuizQuestions(res.bankName, res.questions)
+                Toast.makeText(this, "已导入 ${res.questions.size} 道题到「${res.bankName}」", Toast.LENGTH_LONG).show()
+                renderAll()
+            } else {
+                Toast.makeText(this, "未在所选文件中识别到有效选择题", Toast.LENGTH_LONG).show()
+            }
         }
     }
 
@@ -2073,5 +2282,6 @@ class MainActivity : Activity() {
         private const val GRAN_MONTH = 1
         private const val GRAN_YEAR = 2
         private const val REQ_PICK_OBSIDIAN_TREE = 9001
+        private const val REQ_PICK_QUIZ_FILE = 9002
     }
 }

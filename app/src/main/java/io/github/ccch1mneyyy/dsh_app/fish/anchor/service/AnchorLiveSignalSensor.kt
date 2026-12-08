@@ -20,6 +20,10 @@ data class HardwareLiveSignals(
     val micRecording: Boolean = false,
     val voicePlayback: Boolean = false,
     val audioInComm: Boolean = false,
+    val inPhoneCall: Boolean = false,
+    val mediaAudioActive: Boolean = false,
+    val playingMediaPkg: String = "",
+    val playingMediaTitle: String = "",
     val cameraBusy: Boolean = false,
     val virtualDisplayActive: Boolean = false,
     val a11yShareChip: Boolean = false,
@@ -55,6 +59,7 @@ object AnchorLiveSignalSensor {
     }
 
     @Volatile private var lastVoicePlaybackMs: Long = 0L
+    @Volatile private var lastMediaAudioActiveMs: Long = 0L
     @Volatile private var lastShizukuProbeMs: Long = 0L
     @Volatile private var kernelMic: Boolean = false
     @Volatile private var kernelCamera: Boolean = false
@@ -85,13 +90,20 @@ object AnchorLiveSignalSensor {
                 am?.registerAudioPlaybackCallback(
                     object : AudioManager.AudioPlaybackCallback() {
                         override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>?) {
-                            val hit = configs?.any { cfg ->
+                            val nowCb = System.currentTimeMillis()
+                            val hitVoice = configs?.any { cfg ->
                                 val u = cfg.audioAttributes.usage
                                 u == AudioAttributes.USAGE_VOICE_COMMUNICATION ||
                                     u == AudioAttributes.USAGE_ASSISTANT ||
                                     u == AudioAttributes.USAGE_VOICE_COMMUNICATION_SIGNALLING
                             } == true
-                            if (hit) lastVoicePlaybackMs = System.currentTimeMillis()
+                            if (hitVoice) lastVoicePlaybackMs = nowCb
+
+                            val hitMedia = am.isMusicActive && configs?.any { cfg ->
+                                val u = cfg.audioAttributes.usage
+                                u == AudioAttributes.USAGE_MEDIA || u == AudioAttributes.USAGE_GAME
+                            } == true
+                            if (hitMedia) lastMediaAudioActiveMs = nowCb
                         }
                     },
                     main,
@@ -106,6 +118,7 @@ object AnchorLiveSignalSensor {
         val now = System.currentTimeMillis()
         val am = app.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
 
+        val inPhoneCall = am?.let { it.mode == AudioManager.MODE_IN_CALL } ?: false
         val audioInComm = am?.let {
             it.mode == AudioManager.MODE_IN_COMMUNICATION || it.mode == AudioManager.MODE_IN_CALL
         } ?: false
@@ -115,6 +128,21 @@ object AnchorLiveSignalSensor {
                 am.activeRecordingConfigurations.isNotEmpty()
             }.getOrDefault(false)
         } else false
+
+        val liveMediaActiveNow = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && am != null) {
+            runCatching {
+                am.isMusicActive && am.activePlaybackConfigurations.any { cfg ->
+                    val u = cfg.audioAttributes.usage
+                    u == AudioAttributes.USAGE_MEDIA || u == AudioAttributes.USAGE_GAME
+                }
+            }.getOrDefault(false)
+        } else false
+        if (liveMediaActiveNow) lastMediaAudioActiveMs = now
+
+        val mediaSession = AnchorLiveNotifListener.queryActivePlayingMedia(app)
+        val playingPkg = mediaSession?.first ?: AnchorLiveNotifListener.activeMediaPkg
+        val playingTitle = mediaSession?.second ?: AnchorLiveNotifListener.activeMediaTitle
+        val mediaAudioActive = liveMediaActiveNow || playingPkg.isNotEmpty() || (now - lastMediaAudioActiveMs) <= 4_000L
 
         val voicePlay = (now - lastVoicePlaybackMs) <= 25_000L
 
@@ -143,6 +171,10 @@ object AnchorLiveSignalSensor {
             micRecording = micRec,
             voicePlayback = voicePlay,
             audioInComm = audioInComm,
+            inPhoneCall = inPhoneCall,
+            mediaAudioActive = mediaAudioActive,
+            playingMediaPkg = playingPkg,
+            playingMediaTitle = playingTitle,
             cameraBusy = busyCameras.isNotEmpty(),
             virtualDisplayActive = virtualDisplay,
             a11yShareChip = AnchorA11yService.latestShareChipActive,

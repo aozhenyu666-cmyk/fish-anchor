@@ -217,10 +217,14 @@ class FocusLockActivity : Activity() {
         val root = ScrollView(this).apply {
             background = ClaudeTheme.canvasGradientDrawable()
             isFillViewport = true
+            clipChildren = false
+            clipToPadding = false
         }
         val wrap = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
+            clipChildren = false
+            clipToPadding = false
             setPadding(dp(20), dp(24), dp(20), dp(24))
         }
 
@@ -229,10 +233,11 @@ class FocusLockActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         val profLabel = YumaoPrefs.activeWorkProfile(this).label
+        val dayPhase = GeminiLiveProbe.resolveCurrentDayPhase(this)
         statusPillTv = ClaudeTheme.makePillBadge(
             this,
             false,
-            if (YumaoPrefs.shizukuFreezeEnabled(this)) "守卫中 · $profLabel" else "专注锁机 · $profLabel",
+            "${dayPhase.shortTag} · $profLabel",
             ClaudeTheme.signalAccent(),
         )
         topBar.addView(statusPillTv, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
@@ -322,12 +327,11 @@ class FocusLockActivity : Activity() {
         val wlCard = ClaudeTheme.makePorcelainCard(this)
         wlCard.addView(ClaudeTheme.makeEyebrow(this, false, "锁机专用安全直达区").apply { setPadding(0, 0, 0, dp(6)) })
         wlCard.addView(
-            ClaudeTheme.makeTerracottaButton(this, "进 Gemini 随行伴航（宪章白名单免罚）").apply {
+            ClaudeTheme.makeTerracottaButton(this, "一键唤起随行视界 / Gemini Live（免罚）").apply {
                 setOnClickListener {
                     authorizedExit = true
-                    YumaoPrefs.armConnectingProtectWindow(this@FocusLockActivity, 25)
                     YumaoPrefs.setLastAllowedLockExitWallMs(this@FocusLockActivity, System.currentTimeMillis())
-                    val (_, msg) = GeminiLiveProbe.launchGeminiApp(this@FocusLockActivity, copyBriefFirst = true)
+                    val (_, msg) = AnchorA11yService.triggerGuidedVisionShortcut(this@FocusLockActivity)
                     Toast.makeText(this@FocusLockActivity, "$msg（锁机计时仍在后台运行）", Toast.LENGTH_LONG).show()
                 }
             },
@@ -452,7 +456,23 @@ class FocusLockActivity : Activity() {
         }
         donePanel.addView(doneSummaryTv)
         donePanel.addView(
-            ClaudeTheme.makeTerracottaButton(this, "立即进 10m 硬验收（带入本切片 & 点亮星图）").apply {
+            ClaudeTheme.makeTerracottaButton(this, "立即进下一棒接力（零真空续跑 / 看课 / 找 Gemini）").apply {
+                setOnClickListener {
+                    authorizedExit = true
+                    val label = lockGoal
+                    finish()
+                    io.github.ccch1mneyyy.dsh_app.fish.anchor.overlay.WindowOverlayGuard.showNextStepRelayOverlay(
+                        this@FocusLockActivity,
+                        completedLabel = label,
+                        rewardMin = 0,
+                    )
+                }
+            },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                .apply { bottomMargin = dp(8) },
+        )
+        donePanel.addView(
+            ClaudeTheme.makeStoneButton(this, false, "交 10m 硬验收（带入本切片 & 点亮星图）").apply {
                 setOnClickListener {
                     authorizedExit = true
                     startActivity(

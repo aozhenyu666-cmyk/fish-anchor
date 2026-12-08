@@ -812,4 +812,138 @@ object YumaoPrefs {
     fun setActiveFocusSliceStarNodeId(context: Context, nodeId: String) {
         prefs(context).edit().putString("v11_active_slice_star_id", nodeId.trim()).apply()
     }
+
+    // ==================== V12 24h Day Lifecycle, Gemini Auto-Dispatch & Emergency Quotas ====================
+
+    fun pinnedFocusAnchor12(context: Context): String =
+        prefs(context).getString("v12_pinned_focus_12", "").orEmpty()
+
+    fun setPinnedFocusAnchor12(context: Context, anchor: String) {
+        prefs(context).edit().putString("v12_pinned_focus_12", anchor.trim().take(12)).apply()
+    }
+
+    fun activeDynamicContractJson(context: Context): String =
+        prefs(context).getString("v12_active_dispatch_json", "").orEmpty()
+
+    fun setActiveDynamicContractJson(context: Context, json: String) {
+        prefs(context).edit().putString("v12_active_dispatch_json", json).apply()
+    }
+
+    fun manualYieldUntilWallMs(context: Context): Long =
+        prefs(context).getLong("v12_manual_yield_until_ms", 0L)
+
+    fun setManualYieldUntilWallMs(context: Context, wallMs: Long) {
+        prefs(context).edit().putLong("v12_manual_yield_until_ms", wallMs.coerceAtLeast(0L)).apply()
+    }
+
+    fun lastMediaYieldMs(context: Context): Long =
+        prefs(context).getLong("v12_last_media_yield_ms", 0L)
+
+    fun setLastMediaYieldMs(context: Context, wallMs: Long) {
+        prefs(context).edit().putLong("v12_last_media_yield_ms", wallMs.coerceAtLeast(0L)).apply()
+    }
+
+    fun lastHarvestedOrderHash(context: Context): String =
+        prefs(context).getString("v12_last_harvest_hash", "").orEmpty()
+
+    fun setLastHarvestedOrderHash(context: Context, hash: String) {
+        prefs(context).edit().putString("v12_last_harvest_hash", hash.trim()).apply()
+    }
+
+    fun lastPendingGeminiBrief(context: Context): String =
+        prefs(context).getString("v12_last_pending_gemini_brief", "").orEmpty()
+
+    fun setLastPendingGeminiBrief(context: Context, text: String) {
+        prefs(context).edit().putString("v12_last_pending_gemini_brief", text.take(1600)).apply()
+    }
+
+    fun recentGeminiDecisionSummaries(context: Context): List<String> {
+        val raw = prefs(context).getString("v12_recent_gemini_decisions", null) ?: return emptyList()
+        val parsed = runCatching { AnchorJson.parse(raw) as? List<*> }.getOrNull() ?: return emptyList()
+        return parsed.mapNotNull { it as? String }.take(5)
+    }
+
+    fun pushGeminiDecisionSummary(context: Context, line: String) {
+        val clean = line.trim().take(60)
+        if (clean.isEmpty()) return
+        val next = (listOf(clean) + recentGeminiDecisionSummaries(context)).distinct().take(3)
+        prefs(context).edit().putString("v12_recent_gemini_decisions", AnchorJson.encode(next)).apply()
+    }
+
+    fun morningIgnitedLogicalDay(context: Context): String =
+        prefs(context).getString("v12_morning_ignited_day", "").orEmpty()
+
+    fun markMorningIgnitedToday(context: Context, logicalDay: String) {
+        prefs(context).edit().putString("v12_morning_ignited_day", logicalDay).apply()
+    }
+
+    fun middayRecalibratedLogicalDay(context: Context): String =
+        prefs(context).getString("v12_midday_recal_day", "").orEmpty()
+
+    fun markMiddayRecalibratedToday(context: Context, logicalDay: String) {
+        prefs(context).edit().putString("v12_midday_recal_day", logicalDay).apply()
+    }
+
+    fun eveningWrappedLogicalDay(context: Context): String =
+        prefs(context).getString("v12_evening_wrapped_day", "").orEmpty()
+
+    fun markEveningWrappedToday(context: Context, logicalDay: String) {
+        prefs(context).edit().putString("v12_evening_wrapped_day", logicalDay).apply()
+    }
+
+    fun lastLogicalRolloverDay(context: Context): String =
+        prefs(context).getString("v12_last_rollover_day", "").orEmpty()
+
+    fun setLastLogicalRolloverDay(context: Context, logicalDay: String) {
+        prefs(context).edit().putString("v12_last_rollover_day", logicalDay).apply()
+    }
+
+    fun lastIdleRetroPopupWallMs(context: Context): Long =
+        prefs(context).getLong("v12_last_idle_retro_ms", 0L)
+
+    fun setLastIdleRetroPopupWallMs(context: Context, wallMs: Long) {
+        prefs(context).edit().putLong("v12_last_idle_retro_ms", wallMs).apply()
+    }
+
+    fun emergencyUrgent10mUsedToday(context: Context, logicalDay: String): Int {
+        val p = prefs(context)
+        return if (p.getString("v12_emg_urgent_day", "") == logicalDay) p.getInt("v12_emg_urgent_cnt", 0) else 0
+    }
+
+    fun incrementEmergencyUrgent10m(context: Context, logicalDay: String): Int {
+        val next = emergencyUrgent10mUsedToday(context, logicalDay) + 1
+        prefs(context).edit().putString("v12_emg_urgent_day", logicalDay).putInt("v12_emg_urgent_cnt", next).apply()
+        return next
+    }
+
+    fun emergencyOuting30mUsedToday(context: Context, logicalDay: String): Int {
+        val p = prefs(context)
+        return if (p.getString("v12_emg_outing_day", "") == logicalDay) p.getInt("v12_emg_outing_cnt", 0) else 0
+    }
+
+    fun incrementEmergencyOuting30m(context: Context, logicalDay: String): Int {
+        val next = emergencyOuting30mUsedToday(context, logicalDay) + 1
+        prefs(context).edit().putString("v12_emg_outing_day", logicalDay).putInt("v12_emg_outing_cnt", next).apply()
+        return next
+    }
+
+    fun emergencyPendingReceiptLabel(context: Context): String =
+        prefs(context).getString("v12_emg_pending_receipt", "").orEmpty()
+
+    fun setEmergencyPendingReceipt(context: Context, label: String, untilMs: Long = 0L) {
+        prefs(context).edit()
+            .putString("v12_emg_pending_receipt", label.trim())
+            .putLong("v12_emg_pending_until_ms", untilMs)
+            .apply()
+    }
+
+    fun emergencyPendingReceiptUntilMs(context: Context): Long =
+        prefs(context).getLong("v12_emg_pending_until_ms", 0L)
+
+    fun clearEmergencyPendingReceipt(context: Context) {
+        prefs(context).edit()
+            .putString("v12_emg_pending_receipt", "")
+            .putLong("v12_emg_pending_until_ms", 0L)
+            .apply()
+    }
 }

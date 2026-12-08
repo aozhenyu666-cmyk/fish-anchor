@@ -85,7 +85,12 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                 YumaoPrefs.clearActiveBreakDeclaration(app)
                 YumaoPrefs.setTempUnfreezeUntilWallMs(app, 0L)
                 triggerGentleChimeAndVibrate(app)
-                WindowOverlayGuard.forceTakeoverOnExpiry(app, breakLabel)
+                val pendingReceipt = YumaoPrefs.emergencyPendingReceiptLabel(app)
+                if (pendingReceipt.isNotBlank()) {
+                    WindowOverlayGuard.showEmergencyReceiptOverlay(app, pendingReceipt)
+                } else {
+                    WindowOverlayGuard.forceTakeoverOnExpiry(app, breakLabel)
+                }
                 WindowOverlayGuard.showOrUpdateCapsule(app)
                 EntertainmentFreezeController.freezeBlacklist(app, "alarm_expired_refreeze") { ok, _ ->
                     try {
@@ -123,12 +128,20 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                 val pm = app.getSystemService(Context.POWER_SERVICE) as? PowerManager
                 val interactive = pm?.isInteractive ?: true
                 if (wasActive && interactive) {
-                    ProactivePushRouter.dispatchSmartPush(
-                        app,
-                        triggerReasonOverride = "专注完工入账 +${reward}m（余 ${newBal}m）！现场领放风或续下一局",
-                        forceStage = FeaturePushStage.BREAK_BANK_VAULT,
-                        depositBonusMin = reward,
-                    )
+                    if (WindowOverlayGuard.canRenderOverlay(app)) {
+                        WindowOverlayGuard.showNextStepRelayOverlay(
+                            app,
+                            completedLabel = label,
+                            rewardMin = reward,
+                        )
+                    } else {
+                        ProactivePushRouter.dispatchSmartPush(
+                            app,
+                            triggerReasonOverride = "专注完工入账 +${reward}m（余 ${newBal}m）！现场领放风或续下一局",
+                            forceStage = FeaturePushStage.BREAK_BANK_VAULT,
+                            depositBonusMin = reward,
+                        )
+                    }
                 } else {
                     if (wasActive) {
                         YumaoPrefs.setPendingFeatureStage(app, FeaturePushStage.BREAK_BANK_VAULT.code)
@@ -239,14 +252,54 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                 }
                 scheduleNextProactivePopup(app)
             }
+            ACTION_DAY_PHASE_CHECKPOINT -> {
+                val now = System.currentTimeMillis()
+                performLogicalRolloverIfNeeded(app, now)
+                val pm = app.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                val interactive = pm?.isInteractive ?: true
+                val phase = GeminiLiveProbe.resolveCurrentDayPhase(app, now)
+                if (interactive && WindowOverlayGuard.canRenderOverlay(app) && !AnchorA11yService.ownUiResumed) {
+                    when (phase) {
+                        io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayPhase.MIDDAY_RECALIBRATE ->
+                            WindowOverlayGuard.showMiddayRecalibrateOverlay(app)
+                        io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayPhase.EVENING_WRAP_UP ->
+                            WindowOverlayGuard.showEveningWrapUpOverlay(app)
+                        else -> Unit
+                    }
+                }
+                if (phase == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayPhase.BEDTIME_SHIELD) {
+                    EntertainmentFreezeController.freezeBlacklist(app, "bedtime_shield_23h")
+                }
+                scheduleNextDayPhaseAlarm(app, now)
+            }
+            ACTION_DAY_WATCHDOG_TICK -> {
+                val now = System.currentTimeMillis()
+                performLogicalRolloverIfNeeded(app, now)
+                if (YumaoPrefs.guardianEnabled(app) && !AnchorGuardianService.isRunning()) {
+                    AnchorGuardianService.startIfEnabled(app)
+                }
+                if (YumaoPrefs.a11yGuardEnabled(app) && !AnchorA11yService.isEnabledInSettings(app)) {
+                    postNotification(
+                        app,
+                        7208,
+                        "⚠️ 语锚无障碍服务已被系统关闭",
+                        "OriginOS 后台限制可能关闭了无障碍权限；点此重新开启以恢复豆包免锁与随行视界保护。",
+                    )
+                }
+                scheduleNextDayWatchdogTick(app, now)
+            }
             Intent.ACTION_BOOT_COMPLETED,
             Intent.ACTION_LOCKED_BOOT_COMPLETED,
             Intent.ACTION_MY_PACKAGE_REPLACED -> {
+                val now = System.currentTimeMillis()
+                performLogicalRolloverIfNeeded(app, now)
                 EntertainmentFreezeController.checkAndEnforceOverdueRefreeze(app)
                 if (YumaoPrefs.nightReminderEnabled(app)) {
                     scheduleNextNightReminder(app)
                 }
                 scheduleNextProactivePopup(app)
+                scheduleNextDayPhaseAlarm(app, now)
+                scheduleNextDayWatchdogTick(app, now)
                 AnchorGuardianService.startIfEnabled(app)
             }
         }
@@ -258,6 +311,8 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
         const val ACTION_MICRO_BLOCK_DONE = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_MICRO_BLOCK_DONE"
         const val ACTION_PROACTIVE_POPUP = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_PROACTIVE_POPUP"
         const val ACTION_SESSION_CHECKPOINT = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_SESSION_CHECKPOINT"
+        const val ACTION_DAY_PHASE_CHECKPOINT = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_DAY_PHASE_CHECKPOINT"
+        const val ACTION_DAY_WATCHDOG_TICK = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_DAY_WATCHDOG_TICK"
 
         private const val CHANNEL_ID = "yumao_v7_alerts"
         private const val REQ_REFREEZE = 7101
@@ -265,10 +320,81 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
         private const val REQ_MICRO_DONE = 7103
         private const val REQ_PROACTIVE_POPUP = 7104
         private const val REQ_SESSION_CHECKPOINT = 7105
+        private const val REQ_DAY_PHASE = 7106
+        private const val REQ_DAY_WATCHDOG = 7107
         private const val NOTIF_REFREEZE_ID = 7201
         private const val NOTIF_NIGHT_ID = 7202
         private const val NOTIF_MICRO_DONE_ID = 7203
         private const val NOTIF_PROACTIVE_ID = 7204
+
+        fun performLogicalRolloverIfNeeded(context: Context, nowMs: Long = System.currentTimeMillis()) {
+            val app = context.applicationContext ?: context
+            val logicalDay = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayLifecycleEngine.logicalDayKey(nowMs)
+            val prev = YumaoPrefs.lastLogicalRolloverDay(app)
+            if (prev == logicalDay) return
+            YumaoPrefs.setLastLogicalRolloverDay(app, logicalDay)
+            // Preserve yesterday's tomorrowFirstStep as today's pinned 12-char focus anchor seed if none pinned
+            if (YumaoPrefs.pinnedFocusAnchor12(app).isBlank()) {
+                val camp = YumaoDb.get(app).activeCampaign()
+                if (camp.tomorrowFirstStep.isNotBlank()) {
+                    YumaoPrefs.setPinnedFocusAnchor12(
+                        app,
+                        io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EmergencyPolicyAndReports.buildShortAnchor12(camp.tomorrowFirstStep),
+                    )
+                }
+            }
+            YumaoPrefs.setActiveDynamicContractJson(app, "")
+        }
+
+        fun scheduleNextDayPhaseAlarm(context: Context, nowMs: Long = System.currentTimeMillis()) {
+            val app = context.applicationContext ?: context
+            val tz = TimeZone.getTimeZone("Asia/Shanghai")
+            val checkpoints = listOf(4 to 0, 7 to 30, 13 to 45, 21 to 30, 23 to 0)
+            var nextWall = Long.MAX_VALUE
+            for (dayOffset in 0..1) {
+                for ((h, m) in checkpoints) {
+                    val c = Calendar.getInstance(tz).apply {
+                        timeInMillis = nowMs
+                        add(Calendar.DAY_OF_MONTH, dayOffset)
+                        set(Calendar.HOUR_OF_DAY, h)
+                        set(Calendar.MINUTE, m)
+                        set(Calendar.SECOND, 0)
+                        set(Calendar.MILLISECOND, 0)
+                    }
+                    if (c.timeInMillis > nowMs + 10_000L && c.timeInMillis < nextWall) {
+                        nextWall = c.timeInMillis
+                    }
+                }
+            }
+            if (nextWall == Long.MAX_VALUE) return
+            val am = app.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+            val pi = pendingIntentFor(app, ACTION_DAY_PHASE_CHECKPOINT, REQ_DAY_PHASE)
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && canScheduleExactAlarms(app)) {
+                    am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, nextWall, pi)
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, nextWall, pi)
+                } else {
+                    am.set(AlarmManager.RTC_WAKEUP, nextWall, pi)
+                }
+            }
+        }
+
+        fun scheduleNextDayWatchdogTick(context: Context, nowMs: Long = System.currentTimeMillis()) {
+            val app = context.applicationContext ?: context
+            val targetWall = nowMs + 2 * 3600_000L
+            val am = app.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+            val pi = pendingIntentFor(app, ACTION_DAY_WATCHDOG_TICK, REQ_DAY_WATCHDOG)
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && canScheduleExactAlarms(app)) {
+                    am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, targetWall, pi)
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, targetWall, pi)
+                } else {
+                    am.set(AlarmManager.RTC_WAKEUP, targetWall, pi)
+                }
+            }
+        }
 
         fun canDrawOverlays(context: Context): Boolean =
             Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context)

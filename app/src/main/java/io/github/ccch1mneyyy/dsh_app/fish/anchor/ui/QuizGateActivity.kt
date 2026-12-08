@@ -35,6 +35,9 @@ class QuizGateActivity : Activity() {
     private var cooldownSec = 3
     private var defaultBreakMin = 15
     private var reviewOnlyMode = false
+    private var passTargetPkg = ""
+    private var passTargetLabel = ""
+    private var passTargetMinutes = 0
     private var openedWallMs = 0L
     private var solvedCount = 0
     private var currentCooldown = 0
@@ -76,14 +79,21 @@ class QuizGateActivity : Activity() {
         }
         cooldownSec = GovernanceRules.resolveInt(rules, GovernanceRules.KEY_QUIZ_COOLDOWN_SEC, 3)
         defaultBreakMin = GovernanceRules.resolveInt(rules, GovernanceRules.KEY_DEFAULT_BREAK_MIN, 15)
+        passTargetPkg = intent?.getStringExtra(EXTRA_PASS_TARGET_PKG).orEmpty().trim()
+        passTargetLabel = intent?.getStringExtra(EXTRA_PASS_TARGET_LABEL).orEmpty().trim()
+        passTargetMinutes = (intent?.getIntExtra(EXTRA_PASS_MINUTES, 0) ?: 0).coerceIn(0, 45)
 
         val scroll = ScrollView(this).apply {
             background = ClaudeTheme.canvasGradientDrawable()
             isFillViewport = true
+            clipChildren = false
+            clipToPadding = false
         }
         val dp = { v: Int -> ClaudeTheme.dp(this, v) }
         rootCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            clipChildren = false
+            clipToPadding = false
             setPadding(dp(18), dp(22), dp(18), dp(28))
         }
         scroll.addView(rootCol)
@@ -93,7 +103,13 @@ class QuizGateActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorA11yService.ownUiResumed = true
         if (currentQ == null) renderCurrentState()
+    }
+
+    override fun onPause() {
+        io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorA11yService.ownUiResumed = false
+        super.onPause()
     }
 
     override fun onDestroy() {
@@ -155,12 +171,14 @@ class QuizGateActivity : Activity() {
         badgeRow.addView(ClaudeTheme.makePillBadge(this, false, q.topic, ClaudeTheme.signalAccent()))
         infoCard.addView(badgeRow)
 
-        infoCard.addView(
+                infoCard.addView(
             ClaudeTheme.makeMutedText(
                 this,
                 false,
                 when {
                     reviewOnlyMode -> "答对 $targetCorrect 题到期错题，巩固记忆并奖励 +5m 放风存款（不解冻娱乐）。"
+                    passTargetPkg.isNotBlank() && passTargetMinutes > 0 ->
+                        "答对 $targetCorrect 题后立即放行单应用「${passTargetLabel.ifBlank { passTargetPkg }}」$passTargetMinutes 分钟，到点强制收回。"
                     shizukuReady -> "答对 $targetCorrect 题后解冻娱乐黑名单 $defaultBreakMin 分钟，闹钟到点自动复冻。"
                     else -> "无障碍伴航模式：答对 $targetCorrect 题直接奖励 +$defaultBreakMin m 放风存款并清零连续撞锁。"
                 },
@@ -263,6 +281,40 @@ class QuizGateActivity : Activity() {
                     finish()
                     return
                 }
+                if (passTargetPkg.isNotBlank() && passTargetMinutes > 0) {
+                    val label = passTargetLabel.ifBlank { passTargetPkg.substringAfterLast('.') }
+                    YumaoPrefs.resetConsecutiveLockHits(this)
+                    YumaoPrefs.setSilentFlipUntilWallMs(this, 0L)
+                    EntertainmentFreezeController.grantTimedPassForApp(
+                        this,
+                        passTargetPkg,
+                        label,
+                        passTargetMinutes,
+                        "quiz_single_pass",
+                        "刷满${targetCorrect}题换取",
+                    ) { ok, msg ->
+                        db.logDispatchEvent(
+                            channel = "quiz_gate",
+                            target = "刷${targetCorrect}题单放行 $label ${passTargetMinutes}m",
+                            outcome = DispatchOutcome.COMPLETED,
+                            durationSec = elapsedSec,
+                            verdictText = msg,
+                        )
+                        main.post {
+                            Toast.makeText(
+                                this@QuizGateActivity,
+                                if (ok) "通关！已放行「$label」${passTargetMinutes}分钟" else msg,
+                                Toast.LENGTH_LONG,
+                            ).show()
+                            val launch = packageManager.getLaunchIntentForPackage(passTargetPkg)?.apply {
+                                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            if (launch != null) runCatching { startActivity(launch) }
+                            finish()
+                        }
+                    }
+                    return
+                }
                 val (shizukuOnline, _) = EntertainmentFreezeController.isShizukuReady()
                 if (shizukuOnline) {
                     EntertainmentFreezeController.tempUnfreezeForMinutes(this, defaultBreakMin, "quiz_gate_$targetCorrect") { ok, msg ->
@@ -321,5 +373,8 @@ class QuizGateActivity : Activity() {
     companion object {
         const val EXTRA_REVIEW_ONLY = "review_only"
         const val EXTRA_TARGET_COUNT = "target_count"
+        const val EXTRA_PASS_TARGET_PKG = "pass_target_pkg"
+        const val EXTRA_PASS_TARGET_LABEL = "pass_target_label"
+        const val EXTRA_PASS_MINUTES = "pass_minutes"
     }
 }

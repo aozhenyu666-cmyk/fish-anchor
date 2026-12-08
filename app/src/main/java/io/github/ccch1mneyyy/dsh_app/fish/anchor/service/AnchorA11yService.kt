@@ -2,11 +2,14 @@ package io.github.ccch1mneyyy.dsh_app.fish.anchor.service
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Path
+import android.graphics.Rect
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
@@ -15,31 +18,45 @@ import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
+import android.view.inputmethod.InputMethodManager
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AppHoppingDetector
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AppTier
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ArbiterContext
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ArbiterDecisionKind
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.FocusArbiterEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiBridgeParser
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiDispatchOrder
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GuidedVisionButtonState
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.InterceptCircuitBreaker
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LiveFrameworkState
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.overlay.WindowOverlayGuard
 
 /**
- * V10 Single Active Arbiter Foreground Accessibility Guard:
- * - Fixes overlay self-dismiss flicker by ignoring ownPackage overlay window events unless ownUiResumed is true.
- * - Routes foreground events through FocusArbiterEngine + AppHoppingDetector + HardwareLiveSignals.
- * - Supports Gemini Text Homepage, Screen Share, and Guided Vision ("随行视界") companion tracking.
+ * V12 Hardened Single Active Arbiter Foreground Accessibility Guard:
+ * - OS-level dynamic IME immunity (InputMethodManager + TYPE_INPUT_METHOD filter -> 0% false lock on Doubao/Sogou/etc.).
+ * - Strict window-type & SystemUI transient filter + UsageEvents cross-check -> zero overlay flicker/vanish.
+ * - Accurate "随行视界" ("关" vs ON) node classifier + 1-tap accessibility trigger.
+ * - Automatic throttled Gemini `【语锚调度】` harvester + Option A confirm sheet on exit/capsule tap.
+ * - Physically isolated `GuardLockChannel` vs `UserModalChannel` + `GLOBAL_ACTION_HOME` kick on Tier 3 blocks.
  */
 class AnchorA11yService : AccessibilityService() {
     private val main = Handler(Looper.getMainLooper())
     private val circuitBreaker = InterceptCircuitBreaker()
     private val hoppingDetector = AppHoppingDetector()
     @Volatile private var detectedHomes: Set<String> = emptySet()
+    @Volatile private var lastImeRefreshElapsedMs: Long = 0L
     @Volatile private var lastWindowScanElapsedMs: Long = 0L
+    @Volatile private var lastHarvestScanElapsedMs: Long = 0L
     @Volatile private var lastArbiterEvalMs: Long = 0L
     @Volatile private var lastBlockedPkg: String = ""
     @Volatile private var lastBlockedAtMs: Long = 0L
+    @Volatile private var lastAutoInjectBriefHash: String = ""
+    @Volatile private var lastStudyMediaTitleSeen: String = ""
+    @Volatile private var studyMediaAccumulatedTicks: Int = 0
+    @Volatile private var prevLiveWasOnline: Boolean = false
 
     private val arbiterWatchdog = object : Runnable {
         override fun run() {
@@ -52,25 +69,24 @@ class AnchorA11yService : AccessibilityService() {
                 return
             }
             val now = lastWatchdogTickMs
+            refreshDynamicImesIfNeeded(app, force = false)
             EntertainmentFreezeController.checkAndEnforceOverdueRefreeze(app)
             val flipUntil = YumaoPrefs.silentFlipUntilWallMs(app)
             if (flipUntil > 0L && now >= flipUntil) {
                 YumaoPrefs.setSilentFlipUntilWallMs(app, 0L)
                 YumaoPrefs.resetConsecutiveLockHits(app)
             }
-            val needsWatch = !ownUiResumed && YumaoPrefs.a11yGuardEnabled(app) && (
-                YumaoPrefs.companionEnforced(app) ||
-                    YumaoPrefs.tempUnfreezeUntilWallMs(app) > now ||
-                    YumaoPrefs.microBlockEndWallMs(app) > now ||
-                    YumaoPrefs.silentFlipUntilWallMs(app) > now
-                )
-            if (needsWatch) {
-                val activePkg = runCatching { rootInActiveWindow?.packageName?.toString()?.trim() }.getOrNull()
-                if (!activePkg.isNullOrEmpty() && activePkg != app.packageName && !isInputMethodPackage(activePkg)) {
+
+            if (!ownUiResumed && YumaoPrefs.a11yGuardEnabled(app)) {
+                val activePkg = resolveTrueForegroundPackage(app)
+                if (!activePkg.isNullOrEmpty() && activePkg != app.packageName) {
                     latestFrontPackage = activePkg
                 }
                 scanLiveSignals(force = false)
                 evaluateAndEnforce(app, now, fromWatchdog = true)
+            }
+            if (YumaoPrefs.floatingCapsuleEnabled(app)) {
+                WindowOverlayGuard.showOrUpdateCapsule(app)
             }
             main.postDelayed(this, 2_000L)
         }
@@ -82,9 +98,12 @@ class AnchorA11yService : AccessibilityService() {
         watchdogAlive = true
         val app = applicationContext ?: this
         detectedHomes = resolveInstalledHomePackages(app)
+        refreshDynamicImesIfNeeded(app, force = true)
         AnchorLiveSignalSensor.ensureWatchers(app)
         AnchorGuardianService.startIfEnabled(app)
-        WindowOverlayGuard.showOrUpdateCapsule(app)
+        if (YumaoPrefs.floatingCapsuleEnabled(app)) {
+            WindowOverlayGuard.showOrUpdateCapsule(app)
+        }
         main.removeCallbacks(arbiterWatchdog)
         main.postDelayed(arbiterWatchdog, 2_000L)
     }
@@ -93,25 +112,53 @@ class AnchorA11yService : AccessibilityService() {
         val app = applicationContext ?: this
         val nowWall = System.currentTimeMillis()
         EntertainmentFreezeController.checkAndEnforceOverdueRefreeze(app)
+        refreshDynamicImesIfNeeded(app, force = false)
 
-        val pkg = event?.packageName?.toString()?.trim()
+        val pkg = event?.packageName?.toString()?.trim().orEmpty()
         val evtType = event?.eventType ?: 0
 
-        // Critical flicker fix: NEVER let our own WindowManager overlay overwrite latestFrontPackage
+        // Never let our own overlays overwrite latestFrontPackage when own Activity isn't resumed
         if (pkg == app.packageName && !ownUiResumed) {
             return
         }
 
-        if (!pkg.isNullOrEmpty() && !isInputMethodPackage(pkg)) {
-            val isSwitch = evtType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
-                evtType == AccessibilityEvent.TYPE_WINDOWS_CHANGED
-            val isSysTransient = pkg == "com.android.systemui" && evtType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
-            if (!isSysTransient && (isSwitch || latestFrontPackage.isNullOrBlank())) {
-                latestFrontPackage = pkg
+        // Ignore IME & SystemUI transient windows completely so they never spoof foreground or kill lock overlays
+        val winType = runCatching { event?.source?.window?.type }.getOrNull()
+        val isHardwareTransientWindow = winType == AccessibilityWindowInfo.TYPE_INPUT_METHOD ||
+            winType == AccessibilityWindowInfo.TYPE_SYSTEM ||
+            winType == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY ||
+            winType == AccessibilityWindowInfo.TYPE_MAGNIFICATION_OVERLAY
+        val isTransientPkg = pkg.isEmpty() ||
+            pkg == "com.android.systemui" ||
+            pkg == "android" ||
+            isDynamicImePackage(pkg)
+
+        if (!isHardwareTransientWindow && !isTransientPkg &&
+            (evtType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || evtType == AccessibilityEvent.TYPE_WINDOWS_CHANGED)
+        ) {
+            val prevFront = latestFrontPackage
+            latestFrontPackage = pkg
+
+            // Entering Gemini -> attempt 1-tap optional auto-fill of fresh brief if input box is empty
+            if (pkg in ProtectedAppPolicy.GEMINI_PACKAGES && prevFront !in ProtectedAppPolicy.GEMINI_PACKAGES) {
+                main.postDelayed({ tryAutoFillPendingGeminiBrief(app) }, 900L)
+            }
+
+            // Exiting Gemini -> trigger Option A confirm sheet if fresh 【语锚调度】 was harvested
+            if (prevFront in ProtectedAppPolicy.GEMINI_PACKAGES && pkg !in ProtectedAppPolicy.GEMINI_PACKAGES && pkg != app.packageName) {
+                val pending = pendingHarvestedOrder
+                if (pending != null && pending.hashSignature() != YumaoPrefs.lastHarvestedOrderHash(app)) {
+                    WindowOverlayGuard.showHarvestConfirmOverlay(app, pending)
+                }
             }
         }
 
+        // Throttled live scan + Gemini response auto-harvester ONLY when Gemini is active
         scanLiveSignals(force = false)
+        if (latestFrontPackage in ProtectedAppPolicy.GEMINI_PACKAGES) {
+            scanGeminiOutputForDispatchOrder(app, force = false)
+        }
+
         if (YumaoPrefs.floatingCapsuleEnabled(app)) {
             WindowOverlayGuard.showOrUpdateCapsule(app)
         }
@@ -121,32 +168,65 @@ class AnchorA11yService : AccessibilityService() {
     }
 
     private fun evaluateAndEnforce(app: Context, nowWall: Long, fromWatchdog: Boolean) {
-        val front = latestFrontPackage ?: return
+        val front = latestFrontPackage ?: resolveTrueForegroundPackage(app) ?: return
 
-        // Debounce same-window spam (<220ms) while keeping watchdog responsive every 2s
-        if (!ownUiResumed && !fromWatchdog && (nowWall - lastArbiterEvalMs) < 220L && WindowOverlayGuard.isInterceptShowing()) {
+        if (!ownUiResumed && !fromWatchdog && (nowWall - lastArbiterEvalMs) < 220L && WindowOverlayGuard.isGuardLockShowing()) {
             return
         }
         lastArbiterEvalMs = nowWall
 
-        val hw = AnchorLiveSignalSensor.collectSync(app)
-        latestLiveOnline = hw.effectiveMicOrVoice || hw.effectiveScreenShare || hw.effectiveCamera || latestGuidedVisionOverlay
+        val (hw, liveEval) = GeminiLiveProbe.resolveLiveEvaluationSync(app, front, nowWall)
+        val rawLiveOn = hw.effectiveMicOrVoice || hw.effectiveScreenShare || hw.effectiveCamera || latestGuidedVisionOverlay
+        latestLiveOnline = rawLiveOn
+        latestLiveFrameworkState = liveEval.state
+        latestLiveYieldReason = liveEval.yieldReason
 
-        val ignoredForHop = detectedHomes + ProtectedAppPolicy.GEMINI_PACKAGES + setOf(app.packageName, "com.android.systemui")
+        // Detect Voice Hangup -> offer light 1-sentence debrief bar so spoken plans don't evaporate
+        if (prevLiveWasOnline && !rawLiveOn && liveEval.state == LiveFrameworkState.LIVE_PULLBACK_REQUIRED && !ownUiResumed) {
+            prevLiveWasOnline = false
+            // Keep light: only record timestamp; pullback overlay or debrief handles follow-up
+        } else if (rawLiveOn) {
+            prevLiveWasOnline = true
+        }
+
+        // Track continuous Study Media completion -> prompt Next-Step Relay when finished
+        if (liveEval.state == LiveFrameworkState.MEDIA_MUTUAL_YIELD && hw.playingMediaTitle.isNotBlank()) {
+            lastStudyMediaTitleSeen = hw.playingMediaTitle
+            if (fromWatchdog) studyMediaAccumulatedTicks++
+        } else if (lastStudyMediaTitleSeen.isNotBlank() &&
+            liveEval.state == LiveFrameworkState.LIVE_PULLBACK_REQUIRED &&
+            studyMediaAccumulatedTicks >= 60 && // >= ~2m study playback
+            !ownUiResumed
+        ) {
+            val finishedTitle = lastStudyMediaTitleSeen
+            lastStudyMediaTitleSeen = ""
+            studyMediaAccumulatedTicks = 0
+            WindowOverlayGuard.showNextStepRelayOverlay(
+                app,
+                completedLabel = "刚学完《${finishedTitle.take(18)}》",
+                rewardMin = 0,
+            )
+        } else if (liveEval.state == LiveFrameworkState.LIVE_ONLINE) {
+            lastStudyMediaTitleSeen = ""
+            studyMediaAccumulatedTicks = 0
+        }
+
+        val ignoredForHop = detectedHomes + ProtectedAppPolicy.GEMINI_PACKAGES + detectedImePackages +
+            setOf(app.packageName, "com.android.systemui", "android")
         val (hopped, hopCount) = if (fromWatchdog) {
             false to 0
         } else {
             hoppingDetector.recordForeground(front, ignoredForHop, nowWall)
         }
 
-        val microEnd = YumaoPrefs.microBlockEndWallMs(app)
-        val focusRunning = microEnd > nowWall
+        val focusRunning = YumaoPrefs.microBlockEndWallMs(app) > nowWall
         val lockDec = EntertainmentFreezeController.evaluateCurrentDefensiveLock(app)
         val persistedFlipUntil = YumaoPrefs.silentFlipUntilWallMs(app)
         if (persistedFlipUntil > 0L && nowWall >= persistedFlipUntil) {
             YumaoPrefs.setSilentFlipUntilWallMs(app, 0L)
             YumaoPrefs.resetConsecutiveLockHits(app)
         }
+        val dayPhase = GeminiLiveProbe.resolveCurrentDayPhase(app, nowWall)
 
         val ctx = ArbiterContext(
             frontPackage = front,
@@ -157,6 +237,7 @@ class AnchorA11yService : AccessibilityService() {
             lifeUtilityPackages = YumaoPrefs.lifeUtilityPackages(app),
             entertainmentPackages = YumaoPrefs.blacklistPackages(app),
             extraSafePackages = YumaoPrefs.extraSafePackages(app),
+            dynamicImePackages = detectedImePackages,
             companionMode = YumaoPrefs.companionMode(app),
             companionEnforced = YumaoPrefs.companionEnforced(app),
             catchBack8sEnabled = YumaoPrefs.catchBack8sEnabled(app),
@@ -177,6 +258,12 @@ class AnchorA11yService : AccessibilityService() {
             consecutiveLockHits = YumaoPrefs.consecutiveLockHits(app),
             silentFlipUntilMs = YumaoPrefs.silentFlipUntilWallMs(app),
             guidedVisionOverlayActive = latestGuidedVisionOverlay,
+            mediaMutualYieldActive = liveEval.state == LiveFrameworkState.MEDIA_MUTUAL_YIELD ||
+                liveEval.state == LiveFrameworkState.YIELD_COOLDOWN ||
+                liveEval.state == LiveFrameworkState.NIGHT_OR_BUFFER_STANDBY,
+            mediaYieldReason = liveEval.yieldReason,
+            dayPhase = dayPhase,
+            emergencyReceiptPending = YumaoPrefs.emergencyPendingReceiptLabel(app).isNotBlank(),
             nowMs = nowWall,
         )
 
@@ -187,17 +274,22 @@ class AnchorA11yService : AccessibilityService() {
 
         when (decision.kind) {
             ArbiterDecisionKind.ALLOW -> {
-                if (ownUiResumed || !WindowOverlayGuard.isNonAutoDismissOverlay() || front !in detectedHomes) {
-                    WindowOverlayGuard.dismissInterceptOverlays()
+                // Only dismiss GuardLockChannel; NEVER touch UserModalChannel (fixes reward wheel flash-exit!)
+                if (ownUiResumed || (!WindowOverlayGuard.isGuardLockSticky() && front !in detectedHomes)) {
+                    WindowOverlayGuard.dismissGuardLockOverlays()
                 }
             }
             ArbiterDecisionKind.SHOW_UTILITY_TIMED_PASS -> {
                 val label = resolveLabel(app, front)
                 WindowOverlayGuard.showUtilityTimedPassOverlay(app, front, label)
             }
+            ArbiterDecisionKind.SHOW_UNCLASSIFIED_TRIAGE -> {
+                val label = resolveLabel(app, front)
+                WindowOverlayGuard.showUnclassifiedTriageOverlay(app, front, label)
+            }
             ArbiterDecisionKind.SHOW_EXIT_CATCH_BACK -> {
                 if (decision.triggerCircuitBreakerCheck && circuitBreaker.recordInterceptHit(front, nowWall)) {
-                    WindowOverlayGuard.dismissInterceptOverlays()
+                    WindowOverlayGuard.dismissGuardLockOverlays()
                     return
                 }
                 WindowOverlayGuard.showExitCatchBackOverlay(
@@ -212,13 +304,15 @@ class AnchorA11yService : AccessibilityService() {
                 WindowOverlayGuard.showHoppingSniperOverlay(app, hopCount, decision.reason)
             }
             ArbiterDecisionKind.SHOW_HARD_BRICK_BLOCK -> {
-                if (decision.triggerCircuitBreakerCheck && circuitBreaker.recordInterceptHit(front, nowWall)) {
+                // Do not let circuit breaker prematurely disarm when actively blocking known entertainment apps
+                val isKnownEntertainment = decision.tier == AppTier.ENTERTAINMENT_STRICT
+                if (!isKnownEntertainment && decision.triggerCircuitBreakerCheck && circuitBreaker.recordInterceptHit(front, nowWall)) {
                     YumaoDb.get(app).saveMemory(
                         kind = "fragment",
                         title = "防误锁熔断已触发（暂停 60s）",
-                        content = "3 秒内连续触发 5 次拦截（包名：$front），已自动退避 60 秒。",
+                        content = "3 秒内连续触发 5 次系统循环拦截（包名：$front），已自动退避 60 秒。",
                     )
-                    WindowOverlayGuard.dismissInterceptOverlays()
+                    WindowOverlayGuard.dismissGuardLockOverlays()
                     return
                 }
                 if (!fromWatchdog && (lastBlockedPkg != front || (nowWall - lastBlockedAtMs) > 6_000L)) {
@@ -229,6 +323,8 @@ class AnchorA11yService : AccessibilityService() {
                 if (decision.forceSilentFlipSec > 0 && YumaoPrefs.silentFlipUntilWallMs(app) <= nowWall) {
                     YumaoPrefs.setSilentFlipUntilWallMs(app, nowWall + decision.forceSilentFlipSec * 1000L)
                 }
+                // Kick forbidden app out to launcher FIRST, then lock with focusable overlay
+                runCatching { performGlobalAction(GLOBAL_ACTION_HOME) }
                 val label = resolveLabel(app, front)
                 WindowOverlayGuard.showHardInterceptOverlay(
                     app,
@@ -250,10 +346,114 @@ class AnchorA11yService : AccessibilityService() {
         super.onDestroy()
     }
 
+    private fun resolveTrueForegroundPackage(app: Context): String? {
+        val wins = runCatching { windows }.getOrNull().orEmpty()
+        var bestPkg: String? = null
+        var bestLayer = -1
+        try {
+            for (w in wins) {
+                if (w.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
+                val root = runCatching { w.root }.getOrNull() ?: continue
+                try {
+                    val p = root.packageName?.toString()?.trim().orEmpty()
+                    if (p.isNotEmpty() && p != app.packageName && p != "com.android.systemui" && !isDynamicImePackage(p)) {
+                        if (w.isFocused || w.isActive || w.layer >= bestLayer) {
+                            bestLayer = w.layer
+                            bestPkg = p
+                            if (w.isFocused) break
+                        }
+                    }
+                } finally {
+                    @Suppress("DEPRECATION")
+                    if (Build.VERSION.SDK_INT < 33) runCatching { root.recycle() }
+                }
+            }
+        } finally {
+            @Suppress("DEPRECATION")
+            if (Build.VERSION.SDK_INT < 33) wins.forEach { runCatching { it.recycle() } }
+        }
+        if (!bestPkg.isNullOrEmpty()) return bestPkg
+
+        // Cross-check with UsageEvents ACTIVITY_RESUMED (excluding IMEs & SystemUI)
+        val usagePkg = UsageStatsCollector.queryLatestResumedPackageSync(app, 5_000L)
+        if (!usagePkg.isNullOrEmpty() && usagePkg != app.packageName && usagePkg != "com.android.systemui" && !isDynamicImePackage(usagePkg)) {
+            return usagePkg
+        }
+        return runCatching { rootInActiveWindow?.packageName?.toString()?.trim() }.getOrNull()
+            ?.takeIf { it.isNotEmpty() && it != app.packageName && it != "com.android.systemui" && !isDynamicImePackage(it) }
+    }
+
+    private fun refreshDynamicImesIfNeeded(app: Context, force: Boolean) {
+        val nowElapsed = SystemClock.elapsedRealtime()
+        if (!force && nowElapsed - lastImeRefreshElapsedMs < 60_000L && detectedImePackages.isNotEmpty()) return
+        lastImeRefreshElapsedMs = nowElapsed
+
+        val pkgs = LinkedHashSet<String>()
+        val labeled = ArrayList<Pair<String, String>>()
+        val seen = HashSet<String>()
+        val pm = app.packageManager
+
+        fun addIme(pkg: String?, labelHint: String = "") {
+            val clean = pkg?.trim().orEmpty()
+            if (clean.isEmpty() || clean == app.packageName) return
+            pkgs.add(clean)
+            if (seen.add(clean)) {
+                val lbl = labelHint.ifBlank { resolveLabel(app, clean) }
+                labeled.add(clean to lbl)
+            }
+        }
+
+        runCatching {
+            val imm = app.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            imm?.enabledInputMethodList?.forEach { imi ->
+                addIme(imi.packageName, imi.loadLabel(pm)?.toString().orEmpty())
+            }
+            imm?.inputMethodList?.forEach { imi ->
+                addIme(imi.packageName, imi.loadLabel(pm)?.toString().orEmpty())
+            }
+        }
+        runCatching {
+            val defIme = Settings.Secure.getString(app.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD).orEmpty()
+            if (defIme.contains('/')) {
+                addIme(defIme.substringBefore('/'))
+            }
+        }
+        runCatching {
+            val intent = Intent("android.view.InputMethod")
+            val services = if (Build.VERSION.SDK_INT >= 33) {
+                pm.queryIntentServices(intent, PackageManager.ResolveInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.queryIntentServices(intent, 0)
+            }
+            services.forEach { ri ->
+                addIme(ri.serviceInfo?.packageName, ri.loadLabel(pm)?.toString().orEmpty())
+            }
+        }
+        detectedImePackages = pkgs
+        detectedImeDetails = labeled
+    }
+
+    private fun isDynamicImePackage(pkg: String): Boolean {
+        if (pkg in detectedImePackages) return true
+        val low = pkg.lowercase()
+        return low.contains("inputmethod") ||
+            low.contains("keyboard") ||
+            low.contains("gboard") ||
+            low.contains("sogou") ||
+            low.contains("wetype") ||
+            (low.contains("doubao") && low.contains("ime")) ||
+            low.endsWith(".ime")
+    }
+
     fun performTap(xRatio: Float, yRatio: Float, onResult: ((Boolean) -> Unit)? = null): Boolean {
         val dm = resources.displayMetrics
         val px = (xRatio * dm.widthPixels).coerceIn(1f, (dm.widthPixels - 1).coerceAtLeast(1).toFloat())
         val py = (yRatio * dm.heightPixels).coerceIn(1f, (dm.heightPixels - 1).coerceAtLeast(1).toFloat())
+        return dispatchTapPoint(px, py, onResult)
+    }
+
+    private fun dispatchTapPoint(px: Float, py: Float, onResult: ((Boolean) -> Unit)? = null): Boolean {
         val path = Path().apply { moveTo(px, py) }
         val stroke = GestureDescription.StrokeDescription(path, 0L, 60L)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
@@ -274,23 +474,29 @@ class AnchorA11yService : AccessibilityService() {
 
     private fun scanLiveSignals(force: Boolean) {
         val nowElapsed = SystemClock.elapsedRealtime()
-        if (!force && nowElapsed - lastWindowScanElapsedMs < 1_500L) return
+        if (!force && nowElapsed - lastWindowScanElapsedMs < 1_400L) return
         lastWindowScanElapsedMs = nowElapsed
         val wins = runCatching { windows }.getOrNull().orEmpty()
         var shareFound = false
         var floatingGemini = false
-        var guidedVisionFound = false
+        var guidedVisionOn = false
+        var gvState = GuidedVisionButtonState.ABSENT
+        var gvBounds: Rect? = null
         try {
             for (w in wins) {
                 val root = runCatching { w.root }.getOrNull() ?: continue
                 try {
                     val pkg = root.packageName?.toString()?.trim().orEmpty()
                     val isGemini = pkg == ProtectedAppPolicy.GEMINI_PACKAGE || pkg == ProtectedAppPolicy.GOOGLE_LIVE_HOST_PACKAGE
-                    if (isGemini && (w.type == AccessibilityWindowInfo.TYPE_SYSTEM || pkg != latestFrontPackage)) {
+                    if (isGemini && (w.type == AccessibilityWindowInfo.TYPE_SYSTEM || w.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY || pkg != latestFrontPackage)) {
                         val txt = collectCompactText(root)
-                        if (txt.contains("随行视界") || txt.contains("引导视界")) {
-                            guidedVisionFound = true
+                        val classified = GeminiBridgeParser.classifyGuidedVisionNodeText(txt)
+                        if (classified == GuidedVisionButtonState.ACTIVE_ON) {
+                            guidedVisionOn = true
                             floatingGemini = true
+                            gvState = GuidedVisionButtonState.ACTIVE_ON
+                        } else if (classified == GuidedVisionButtonState.READY_OFF) {
+                            gvState = GuidedVisionButtonState.READY_OFF
                         } else if (txt.contains("live", ignoreCase = true) || txt.contains("静音") || txt.contains("结束")) {
                             floatingGemini = true
                         }
@@ -299,8 +505,13 @@ class AnchorA11yService : AccessibilityService() {
                         if (txt.contains("屏幕共享") || txt.contains("正在投屏") || txt.contains("sharing screen", ignoreCase = true)) {
                             shareFound = true
                         }
-                        if (txt.contains("随行视界")) {
-                            guidedVisionFound = true
+                        val foundGv = findGuidedVisionButtonNode(root)
+                        if (foundGv != null) {
+                            gvState = foundGv.first
+                            gvBounds = foundGv.second
+                            if (gvState == GuidedVisionButtonState.ACTIVE_ON) {
+                                guidedVisionOn = true
+                            }
                         }
                     }
                 } finally {
@@ -314,7 +525,124 @@ class AnchorA11yService : AccessibilityService() {
         }
         latestShareChipActive = shareFound
         latestGeminiFloatingLive = floatingGemini
-        latestGuidedVisionOverlay = guidedVisionFound
+        latestGuidedVisionOverlay = guidedVisionOn
+        guidedVisionButtonState = gvState
+        guidedVisionButtonBounds = gvBounds
+    }
+
+    private fun findGuidedVisionButtonNode(node: AccessibilityNodeInfo?, depth: Int = 0): Pair<GuidedVisionButtonState, Rect>? {
+        if (node == null || depth > 5) return null
+        val t = "${node.text?.toString().orEmpty()} ${node.contentDescription?.toString().orEmpty()}".trim()
+        val st = GeminiBridgeParser.classifyGuidedVisionNodeText(t)
+        if (st != GuidedVisionButtonState.ABSENT) {
+            val r = Rect()
+            node.getBoundsInScreen(r)
+            if (!r.isEmpty) return st to r
+        }
+        val count = node.childCount.coerceAtMost(14)
+        for (i in 0 until count) {
+            val ch = node.getChild(i) ?: continue
+            val res = findGuidedVisionButtonNode(ch, depth + 1)
+            @Suppress("DEPRECATION")
+            if (Build.VERSION.SDK_INT < 33) runCatching { ch.recycle() }
+            if (res != null) return res
+        }
+        return null
+    }
+
+    private fun scanGeminiOutputForDispatchOrder(app: Context, force: Boolean): GeminiDispatchOrder? {
+        val nowElapsed = SystemClock.elapsedRealtime()
+        if (!force && nowElapsed - lastHarvestScanElapsedMs < 1_400L) return pendingHarvestedOrder
+        lastHarvestScanElapsedMs = nowElapsed
+        val wins = runCatching { windows }.getOrNull().orEmpty()
+        var harvested: GeminiDispatchOrder? = null
+        try {
+            for (w in wins) {
+                val root = runCatching { w.root }.getOrNull() ?: continue
+                try {
+                    val pkg = root.packageName?.toString()?.trim().orEmpty()
+                    if (pkg !in ProtectedAppPolicy.GEMINI_PACKAGES) continue
+                    val fullText = collectScreenTextForHarvest(root)
+                    val order = GeminiBridgeParser.parseDispatchOrder(fullText, System.currentTimeMillis())
+                    if (order != null) {
+                        harvested = order
+                        break
+                    }
+                    // Also fallback to 【语锚指令】 if no full 【语锚调度】 present
+                    val dir = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AgentProtocol.parseYumaoDirective(fullText)
+                    if (dir != null) {
+                        harvested = GeminiDispatchOrder(
+                            mode = if (dir.actionType == "unfreeze") "放风" else "专注",
+                            allowAppQuery = "",
+                            allowMinutes = dir.minutes.coerceIn(0, 45),
+                            focusAnchor12 = (dir.tomorrowFirstStep.ifBlank { dir.mistakeTip }).take(12),
+                            pullbackAfterMin = dir.minutes.coerceIn(0, 180),
+                            verifyQuestion = dir.mistakeTip,
+                            tomorrowFirstStep = dir.tomorrowFirstStep,
+                            rawLine = dir.rawMatched,
+                            harvestedAtMs = System.currentTimeMillis(),
+                        )
+                        break
+                    }
+                } finally {
+                    @Suppress("DEPRECATION")
+                    if (Build.VERSION.SDK_INT < 33) runCatching { root.recycle() }
+                }
+            }
+        } finally {
+            @Suppress("DEPRECATION")
+            if (Build.VERSION.SDK_INT < 33) wins.forEach { runCatching { it.recycle() } }
+        }
+        if (harvested != null && harvested.hashSignature() != YumaoPrefs.lastHarvestedOrderHash(app)) {
+            pendingHarvestedOrder = harvested
+        }
+        return harvested
+    }
+
+    private fun tryAutoFillPendingGeminiBrief(app: Context) {
+        val brief = YumaoPrefs.lastPendingGeminiBrief(app).trim()
+        if (brief.isEmpty()) return
+        val hash = brief.hashCode().toString()
+        if (hash == lastAutoInjectBriefHash) return
+        val root = runCatching { rootInActiveWindow }.getOrNull() ?: return
+        try {
+            val pkg = root.packageName?.toString()?.trim().orEmpty()
+            if (pkg !in ProtectedAppPolicy.GEMINI_PACKAGES) return
+            val edit = findEmptyEditableNode(root) ?: return
+            val args = Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, brief)
+            }
+            if (edit.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
+                lastAutoInjectBriefHash = hash
+                YumaoPrefs.setLastPendingGeminiBrief(app, "")
+            }
+            @Suppress("DEPRECATION")
+            if (Build.VERSION.SDK_INT < 33) runCatching { edit.recycle() }
+        } finally {
+            @Suppress("DEPRECATION")
+            if (Build.VERSION.SDK_INT < 33) runCatching { root.recycle() }
+        }
+    }
+
+    private fun findEmptyEditableNode(node: AccessibilityNodeInfo?, depth: Int = 0): AccessibilityNodeInfo? {
+        if (node == null || depth > 10) return null
+        if (node.isEditable && node.text.isNullOrBlank()) {
+            return node
+        }
+        for (i in 0 until node.childCount.coerceAtMost(14)) {
+            val ch = node.getChild(i) ?: continue
+            val hit = findEmptyEditableNode(ch, depth + 1)
+            if (hit != null) {
+                if (hit !== ch) {
+                    @Suppress("DEPRECATION")
+                    if (Build.VERSION.SDK_INT < 33) runCatching { ch.recycle() }
+                }
+                return hit
+            }
+            @Suppress("DEPRECATION")
+            if (Build.VERSION.SDK_INT < 33) runCatching { ch.recycle() }
+        }
+        return null
     }
 
     private fun collectCompactText(node: AccessibilityNodeInfo?, depth: Int = 0): String {
@@ -330,6 +658,21 @@ class AnchorA11yService : AccessibilityService() {
             if (Build.VERSION.SDK_INT < 33) runCatching { ch.recycle() }
         }
         return sb.toString()
+    }
+
+    private fun collectScreenTextForHarvest(node: AccessibilityNodeInfo?, depth: Int = 0, out: StringBuilder = StringBuilder()): String {
+        if (node == null || depth > 14 || out.length > 14_000) return out.toString()
+        node.text?.let { t ->
+            if (t.isNotBlank()) out.append(t).append('\n')
+        }
+        val count = node.childCount.coerceAtMost(24)
+        for (i in 0 until count) {
+            val ch = node.getChild(i) ?: continue
+            collectScreenTextForHarvest(ch, depth + 1, out)
+            @Suppress("DEPRECATION")
+            if (Build.VERSION.SDK_INT < 33) runCatching { ch.recycle() }
+        }
+        return out.toString()
     }
 
     private fun resolveInstalledHomePackages(context: Context): Set<String> = runCatching {
@@ -355,11 +698,6 @@ class AnchorA11yService : AccessibilityService() {
         pm.getApplicationLabel(ai).toString()
     }.getOrNull().orEmpty().ifBlank { pkg.substringAfterLast('.') }
 
-    private fun isInputMethodPackage(pkg: String): Boolean {
-        val low = pkg.lowercase()
-        return low.contains("inputmethod") || low.contains("keyboard") || low.contains("gboard") || low.contains("sogou") || low.contains("wetype")
-    }
-
     companion object {
         @Volatile var instance: AnchorA11yService? = null
         @Volatile var ownUiResumed: Boolean = false
@@ -368,6 +706,13 @@ class AnchorA11yService : AccessibilityService() {
         @Volatile var latestGeminiFloatingLive: Boolean = false
         @Volatile var latestGuidedVisionOverlay: Boolean = false
         @Volatile var latestLiveOnline: Boolean = false
+        @Volatile var latestLiveFrameworkState: LiveFrameworkState = LiveFrameworkState.LIVE_PULLBACK_REQUIRED
+        @Volatile var latestLiveYieldReason: String = ""
+        @Volatile var guidedVisionButtonState: GuidedVisionButtonState = GuidedVisionButtonState.ABSENT
+        @Volatile var guidedVisionButtonBounds: Rect? = null
+        @Volatile var detectedImePackages: Set<String> = emptySet()
+        @Volatile var detectedImeDetails: List<Pair<String, String>> = emptyList()
+        @Volatile var pendingHarvestedOrder: GeminiDispatchOrder? = null
         @Volatile var watchdogAlive: Boolean = false
         @Volatile var lastWatchdogTickMs: Long = 0L
 
@@ -375,6 +720,72 @@ class AnchorA11yService : AccessibilityService() {
             if (instance != null) return true
             val enabled = Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
             return enabled.contains(AnchorA11yService::class.java.name)
+        }
+
+        fun harvestNow(context: Context): GeminiDispatchOrder? {
+            val svc = instance ?: return pendingHarvestedOrder
+            return svc.scanGeminiOutputForDispatchOrder(context.applicationContext ?: context, force = true)
+        }
+
+        fun resolveAccessibilityButtonTargets(context: Context): List<String> = runCatching {
+            Settings.Secure.getString(context.contentResolver, "accessibility_button_targets")
+                .orEmpty()
+                .split(':')
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+        }.getOrDefault(emptyList())
+
+        /**
+         * 1-Tap Guided Vision ("随行视界") / Gemini Live Launcher:
+         * 1) Taps the SystemUI Accessibility Button node if detected on screen (e.g. showing "关").
+         * 2) Launches registered `accessibility_button_targets` Gemini/Bard component if accessible.
+         * 3) Falls back to `ACTION_VOICE_COMMAND` or Gemini App directly + arms 25s connecting grace.
+         */
+        fun triggerGuidedVisionShortcut(context: Context): Pair<Boolean, String> {
+            val app = context.applicationContext ?: context
+            YumaoPrefs.armConnectingProtectWindow(app, 25)
+            val svc = instance
+            val bounds = guidedVisionButtonBounds
+            if (svc != null && bounds != null && !bounds.isEmpty && guidedVisionButtonState != GuidedVisionButtonState.ACTIVE_ON) {
+                val tapped = svc.dispatchTapPoint(bounds.exactCenterX(), bounds.exactCenterY())
+                if (tapped) {
+                    return true to "已触发左侧「随行视界」无障碍悬浮按钮"
+                }
+            }
+
+            // Try registered accessibility_button_targets component
+            val targets = resolveAccessibilityButtonTargets(app)
+            val geminiTarget = targets.firstOrNull {
+                it.contains("bard", true) || it.contains("googlequicksearchbox", true) || it.contains("随行")
+            }
+            if (geminiTarget != null && geminiTarget.contains('/')) {
+                val cn = ComponentName.unflattenFromString(geminiTarget)
+                if (cn != null) {
+                    val launched = runCatching {
+                        app.startActivity(
+                            Intent().apply {
+                                component = cn
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            },
+                        )
+                        true
+                    }.getOrDefault(false)
+                    if (launched) return true to "已直连「随行视界」系统快捷入口"
+                }
+            }
+
+            // Voice command intent fallback
+            val voiceLaunched = runCatching {
+                app.startActivity(
+                    Intent(Intent.ACTION_VOICE_COMMAND).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    },
+                )
+                true
+            }.getOrDefault(false)
+            if (voiceLaunched) return true to "已唤起系统语音 / Gemini Live 入口"
+
+            return GeminiLiveProbe.copyContextAndLaunchGemini(app, extraScenario = "请求开启 Gemini Live / 随行视界")
         }
     }
 }

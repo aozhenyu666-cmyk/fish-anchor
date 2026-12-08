@@ -91,15 +91,19 @@ class FeaturePushActivity : Activity() {
 
         val dp = { v: Int -> ClaudeTheme.dp(this, v) }
         val root = ScrollView(this).apply {
-            setBackgroundColor(ClaudeTheme.bgColor(dark))
+            background = ClaudeTheme.canvasGradientDrawable()
             isFillViewport = true
+            clipChildren = false
+            clipToPadding = false
         }
         val wrap = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
+            clipChildren = false
+            clipToPadding = false
             setPadding(dp(18), dp(22), dp(18), dp(24))
         }
-        val box = ClaudeTheme.makeCard(this, dark)
+        val box = ClaudeTheme.makePorcelainCard(this)
 
         if (previewMode) {
             box.addView(
@@ -151,9 +155,15 @@ class FeaturePushActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorA11yService.ownUiResumed = true
         if (appliedThemeSig != ClaudeTheme.activeThemeSignature(this)) {
             recreate()
         }
+    }
+
+    override fun onPause() {
+        io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorA11yService.ownUiResumed = false
+        super.onPause()
     }
 
     override fun onUserLeaveHint() {

@@ -51,7 +51,7 @@ object GeminiLiveProbe {
     fun launchGeminiApp(context: Context, copyBriefFirst: Boolean): Pair<Boolean, String> {
         val app = context.applicationContext ?: context
         if (copyBriefFirst) {
-            return YumaoApiAgent.copyExternalBriefAndLaunchGemini(app)
+            return copyContextAndLaunchGemini(app, extraScenario = "常规统筹对齐")
         }
         val pm = app.packageManager
         val intent = pm.getLaunchIntentForPackage(ProtectedAppPolicy.GEMINI_PACKAGE)
@@ -62,6 +62,102 @@ object GeminiLiveProbe {
             true to "已直接打开 Gemini App"
         } else {
             false to "未检测到已安装的 Gemini / Google 应用"
+        }
+    }
+
+    fun resolveCurrentDayPhase(app: Context, nowMs: Long = System.currentTimeMillis()): io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayPhase {
+        val tz = TimeZone.getTimeZone("Asia/Shanghai")
+        val cal = Calendar.getInstance(tz).apply { timeInMillis = nowMs }
+        val logicalDay = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayLifecycleEngine.logicalDayKey(nowMs)
+        return io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayLifecycleEngine.resolveDayPhase(
+            hourOfDay = cal.get(Calendar.HOUR_OF_DAY),
+            minuteOfHour = cal.get(Calendar.MINUTE),
+            morningIgnitedToday = YumaoPrefs.morningIgnitedLogicalDay(app) == logicalDay,
+            middayRecalibratedToday = YumaoPrefs.middayRecalibratedLogicalDay(app) == logicalDay,
+            eveningWrappedToday = YumaoPrefs.eveningWrappedLogicalDay(app) == logicalDay,
+        )
+    }
+
+    fun resolveLiveEvaluationSync(
+        app: Context,
+        frontPackage: String? = AnchorA11yService.latestFrontPackage,
+        nowMs: Long = System.currentTimeMillis(),
+    ): Pair<HardwareLiveSignals, io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LiveStateEvaluation> {
+        val hw = AnchorLiveSignalSensor.collectSync(app)
+        val liveOn = hw.effectiveMicOrVoice || hw.effectiveScreenShare || hw.effectiveCamera || AnchorA11yService.latestGuidedVisionOverlay
+        val phase = resolveCurrentDayPhase(app, nowMs)
+        val eval = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayLifecycleEngine.evaluateLiveFrameworkState(
+            liveSignalOnline = liveOn,
+            frontPackage = frontPackage,
+            dayPhase = phase,
+            playingMediaPkg = hw.playingMediaPkg,
+            playingMediaTitle = hw.playingMediaTitle,
+            audioMediaActive = hw.mediaAudioActive,
+            inPhoneCall = hw.inPhoneCall,
+            studyWorkPackages = YumaoPrefs.studyToolPackages(app),
+            activePassPkg = YumaoPrefs.activeBreakPkg(app),
+            activePassUntilMs = YumaoPrefs.tempUnfreezeUntilWallMs(app),
+            manualYieldUntilMs = YumaoPrefs.manualYieldUntilWallMs(app),
+            lastMediaYieldMs = YumaoPrefs.lastMediaYieldMs(app),
+            nowMs = nowMs,
+        )
+        if (eval.mediaYieldActiveNow) {
+            YumaoPrefs.setLastMediaYieldMs(app, nowMs)
+        }
+        return hw to eval
+    }
+
+    fun buildObjectiveDispatchBrief(
+        context: Context,
+        extraScenario: String = "",
+        nowMs: Long = System.currentTimeMillis(),
+    ): String {
+        val app = context.applicationContext ?: context
+        val db = YumaoDb.get(app)
+        val logicalDay = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayLifecycleEngine.logicalDayKey(nowMs)
+        val phase = resolveCurrentDayPhase(app, nowMs)
+        val camp = db.activeCampaign()
+        val usage = db.summarizeDays(1).firstOrNull()
+        val studyMin = usage?.studyMin ?: 0
+        val aiMin = usage?.aiMin ?: 0
+        val greyMin = usage?.effectiveGreyZoneMin ?: 0
+        val entMin = usage?.entertainmentMin ?: 0
+        val liveMin = YumaoPrefs.todayLiveOnlineSec(app) / 60
+        val anchor = YumaoPrefs.pinnedFocusAnchor12(app).ifBlank { camp.tomorrowFirstStep.take(12) }.ifBlank { "待定" }
+        val recentDecisions = YumaoPrefs.recentGeminiDecisionSummaries(app).joinToString("；").ifBlank { "今日首轮" }
+        val scenarioLine = extraScenario.trim().take(80).ifBlank { "常规调度对齐" }
+        return """
+【语锚 V12 调度现场 ($logicalDay · ${phase.label} · ${camp.energyMode.label})】
+• 客观4栏用时：学习${studyMin}m | Gemini共脑${aiMin}m(Live${liveMin}m) | 灰区${greyMin}m | 娱乐${entMin}m | 放风余${YumaoPrefs.breakBankBalanceMin(app)}m
+• 当前12字焦点：$anchor ｜ 明早默认起手：${camp.tomorrowFirstStep.ifBlank { "待定" }}
+• 上几棒决定：$recentDecisions
+• 本次诉求场景：$scenarioLine
+
+请直接给结论，并在回复末单独输出 1 行供语锚自动收割：
+【语锚调度】模式=专注(或网课互斥/残血/外出/放风/封账) | 放行=无(或 应用名:时长m) | 焦点=12字以内动作 | 拉回=时长m | 验收=结束后1句追问 | 明日=可选明早第1步
+        """.trim()
+    }
+
+    fun copyContextAndLaunchGemini(
+        context: Context,
+        extraScenario: String = "",
+    ): Pair<Boolean, String> {
+        val app = context.applicationContext ?: context
+        val brief = buildObjectiveDispatchBrief(app, extraScenario)
+        val cm = app.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        cm?.setPrimaryClip(android.content.ClipData.newPlainText("语锚调度现场", brief))
+        YumaoPrefs.setLastPendingGeminiBrief(app, brief)
+        YumaoPrefs.armConnectingProtectWindow(app, 25)
+
+        val pm = app.packageManager
+        val intent = pm.getLaunchIntentForPackage(ProtectedAppPolicy.GEMINI_PACKAGE)
+            ?: pm.getLaunchIntentForPackage(ProtectedAppPolicy.GOOGLE_LIVE_HOST_PACKAGE)
+        return if (intent != null) {
+            intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            runCatching { app.startActivity(intent) }
+            true to "已打包今日客观用时+焦点进剪贴板，正切 Gemini（聊完切出即自动收割指令）"
+        } else {
+            false to "已复制调度现场到剪贴板，但未检测到 Gemini App"
         }
     }
 

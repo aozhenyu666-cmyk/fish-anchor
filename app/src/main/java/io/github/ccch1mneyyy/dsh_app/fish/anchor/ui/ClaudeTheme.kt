@@ -5,9 +5,20 @@ import android.app.Dialog
 import android.content.Context
 import android.content.res.ColorStateList
 import android.content.res.Configuration
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorFilter
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PixelFormat
+import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.RenderEffect
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.os.Build
@@ -135,35 +146,147 @@ object ClaudeTheme {
         }
     }
 
-    fun cardDrawable(context: Context, dark: Boolean, cornerDp: Int = 22): GradientDrawable = GradientDrawable(
-        GradientDrawable.Orientation.TOP_BOTTOM,
-        intArrayOf(
-            Color.parseColor(currentVariant.cardTop),
-            Color.parseColor(currentVariant.cardBot),
-        ),
-    ).apply {
-        shape = GradientDrawable.RECTANGLE
-        cornerRadius = dp(context, cornerDp).toFloat()
-        setStroke(dp(context, 1).coerceAtLeast(1), Color.argb(18, 24, 28, 38))
+    /**
+     * True 5-layer Physical Glazed Porcelain Card Drawable:
+     * 1) Soft contact + mid + ambient shadow layering
+     * 2) Subtle top-to-bottom porcelain glaze gradient
+     * 3) Crisp 0.75dp neutral porcelain hairline
+     * 4) Top 1.5dp pure white inner specular highlight arc (top-lit ceramic rim)
+     * 5) Bottom 1dp warm-cool dark inner bevel (2mm physical plate thickness)
+     */
+    class PorcelainCardDrawable(
+        private val density: Float,
+        private val cornerDp: Int = 22,
+        private val topColor: Int,
+        private val botColor: Int,
+        private val hairlineArgb: Int = Color.argb(20, 24, 28, 38),
+        private val ambientTintArgb: Int = Color.argb(14, 20, 26, 40),
+    ) : Drawable() {
+        private val rPx = cornerDp * density
+        private val shadowP1 = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val shadowP2 = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val shadowP3 = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val topHighlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = (1.5f * density).coerceAtLeast(1.5f)
+            color = Color.argb(238, 255, 255, 255)
+        }
+        private val botBevelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = (1.1f * density).coerceAtLeast(1f)
+            color = Color.argb(26, 22, 26, 38)
+        }
+        private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = (0.85f * density).coerceAtLeast(1f)
+            color = hairlineArgb
+        }
+        private val bodyRect = RectF()
+        private val shadowRect1 = RectF()
+        private val shadowRect2 = RectF()
+        private val shadowRect3 = RectF()
+        private val topArcRect = RectF()
+        private val botArcRect = RectF()
+        private val clipPath = Path()
+
+        override fun onBoundsChange(bounds: Rect) {
+            super.onBoundsChange(bounds)
+            bodyRect.set(bounds.left.toFloat(), bounds.top.toFloat(), bounds.right.toFloat(), bounds.bottom.toFloat())
+            bodyPaint.shader = LinearGradient(
+                0f, bodyRect.top, 0f, bodyRect.bottom,
+                topColor, botColor, Shader.TileMode.CLAMP,
+            )
+            val s3 = 6f * density
+            shadowRect3.set(bodyRect.left - 1.5f * density, bodyRect.top + 3f * density, bodyRect.right + 1.5f * density, bodyRect.bottom + s3)
+            shadowP3.color = ambientTintArgb
+            shadowRect2.set(bodyRect.left - 0.5f * density, bodyRect.top + 1.5f * density, bodyRect.right + 0.5f * density, bodyRect.bottom + 3f * density)
+            shadowP2.color = Color.argb(18, 20, 25, 38)
+            shadowRect1.set(bodyRect.left, bodyRect.top + 0.8f * density, bodyRect.right, bodyRect.bottom + 1.4f * density)
+            shadowP1.color = Color.argb(22, 20, 25, 38)
+
+            clipPath.reset()
+            clipPath.addRoundRect(bodyRect, rPx, rPx, Path.Direction.CW)
+            topArcRect.set(bodyRect.left + 0.7f * density, bodyRect.top + 0.8f * density, bodyRect.right - 0.7f * density, bodyRect.bottom - 1f * density)
+            botArcRect.set(bodyRect.left + 0.7f * density, bodyRect.top + 1f * density, bodyRect.right - 0.7f * density, bodyRect.bottom - 0.6f * density)
+        }
+
+        override fun draw(canvas: Canvas) {
+            // Layers 1-3: Ambient spread + mid elevation + crisp contact shadow
+            canvas.drawRoundRect(shadowRect3, rPx + 2f * density, rPx + 2f * density, shadowP3)
+            canvas.drawRoundRect(shadowRect2, rPx + 0.5f * density, rPx + 0.5f * density, shadowP2)
+            canvas.drawRoundRect(shadowRect1, rPx, rPx, shadowP1)
+
+            // Main glazed ceramic body + clipped inner 1.5dp top highlight & 1dp bottom bevel
+            canvas.save()
+            canvas.clipPath(clipPath)
+            canvas.drawRect(bodyRect, bodyPaint)
+            canvas.save()
+            canvas.clipRect(bodyRect.left, bodyRect.top, bodyRect.right, bodyRect.top + rPx + 4f * density)
+            canvas.drawRoundRect(topArcRect, rPx, rPx, topHighlightPaint)
+            canvas.restore()
+            canvas.save()
+            canvas.clipRect(bodyRect.left, bodyRect.bottom - rPx - 4f * density, bodyRect.right, bodyRect.bottom)
+            canvas.drawRoundRect(botArcRect, rPx, rPx, botBevelPaint)
+            canvas.restore()
+            canvas.restore()
+
+            // Crisp hairline outer rim
+            canvas.drawRoundRect(bodyRect, rPx, rPx, rimPaint)
+        }
+
+        override fun setAlpha(alpha: Int) {
+            bodyPaint.alpha = alpha
+        }
+
+        override fun setColorFilter(colorFilter: ColorFilter?) {
+            bodyPaint.colorFilter = colorFilter
+        }
+
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
     }
 
-    fun mistTintedDrawable(context: Context, cornerDp: Int = 22): GradientDrawable = GradientDrawable(
-        GradientDrawable.Orientation.TL_BR,
-        intArrayOf(
-            Color.parseColor(PorcelainTokens.MIST_TINTED_TOP),
-            Color.parseColor(PorcelainTokens.MIST_TINTED_BOT),
-        ),
-    ).apply {
-        shape = GradientDrawable.RECTANGLE
-        cornerRadius = dp(context, cornerDp).toFloat()
-        setStroke(dp(context, 1).coerceAtLeast(1), Color.argb(36, 64, 102, 178))
-    }
+    fun porcelainPhysicalDrawable(context: Context, tintedMist: Boolean = false, cornerDp: Int = 22): Drawable =
+        PorcelainCardDrawable(
+            density = context.resources.displayMetrics.density,
+            cornerDp = cornerDp,
+            topColor = Color.parseColor(if (tintedMist) PorcelainTokens.MIST_TINTED_TOP else currentVariant.cardTop),
+            botColor = Color.parseColor(if (tintedMist) PorcelainTokens.MIST_TINTED_BOT else currentVariant.cardBot),
+            hairlineArgb = if (tintedMist) Color.argb(38, 64, 102, 178) else Color.argb(20, 24, 28, 38),
+            ambientTintArgb = if (tintedMist) Color.argb(18, 56, 98, 175) else Color.argb(15, 22, 26, 38),
+        )
 
-    fun liquidGlassDrawable(context: Context, cornerDp: Int = 28): GradientDrawable = GradientDrawable().apply {
-        shape = GradientDrawable.RECTANGLE
-        cornerRadius = dp(context, cornerDp).toFloat()
-        setColor(Color.argb(218, 252, 252, 254))
-        setStroke(dp(context, 1).coerceAtLeast(1), Color.argb(245, 255, 255, 255))
+    fun cardDrawable(context: Context, dark: Boolean, cornerDp: Int = 22): Drawable =
+        porcelainPhysicalDrawable(context, tintedMist = false, cornerDp = cornerDp)
+
+    fun mistTintedDrawable(context: Context, cornerDp: Int = 22): Drawable =
+        porcelainPhysicalDrawable(context, tintedMist = true, cornerDp = cornerDp)
+
+    fun liquidGlassDrawable(context: Context, cornerDp: Int = 28): Drawable =
+        PorcelainCardDrawable(
+            density = context.resources.displayMetrics.density,
+            cornerDp = cornerDp,
+            topColor = Color.argb(236, 255, 255, 255),
+            botColor = Color.argb(214, 245, 247, 252),
+            hairlineArgb = Color.argb(190, 255, 255, 255),
+            ambientTintArgb = Color.argb(22, 18, 24, 42),
+        )
+
+    /** Applies real hardware blur on a dedicated backdrop layer (Android 12+) without blurring sharp foreground text/icons. */
+    fun createFrostedBlurBackdropView(context: Context, cornerDp: Int = 28): View = View(context).apply {
+        background = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(Color.argb(212, 255, 255, 255), Color.argb(192, 244, 246, 252)),
+        ).apply {
+            cornerRadius = dp(context, cornerDp).toFloat()
+            setStroke(dp(context, 1).coerceAtLeast(1), Color.argb(220, 255, 255, 255))
+        }
+        if (Build.VERSION.SDK_INT >= 31) {
+            runCatching {
+                setRenderEffect(RenderEffect.createBlurEffect(22f, 22f, Shader.TileMode.CLAMP))
+            }
+        }
     }
 
     fun makeCeramicIconWell(context: Context, iconResId: Int, tintColor: Int = Color.parseColor(PorcelainTokens.ACCENT_SAPPHIRE)): LinearLayout {
@@ -190,11 +313,13 @@ object ClaudeTheme {
 
     fun makePorcelainCard(context: Context, tintedMist: Boolean = false): LinearLayout = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
-        background = if (tintedMist) mistTintedDrawable(context, 22) else cardDrawable(context, false, 22)
-        elevation = dp(context, 4).toFloat()
+        clipChildren = false
+        clipToPadding = false
+        background = porcelainPhysicalDrawable(context, tintedMist = tintedMist, cornerDp = 22)
+        elevation = dp(context, 3).toFloat()
         if (Build.VERSION.SDK_INT >= 28) {
-            outlineAmbientShadowColor = Color.argb(38, 22, 26, 36)
-            outlineSpotShadowColor = Color.argb(46, 22, 26, 36)
+            outlineAmbientShadowColor = Color.argb(34, 20, 24, 36)
+            outlineSpotShadowColor = Color.argb(42, 20, 24, 36)
         }
         val p = dp(context, 16)
         setPadding(p, p, p, p)
@@ -202,7 +327,7 @@ object ClaudeTheme {
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT,
         ).apply {
-            bottomMargin = dp(context, 12)
+            bottomMargin = dp(context, 13)
         }
     }
 

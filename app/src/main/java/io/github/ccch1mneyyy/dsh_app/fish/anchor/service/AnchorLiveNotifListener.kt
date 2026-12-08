@@ -3,14 +3,18 @@ package io.github.ccch1mneyyy.dsh_app.fish.anchor.service
 import android.app.Notification
 import android.content.ComponentName
 import android.content.Context
+import android.media.MediaMetadata
+import android.media.session.MediaSessionManager
+import android.media.session.PlaybackState
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
 
 /**
- * Lightweight NotificationListenerService that strengthens Gemini Live detection
- * by checking ongoing voice/Live notifications from Gemini or Google QuickSearchBox.
+ * NotificationListenerService powering:
+ * 1) Ongoing Gemini / Google Voice Live notifications;
+ * 2) Zero-extra-permission `MediaSessionManager.getActiveSessions` query for Option A audio mutual exclusion.
  */
 class AnchorLiveNotifListener : NotificationListenerService() {
     override fun onListenerConnected() {
@@ -22,6 +26,8 @@ class AnchorLiveNotifListener : NotificationListenerService() {
     override fun onListenerDisconnected() {
         connected = false
         liveNotificationActive = false
+        activeMediaPkg = ""
+        activeMediaTitle = ""
         super.onListenerDisconnected()
     }
 
@@ -52,6 +58,9 @@ class AnchorLiveNotifListener : NotificationListenerService() {
             }
         }
         liveNotificationActive = found
+        val media = queryActivePlayingMedia(this)
+        activeMediaPkg = media?.first.orEmpty()
+        activeMediaTitle = media?.second.orEmpty()
     }
 
     companion object {
@@ -59,11 +68,34 @@ class AnchorLiveNotifListener : NotificationListenerService() {
             private set
         @Volatile var liveNotificationActive: Boolean = false
             private set
+        @Volatile var activeMediaPkg: String = ""
+            private set
+        @Volatile var activeMediaTitle: String = ""
+            private set
 
         fun isPermissionGranted(context: Context): Boolean {
             val flat = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners").orEmpty()
             val cn = ComponentName(context, AnchorLiveNotifListener::class.java).flattenToString()
             return flat.contains(cn)
+        }
+
+        fun queryActivePlayingMedia(context: Context): Pair<String, String>? {
+            if (!isPermissionGranted(context)) return null
+            return runCatching {
+                val msm = context.getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager ?: return null
+                val cn = ComponentName(context, AnchorLiveNotifListener::class.java)
+                val sessions = msm.getActiveSessions(cn)
+                for (ctrl in sessions) {
+                    val pkg = ctrl.packageName?.trim().orEmpty()
+                    if (pkg.isEmpty() || pkg in ProtectedAppPolicy.GEMINI_PACKAGES || pkg == context.packageName) continue
+                    val st = ctrl.playbackState?.state ?: continue
+                    if (st == PlaybackState.STATE_PLAYING || st == PlaybackState.STATE_BUFFERING) {
+                        val title = ctrl.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE)?.trim().orEmpty()
+                        return pkg to title
+                    }
+                }
+                null
+            }.getOrNull()
         }
     }
 }

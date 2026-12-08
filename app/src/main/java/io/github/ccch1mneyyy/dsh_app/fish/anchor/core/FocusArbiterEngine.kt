@@ -71,6 +71,7 @@ enum class WorkProfile(
 enum class ArbiterDecisionKind {
     ALLOW,
     SHOW_UTILITY_TIMED_PASS,
+    SHOW_UNCLASSIFIED_TRIAGE,
     SHOW_EXIT_CATCH_BACK,
     SHOW_APP_HOPPING_SNIPER,
     SHOW_HARD_BRICK_BLOCK,
@@ -85,6 +86,7 @@ data class ArbiterContext(
     val lifeUtilityPackages: Collection<String> = AppTierGuardEngine.DEFAULT_LIFE_UTILITY_PACKAGES,
     val entertainmentPackages: Collection<String> = AppTierGuardEngine.DEFAULT_ENTERTAINMENT_PACKAGES,
     val extraSafePackages: Collection<String> = emptyList(),
+    val dynamicImePackages: Set<String> = emptySet(),
     val companionMode: CompanionMode = CompanionMode.TEXT_HOME,
     val companionEnforced: Boolean = false,
     val catchBack8sEnabled: Boolean = true,
@@ -105,6 +107,10 @@ data class ArbiterContext(
     val consecutiveLockHits: Int = 0,
     val silentFlipUntilMs: Long = 0L,
     val guidedVisionOverlayActive: Boolean = false,
+    val mediaMutualYieldActive: Boolean = false,
+    val mediaYieldReason: String = "",
+    val dayPhase: DayPhase = DayPhase.ACTIVE_FLOW,
+    val emergencyReceiptPending: Boolean = false,
     val nowMs: Long = System.currentTimeMillis(),
 )
 
@@ -288,12 +294,20 @@ object FocusArbiterEngine {
             lifeUtilityPackages = ctx.lifeUtilityPackages,
             entertainmentPackages = ctx.entertainmentPackages,
             extraSafePackages = ctx.extraSafePackages,
+            dynamicImePackages = ctx.dynamicImePackages,
         )
 
         // Strict constitutional core (calls, SMS, settings, payments, gallery, files, IME, Gemini, proxies) NEVER locked
         val hardEssential = clean in ESSENTIALS_NEVER_CATCH_BACK ||
             clean in ctx.extraSafePackages ||
-            AppTierGuardEngine.isConstitutionalPackage(clean, ctx.ownPackage, emptySet(), ctx.extraSafePackages) &&
+            clean in ctx.dynamicImePackages ||
+            AppTierGuardEngine.isConstitutionalPackage(
+                clean,
+                ctx.ownPackage,
+                emptySet(),
+                ctx.extraSafePackages,
+                ctx.dynamicImePackages,
+            ) &&
             clean !in ctx.detectedHomePackages &&
             tier == AppTier.CONSTITUTIONAL_NEVER_BLOCK
 
@@ -313,21 +327,26 @@ object FocusArbiterEngine {
             return ArbiterDecision(
                 kind = ArbiterDecisionKind.ALLOW,
                 tier = tier,
-                companionSatisfied = companionOk,
+                companionSatisfied = companionOk || ctx.mediaMutualYieldActive,
                 awayFromCompanionSec = 0,
                 reason = "单 App 限时票据有效（剩 ${remSec}s）",
             )
         }
 
         // Away-from-companion catch-back check (> 8s) when companionEnforced is active
+        // Suppressed cleanly during Option A Media Mutual Yield, Midday Buffer, and Bedtime Shield!
+        val quietOrYieldActive = ctx.mediaMutualYieldActive ||
+            ctx.dayPhase == DayPhase.BEDTIME_SHIELD ||
+            ctx.dayPhase == DayPhase.MIDDAY_BUFFER
         val inConnectingGuard = ctx.nowMs < ctx.connectingProtectUntilMs
-        val awaySec = if (!companionOk && ctx.lastCompanionSeenMs > 0L && ctx.nowMs >= ctx.lastCompanionSeenMs) {
+        val awaySec = if (!companionOk && !quietOrYieldActive && ctx.lastCompanionSeenMs > 0L && ctx.nowMs >= ctx.lastCompanionSeenMs) {
             ((ctx.nowMs - ctx.lastCompanionSeenMs) / 1000L).toInt()
         } else 0
 
         if (ctx.companionEnforced &&
             ctx.catchBack8sEnabled &&
             !companionOk &&
+            !quietOrYieldActive &&
             !inConnectingGuard &&
             awaySec >= EXIT_CATCH_BACK_THRESHOLD_SEC &&
             tier != AppTier.LIFE_UTILITY_TIMED
@@ -434,22 +453,20 @@ object FocusArbiterEngine {
                     triggerCircuitBreakerCheck = true,
                 )
             }
-            AppTier.UNCLASSIFIED_THIRD_PARTY -> if (ctx.defensiveLockActive) {
-                val flip = computeRemainingSilentFlipSec(ctx.silentFlip3mEnabled, ctx.consecutiveLockHits, ctx.silentFlipUntilMs, ctx.nowMs)
+            AppTier.UNCLASSIFIED_THIRD_PARTY -> if (ctx.defensiveLockActive || ctx.dayPhase == DayPhase.BEDTIME_SHIELD) {
                 ArbiterDecision(
-                    kind = ArbiterDecisionKind.SHOW_HARD_BRICK_BLOCK,
+                    kind = ArbiterDecisionKind.SHOW_UNCLASSIFIED_TRIAGE,
                     tier = tier,
-                    companionSatisfied = companionOk,
+                    companionSatisfied = companionOk || quietOrYieldActive,
                     awayFromCompanionSec = awaySec,
-                    forceSilentFlipSec = flip,
-                    reason = "锁机期间未归类应用默认拦停（若确为正事或刚需，请在「防线」页归类）",
-                    triggerCircuitBreakerCheck = true,
+                    reason = "未归类三方应用（$clean）：请 1 秒定性为免锁系统/学习/限时或交由 Gemini 批放行",
+                    triggerCircuitBreakerCheck = false,
                 )
             } else {
                 ArbiterDecision(
                     kind = ArbiterDecisionKind.ALLOW,
                     tier = tier,
-                    companionSatisfied = companionOk,
+                    companionSatisfied = companionOk || quietOrYieldActive,
                     awayFromCompanionSec = awaySec,
                     reason = "非锁机期未归类应用放行",
                 )

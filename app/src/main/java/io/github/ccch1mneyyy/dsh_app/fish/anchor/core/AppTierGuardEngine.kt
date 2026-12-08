@@ -90,7 +90,7 @@ class InterceptCircuitBreaker(
 object AppTierGuardEngine {
     const val TAILSCALE_PACKAGE = "com.tailscale.ipn"
 
-    private val IME_RE = Regex("(inputmethod|\\.input($|_|\\.)|keyboard|gboard|sogou|baidu\\.input|iflytek|wetype)")
+    private val IME_RE = Regex("(\\.ime($|_|\\.)|doubao.*ime|bytedance.*ime|larus.*ime|inputmethod|\\.input($|_|\\.)|keyboard|gboard|sogou|baidu\\.input|iflytek|wetype)")
     private val LAUNCHER_RE = Regex("(launcher|\\.home$|trebuchet|home\\.launcher)")
 
     val STRICT_CONSTITUTIONAL_PACKAGES: Set<String> = buildSet {
@@ -134,6 +134,8 @@ object AppTierGuardEngine {
         "com.huatu.handheld_huatu",
         "com.offcn.android",
         "md.obsidian",
+        "notion.id",
+        "com.tencent.androidqqmail",
         "com.ichi2.anki",
         "com.anki.droid",
         "cn.wps.moffice_eng",
@@ -177,10 +179,13 @@ object AppTierGuardEngine {
         ownPackage: String = ProtectedAppPolicy.OWN_PACKAGE,
         detectedHomePackages: Set<String> = emptySet(),
         extraSafePackages: Collection<String> = emptyList(),
+        dynamicImePackages: Set<String> = emptySet(),
+        dynamicSystemTransientPackages: Set<String> = emptySet(),
     ): Boolean {
         val clean = pkg?.trim().orEmpty()
         if (clean.isEmpty()) return true
         if (clean == ownPackage || clean in STRICT_CONSTITUTIONAL_PACKAGES) return true
+        if (clean in dynamicImePackages || clean in dynamicSystemTransientPackages) return true
         if (clean in detectedHomePackages) return true
         if (extraSafePackages.any { it.trim() == clean }) return true
         val low = clean.lowercase()
@@ -197,10 +202,20 @@ object AppTierGuardEngine {
         lifeUtilityPackages: Collection<String> = DEFAULT_LIFE_UTILITY_PACKAGES,
         entertainmentPackages: Collection<String> = DEFAULT_ENTERTAINMENT_PACKAGES,
         extraSafePackages: Collection<String> = emptyList(),
+        dynamicImePackages: Set<String> = emptySet(),
+        dynamicSystemTransientPackages: Set<String> = emptySet(),
     ): AppTier {
         val clean = pkg?.trim().orEmpty()
         if (clean.isEmpty()) return AppTier.CONSTITUTIONAL_NEVER_BLOCK
-        if (isConstitutionalPackage(clean, ownPackage, detectedHomePackages, extraSafePackages)) {
+        if (isConstitutionalPackage(
+                clean,
+                ownPackage,
+                detectedHomePackages,
+                extraSafePackages,
+                dynamicImePackages,
+                dynamicSystemTransientPackages,
+            )
+        ) {
             return AppTier.CONSTITUTIONAL_NEVER_BLOCK
         }
         if (studyWorkPackages.any { it.trim() == clean }) return AppTier.STUDY_WORK_WHITELIST

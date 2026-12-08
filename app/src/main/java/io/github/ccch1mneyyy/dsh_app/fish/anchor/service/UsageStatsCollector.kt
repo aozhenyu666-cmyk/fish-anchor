@@ -115,6 +115,35 @@ object UsageStatsCollector {
         return queryRawEvents(usm, queryStart, nowWall)
     }
 
+    /**
+     * Cross-verifies foreground package via UsageEvents ACTIVITY_RESUMED over a short rolling window.
+     */
+    fun queryLatestResumedPackageSync(context: Context, lookbackMs: Long = 5_000L): String? = runCatching {
+        val app = context.applicationContext ?: context
+        if (!hasUsageStatsAccess(app)) return null
+        val usm = app.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager ?: return null
+        val end = System.currentTimeMillis()
+        val start = (end - lookbackMs.coerceIn(1_000L, 30_000L)).coerceAtLeast(0L)
+        val events = usm.queryEvents(start, end)
+        val ev = UsageEvents.Event()
+        var latestPkg: String? = null
+        var latestTs = 0L
+        while (events.hasNextEvent()) {
+            events.getNextEvent(ev)
+            val isResumed = ev.eventType == UsageEvents.Event.ACTIVITY_RESUMED ||
+                @Suppress("DEPRECATION")
+                (ev.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND)
+            if (isResumed && ev.timeStamp >= latestTs) {
+                val p = ev.packageName?.trim()
+                if (!p.isNullOrEmpty()) {
+                    latestTs = ev.timeStamp
+                    latestPkg = p
+                }
+            }
+        }
+        latestPkg
+    }.getOrNull()
+
     private fun queryRawEvents(
         usm: UsageStatsManager,
         queryStart: Long,

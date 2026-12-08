@@ -82,13 +82,17 @@ class AnchorGuardianService : Service() {
     }
 
     private fun runLiveHeartbeatTick(now: Long) {
-        val hw = AnchorLiveSignalSensor.collectSync(this)
+        val (hw, eval) = GeminiLiveProbe.resolveLiveEvaluationSync(this, AnchorA11yService.latestFrontPackage, now)
         val liveOn = hw.effectiveMicOrVoice || hw.effectiveScreenShare || hw.effectiveCamera || AnchorA11yService.latestGuidedVisionOverlay
-        val inGeminiText = AnchorA11yService.latestFrontPackage in ProtectedAppPolicy.GEMINI_PACKAGES
+        val inGeminiText = eval.state == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LiveFrameworkState.TEXT_BRAIN_ACTIVE
         AnchorA11yService.latestLiveOnline = liveOn
-        if (liveOn || inGeminiText) {
+        AnchorA11yService.latestLiveFrameworkState = eval.state
+        AnchorA11yService.latestLiveYieldReason = eval.yieldReason
+        if (eval.state.isSatisfiedForArbiter()) {
             YumaoPrefs.setLastCompanionSeenWallMs(this, now)
         }
+        val nm = getSystemService(NotificationManager::class.java)
+        runCatching { nm?.notify(NOTIF_ID, buildNotification()) }
         if (liveOn) {
             YumaoPrefs.addTodayLiveOnlineSec(this, 15)
             val prevVoice = YumaoPrefs.lastVoiceActivityWallMs(this)
@@ -190,6 +194,9 @@ class AnchorGuardianService : Service() {
         main.removeCallbacks(liveHeartbeat)
         main.postDelayed(periodicCheck, 20_000L)
         main.postDelayed(liveHeartbeat, LIVE_TICK_INTERVAL_MS)
+        RefreezeAlarmReceiver.performLogicalRolloverIfNeeded(this)
+        RefreezeAlarmReceiver.scheduleNextDayPhaseAlarm(this)
+        RefreezeAlarmReceiver.scheduleNextDayWatchdogTick(this)
         if (YumaoPrefs.floatingCapsuleEnabled(this)) {
             WindowOverlayGuard.showOrUpdateCapsule(this)
         }
@@ -209,9 +216,64 @@ class AnchorGuardianService : Service() {
     }
 
     private fun handleUserUnlock(now: Long) {
+        RefreezeAlarmReceiver.performLogicalRolloverIfNeeded(this, now)
         EntertainmentFreezeController.enforceDefensiveLockIfNeeded(this, "unlock")
         if (!YumaoPrefs.guardianEnabled(this)) return
+
+        // Mandatory Emergency Receipt gate takes top priority after emergency pass expiry
+        val pendingReceipt = YumaoPrefs.emergencyPendingReceiptLabel(this)
+        if (pendingReceipt.isNotBlank() && WindowOverlayGuard.canRenderOverlay(this) && !AnchorA11yService.ownUiResumed) {
+            WindowOverlayGuard.showEmergencyReceiptOverlay(this, pendingReceipt)
+            return
+        }
+
         val rules = YumaoDb.get(this).rulesMap()
+        val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai")).apply { timeInMillis = now }
+        val hour = cal.get(Calendar.HOUR_OF_DAY)
+        val minute = cal.get(Calendar.MINUTE)
+        val logicalDay = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayLifecycleEngine.logicalDayKey(now)
+        val lastOff = YumaoPrefs.lastScreenOffWallMs(this)
+        val screenOffMin = if (lastOff > 0L && now >= lastOff) ((now - lastOff) / 60_000L).toInt() else 0
+        val idleCooldownOk = (now - YumaoPrefs.lastIdleRetroPopupWallMs(this)) >= 45 * 60_000L
+
+        val unlockTrigger = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayLifecycleEngine.evaluateUnlockTrigger(
+            hourOfDay = hour,
+            minuteOfHour = minute,
+            morningIgnitedToday = YumaoPrefs.morningIgnitedLogicalDay(this) == logicalDay,
+            middayRecalibratedToday = YumaoPrefs.middayRecalibratedLogicalDay(this) == logicalDay,
+            eveningWrappedToday = YumaoPrefs.eveningWrappedLogicalDay(this) == logicalDay,
+            screenOffDurationMin = screenOffMin,
+            activeFocusRunning = YumaoPrefs.microBlockEndWallMs(this) > now,
+            activeBreakRunning = YumaoPrefs.tempUnfreezeUntilWallMs(this) > now,
+            idleCooldownOk = idleCooldownOk,
+        )
+        if (unlockTrigger != io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UnlockTriggerKind.NONE &&
+            WindowOverlayGuard.canRenderOverlay(this) &&
+            !AnchorA11yService.ownUiResumed
+        ) {
+            when (unlockTrigger) {
+                io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UnlockTriggerKind.MORNING_IGNITION -> {
+                    WindowOverlayGuard.showMorningIgnitionOverlay(this)
+                    return
+                }
+                io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UnlockTriggerKind.MIDDAY_RECALIBRATE -> {
+                    WindowOverlayGuard.showMiddayRecalibrateOverlay(this)
+                    return
+                }
+                io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UnlockTriggerKind.EVENING_WRAP_UP -> {
+                    WindowOverlayGuard.showEveningWrapUpOverlay(this)
+                    return
+                }
+                io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UnlockTriggerKind.IDLE_RETRO_CAPTURE -> {
+                    YumaoPrefs.setLastScreenOffWallMs(this, 0L)
+                    YumaoPrefs.setLastIdleRetroPopupWallMs(this, now)
+                    WindowOverlayGuard.showIdleRetroCaptureOverlay(this, screenOffMin)
+                    return
+                }
+                else -> Unit
+            }
+        }
+
         if (ProactiveCardEngine.shouldSuppressPopup(
                 nowWallMs = now,
                 microBlockEndWallMs = YumaoPrefs.microBlockEndWallMs(this),
@@ -225,42 +287,6 @@ class AnchorGuardianService : Service() {
 
         if (ProactivePushRouter.launchPendingIfAny(this)) {
             return
-        }
-
-        val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai")).apply { timeInMillis = now }
-        val hour = cal.get(Calendar.HOUR_OF_DAY)
-        val today = YumaoDb.todayKey(now)
-        if (hour in 7..11 && YumaoPrefs.lastMorningKickoffDay(this) != today) {
-            YumaoPrefs.markMorningKickoffDoneToday(this)
-            ProactivePushRouter.dispatchSmartPush(
-                this,
-                triggerReasonOverride = "早安开机 · 1 键启动今日第一局专注",
-                forceStage = FeaturePushStage.FOCUS_LAUNCHPAD,
-            )
-            return
-        }
-        if (hour in 21..22 && YumaoPrefs.lastEveningSettlementDay(this) != today) {
-            ProactivePushRouter.dispatchSmartPush(
-                this,
-                triggerReasonOverride = "晚间未封账 · 30 秒锁好明早起手",
-                forceStage = FeaturePushStage.EVENING_SETTLEMENT,
-            )
-            return
-        }
-
-        val lastOff = YumaoPrefs.lastScreenOffWallMs(this)
-        val lastLeakWall = YumaoPrefs.lastGreyLeakPopupWallMs(this)
-        if (lastOff > 0L &&
-            (now - lastOff) >= 50 * 60_000L &&
-            (now - lastLeakWall) >= 45 * 60_000L
-        ) {
-            YumaoPrefs.setLastScreenOffWallMs(this, 0L)
-            YumaoPrefs.setLastGreyLeakPopupWallMs(this, now)
-            ProactivePushRouter.dispatchSmartPush(
-                this,
-                triggerReasonOverride = "离屏超过 ${(now - lastOff) / 60_000L} 分钟，回归先定一个 15m 起手锚",
-                forceCognitiveKind = ProactiveCardKind.SCHEDULE_COMMIT,
-            )
         }
     }
 
@@ -420,6 +446,10 @@ class AnchorGuardianService : Service() {
 
     @Suppress("DEPRECATION")
     private fun buildNotification(): Notification {
+        val now = System.currentTimeMillis()
+        val phase = GeminiLiveProbe.resolveCurrentDayPhase(this, now)
+        val liveSt = AnchorA11yService.latestLiveFrameworkState
+        val anchor = YumaoPrefs.pinnedFocusAnchor12(this).ifBlank { "等待定焦点" }
         val openPi = PendingIntent.getActivity(
             this,
             NOTIF_ID,
@@ -434,8 +464,8 @@ class AnchorGuardianService : Service() {
             Notification.Builder(this)
         }
         return b.setSmallIcon(R.drawable.ic_stat_live)
-            .setContentTitle("🛡️ 语锚轻守卫 · 解锁补弹 + 灰区漏电狙击")
-            .setContentText("零无障碍零锁死 · 仅在灰区连续漏电或久别亮屏时介入")
+            .setContentTitle("${phase.shortTag} · $anchor")
+            .setContentText("${liveSt.label} | 24h全天调度保活运行中")
             .setOngoing(true)
             .setContentIntent(openPi)
             .build()
