@@ -231,6 +231,10 @@ object GeminiNotifSignalParser {
     const val EXTRA_CALL_IS_VIDEO = "android.callIsVideo"
 
     private val ENDED_MARKERS = listOf("已结束", "通话结束", "session ended", "live ended")
+    private val PAUSED_OR_GHOST_MARKERS = listOf(
+        "已暂停", "暂停", "继续", "重新连接", "已关闭", "已断开", "点击继续",
+        "paused", "resume", "reconnect", "tap to resume", "disconnected", "stopped",
+    )
     private val ACTIVE_MARKERS = listOf("正在听", "正在聆听", "挂断", "静音", "屏幕", "listening", "hang up", "mute", "stop sharing")
     private val LIVE_KEYWORDS = listOf("live", "通话", "语音", "正在听", "正在聆听", "挂断", "静音", "屏幕", "listening")
     private val SHARE_KEYWORDS = listOf("共享屏幕", "屏幕共享", "正在投屏", "sharing your screen", "stop sharing")
@@ -269,6 +273,18 @@ object GeminiNotifSignalParser {
         if (ENDED_MARKERS.any { joined.contains(it) } && ACTIVE_MARKERS.none { joined.contains(it) }) {
             return GeminiNotifSignal()
         }
+        val hasPausedOrGhostMarker = PAUSED_OR_GHOST_MARKERS.any { joined.contains(it) }
+        if (hasPausedOrGhostMarker) {
+            val activeWords = joined.contains("正在听") || joined.contains("正在聆听") ||
+                joined.contains("listening") || joined.contains("stop sharing") ||
+                joined.contains("共享屏幕") || isScreenShareLiveUpdateExtra
+            val explicitPausedText = joined.contains("已暂停") || joined.contains("已断开") ||
+                joined.contains("已关闭") || joined.contains("paused") ||
+                joined.contains("disconnected") || joined.contains("tap to resume") || joined.contains("reconnect")
+            if (explicitPausedText || !activeWords) {
+                return GeminiNotifSignal()
+            }
+        }
 
         val isLiveChannel = channelId?.trim() == LIVE_CHANNEL_ID
         if (cleanPkg == "com.google.android.gms" && !isLiveChannel && !joined.contains("gemini")) {
@@ -286,6 +302,95 @@ object GeminiNotifSignalParser {
             liveActive = true,
             screenShareActive = screenShareActive,
             cameraActive = cameraActive,
+        )
+    }
+}
+
+data class LiveTruthVerdict(
+    val liveOnline: Boolean,
+    val screenShareOnline: Boolean,
+    val cameraOnline: Boolean,
+    val ghostNotificationSuspected: Boolean,
+    val diagnosticReason: String,
+)
+
+/**
+ * Hardware Cross-Truth Arbiter (V13.1 Ghost Live Killer):
+ * Stops stale/ghost Google Live status-bar notifications or lingering FGS from faking an active Live session
+ * after the user swiped away or closed Gemini Live.
+ */
+object LiveTruthArbiter {
+    fun resolveHardwareVerifiedLive(
+        kernelMicActive: Boolean,
+        kernelCameraActive: Boolean,
+        kernelScreenActive: Boolean,
+        kernelFgsLiveActive: Boolean,
+        shizukuKernelUsed: Boolean,
+        micRecording: Boolean,
+        voicePlayback: Boolean,
+        audioInComm: Boolean,
+        cameraBusy: Boolean,
+        virtualDisplayActive: Boolean,
+        a11yShareChip: Boolean,
+        a11yGeminiOverlay: Boolean,
+        notifLiveActive: Boolean,
+        notifScreenShareActive: Boolean,
+        notifCameraActive: Boolean,
+        guidedVisionButtonState: GuidedVisionButtonState,
+        idleWithoutHardwareSec: Int,
+    ): LiveTruthVerdict {
+        val hwAudio = kernelMicActive || micRecording || voicePlayback || audioInComm
+        val hwScreen = kernelScreenActive || virtualDisplayActive || a11yShareChip
+        val hwCamera = kernelCameraActive || (cameraBusy && (hwAudio || a11yGeminiOverlay))
+        val hasSoftResidual = notifLiveActive || kernelFgsLiveActive || notifScreenShareActive || notifCameraActive
+
+        if (!hwAudio && !hwScreen && !hwCamera) {
+            if (guidedVisionButtonState == GuidedVisionButtonState.READY_OFF) {
+                return LiveTruthVerdict(
+                    liveOnline = false,
+                    screenShareOnline = false,
+                    cameraOnline = false,
+                    ghostNotificationSuspected = hasSoftResidual,
+                    diagnosticReason = "视界显示「关」且麦/屏硬件均停，判定已离线（拦截状态栏幽灵残留）",
+                )
+            }
+            if (shizukuKernelUsed && idleWithoutHardwareSec >= 8) {
+                return LiveTruthVerdict(
+                    liveOnline = false,
+                    screenShareOnline = false,
+                    cameraOnline = false,
+                    ghostNotificationSuspected = hasSoftResidual,
+                    diagnosticReason = "Shizuku 内核核验麦/屏/摄连续 ${idleWithoutHardwareSec}s 全停，判定幽灵通知残留",
+                )
+            }
+            if (!a11yGeminiOverlay && idleWithoutHardwareSec >= 10) {
+                return LiveTruthVerdict(
+                    liveOnline = false,
+                    screenShareOnline = false,
+                    cameraOnline = false,
+                    ghostNotificationSuspected = hasSoftResidual,
+                    diagnosticReason = "仅通知栏残留且无任何麦克风/音频/投屏硬件活动超 ${idleWithoutHardwareSec}s，强制判定已离线",
+                )
+            }
+        }
+
+        val liveOnline = hwAudio || hwScreen || hwCamera || a11yGeminiOverlay || notifLiveActive || kernelFgsLiveActive
+        val screenOnline = hwScreen || (notifScreenShareActive && (hwAudio || a11yGeminiOverlay || !shizukuKernelUsed))
+        val camOnline = hwCamera || (notifCameraActive && (hwAudio || a11yGeminiOverlay))
+        val reason = when {
+            hwScreen -> "投屏/虚拟屏硬件在线"
+            hwCamera -> "摄像头视觉流在线"
+            hwAudio -> "语音/音频通道硬件在线"
+            a11yGeminiOverlay -> "随行视界悬浮窗激活中"
+            liveOnline -> "通知/FGS 伴航待观察（无硬采样 ${idleWithoutHardwareSec}s）"
+            else -> "Live 未开启"
+        }
+        return LiveTruthVerdict(
+            liveOnline = liveOnline,
+            screenShareOnline = screenOnline,
+            cameraOnline = camOnline,
+            ghostNotificationSuspected = false,
+            diagnosticReason = reason,
         )
     }
 }

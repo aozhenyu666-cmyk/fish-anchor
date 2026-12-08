@@ -144,7 +144,7 @@ object WindowOverlayGuard {
     fun showOrUpdateCapsule(context: Context) {
         val app = context.applicationContext ?: context
         main.post {
-            if (!YumaoPrefs.floatingCapsuleEnabled(app)) {
+            if (!YumaoPrefs.floatingCapsuleEnabled(app) || AnchorA11yService.ownUiResumed) {
                 dismissCapsuleInternal()
                 return@post
             }
@@ -949,11 +949,9 @@ object WindowOverlayGuard {
                 LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 8) },
             )
             card.addView(
-                buildPorcelainBtn(ctx, "声明离线纸笔/看课静音互斥 30 分钟", PorcelainTokens.SIGNAL_SAGE_SOFT, PorcelainTokens.SIGNAL_SAGE) {
-                    YumaoPrefs.setManualYieldUntilWallMs(app, System.currentTimeMillis() + 30 * 60_000L)
+                buildPorcelainBtn(ctx, "申请网课 / 纸笔静音互斥（须验明原因）", PorcelainTokens.SIGNAL_SAGE_SOFT, PorcelainTokens.SIGNAL_SAGE) {
                     dismissGuardLockInternal()
-                    showOrUpdateCapsule(app)
-                    Toast.makeText(app, "已开启 30m 合法互斥休眠", Toast.LENGTH_SHORT).show()
+                    showMutualYieldRequestOverlay(app)
                 },
                 LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 8) },
             )
@@ -1578,6 +1576,9 @@ object WindowOverlayGuard {
                 if (order.tomorrowFirstStep.isNotBlank()) {
                     append("• 明日第1步：${order.tomorrowFirstStep}\n")
                 }
+                if (order.challengeCode.isNotBlank()) {
+                    append("• 回传挑战码：${order.challengeCode}\n")
+                }
             }.trim()
             card.addView(TextView(ctx).apply {
                 text = summary
@@ -1598,6 +1599,37 @@ object WindowOverlayGuard {
                 LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 8) },
             )
             card.addView(
+                buildPorcelainBtn(ctx, "提取最近排班文本入今日15m队列（弱API）", "#EEF3FC", PorcelainTokens.ACCENT_SAPPHIRE) {
+                    val clip = (app.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager)
+                        ?.primaryClip?.getItemAt(0)?.coerceToText(app)?.toString().orEmpty()
+                    val candidate = if (clip.contains("15m") || clip.contains("切片") || clip.length > 30) clip else order.rawLine
+                    YumaoApiAgent.parseGeminiReplyToRelaySlicesAsync(app, candidate) { parsed, note ->
+                        main.post {
+                            if (parsed.isNotEmpty()) {
+                                val day = YumaoDb.todayKey()
+                                val nowTs = System.currentTimeMillis()
+                                val rows = parsed.mapIndexed { idx, p ->
+                                    PlanSliceRow(
+                                        id = "sl_harv_${nowTs.toString(36)}_$idx",
+                                        day = day,
+                                        title = p.title,
+                                        durationMin = p.durationMin,
+                                        workProfileCode = p.profileCode,
+                                        orderIndex = idx,
+                                        createdAt = nowTs + idx,
+                                    )
+                                }
+                                YumaoDb.get(app).replaceTodaySlices(rows, day)
+                            }
+                            Toast.makeText(app, note, Toast.LENGTH_LONG).show()
+                        }
+                    }
+                    applyHarvestedOrder(app, order)
+                    dismissUserModalInternal()
+                },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 8) },
+            )
+            card.addView(
                 buildPorcelainBtn(ctx, "忽略这条消息（不应用）", "#F4F5F8", PorcelainTokens.INK_SECONDARY) {
                     YumaoPrefs.setLastHarvestedOrderHash(app, order.hashSignature())
                     AnchorA11yService.pendingHarvestedOrder = null
@@ -1612,8 +1644,30 @@ object WindowOverlayGuard {
         YumaoPrefs.setLastHarvestedOrderHash(app, order.hashSignature())
         AnchorA11yService.pendingHarvestedOrder = null
         YumaoPrefs.setActiveDynamicContractJson(app, GeminiBridgeParser.encodeDispatchOrder(order))
-        if (order.focusAnchor12.isNotBlank()) {
-            YumaoPrefs.setPinnedFocusAnchor12(app, order.focusAnchor12)
+        val activeCh = YumaoPrefs.activeChallengeState(app)
+        var challengeVerdictNote = ""
+        if (order.challengeCode.isNotBlank() && activeCh != null) {
+            val nowMs = System.currentTimeMillis()
+            val vRes = ChallengeTaintEngine.validateAndBurnCode(
+                state = activeCh,
+                submittedCode = order.challengeCode,
+                burnedCodes = YumaoPrefs.burnedChallengeCodes(app),
+                nowWallMs = nowMs,
+            )
+            if (vRes.valid && vRes.bonusEligible) {
+                YumaoPrefs.markChallengeCodeBurned(app, activeCh.code)
+                YumaoPrefs.setActiveChallengeState(app, null)
+                YumaoPrefs.addBreakBankMinutes(app, 5)
+                YumaoPrefs.addTodayEarnedTokenMin(app, YumaoDb.todayKey(nowMs), 5)
+                challengeVerdictNote = "｜✅ 挑战码 ${activeCh.code} 核销 +5m"
+            } else {
+                YumaoPrefs.setActiveChallengeState(app, null)
+                challengeVerdictNote = "｜⚠️ ${vRes.reason}"
+            }
+        }
+        val cleanFocus = GeminiBridgeParser.sanitizeCorruptedAnchor(order.focusAnchor12)
+        if (cleanFocus.isNotBlank()) {
+            YumaoPrefs.setPinnedFocusAnchor12(app, cleanFocus)
         }
         if (order.tomorrowFirstStep.isNotBlank()) {
             val camp = db.activeCampaign()
@@ -1648,10 +1702,10 @@ object WindowOverlayGuard {
             MicroBlockService.startOrResume(app, order.pullbackAfterMin.coerceIn(5, 60), order.focusAnchor12)
         }
         YumaoPrefs.pushGeminiDecisionSummary(app, "${order.mode}:${order.focusAnchor12.ifBlank { appliedNote }}")
-        db.logDispatchEvent(channel = "gemini_harvest", target = appliedNote, outcome = DispatchOutcome.COMPLETED, verdictText = order.rawLine)
+        db.logDispatchEvent(channel = "gemini_harvest", target = appliedNote, outcome = DispatchOutcome.COMPLETED, verdictText = "${order.rawLine}$challengeVerdictNote")
         LifeLedgerExporter.autoExportTodayAsync(app)
         showOrUpdateCapsule(app)
-        Toast.makeText(app, "已执行 Gemini 调度：$appliedNote", Toast.LENGTH_LONG).show()
+        Toast.makeText(app, "已执行 Gemini 调度：$appliedNote$challengeVerdictNote", Toast.LENGTH_LONG).show()
     }
 
     private fun resolveAppPackageByQuery(app: Context, queryRaw: String): Pair<String, String>? {
@@ -1805,8 +1859,11 @@ object WindowOverlayGuard {
             card.addView(
                 buildPorcelainBtn(ctx, "确认电量并一键唤起随行视界开工", PorcelainTokens.INK_PRIMARY, "#FFFFFF") {
                     db.updateEnergyMode(selectedMode)
+                    val nowMs = System.currentTimeMillis()
                     YumaoPrefs.markMorningIgnitedToday(app, logicalDay)
-                    YumaoPrefs.setPinnedFocusAnchor12(app, EmergencyPolicyAndReports.buildShortAnchor12(seedStep))
+                    val anchor12 = EmergencyPolicyAndReports.buildShortAnchor12(seedStep)
+                    YumaoPrefs.setPinnedFocusAnchor12(app, anchor12)
+                    RefreezeAlarmReceiver.scheduleStillWorkingCheckAlarm(app, anchor12, nowMs)
                     dismissUserModalInternal()
                     showOrUpdateCapsule(app)
                     AnchorA11yService.triggerGuidedVisionShortcut(app)
@@ -2180,24 +2237,18 @@ object WindowOverlayGuard {
                 }
             }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 10) })
 
-            val et = EditText(ctx).apply {
-                hint = when (kind) {
+            val et = ClaudeTheme.makeNoPasteEditText(
+                ctx,
+                false,
+                when (kind) {
                     RewardModalKind.PLAN_SLICE_EDIT -> "例：整理妈妈社保材料核对 10 分钟"
                     RewardModalKind.INFO_RADAR_CAPTURE -> "例：已查明社保局周三下午可办，电话 12333"
                     RewardModalKind.ONE_BOX_VERIFY -> "写一段刚才推进了什么（≥10字）"
                     RewardModalKind.PROACTIVE_QA -> "1 句话直接回答上面的问题"
                     RewardModalKind.FORCE_GEMINI_HANDOFF -> "带去问 Gemini 的一句卡点描述（可留空直跳）"
-                }
-                setTextColor(Color.parseColor(PorcelainTokens.INK_PRIMARY))
-                setHintTextColor(Color.parseColor(PorcelainTokens.INK_MUTED))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                },
+            ).apply {
                 minLines = 2
-                background = GradientDrawable().apply {
-                    cornerRadius = dp(ctx, 12).toFloat()
-                    setColor(Color.parseColor("#F4F5F8"))
-                    setStroke(dp(ctx, 1), Color.argb(30, 24, 28, 38))
-                }
-                setPadding(dp(ctx, 12), dp(ctx, 10), dp(ctx, 12), dp(ctx, 10))
             }
             card.addView(et, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 10) })
 
@@ -2555,6 +2606,57 @@ object WindowOverlayGuard {
             card.addView(
                 buildPorcelainBtn(ctx, "返回", "#F4F5F8", PorcelainTokens.INK_SECONDARY) { dismissUserModalInternal() },
             )
+        }
+    }
+
+    /**
+     * V13.1 Audited Mutual-Exclusion Gate (closes zero-cost 1-tap escape hole):
+     * Auto-approves ONLY if a Tier 1 study app is genuinely playing media; otherwise requires >=6 chars concrete study declaration (max 25m).
+     */
+    fun showMutualYieldRequestOverlay(context: Context, onGranted: (() -> Unit)? = null) {
+        val app = context.applicationContext ?: context
+        val playingPkg = AnchorLiveNotifListener.activeMediaPkg
+        val studyTools = YumaoPrefs.studyToolPackages(app)
+        val now = System.currentTimeMillis()
+        if (playingPkg.isNotBlank() && playingPkg in studyTools) {
+            val title = AnchorLiveNotifListener.activeMediaTitle.ifBlank { playingPkg.substringAfterLast('.') }
+            YumaoPrefs.setManualYieldUntilWallMs(app, now + 25 * 60_000L)
+            YumaoDb.get(app).logDispatchEvent("mutual_yield", title, DispatchOutcome.COMPLETED, durationSec = 1500, verdictText = "系统检测到学习音频自动批 25m", nowWallMs = now)
+            showOrUpdateCapsule(app)
+            onGranted?.invoke()
+            Toast.makeText(app, "✓ 检测到《${title.take(14)}》正在播放，自动批 25m 音频互斥", Toast.LENGTH_LONG).show()
+            return
+        }
+        presentUserModal(app, tag = "mutual_yield_gate", focusableInput = true) { ctx, card ->
+            card.addView(makeHeaderBlock(ctx, R.drawable.ic_v10_screen, "#0D7D8C", "互斥休眠核验门禁", "仅限真看网课或离线纸笔学习"))
+            card.addView(TextView(ctx).apply {
+                text = "取消零成本直接绕过：写清你要看哪一节网课/做哪套纸质题（≥6字，禁粘贴；最多批 25m）："
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                setTextColor(Color.parseColor(PorcelainTokens.INK_SECONDARY))
+                setPadding(0, dp(ctx, 8), 0, dp(ctx, 10))
+            })
+            val et = ClaudeTheme.makeNoPasteEditText(ctx, false, "例：看B站花生十三资料分析第4讲20分钟").apply { minLines = 2 }
+            card.addView(et, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 10) })
+            card.addView(
+                buildPorcelainBtn(ctx, "登记并开启 25m 互斥休眠", PorcelainTokens.INK_PRIMARY, "#FFFFFF") {
+                    val reason = et.text.toString().trim()
+                    if (reason.length < 6) {
+                        Toast.makeText(app, "请写清具体学习课名或纸笔动作（≥6字）", Toast.LENGTH_SHORT).show()
+                        return@buildPorcelainBtn
+                    }
+                    val tNow = System.currentTimeMillis()
+                    YumaoPrefs.setManualYieldUntilWallMs(app, tNow + 25 * 60_000L)
+                    YumaoDb.get(app).logDispatchEvent("mutual_yield", reason.take(28), DispatchOutcome.COMPLETED, durationSec = 1500, verdictText = reason, nowWallMs = tNow)
+                    LifeLedgerExporter.autoExportTodayAsync(app)
+                    dismissUserModalInternal()
+                    showOrUpdateCapsule(app)
+                    onGranted?.invoke()
+                    Toast.makeText(app, "已登记互斥休眠 25m：$reason", Toast.LENGTH_LONG).show()
+                },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 7) },
+            )
+            card.addView(buildPorcelainBtn(ctx, "取消", "#F4F5F8", PorcelainTokens.INK_SECONDARY) { dismissUserModalInternal() })
+            et.requestFocus()
         }
     }
 

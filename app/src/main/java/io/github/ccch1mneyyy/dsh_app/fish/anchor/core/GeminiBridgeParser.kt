@@ -47,8 +47,9 @@ data class GeminiDispatchOrder(
     val tomorrowFirstStep: String,
     val rawLine: String,
     val harvestedAtMs: Long,
+    val challengeCode: String = "",
 ) {
-    fun hashSignature(): String = "${mode}|${allowAppQuery}|${allowMinutes}|${focusAnchor12}|${tomorrowFirstStep}"
+    fun hashSignature(): String = "${mode}|${allowAppQuery}|${allowMinutes}|${focusAnchor12}|${tomorrowFirstStep}|$challengeCode"
 }
 
 data class SharedIngestResult(
@@ -99,14 +100,36 @@ object GeminiBridgeParser {
         return if (GUIDED_ACTIVE_RE.containsMatchIn(text)) GuidedVisionButtonState.ACTIVE_ON else GuidedVisionButtonState.READY_OFF
     }
 
+    private val TEMPLATE_PLACEHOLDER_MARKERS = listOf(
+        "(或", "（或", "12字以内", "应用名:", "应用名：", "时长m", "可选明早",
+        "结束后1句", "结束后验证", "下一15m微步", "一句具体追问", "K-XXXX", "12字以内首步",
+    )
+
+    fun isTemplatePlaceholderLine(rawPayload: String?): Boolean {
+        val text = rawPayload?.trim().orEmpty()
+        if (text.isEmpty()) return false
+        return TEMPLATE_PLACEHOLDER_MARKERS.any { text.contains(it, ignoreCase = true) }
+    }
+
+    fun sanitizeCorruptedAnchor(raw: String?): String {
+        val clean = raw?.trim().orEmpty()
+        if (clean.isEmpty()) return ""
+        if (isTemplatePlaceholderLine(clean) || clean == "待定" || clean == "专注(或网课互斥") {
+            return ""
+        }
+        return clean.take(12)
+    }
+
     fun parseDispatchOrder(
         rawText: String,
         nowWallMs: Long = System.currentTimeMillis(),
     ): GeminiDispatchOrder? {
-        val matches = DISPATCH_LINE_RE.findAll(rawText.trim()).toList()
+        val matches = DISPATCH_LINE_RE.findAll(rawText.trim())
+            .filter { !isTemplatePlaceholderLine(it.groupValues[1]) }
+            .toList()
         if (matches.isEmpty()) return null
         val payload = matches.last().groupValues[1].trim()
-        if (payload.isEmpty()) return null
+        if (payload.isEmpty() || isTemplatePlaceholderLine(payload)) return null
 
         var mode = "专注"
         var allowApp = ""
@@ -115,6 +138,7 @@ object GeminiBridgeParser {
         var pullbackMin = 0
         var verifyQ = ""
         var nextStep = ""
+        var chCode = ""
 
         val normalized = payload.replace('｜', '|').replace('＝', '=')
         for (part in normalized.split('|')) {
@@ -135,7 +159,7 @@ object GeminiBridgeParser {
                     }
                 }
                 k == "焦点" || k == "锚点" || k.equals("focus", ignoreCase = true) -> {
-                    anchor = v.trim().take(12)
+                    anchor = sanitizeCorruptedAnchor(v)
                 }
                 k == "拉回" || k.equals("pullback", ignoreCase = true) -> {
                     pullbackMin = Regex("(\\d{1,3})").find(v)?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(0, 180) ?: 0
@@ -146,9 +170,16 @@ object GeminiBridgeParser {
                 k == "明日" || k == "明日起点" || k.equals("tomorrow", ignoreCase = true) -> {
                     nextStep = v.take(80)
                 }
+                k == "码" || k == "挑战码" || k.equals("code", ignoreCase = true) -> {
+                    chCode = Regex("K-[A-Z0-9]{4}", RegexOption.IGNORE_CASE).find(v)?.value?.uppercase()
+                        ?: v.trim().uppercase().take(12)
+                }
             }
         }
-        if (anchor.isBlank() && allowApp.isBlank() && verifyQ.isBlank() && nextStep.isBlank() && mode == "专注") {
+        if (isTemplatePlaceholderLine(mode) || isTemplatePlaceholderLine(verifyQ)) {
+            return null
+        }
+        if (anchor.isBlank() && allowApp.isBlank() && verifyQ.isBlank() && nextStep.isBlank() && chCode.isBlank() && mode == "专注") {
             return null
         }
         if (pullbackMin <= 0 && allowMin > 0) pullbackMin = allowMin
@@ -162,6 +193,7 @@ object GeminiBridgeParser {
             tomorrowFirstStep = nextStep,
             rawLine = payload,
             harvestedAtMs = nowWallMs,
+            challengeCode = chCode,
         )
     }
 
@@ -176,6 +208,7 @@ object GeminiBridgeParser {
             "tomorrowFirstStep" to order.tomorrowFirstStep,
             "rawLine" to order.rawLine,
             "harvestedAtMs" to order.harvestedAtMs,
+            "challengeCode" to order.challengeCode,
         ),
     )
 
@@ -183,16 +216,18 @@ object GeminiBridgeParser {
         if (json.isNullOrBlank()) return null
         val m = runCatching { AnchorJson.parse(json) as? Map<*, *> }.getOrNull() ?: return null
         val raw = (m["rawLine"] as? String).orEmpty()
+        if (isTemplatePlaceholderLine(raw)) return null
         return GeminiDispatchOrder(
             mode = (m["mode"] as? String).orEmpty().ifBlank { "专注" },
             allowAppQuery = (m["allowAppQuery"] as? String).orEmpty(),
             allowMinutes = ((m["allowMinutes"] as? Number)?.toInt() ?: 0).coerceIn(0, 45),
-            focusAnchor12 = (m["focusAnchor12"] as? String).orEmpty().take(12),
+            focusAnchor12 = sanitizeCorruptedAnchor(m["focusAnchor12"] as? String),
             pullbackAfterMin = ((m["pullbackAfterMin"] as? Number)?.toInt() ?: 0).coerceIn(0, 180),
             verifyQuestion = (m["verifyQuestion"] as? String).orEmpty(),
             tomorrowFirstStep = (m["tomorrowFirstStep"] as? String).orEmpty(),
             rawLine = raw,
             harvestedAtMs = (m["harvestedAtMs"] as? Number)?.toLong() ?: 0L,
+            challengeCode = (m["challengeCode"] as? String).orEmpty(),
         )
     }
 

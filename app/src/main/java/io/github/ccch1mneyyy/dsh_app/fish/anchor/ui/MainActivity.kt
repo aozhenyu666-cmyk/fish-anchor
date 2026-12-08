@@ -23,6 +23,7 @@ import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
 import android.text.Editable
+import android.text.TextUtils
 import android.text.TextWatcher
 import android.util.TypedValue
 import android.view.GestureDetector
@@ -45,6 +46,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.BreakBankPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.CampaignHillMeta
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ChallengeCodeStatus
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ChallengeTaintEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.CheckSeverity
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.CompanionMode
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ContextRouterKind
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DeskAnchorConfig
@@ -60,6 +62,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveEscalatorEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RelayQueueAndNegotiator
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RewardModalKind
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RewardWheelAndSlices
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SelfCheckReport
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.StarNode
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.StarNodeStatus
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.WorkProfile
@@ -75,6 +78,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.GeminiLiveProbe
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.LifeLedgerExporter
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.MicroBlockService
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.RefreezeAlarmReceiver
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.RuntimeSelfCheckRunner
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.ScreenshotHandoffHelper
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.UsageStatsCollector
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoApiAgent
@@ -96,17 +100,14 @@ import java.util.TimeZone
 class MainActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
     private var currentTab = TAB_NOW
-    private var heroTicketIdx = 0
     private var archiveGranularity = GRAN_DAY
     private var selectedCalDayKey = ""
     private var appliedThemeSig = ""
-    private var showAllSlicesExpanded = false
 
     private lateinit var contentCol: LinearLayout
     private val navTabViews = ArrayList<Triple<Int, LinearLayout, TextView>>()
     private val navTabIcons = ArrayList<Pair<Int, ImageView>>()
 
-    private var heroSlotRef: FrameLayout? = null
     private var heroDialRef: ChronoArcDialView? = null
     private var liveWaveRef: LiveWaveformView? = null
     private var liveRingRef: KeepaliveRingView? = null
@@ -149,19 +150,19 @@ class MainActivity : Activity() {
             clipToPadding = false
         }
 
-        // Scrollable L0 Viewport
+        // Scrollable L0 Viewport with crisp margin & dock clearance
         contentCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            clipChildren = false
-            clipToPadding = false
-            setPadding(dp(16), dp(14), dp(16), dp(108))
+            clipChildren = true
+            clipToPadding = true
+            setPadding(dp(16), dp(14), dp(16), dp(120))
         }
         frame.addView(
             ScrollView(this).apply {
                 isFillViewport = true
                 isVerticalScrollBarEnabled = false
-                clipChildren = false
-                clipToPadding = false
+                clipChildren = true
+                clipToPadding = true
                 addView(contentCol)
             },
             FrameLayout.LayoutParams(
@@ -170,36 +171,39 @@ class MainActivity : Activity() {
             ),
         )
 
-        // Bottom Liquid-Glass 3-Tab Pill (`调度` | `防线` | `账本`) + Right Floating `⌘` Orb
+        // Bottom Liquid-Glass 4-Tab Pill (`调度` | `AI脑` | `防线` | `账本`) + Right Floating `⌘` Orb
         val dockWrap = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setBackgroundColor(Color.TRANSPARENT)
             clipChildren = false
             clipToPadding = false
-            setPadding(dp(16), dp(8), dp(16), dp(18))
+            setPadding(dp(14), dp(8), dp(14), dp(16))
         }
         val glassDock = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = ClaudeTheme.liquidGlassDrawable(this@MainActivity, 29)
             elevation = dp(8).toFloat()
-            clipChildren = false
-            clipToPadding = false
-            setPadding(dp(6), dp(6), dp(6), dp(6))
+            clipChildren = true
+            clipToPadding = true
+            setPadding(dp(5), dp(5), dp(5), dp(5))
         }
 
         listOf(
             Triple(TAB_NOW, "调度", R.drawable.ic_v10_now),
+            Triple(TAB_AI, "AI脑", R.drawable.ic_v10_fragment),
             Triple(TAB_SHIELD, "防线", R.drawable.ic_v10_shield),
             Triple(TAB_ARCHIVE, "账本", R.drawable.ic_v10_archive),
         ).forEach { (tabId, label, iconRes) ->
             val tabCell = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                setPadding(dp(8), dp(6), dp(8), dp(6))
+                setPadding(dp(4), dp(6), dp(4), dp(6))
                 setOnClickListener {
-                    if (currentTab != tabId) {
+                    if (tabId == TAB_AI) {
+                        startActivity(Intent(this@MainActivity, ApiCoachActivity::class.java))
+                    } else if (currentTab != tabId) {
                         currentTab = tabId
                         renderAll()
                     }
@@ -208,7 +212,9 @@ class MainActivity : Activity() {
             val iv = ImageView(this).apply { setImageResource(iconRes) }
             val tv = TextView(this).apply {
                 text = label
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
                 typeface = ClaudeTheme.thickTitleTypeface()
                 setPadding(0, dp(2), 0, 0)
             }
@@ -280,7 +286,7 @@ class MainActivity : Activity() {
             )
         }
         EntertainmentFreezeController.checkAndEnforceOverdueRefreeze(this)
-        WindowOverlayGuard.showOrUpdateCapsule(this)
+        WindowOverlayGuard.dismissCapsule()
         renderAll()
         main.removeCallbacks(telemetryTicker)
         main.postDelayed(telemetryTicker, 2_000L)
@@ -290,6 +296,7 @@ class MainActivity : Activity() {
         runCatching { nfcAdapter?.disableReaderMode(this) }
         main.removeCallbacks(telemetryTicker)
         AnchorA11yService.ownUiResumed = false
+        WindowOverlayGuard.showOrUpdateCapsule(this)
         super.onPause()
     }
 
@@ -409,7 +416,6 @@ class MainActivity : Activity() {
             iv.setColorFilter(if (selected) ClaudeTheme.inkPrimary(false) else ClaudeTheme.inkMuted(false))
         }
 
-        heroSlotRef = null
         heroDialRef = null
         liveWaveRef = null
         liveRingRef = null
@@ -442,7 +448,8 @@ class MainActivity : Activity() {
         val (shizukuReady, _) = EntertainmentFreezeController.isShizukuReady()
         val readyCnt = listOf(a11yReady, overlayReady, notifReady, alarmReady, batReady, shizukuReady).count { it }
 
-        // 1. Editorial Header: V13 Brand + Health Pill + 3-Gear Energy Switch + Theme Toggle
+        // 1. Editorial Header: V13.1 Brand + Self-Check Doctor Pill + Wartime Override Chip + 3-Gear Energy Switch
+        val wartimeActive = YumaoPrefs.isForceStudyOverrideActive(this, now)
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -453,15 +460,33 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        titleRow.addView(ClaudeTheme.makeDisplayTitle(this, false, "语锚", 22f))
+        titleRow.addView(ClaudeTheme.makeDisplayTitle(this, false, "语锚", 21f))
         titleRow.addView(
-            ClaudeTheme.makePillBadge(this, false, "V13", ClaudeTheme.sapphire()).apply {
-                setPadding(dp(7), dp(2), dp(7), dp(2))
-            },
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(7) },
+            ClaudeTheme.makePillBadge(this, false, "v13.1", ClaudeTheme.sapphire()),
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(6) },
         )
         titleRow.addView(
-            ClaudeTheme.makeGhostChip(this, false, "护眼") { ClaudeTheme.showEyeThemeSheet(this) },
+            ClaudeTheme.makeGhostChip(
+                this,
+                false,
+                if (wartimeActive) "战时:开" else "战时强锁",
+            ) {
+                if (wartimeActive) {
+                    YumaoPrefs.setForceStudyOverrideUntilWallMs(this, 0L)
+                    Toast.makeText(this, "已关闭战时强锁，恢复时段规则", Toast.LENGTH_SHORT).show()
+                } else {
+                    val tNow = System.currentTimeMillis()
+                    YumaoPrefs.setForceStudyOverrideUntilWallMs(this, tNow + 2 * 3600_000L)
+                    EntertainmentFreezeController.freezeBlacklist(this, "wartime_override")
+                    Toast.makeText(this, "已开启 2 小时战时强锁：晚间/休息窗也立即生效（无需改手机时区）", Toast.LENGTH_LONG).show()
+                }
+                renderAll()
+            }.apply {
+                if (wartimeActive) {
+                    setTextColor(Color.WHITE)
+                    background = ClaudeTheme.buttonBackground(this@MainActivity, ClaudeTheme.vermilion(), ClaudeTheme.vermilion(), radiusDp = 999)
+                }
+            },
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(6) },
         )
         leftHead.addView(titleRow)
@@ -475,7 +500,7 @@ class MainActivity : Activity() {
                 setColor(Color.WHITE)
                 setStroke(dp(1), Color.argb(18, 24, 28, 38))
             }
-            setOnClickListener { currentTab = TAB_SHIELD; renderAll() }
+            setOnClickListener { showSelfCheckDiagnosticSheet(pingApi = true) }
         }
         listOf(a11yReady, notifReady, overlayReady, alarmReady, batReady, shizukuReady).forEach { ok ->
             subPill.addView(
@@ -489,12 +514,14 @@ class MainActivity : Activity() {
             )
         }
         subPill.addView(
-            ClaudeTheme.makeMutedText(this, false, "${dayPhase.shortTag} · 保活$readyCnt/6", 10.5f).apply {
+            ClaudeTheme.makeMutedText(this, false, "体检 $readyCnt/6 · ${dayPhase.shortTag}", 10.5f).apply {
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
                 setTextColor(ClaudeTheme.inkBody(false))
                 setPadding(dp(3), 0, 0, 0)
             },
         )
-        leftHead.addView(subPill, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) })
+        leftHead.addView(subPill, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(5) })
         header.addView(leftHead, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
 
         val energyWell = LinearLayout(this).apply {
@@ -714,11 +741,10 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) },
         )
         secRow.addView(
-            ClaudeTheme.makeGhostChip(this, false, if (liveEval.mediaYieldActiveNow) "让行中" else "互斥30m") {
-                YumaoPrefs.setManualYieldUntilWallMs(this@MainActivity, System.currentTimeMillis() + 30 * 60_000L)
-                WindowOverlayGuard.showOrUpdateCapsule(this@MainActivity)
-                Toast.makeText(this@MainActivity, "已开启 30m 合法互斥休眠", Toast.LENGTH_SHORT).show()
-                renderAll()
+            ClaudeTheme.makeGhostChip(this, false, if (liveEval.mediaYieldActiveNow) "让行中" else "申请互斥") {
+                WindowOverlayGuard.showMutualYieldRequestOverlay(this@MainActivity) {
+                    main.post { renderAll() }
+                }
             },
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
         )
@@ -856,6 +882,8 @@ class MainActivity : Activity() {
         ): LinearLayout = ClaudeTheme.makePorcelainCard(this, tintedMist = false, topAccentColor = tintColor).apply {
             isClickable = true
             isFocusable = true
+            clipChildren = true
+            clipToPadding = true
             MotionKit.attachSpringPress(this, 0.97f)
             setOnClickListener { onTap() }
             val top = LinearLayout(this@MainActivity).apply {
@@ -866,26 +894,43 @@ class MainActivity : Activity() {
             top.addView(
                 TextView(this@MainActivity).apply {
                     text = "$num $title"
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
                     typeface = ClaudeTheme.thickTitleTypeface()
                     setTextColor(ClaudeTheme.inkBody(false))
                 },
-                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(4) },
             )
             top.addView(ClaudeTheme.makePillBadge(this@MainActivity, false, chip, tintColor))
-            addView(top, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) })
+            addView(top, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
             addView(
                 TextView(this@MainActivity).apply {
                     text = bigValue
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
                     typeface = ClaudeTheme.monoBoldTypeface()
                     setTextColor(ClaudeTheme.inkPrimary(false))
                 },
             )
-            addView(ClaudeTheme.makeMutedText(this@MainActivity, false, desc, 10.5f).apply { setPadding(0, dp(3), 0, 0) })
+            addView(
+                ClaudeTheme.makeMutedText(this@MainActivity, false, desc, 10.5f).apply {
+                    maxLines = 2
+                    ellipsize = TextUtils.TruncateAt.END
+                    setPadding(0, dp(4), 0, 0)
+                },
+            )
         }
 
-        val deptRow1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; clipChildren = false; clipToPadding = false }
+        val deptRow1 = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            clipChildren = true
+            clipToPadding = true
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(14)
+            }
+        }
         deptRow1.addView(
             makeDeptCard(
                 "01",
@@ -896,7 +941,7 @@ class MainActivity : Activity() {
                 "${openFrags} 条碎片",
                 "72h现实排雷 · 1键清淤给Gemini",
             ) { showDepartmentSheet(0) },
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(10) },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply { marginEnd = dp(12) },
         )
         deptRow1.addView(
             makeDeptCard(
@@ -908,11 +953,18 @@ class MainActivity : Activity() {
                 hillCamps.firstOrNull()?.let { "${it.hillPos}%" } ?: "待立",
                 hillCamps.firstOrNull()?.name?.take(12) ?: "山丘曲线破盲区与10s断点",
             ) { showDepartmentSheet(1) },
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f),
         )
         contentCol.addView(deptRow1)
 
-        val deptRow2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; clipChildren = false; clipToPadding = false }
+        val deptRow2 = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            clipChildren = true
+            clipToPadding = true
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(14)
+            }
+        }
         deptRow2.addView(
             makeDeptCard(
                 "03",
@@ -923,7 +975,7 @@ class MainActivity : Activity() {
                 "${openSlices.sumOf { it.durationMin }}m 队列",
                 "编辑/拆块 · 自动收割 · 弱API提取",
             ) { showDepartmentSheet(2) },
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(10) },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply { marginEnd = dp(12) },
         )
         deptRow2.addView(
             makeDeptCard(
@@ -935,7 +987,7 @@ class MainActivity : Activity() {
                 "学${usageToday?.studyMin ?: 0}m · 聊${usageToday?.aiMin ?: 0}m",
                 "防空聊比值 · 演练台 · 4栏汇报",
             ) { showDepartmentSheet(3) },
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f),
         )
         contentCol.addView(deptRow2)
 
@@ -989,344 +1041,6 @@ class MainActivity : Activity() {
                 )
             }
         }.show()
-    }
-
-    private fun swapHeroTicketSmooth(dir: Int, dp: (Int) -> Int) {
-        val slot = heroSlotRef ?: return
-        MotionKit.animateTicketSwap(slot, dir) {
-            heroTicketIdx = if (dir >= 0) (heroTicketIdx + 1) % 3 else (heroTicketIdx + 2) % 3
-            renderHeroDeckInto(slot, dp)
-        }
-    }
-
-    private fun renderHeroDeckInto(heroSlot: FrameLayout, dp: (Int) -> Int) {
-        val db = YumaoDb.get(this)
-        val now = System.currentTimeMillis()
-        val enforced = YumaoPrefs.companionEnforced(this)
-        val compMode = YumaoPrefs.companionMode(this)
-        val hwSignals = AnchorLiveSignalSensor.collectSync(this)
-        val liveActive = hwSignals.effectiveMicOrVoice || hwSignals.effectiveScreenShare || hwSignals.effectiveCamera || AnchorA11yService.latestGuidedVisionOverlay
-
-        liveWaveRef = null
-        liveRingRef = null
-        liveHwTvRef = null
-        liveMinTvRef = null
-        heroSlot.removeAllViews()
-
-        val deckContainer = FrameLayout(this).apply {
-            clipChildren = false
-            clipToPadding = false
-        }
-        val leftFanCard = View(this).apply {
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.parseColor("#FBF2EE"), Color.parseColor("#F5E6DF")),
-            ).apply {
-                cornerRadius = dp(22).toFloat()
-                setStroke(dp(1).coerceAtLeast(1), Color.argb(20, 24, 28, 38))
-            }
-            rotation = -2.4f
-        }
-        val rightFanCard = View(this).apply {
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.parseColor("#EFF4FC"), Color.parseColor("#E3ECF9")),
-            ).apply {
-                cornerRadius = dp(22).toFloat()
-                setStroke(dp(1).coerceAtLeast(1), Color.argb(20, 24, 28, 38))
-            }
-            rotation = 2.4f
-        }
-        deckContainer.addView(
-            leftFanCard,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                dp(64),
-            ).apply { topMargin = dp(2); marginStart = dp(14); marginEnd = dp(14) },
-        )
-        deckContainer.addView(
-            rightFanCard,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                dp(64),
-            ).apply { topMargin = dp(2); marginStart = dp(14); marginEnd = dp(14) },
-        )
-
-        val deckCard = ClaudeTheme.makePorcelainCard(this).apply {
-            clipChildren = false
-            clipToPadding = false
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { topMargin = dp(10) }
-        }
-        val headRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val heroEyebrow = when (heroTicketIdx) {
-            0 -> if (enforced) "伴航维持中 · ${compMode.label}" else "Gemini 三态随行伴航 · ${compMode.label}"
-            1 -> "今日切片积木计划（左滑或点按切卡）"
-            else -> "10m 极简硬验收（1 段话 + 随机抽查）"
-        }
-        headRow.addView(
-            TextView(this).apply {
-                text = heroEyebrow
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-                typeface = ClaudeTheme.thickTitleTypeface()
-                setTextColor(if (enforced) ClaudeTheme.signalAccent() else ClaudeTheme.sapphire())
-            },
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
-        )
-        val navRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        navRow.addView(ClaudeTheme.makeGhostChip(this, false, "<") { swapHeroTicketSmooth(-1, dp) })
-        navRow.addView(
-            ClaudeTheme.makeMutedText(this, false, " ${heroTicketIdx + 1}/3 ", 11.5f).apply {
-                typeface = ClaudeTheme.monoBoldTypeface()
-            },
-        )
-        navRow.addView(ClaudeTheme.makeGhostChip(this, false, ">") { swapHeroTicketSmooth(1, dp) })
-        headRow.addView(navRow)
-        deckCard.addView(headRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
-
-        val caliper = CaliperRulerView(this).apply { setTicketIndex(heroTicketIdx) }
-
-        when (heroTicketIdx) {
-            0 -> {
-                val topRow = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                }
-                val titleCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-                titleCol.addView(ClaudeTheme.makeDisplayTitle(this, false, compMode.label, 18.5f))
-                titleCol.addView(ClaudeTheme.makeMutedText(this, false, compMode.shortHint, 12f).apply { setPadding(0, dp(2), 0, 0) })
-                topRow.addView(titleCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-                val ring = KeepaliveRingView(this).apply {
-                    val lastHb = YumaoPrefs.lastHeartbeatSpokenWallMs(this@MainActivity)
-                    val secSince = if (lastHb > 0L) ((now - lastHb) / 1000L).toInt() else 18
-                    setProgress((90 - secSince.mod(90)).coerceIn(0, 90), liveActive)
-                }
-                liveRingRef = ring
-                topRow.addView(ring)
-                deckCard.addView(topRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) })
-
-                val modePillRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-                CompanionMode.entries.forEachIndexed { i, m ->
-                    val sel = m == compMode
-                    val labelShort = when (m) {
-                        CompanionMode.TEXT_HOME -> "文字主页"
-                        CompanionMode.SCREEN_SHARE -> "屏幕共享"
-                        CompanionMode.GUIDED_VISION -> "随行视界"
-                    }
-                    modePillRow.addView(
-                        TextView(this).apply {
-                            text = labelShort
-                            gravity = Gravity.CENTER
-                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                            typeface = ClaudeTheme.thickTitleTypeface()
-                            setTextColor(if (sel) Color.WHITE else ClaudeTheme.inkBody(false))
-                            setPadding(dp(8), dp(7), dp(8), dp(7))
-                            background = ClaudeTheme.buttonBackground(
-                                this@MainActivity,
-                                if (sel) ClaudeTheme.sapphire() else ClaudeTheme.softPillColor(false),
-                                ClaudeTheme.rippleTintColor(false),
-                                radiusDp = 12,
-                            )
-                            setOnClickListener {
-                                YumaoPrefs.setCompanionMode(this@MainActivity, m)
-                                WindowOverlayGuard.showOrUpdateCapsule(this@MainActivity)
-                                renderHeroDeckInto(heroSlot, dp)
-                            }
-                        },
-                        LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { if (i < 2) marginEnd = dp(6) },
-                    )
-                }
-                deckCard.addView(modePillRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) })
-
-                val teleStrip = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    setPadding(dp(11), dp(8), dp(11), dp(8))
-                    background = GradientDrawable().apply {
-                        cornerRadius = dp(14).toFloat()
-                        setColor(Color.parseColor("#F4F5F8"))
-                    }
-                }
-                val wave = LiveWaveformView(this).apply { setLiveActive(liveActive) }
-                liveWaveRef = wave
-                teleStrip.addView(wave, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(10) })
-                val kernelVal = when {
-                    hwSignals.shizukuKernelUsed && hwSignals.kernelSourceSummary.isNotBlank() -> hwSignals.kernelSourceSummary
-                    hwSignals.shizukuKernelUsed -> "在线"
-                    else -> "待"
-                }
-                val hwLine = listOf(
-                    "麦" to if (hwSignals.effectiveMicOrVoice) "在线" else "待",
-                    "屏" to if (hwSignals.effectiveScreenShare) "在线" else "待",
-                    "镜" to if (hwSignals.effectiveCamera) "在线" else "待",
-                    "通" to if (hwSignals.notifLiveActive || hwSignals.notifScreenShareActive) "在线" else "待",
-                    "核" to kernelVal,
-                ).joinToString(" ") { (k, v) -> "$k:$v" }
-                val hwTv = ClaudeTheme.makeMutedText(this, false, "信号  $hwLine", 11f).apply {
-                    setTextColor(ClaudeTheme.inkBody(false))
-                }
-                liveHwTvRef = hwTv
-                teleStrip.addView(hwTv, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-                deckCard.addView(teleStrip, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) })
-
-                val liveSec = YumaoPrefs.todayLiveOnlineSec(this)
-                val ctaRow = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                }
-                val statsLeft = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-                val minTv = TextView(this).apply {
-                    text = "${liveSec / 60}m"
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 25f)
-                    typeface = ClaudeTheme.monoBoldTypeface()
-                    setTextColor(ClaudeTheme.inkPrimary(false))
-                }
-                liveMinTvRef = minTv
-                statsLeft.addView(minTv)
-                statsLeft.addView(ClaudeTheme.makeMutedText(this, false, if (enforced) "脱离8s抓回已武装" else "今日伴航累计", 11f))
-                ctaRow.addView(statsLeft, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-
-                ctaRow.addView(
-                    ClaudeTheme.makeStoneButton(this, false, if (YumaoPrefs.floatingCapsuleEnabled(this)) "刷新随行球" else "开启随行球").apply {
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                        setPadding(dp(10), dp(10), dp(10), dp(10))
-                        setOnClickListener {
-                            YumaoPrefs.setFloatingCapsuleEnabled(this@MainActivity, true)
-                            WindowOverlayGuard.showOrUpdateCapsule(this@MainActivity)
-                            Toast.makeText(this@MainActivity, "磁吸随行胶囊已贴边就绪", Toast.LENGTH_SHORT).show()
-                            renderHeroDeckInto(heroSlot, dp)
-                        }
-                    },
-                    LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) },
-                )
-                ctaRow.addView(
-                    ClaudeTheme.makeTerracottaButton(this, "伴航并直连").apply {
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                        setPadding(dp(12), dp(10), dp(12), dp(10))
-                        setOnClickListener {
-                            val nowClick = System.currentTimeMillis()
-                            YumaoPrefs.setCompanionEnforced(this@MainActivity, true)
-                            YumaoPrefs.setLastCompanionSeenWallMs(this@MainActivity, nowClick)
-                            val nonce = HardVerificationEngine.generateBriefNonce(nowClick)
-                            YumaoPrefs.setLastBriefNonce(this@MainActivity, nonce)
-                            YumaoPrefs.armConnectingProtectWindow(this@MainActivity, 25)
-                            val (_, msg) = GeminiLiveProbe.launchGeminiApp(this@MainActivity, copyBriefFirst = true)
-                            Toast.makeText(this@MainActivity, "$msg（已开8s伴航 · #$nonce）", Toast.LENGTH_LONG).show()
-                            renderAll()
-                        }
-                    },
-                )
-                deckCard.addView(ctaRow)
-            }
-            1 -> {
-                val slices = db.ensureDefaultTodaySlicesIfEmpty()
-                val curProf = YumaoPrefs.activeWorkProfile(this)
-                val starTitleMap = db.listStarNodes().associate { it.id to it.title }
-                deckCard.addView(ClaudeTheme.makeMutedText(this, false, "当前工作台：${curProf.label}（点击切片编辑/一刀切，点开干即锁当前台）", 11.5f).apply { setPadding(0, 0, 0, dp(8)) })
-                val visibleSlices = if (showAllSlicesExpanded) slices else slices.take(4)
-                visibleSlices.forEachIndexed { idx, s ->
-                    val done = s.status == "done"
-                    if (idx > 0) deckCard.addView(ClaudeTheme.makeHairlineDivider(this, false))
-                    val row = LinearLayout(this).apply {
-                        orientation = LinearLayout.HORIZONTAL
-                        gravity = Gravity.CENTER_VERTICAL
-                        setPadding(dp(2), dp(8), dp(2), dp(8))
-                        setOnClickListener { showSliceEditorDialog(s) }
-                    }
-                    val dot = View(this).apply {
-                        background = GradientDrawable().apply {
-                            shape = GradientDrawable.OVAL
-                            setColor(if (done) ClaudeTheme.signalAccent() else ClaudeTheme.sapphire())
-                        }
-                    }
-                    row.addView(dot, LinearLayout.LayoutParams(dp(8), dp(8)).apply { marginEnd = dp(8) })
-                    val txtCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-                    txtCol.addView(
-                        TextView(this).apply {
-                            text = if (done) "[已完成] ${s.title}" else s.title
-                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-                            typeface = ClaudeTheme.thickTitleTypeface()
-                            setTextColor(if (done) ClaudeTheme.inkMuted(false) else ClaudeTheme.inkPrimary(false))
-                        },
-                    )
-                    val linkedLabel = starTitleMap[s.linkedStarNodeId]?.let { " · 星标:${it.take(8)}" }.orEmpty()
-                    txtCol.addView(ClaudeTheme.makeMutedText(this, false, "${s.durationMin}m · ${WorkProfile.fromCode(s.workProfileCode).label}$linkedLabel", 11f))
-                    row.addView(txtCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-                    if (!done) {
-                        row.addView(ClaudeTheme.makeGhostChip(this, false, "开干") { startSliceFocus(s) })
-                    }
-                    deckCard.addView(row)
-                }
-                if (slices.size > 4) {
-                    deckCard.addView(
-                        ClaudeTheme.makeGhostChip(
-                            this,
-                            false,
-                            if (showAllSlicesExpanded) "收起部分切片 (${slices.size})" else "展开全部 ${slices.size} 块切片",
-                        ) {
-                            showAllSlicesExpanded = !showAllSlicesExpanded
-                            renderHeroDeckInto(heroSlot, dp)
-                        },
-                        LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) },
-                    )
-                }
-                val sliceBtnRow = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    setPadding(0, dp(8), 0, 0)
-                }
-                sliceBtnRow.addView(
-                    ClaudeTheme.makeTerracottaButton(this, "+ 新建 / 拆 10m 切片").apply {
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-                        setOnClickListener { showSliceEditorDialog(null) }
-                    },
-                    LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) },
-                )
-                sliceBtnRow.addView(
-                    ClaudeTheme.makeStoneButton(this, false, "切换工作台").apply {
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-                        setOnClickListener { showWorkProfilePicker() }
-                    },
-                )
-                deckCard.addView(sliceBtnRow)
-            }
-            else -> {
-                val openQs = db.listOpenProactiveQuestions(3).map { it.questionText }
-                val q = HardVerificationEngine.pickPromptQuestion((now / 1000L).toInt(), openQs)
-                deckCard.addView(ClaudeTheme.makeDisplayTitle(this, false, "上方引导题 · 1 段话直过", 17.5f).apply { setPadding(0, 0, 0, dp(6)) })
-                deckCard.addView(
-                    ClaudeTheme.makeBodyText(this, false, q, 13.5f).apply {
-                        setPadding(dp(10), dp(8), dp(10), dp(8))
-                        background = ClaudeTheme.mistTintedDrawable(this@MainActivity, 12)
-                    },
-                    LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) },
-                )
-                deckCard.addView(
-                    ClaudeTheme.makeTerracottaButton(this, "打开 1 段硬验收台 (+4m 存款 & 点亮星图)").apply {
-                        setOnClickListener { startActivity(Intent(this@MainActivity, VerificationSubmitActivity::class.java)) }
-                    },
-                )
-            }
-        }
-        deckCard.addView(
-            TicketPerforationView(this),
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(8)
-                bottomMargin = dp(2)
-                marginStart = -dp(16)
-                marginEnd = -dp(16)
-            },
-        )
-        deckCard.addView(caliper, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(2) })
-        deckContainer.addView(deckCard)
-        heroSlot.addView(deckContainer)
     }
 
     // ==================== TAB 2: 档案 (图谱 · 瓷砖日历 · 万世铭星图) ====================
@@ -1566,7 +1280,7 @@ class MainActivity : Activity() {
         obsCard.addView(vaultTabs)
         val obsRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         obsRow.addView(
-            ClaudeTheme.makeStoneButton(this, false, "绑定手机目录").apply {
+            ClaudeTheme.makeStoneButton(this, false, "绑目录").apply {
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                 setOnClickListener {
                     val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
@@ -1578,7 +1292,7 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) },
         )
         obsRow.addView(
-            ClaudeTheme.makeStoneButton(this, false, "双通道同步").apply {
+            ClaudeTheme.makeStoneButton(this, false, "双同步").apply {
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                 setOnClickListener {
                     LifeLedgerExporter.autoExportTodayAsync(this@MainActivity, forceSyncPc = true) { msg ->
@@ -1589,7 +1303,7 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) },
         )
         obsRow.addView(
-            ClaudeTheme.makeTerracottaButton(this, "打包喂 Gemini").apply {
+            ClaudeTheme.makeTerracottaButton(this, "喂Gemini").apply {
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                 setOnClickListener {
                     val unproc = db.listUnprocessedLedgerEntries(25)
@@ -1601,7 +1315,7 @@ class MainActivity : Activity() {
                     Toast.makeText(this@MainActivity, "已复制 ${unproc.size} 条碎片与出题指令", Toast.LENGTH_LONG).show()
                 }
             },
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.1f),
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
         )
         obsCard.addView(obsRow)
         contentCol.addView(obsCard)
@@ -1694,6 +1408,50 @@ class MainActivity : Activity() {
         val alarmReady = RefreezeAlarmReceiver.canScheduleExactAlarms(this)
         val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
         val batIgnored = pm?.isIgnoringBatteryOptimizations(packageName) == true
+
+        // 0. V13.1 Self-Check Doctor & Wartime Fast-Test Control Deck
+        val doctorCard = ClaudeTheme.makePorcelainCard(this, tintedMist = true, topAccentColor = ClaudeTheme.sapphire())
+        doctorCard.addView(ClaudeTheme.makeSectionTitle(this, false, "全链路真机自检 & 免改时区调试台"))
+        doctorCard.addView(
+            ClaudeTheme.makeMutedText(
+                this,
+                false,
+                "每次装包后先点下方自检：核查 Ghost Live、器官免疫、API 连通与休息时段绕过（无需改手机系统时区）。",
+                11.5f,
+            ).apply { setPadding(0, 0, 0, dp(10)) },
+        )
+        doctorCard.addView(
+            ClaudeTheme.makeTerracottaButton(this, "一键全链路自检体检报告 (含 API/Live 交叉核验)").apply {
+                setOnClickListener { showSelfCheckDiagnosticSheet(pingApi = true) }
+            },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) },
+        )
+        val warNow = YumaoPrefs.isForceStudyOverrideActive(this)
+        val fastNow = YumaoPrefs.fastTestEscalationEnabled(this)
+        val switchRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        switchRow.addView(
+            ClaudeTheme.makeGhostChip(this, false, if (warNow) "战时强锁:已开(点关)" else "开启战时强锁(2h)") {
+                if (warNow) {
+                    YumaoPrefs.setForceStudyOverrideUntilWallMs(this, 0L)
+                } else {
+                    YumaoPrefs.setForceStudyOverrideUntilWallMs(this, System.currentTimeMillis() + 2 * 3600_000L)
+                    EntertainmentFreezeController.freezeBlacklist(this, "wartime_shield_tab")
+                }
+                renderAll()
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) },
+        )
+        switchRow.addView(
+            ClaudeTheme.makeGhostChip(this, false, if (fastNow) "1m快测升级:开" else "1m快测升级:关") {
+                val next = !fastNow
+                YumaoPrefs.setFastTestEscalationEnabled(this, next)
+                Toast.makeText(this, if (next) "已开 1m 快测：空转1分钟即触发S1强接管" else "已恢复正式 15m 空转阈值", Toast.LENGTH_SHORT).show()
+                renderAll()
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        doctorCard.addView(switchRow)
+        contentCol.addView(doctorCard)
 
         // 1. Layer 0 Dynamic Immunity Board (OS IMEs + System Organs: Gallery/Files/Camera/Dialer)
         val constCard = ClaudeTheme.makePorcelainCard(this, topAccentColor = ClaudeTheme.signalAccent())
@@ -2868,10 +2626,103 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun showSelfCheckDiagnosticSheet(pingApi: Boolean) {
+        val dp = { v: Int -> ClaudeTheme.dp(this, v) }
+        var latestReport: SelfCheckReport? = null
+        ClaudeTheme.makeBottomSheetDialog(this, "语锚 v13.1 · 全链路真机自检仪", "自动核查 9 大底层状态并生成可粘贴诊断报告") { col, dialog ->
+            val summaryTv = ClaudeTheme.makePillBadge(this, false, "正在探测内核与硬件信号…", ClaudeTheme.sapphire())
+            col.addView(summaryTv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) })
+
+            val listCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            col.addView(listCol, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) })
+
+            val copyBtn = ClaudeTheme.makeTerracottaButton(this, "复制完整诊断报告 (.md) 发给 AI").apply {
+                isEnabled = false
+                setOnClickListener {
+                    val rep = latestReport ?: return@setOnClickListener
+                    (getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
+                        ?.setPrimaryClip(ClipData.newPlainText("语锚自检报告", rep.markdownReport))
+                    Toast.makeText(this@MainActivity, "已复制完整自检报告（含 Live 原始通知与锁机原因）", Toast.LENGTH_LONG).show()
+                }
+            }
+            col.addView(copyBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
+            col.addView(
+                ClaudeTheme.makeStoneButton(this, false, "打开内置 AI 主脑配置 / 对话").apply {
+                    setOnClickListener {
+                        dialog.dismiss()
+                        startActivity(Intent(this@MainActivity, ApiCoachActivity::class.java))
+                    }
+                },
+            )
+
+            RuntimeSelfCheckRunner.runDiagnosticAsync(this, pingApiIfConfigured = pingApi) { report ->
+                main.post {
+                    if (!dialog.isShowing) return@post
+                    latestReport = report
+                    copyBtn.isEnabled = true
+                    summaryTv.text = "PASS ${report.passCount} · WARN ${report.warnCount} · FAIL ${report.failCount} (${report.versionName})"
+                    val sumColor = when {
+                        report.failCount > 0 -> ClaudeTheme.vermilion()
+                        report.warnCount > 0 -> ClaudeTheme.warnAmber()
+                        else -> ClaudeTheme.signalAccent()
+                    }
+                    summaryTv.setTextColor(sumColor)
+                    summaryTv.background = ClaudeTheme.badgeDrawable(this@MainActivity, sumColor, false)
+
+                    listCol.removeAllViews()
+                    report.items.forEachIndexed { idx, item ->
+                        if (idx > 0) listCol.addView(ClaudeTheme.makeHairlineDivider(this@MainActivity, false))
+                        val sevColor = when (item.severity) {
+                            CheckSeverity.PASS -> ClaudeTheme.signalAccent()
+                            CheckSeverity.WARN -> ClaudeTheme.warnAmber()
+                            CheckSeverity.FAIL -> ClaudeTheme.vermilion()
+                        }
+                        val row = LinearLayout(this@MainActivity).apply {
+                            orientation = LinearLayout.VERTICAL
+                            setPadding(dp(2), dp(8), dp(2), dp(8))
+                        }
+                        val h = LinearLayout(this@MainActivity).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            gravity = Gravity.CENTER_VERTICAL
+                        }
+                        h.addView(
+                            ClaudeTheme.makePillBadge(this@MainActivity, false, item.severity.tag, sevColor),
+                            LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) },
+                        )
+                        h.addView(
+                            TextView(this@MainActivity).apply {
+                                text = item.title
+                                maxLines = 1
+                                ellipsize = TextUtils.TruncateAt.END
+                                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                                typeface = ClaudeTheme.thickTitleTypeface()
+                                setTextColor(ClaudeTheme.inkPrimary(false))
+                            },
+                            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+                        )
+                        row.addView(h)
+                        row.addView(ClaudeTheme.makeBodyText(this@MainActivity, false, item.summary, 11.5f).apply { setPadding(0, dp(3), 0, 0) })
+                        if (item.fixHint.isNotBlank()) {
+                            row.addView(
+                                ClaudeTheme.makeMutedText(this@MainActivity, false, "建议：${item.fixHint}", 11f).apply {
+                                    setTextColor(sevColor)
+                                    setPadding(0, dp(2), 0, 0)
+                                },
+                            )
+                        }
+                        listCol.addView(row)
+                    }
+                    renderAll()
+                }
+            }
+        }.show()
+    }
+
     companion object {
         private const val TAB_NOW = 0
         private const val TAB_ARCHIVE = 1
         private const val TAB_SHIELD = 2
+        private const val TAB_AI = 3
         private const val GRAN_DAY = 0
         private const val GRAN_MONTH = 1
         private const val GRAN_YEAR = 2

@@ -486,7 +486,7 @@ object FocusArbiterEngine {
         }
     }
 
-    private fun isPermittedUnderProfile(
+    fun isPermittedUnderProfile(
         pkg: String,
         profile: WorkProfile,
         generalStudyPkgs: Collection<String>,

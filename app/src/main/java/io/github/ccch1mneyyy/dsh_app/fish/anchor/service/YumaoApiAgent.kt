@@ -35,6 +35,44 @@ object YumaoApiAgent {
         Thread(r, "YumaoApiAgentWorker").apply { isDaemon = true }
     }
 
+    @Volatile var lastApiProbeOk: Boolean? = null
+        private set
+    @Volatile var lastApiProbeLatencyMs: Int? = null
+        private set
+    @Volatile var lastApiProbeNote: String = "未实测"
+        private set
+
+    fun testApiConnectionAsync(
+        context: Context,
+        onResult: (ok: Boolean, latencyMs: Int, detail: String) -> Unit,
+    ) {
+        val app = context.applicationContext ?: context
+        val key = YumaoPrefs.apiKey(app).trim()
+        if (key.isEmpty()) {
+            lastApiProbeOk = false
+            lastApiProbeLatencyMs = null
+            lastApiProbeNote = "未填写 API Key"
+            onResult(false, 0, lastApiProbeNote)
+            return
+        }
+        val baseUrl = YumaoPrefs.apiBaseUrl(app)
+        val model = YumaoPrefs.apiModel(app)
+        exec.execute {
+            val t0 = System.currentTimeMillis()
+            val (ok, raw, err) = callChatCompletions(
+                baseUrl = baseUrl,
+                apiKey = key,
+                model = model,
+                messages = listOf(mapOf("role" to "user", "content" to "只回复OK")),
+            )
+            val rtt = (System.currentTimeMillis() - t0).toInt().coerceAtLeast(1)
+            lastApiProbeOk = ok
+            lastApiProbeLatencyMs = if (ok) rtt else null
+            lastApiProbeNote = if (ok) "连通成功 · ${rtt}ms (${model}) · 回执:${raw.take(16)}" else "失败(${rtt}ms): $err"
+            onResult(ok, rtt, lastApiProbeNote)
+        }
+    }
+
     fun sendUserMessage(
         context: Context,
         userText: String,
@@ -65,7 +103,7 @@ object YumaoApiAgent {
 
         val apiKey = YumaoPrefs.apiKey(app)
         if (apiKey.isBlank()) {
-            val msg = "当前未配置模型 API，已将消息记入本地记录；你可以直接点底部「进 Gemini」使用外脑，或去右上角「🧰 总库 → 模型 API」填 Key。"
+            val msg = "当前未配置模型 API，已将消息记入本地记录；你可以点顶部「⚙️ 配置与测活 API」填入 DeepSeek / 硅基流动 / Gemini Key 后直接在此原生对话调度，也可点底部「进 Gemini」。"
             db.appendChatMessage(role = "assistant", content = msg, moodTag = "离线模式")
             onComplete(false, msg)
             return

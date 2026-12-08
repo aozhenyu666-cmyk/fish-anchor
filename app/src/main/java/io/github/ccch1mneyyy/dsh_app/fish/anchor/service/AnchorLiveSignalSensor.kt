@@ -11,6 +11,8 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.Display
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GuidedVisionButtonState
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LiveTruthArbiter
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ShizukuLiveDumpParser
 import java.util.concurrent.ConcurrentHashMap
@@ -38,15 +40,41 @@ data class HardwareLiveSignals(
     val kernelFgsLiveActive: Boolean = false,
     val shizukuKernelUsed: Boolean = false,
     val kernelSourceSummary: String = "",
+    val ghostNotifSuspected: Boolean = false,
+    val liveTruthReason: String = "",
+    val guidedVisionState: GuidedVisionButtonState = GuidedVisionButtonState.ABSENT,
+    val idleWithoutHardwareSec: Int = 0,
 ) {
+    private val verdict by lazy {
+        LiveTruthArbiter.resolveHardwareVerifiedLive(
+            kernelMicActive = kernelMicActive,
+            kernelCameraActive = kernelCameraActive,
+            kernelScreenActive = kernelScreenActive,
+            kernelFgsLiveActive = kernelFgsLiveActive,
+            shizukuKernelUsed = shizukuKernelUsed,
+            micRecording = micRecording,
+            voicePlayback = voicePlayback,
+            audioInComm = audioInComm,
+            cameraBusy = cameraBusy,
+            virtualDisplayActive = virtualDisplayActive,
+            a11yShareChip = a11yShareChip,
+            a11yGeminiOverlay = a11yGeminiOverlay,
+            notifLiveActive = notifLiveActive,
+            notifScreenShareActive = notifScreenShareActive,
+            notifCameraActive = notifCameraActive,
+            guidedVisionButtonState = guidedVisionState,
+            idleWithoutHardwareSec = idleWithoutHardwareSec,
+        )
+    }
+
     val effectiveMicOrVoice: Boolean
-        get() = kernelMicActive || kernelFgsLiveActive || micRecording || voicePlayback || audioInComm || notifLiveActive || a11yGeminiOverlay
+        get() = verdict.liveOnline
 
     val effectiveScreenShare: Boolean
-        get() = kernelScreenActive || notifScreenShareActive || virtualDisplayActive || a11yShareChip
+        get() = verdict.screenShareOnline
 
     val effectiveCamera: Boolean
-        get() = kernelCameraActive || notifCameraActive || (cameraBusy && (effectiveMicOrVoice || a11yGeminiOverlay))
+        get() = verdict.cameraOnline
 }
 
 /**
@@ -73,6 +101,8 @@ object AnchorLiveSignalSensor {
     @Volatile private var kernelFgs: Boolean = false
     @Volatile private var kernelSummary: String = ""
     @Volatile private var kernelAvailable: Boolean = false
+    @Volatile private var lastHardwareActiveWallMs: Long = 0L
+    @Volatile private var firstNotifOnlyWallMs: Long = 0L
 
     fun ensureWatchers(context: Context) {
         if (!registered.compareAndSet(false, true)) return
@@ -186,6 +216,51 @@ object AnchorLiveSignalSensor {
         }
 
         val shizukuFresh = kernelAvailable && lastShizukuSuccessMs > 0L && (now - lastShizukuSuccessMs <= 35_000L)
+        val effKernelMic = if (shizukuFresh) kernelMic else false
+        val effKernelCam = if (shizukuFresh) kernelCamera else false
+        val effKernelScreen = if (shizukuFresh) kernelScreen else false
+        val effKernelFgs = if (shizukuFresh) kernelFgs else false
+        val gvState = AnchorA11yService.guidedVisionButtonState
+        val a11yShare = AnchorA11yService.latestShareChipActive
+        val a11yOverlay = AnchorA11yService.latestGeminiFloatingLive
+
+        val hwAny = effKernelMic || effKernelScreen || effKernelCam ||
+            micRec || voicePlay || audioInComm || virtualDisplay || a11yShare
+        val softResidual = AnchorLiveNotifListener.liveNotificationActive || effKernelFgs
+        if (hwAny) {
+            lastHardwareActiveWallMs = now
+            firstNotifOnlyWallMs = 0L
+        } else if (softResidual) {
+            if (firstNotifOnlyWallMs == 0L) {
+                firstNotifOnlyWallMs = now
+            }
+        } else {
+            firstNotifOnlyWallMs = 0L
+        }
+        val idleNoHwSec = if (!hwAny && firstNotifOnlyWallMs > 0L && now >= firstNotifOnlyWallMs) {
+            ((now - firstNotifOnlyWallMs) / 1000L).toInt()
+        } else 0
+
+        val truth = LiveTruthArbiter.resolveHardwareVerifiedLive(
+            kernelMicActive = effKernelMic,
+            kernelCameraActive = effKernelCam,
+            kernelScreenActive = effKernelScreen,
+            kernelFgsLiveActive = effKernelFgs,
+            shizukuKernelUsed = shizukuFresh,
+            micRecording = micRec,
+            voicePlayback = voicePlay,
+            audioInComm = audioInComm,
+            cameraBusy = busyCameras.isNotEmpty(),
+            virtualDisplayActive = virtualDisplay,
+            a11yShareChip = a11yShare,
+            a11yGeminiOverlay = a11yOverlay,
+            notifLiveActive = AnchorLiveNotifListener.liveNotificationActive,
+            notifScreenShareActive = AnchorLiveNotifListener.notifScreenShareActive,
+            notifCameraActive = AnchorLiveNotifListener.notifCameraActive,
+            guidedVisionButtonState = gvState,
+            idleWithoutHardwareSec = idleNoHwSec,
+        )
+
         return HardwareLiveSignals(
             micRecording = micRec,
             voicePlayback = voicePlay,
@@ -196,17 +271,21 @@ object AnchorLiveSignalSensor {
             playingMediaTitle = playingTitle,
             cameraBusy = busyCameras.isNotEmpty(),
             virtualDisplayActive = virtualDisplay,
-            a11yShareChip = AnchorA11yService.latestShareChipActive,
-            a11yGeminiOverlay = AnchorA11yService.latestGeminiFloatingLive,
+            a11yShareChip = a11yShare,
+            a11yGeminiOverlay = a11yOverlay,
             notifLiveActive = AnchorLiveNotifListener.liveNotificationActive,
             notifScreenShareActive = AnchorLiveNotifListener.notifScreenShareActive,
             notifCameraActive = AnchorLiveNotifListener.notifCameraActive,
-            kernelMicActive = if (shizukuFresh) kernelMic else false,
-            kernelCameraActive = if (shizukuFresh) kernelCamera else false,
-            kernelScreenActive = if (shizukuFresh) kernelScreen else false,
-            kernelFgsLiveActive = if (shizukuFresh) kernelFgs else false,
+            kernelMicActive = effKernelMic,
+            kernelCameraActive = effKernelCam,
+            kernelScreenActive = effKernelScreen,
+            kernelFgsLiveActive = effKernelFgs,
             shizukuKernelUsed = shizukuFresh,
             kernelSourceSummary = if (shizukuFresh) kernelSummary else "",
+            ghostNotifSuspected = truth.ghostNotificationSuspected,
+            liveTruthReason = truth.diagnosticReason,
+            guidedVisionState = gvState,
+            idleWithoutHardwareSec = idleNoHwSec,
         )
     }
 

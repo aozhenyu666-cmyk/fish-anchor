@@ -292,11 +292,18 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                 val now = System.currentTimeMillis()
                 val focusRunning = YumaoPrefs.microBlockEndWallMs(app) > now
                 val legalYield = YumaoPrefs.manualYieldUntilWallMs(app) > now || YumaoPrefs.tempUnfreezeUntilWallMs(app) > now
+                val wartime = YumaoPrefs.isForceStudyOverrideActive(app, now)
+                val fastTest = YumaoPrefs.fastTestEscalationEnabled(app)
                 val phase = GeminiLiveProbe.resolveCurrentDayPhase(app, now)
-                val isStudyWin = phase != io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayPhase.BEDTIME_SHIELD &&
-                    phase != io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayPhase.MIDDAY_BUFFER
+                val isStudyWin = wartime || (
+                    phase != io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayPhase.BEDTIME_SHIELD &&
+                        phase != io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayPhase.MIDDAY_BUFFER
+                    )
                 val pm = app.getSystemService(Context.POWER_SERVICE) as? PowerManager
                 val interactive = pm?.isInteractive ?: true
+                val idleThresh = if (fastTest) 1 else io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveEscalatorEngine.IDLE_TRIGGER_MIN
+                val s2Delay = if (fastTest) 1 else io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveEscalatorEngine.STAGE_2_DELAY_MIN
+                val s3Delay = if (fastTest) 2 else io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveEscalatorEngine.STAGE_3_DELAY_MIN
                 val dec = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveEscalatorEngine.evaluateEscalation(
                     io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EscalationContext(
                         isStudyWindow = isStudyWin,
@@ -306,6 +313,9 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                         stage1FiredWallMs = YumaoPrefs.escalationStage1WallMs(app),
                         ignoredOrScreenOff = !interactive,
                         nowWallMs = now,
+                        idleThresholdMin = idleThresh,
+                        stage2DelayMin = s2Delay,
+                        stage3DelayMin = s3Delay,
                     ),
                 )
                 if (dec.stage != io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EscalationStage.NONE) {
@@ -321,7 +331,7 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                         triggerEscalationTakeover(app, dec.stage.level, dec.reason)
                     }
                     if (dec.stage != io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EscalationStage.STAGE_3_SHIZUKU_FREEZE) {
-                        scheduleNextEscalationTick(app, now + 3 * 60_000L)
+                        scheduleNextEscalationTick(app, now + (if (fastTest) 1L else 3L) * 60_000L)
                     }
                 }
             }

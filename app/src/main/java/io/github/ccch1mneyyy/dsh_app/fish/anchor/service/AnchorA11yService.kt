@@ -5,6 +5,7 @@ import android.accessibilityservice.GestureDescription
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.Path
 import android.graphics.Rect
@@ -59,6 +60,8 @@ class AnchorA11yService : AccessibilityService() {
     @Volatile private var prevLiveWasOnline: Boolean = false
     @Volatile private var firstOfflineWallMs: Long = 0L
     @Volatile private var lastTaintWarnedCode: String = ""
+    @Volatile private var lastEmptyChatNudgeWallMs: Long = 0L
+    @Volatile private var scheduledEscalationForAnchorMs: Long = 0L
 
     private val arbiterWatchdog = object : Runnable {
         override fun run() {
@@ -472,8 +475,12 @@ class AnchorA11yService : AccessibilityService() {
                     pm.queryIntentActivities(probe, 0)
                 }
                 for (ri in infos) {
+                    val ai = ri.activityInfo?.applicationInfo
                     val p = ri.activityInfo?.packageName?.trim().orEmpty()
-                    if (p.isNotEmpty() && p != app.packageName && found.add(p)) {
+                    val isSystemComponent = ai != null &&
+                        ((ai.flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0)
+                    val isKnownMediaVerify = p in ProtectedAppPolicy.MEDIA_AND_VERIFY_PACKAGES
+                    if (p.isNotEmpty() && p != app.packageName && (isSystemComponent || isKnownMediaVerify) && found.add(p)) {
                         details.add(p to resolveLabel(app, p))
                     }
                 }
@@ -501,8 +508,14 @@ class AnchorA11yService : AccessibilityService() {
                 dynamicImePackages = detectedImePackages,
                 dynamicOrganPackages = detectedOrganPackages,
             )
-            val authorized = tier == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AppTier.CONSTITUTIONAL_NEVER_BLOCK ||
+            val activeProf = YumaoPrefs.activeWorkProfile(app)
+            val baseAllowed = tier == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AppTier.CONSTITUTIONAL_NEVER_BLOCK ||
                 tier == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AppTier.STUDY_WORK_WHITELIST
+            val authorized = if (tier == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AppTier.STUDY_WORK_WHITELIST &&
+                activeProf != io.github.ccch1mneyyy.dsh_app.fish.anchor.core.WorkProfile.GENERAL_STUDY
+            ) {
+                FocusArbiterEngine.isPermittedUnderProfile(front, activeProf, YumaoPrefs.studyToolPackages(app))
+            } else baseAllowed
             val next = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ChallengeTaintEngine.accumulateUnauthorizedUsage(
                 state = chState,
                 pkg = front,
@@ -524,19 +537,44 @@ class AnchorA11yService : AccessibilityService() {
             }
         }
 
-        // 2. Continuous empty Gemini chat tracker
+        // 2. Continuous empty Gemini chat tracker + Active Push-Back when idling >=15m inside Gemini with 0 output
         if (front in ProtectedAppPolicy.GEMINI_PACKAGES && !focusRunning) {
             if (YumaoPrefs.continuousGeminiChatStartWallMs(app) <= 0L) {
                 YumaoPrefs.setContinuousGeminiChatStartWallMs(app, nowWall)
+            }
+            val startWall = YumaoPrefs.continuousGeminiChatStartWallMs(app)
+            val contMin = if (startWall > 0L && nowWall > startWall) ((nowWall - startWall) / 60_000L).toInt() else 0
+            val db = YumaoDb.get(app)
+            val usageToday = db.summarizeDays(1).firstOrNull()
+            val workMin = (usageToday?.studyMin ?: 0) + (db.countTodayVerificationUnits().first * 10)
+            val aiAudit = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ChallengeTaintEngine.auditEmptyAiChat(
+                aiChatMin = usageToday?.aiMin ?: 0,
+                completedWorkMin = workMin,
+                continuousGeminiChatMin = contMin,
+            )
+            if (aiAudit.redLight && contMin >= 15 && !ownUiResumed && (nowWall - lastEmptyChatNudgeWallMs) >= 15 * 60_000L) {
+                lastEmptyChatNudgeWallMs = nowWall
+                WindowOverlayGuard.showNextStepRelayOverlay(
+                    app,
+                    completedLabel = "Gemini 连续空聊已 ${contMin}m · 切回 15m 实干",
+                    rewardMin = 0,
+                )
             }
         } else if (focusRunning) {
             YumaoPrefs.setContinuousGeminiChatStartWallMs(app, 0L)
         }
 
-        // 3. 3-Stage Proactive Escalator & Idle Anchor
+        // 3. 3-Stage Proactive Escalator & Idle Anchor (with Wartime Study Override & Screen-Off setAlarmClock)
+        val wartime = YumaoPrefs.isForceStudyOverrideActive(app, nowWall)
+        val fastTest = YumaoPrefs.fastTestEscalationEnabled(app)
+        val idleThresh = if (fastTest) 1 else io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveEscalatorEngine.IDLE_TRIGGER_MIN
+        val s2Delay = if (fastTest) 1 else io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveEscalatorEngine.STAGE_2_DELAY_MIN
+        val s3Delay = if (fastTest) 2 else io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveEscalatorEngine.STAGE_3_DELAY_MIN
         val phase = GeminiLiveProbe.resolveCurrentDayPhase(app, nowWall)
-        val isStudyWin = phase != io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayPhase.BEDTIME_SHIELD &&
-            phase != io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayPhase.MIDDAY_BUFFER
+        val isStudyWin = wartime || (
+            phase != io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayPhase.BEDTIME_SHIELD &&
+                phase != io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayPhase.MIDDAY_BUFFER
+            )
         val legalYield = YumaoPrefs.manualYieldUntilWallMs(app) > nowWall ||
             YumaoPrefs.tempUnfreezeUntilWallMs(app) > nowWall ||
             latestLiveFrameworkState == LiveFrameworkState.MEDIA_MUTUAL_YIELD ||
@@ -544,27 +582,40 @@ class AnchorA11yService : AccessibilityService() {
 
         if (focusRunning || legalYield || !isStudyWin) {
             YumaoPrefs.clearEscalationState(app, nowWall)
+            if (scheduledEscalationForAnchorMs != 0L) {
+                scheduledEscalationForAnchorMs = 0L
+                RefreezeAlarmReceiver.cancelEscalationTick(app)
+            }
             return
         }
-        if (YumaoPrefs.idleAnchorWallMs(app) <= 0L) {
-            YumaoPrefs.setIdleAnchorWallMs(app, nowWall)
+        var idleSince = YumaoPrefs.idleAnchorWallMs(app)
+        if (idleSince <= 0L) {
+            idleSince = nowWall
+            YumaoPrefs.setIdleAnchorWallMs(app, idleSince)
+        }
+        if (YumaoPrefs.escalationStage1WallMs(app) <= 0L && scheduledEscalationForAnchorMs != idleSince) {
+            scheduledEscalationForAnchorMs = idleSince
+            RefreezeAlarmReceiver.scheduleNextEscalationTick(app, idleSince + idleThresh * 60_000L)
         }
         val escDec = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveEscalatorEngine.evaluateEscalation(
             io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EscalationContext(
                 isStudyWindow = isStudyWin,
                 hasActiveFocusSlice = focusRunning,
                 hasLegalYield = legalYield,
-                idleSinceWallMs = YumaoPrefs.idleAnchorWallMs(app),
+                idleSinceWallMs = idleSince,
                 stage1FiredWallMs = YumaoPrefs.escalationStage1WallMs(app),
                 ignoredOrScreenOff = false,
                 nowWallMs = nowWall,
+                idleThresholdMin = idleThresh,
+                stage2DelayMin = s2Delay,
+                stage3DelayMin = s3Delay,
             ),
         )
         if (escDec.shouldLaunchTakeover && escDec.stage.level > YumaoPrefs.escalationStage(app)) {
             val s1Ms = YumaoPrefs.escalationStage1WallMs(app).let { if (it > 0L) it else nowWall }
             YumaoPrefs.setEscalationState(app, escDec.stage.level, s1Ms)
             RefreezeAlarmReceiver.triggerEscalationTakeover(app, escDec.stage.level, escDec.reason)
-            RefreezeAlarmReceiver.scheduleNextEscalationTick(app, nowWall + 3 * 60_000L)
+            RefreezeAlarmReceiver.scheduleNextEscalationTick(app, nowWall + (if (fastTest) 1L else 3L) * 60_000L)
         }
     }
 
@@ -634,7 +685,7 @@ class AnchorA11yService : AccessibilityService() {
                         } else if (txt.contains("live", ignoreCase = true) || txt.contains("静音") || txt.contains("结束")) {
                             floatingGemini = true
                         }
-                    } else if (pkg == "com.android.systemui" || pkg == "android") {
+                    } else if (pkg == "com.android.systemui" || pkg == "android" || w.type != AccessibilityWindowInfo.TYPE_APPLICATION) {
                         val txt = collectCompactText(root)
                         if (txt.contains("屏幕共享") || txt.contains("正在投屏") || txt.contains("sharing screen", ignoreCase = true)) {
                             shareFound = true
@@ -668,7 +719,7 @@ class AnchorA11yService : AccessibilityService() {
 
     private fun findGuidedVisionButtonNode(node: AccessibilityNodeInfo?, depth: Int = 0): Pair<GuidedVisionButtonState, Rect>? {
         if (node == null || depth > 5) return null
-        val t = "${node.text?.toString().orEmpty()} ${node.contentDescription?.toString().orEmpty()}".trim()
+        val t = "${node.text?.toString().orEmpty()} ${node.contentDescription?.toString().orEmpty()} ${node.viewIdResourceName.orEmpty()}".trim()
         val st = GeminiBridgeParser.classifyGuidedVisionNodeText(t)
         if (st != GuidedVisionButtonState.ABSENT) {
             val r = Rect()

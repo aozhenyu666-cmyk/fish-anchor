@@ -21,6 +21,9 @@ data class EscalationContext(
     val stage1FiredWallMs: Long = 0L,
     val ignoredOrScreenOff: Boolean = false,
     val nowWallMs: Long = System.currentTimeMillis(),
+    val idleThresholdMin: Int = ProactiveEscalatorEngine.IDLE_TRIGGER_MIN,
+    val stage2DelayMin: Int = ProactiveEscalatorEngine.STAGE_2_DELAY_MIN,
+    val stage3DelayMin: Int = ProactiveEscalatorEngine.STAGE_3_DELAY_MIN,
 )
 
 data class EscalationDecision(
@@ -85,15 +88,19 @@ object ProactiveEscalatorEngine {
             ((ctx.nowWallMs - ctx.idleSinceWallMs) / 60_000L).toInt()
         } else 0
 
+        val idleThresh = ctx.idleThresholdMin.coerceAtLeast(1)
+        val s2Delay = ctx.stage2DelayMin.coerceAtLeast(1)
+        val s3Delay = ctx.stage3DelayMin.coerceAtLeast(s2Delay + 1)
+
         if (ctx.stage1FiredWallMs <= 0L) {
-            return if (idleMin >= IDLE_TRIGGER_MIN) {
+            return if (idleMin >= idleThresh) {
                 EscalationDecision(
                     stage = EscalationStage.STAGE_1_TAKEOVER,
                     shouldLaunchTakeover = true,
                     shouldUseShizukuAmStart = true,
                     shouldVibrateAndTts = false,
                     shouldFreezeNonEssential = false,
-                    reason = "学习时段空转未起手已满 ${idleMin}m（≥${IDLE_TRIGGER_MIN}m）：触发 1 阶全屏强接管",
+                    reason = "学习时段空转未起手已满 ${idleMin}m（≥${idleThresh}m）：触发 1 阶全屏强接管",
                 )
             } else {
                 EscalationDecision(
@@ -102,23 +109,23 @@ object ProactiveEscalatorEngine {
                     shouldUseShizukuAmStart = false,
                     shouldVibrateAndTts = false,
                     shouldFreezeNonEssential = false,
-                    reason = "距主动接管阈值还余 ${(IDLE_TRIGGER_MIN - idleMin).coerceAtLeast(0)}m",
+                    reason = "距主动接管阈值还余 ${(idleThresh - idleMin).coerceAtLeast(0)}m",
                 )
             }
         }
 
         val sinceStage1Min = ((ctx.nowWallMs - ctx.stage1FiredWallMs).coerceAtLeast(0L) / 60_000L).toInt()
-        if (sinceStage1Min >= STAGE_3_DELAY_MIN) {
+        if (sinceStage1Min >= s3Delay) {
             return EscalationDecision(
                 stage = EscalationStage.STAGE_3_SHIZUKU_FREEZE,
                 shouldLaunchTakeover = true,
                 shouldUseShizukuAmStart = true,
                 shouldVibrateAndTts = true,
                 shouldFreezeNonEssential = true,
-                reason = "1阶接管已过去 ${sinceStage1Min}m（≥${STAGE_3_DELAY_MIN}m）仍未破冰：执行 3 阶冻结清场并重拉接管台",
+                reason = "1阶接管已过去 ${sinceStage1Min}m（≥${s3Delay}m）仍未破冰：执行 3 阶冻结清场并重拉接管台",
             )
         }
-        if (sinceStage1Min >= STAGE_2_DELAY_MIN || (ctx.ignoredOrScreenOff && sinceStage1Min >= 1)) {
+        if (sinceStage1Min >= s2Delay || (ctx.ignoredOrScreenOff && sinceStage1Min >= 1)) {
             return EscalationDecision(
                 stage = EscalationStage.STAGE_2_AUDIO_VIBRATE,
                 shouldLaunchTakeover = true,

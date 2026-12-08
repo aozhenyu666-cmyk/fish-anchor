@@ -66,6 +66,9 @@ object GeminiLiveProbe {
     }
 
     fun resolveCurrentDayPhase(app: Context, nowMs: Long = System.currentTimeMillis()): io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayPhase {
+        if (YumaoPrefs.isForceStudyOverrideActive(app, nowMs)) {
+            return io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayPhase.ACTIVE_FLOW
+        }
         val tz = TimeZone.getTimeZone("Asia/Shanghai")
         val cal = Calendar.getInstance(tz).apply { timeInMillis = nowMs }
         val logicalDay = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayLifecycleEngine.logicalDayKey(nowMs)
@@ -147,8 +150,8 @@ object GeminiLiveProbe {
 • 上几棒决定：$recentDecisions
 • 本次诉求场景：$scenarioLine
 
-请直接给结论，并在回复末单独输出 1 行供语锚自动收割：
-【语锚调度】模式=专注(或网课互斥/残血/外出/放风/封账) | 放行=无(或 应用名:时长m) | 焦点=12字以内动作 | 拉回=时长m | 验收=结束后1句追问 | 明日=可选明早第1步
+请直接给结论，并在你回复末尾另起一行输出语锚可收割指令（切勿在示例外原样照抄占位符）：
+格式约定：以左中括号「语锚调度」开头，后接 模式=、放行=、焦点=（只填不超过12字的具体动作）、拉回=（分钟数）、验收=（一句追问）、明日=（可选）；如本轮带有挑战码，请加 码=原码（污染码请拒批）。
         """.trim()
     }
 

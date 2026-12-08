@@ -212,8 +212,7 @@ object RelayQueueAndNegotiator {
 ${queueLines.joinToString("\n")}
 • 客观底座：学习${studyM}m | AI${aiM}m(Live${s.liveMin}m) | 灰区${greyM}m | 放风余${s.breakBankMin}m$extra
 
-请输出「接下来 2~3 小时可执行的 15m 接力切片清单（含名称/时长/允许App/交付标准）」，并在文末附 1 行：
-【语锚调度】模式=专注 | 放行=无 | 焦点=12字以内首步 | 拉回=15m | 验收=结束后验证问题
+请输出「接下来 2~3 小时可执行的 15m 接力切片清单（含名称/时长/允许App/交付标准）」，并在文末单起一行附「语锚调度」正式定稿指令（包含 模式、放行、焦点、拉回、验收 五项键值对，竖线分隔）。
                 """.trim()
             }
             ContextRouterKind.VERIFY_15M -> {
@@ -230,8 +229,7 @@ ${queueLines.joinToString("\n")}
 $challengeLine
 • 当日实测：学习${studyM}m | 娱乐${entM}m | 放风余${s.breakBankMin}m$extra
 
-我已随本单附带（或贴入）刚才的现场截图/实做记录。请直接验收：1) 是否真推进而非假动作；2) 只给下个 15m 的唯一微步；若挑战码为 TAINTED 请当场拒绝放水。
-【语锚调度】模式=专注 | 放行=无 | 焦点=下一15m微步 | 拉回=15m | 验收=一句具体追问
+我已随本单附带（或贴入）刚才的现场截图/实做记录。请直接验收：1) 是否真推进而非假动作；2) 只给下个 15m 的唯一微步；若挑战码为 TAINTED 请当场拒绝放水。并在末尾单起一行附「语锚调度」回执（务必含 模式、焦点、拉回、验收 与 码=原挑战码 键值对，用竖线分隔）。
                 """.trim()
             }
             ContextRouterKind.CAMPAIGN_HILL -> {

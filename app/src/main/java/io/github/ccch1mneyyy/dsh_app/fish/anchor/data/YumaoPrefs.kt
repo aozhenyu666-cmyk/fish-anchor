@@ -815,15 +815,28 @@ object YumaoPrefs {
 
     // ==================== V12 24h Day Lifecycle, Gemini Auto-Dispatch & Emergency Quotas ====================
 
-    fun pinnedFocusAnchor12(context: Context): String =
-        prefs(context).getString("v12_pinned_focus_12", "").orEmpty()
-
-    fun setPinnedFocusAnchor12(context: Context, anchor: String) {
-        prefs(context).edit().putString("v12_pinned_focus_12", anchor.trim().take(12)).apply()
+    fun pinnedFocusAnchor12(context: Context): String {
+        val raw = prefs(context).getString("v12_pinned_focus_12", "").orEmpty()
+        val clean = GeminiBridgeParser.sanitizeCorruptedAnchor(raw)
+        if (clean != raw) {
+            prefs(context).edit().putString("v12_pinned_focus_12", clean).apply()
+        }
+        return clean
     }
 
-    fun activeDynamicContractJson(context: Context): String =
-        prefs(context).getString("v12_active_dispatch_json", "").orEmpty()
+    fun setPinnedFocusAnchor12(context: Context, anchor: String) {
+        val clean = GeminiBridgeParser.sanitizeCorruptedAnchor(anchor)
+        prefs(context).edit().putString("v12_pinned_focus_12", clean).apply()
+    }
+
+    fun activeDynamicContractJson(context: Context): String {
+        val raw = prefs(context).getString("v12_active_dispatch_json", "").orEmpty()
+        if (raw.isNotBlank() && GeminiBridgeParser.decodeDispatchOrder(raw) == null) {
+            prefs(context).edit().putString("v12_active_dispatch_json", "").apply()
+            return ""
+        }
+        return raw
+    }
 
     fun setActiveDynamicContractJson(context: Context, json: String) {
         prefs(context).edit().putString("v12_active_dispatch_json", json).apply()
@@ -1195,5 +1208,24 @@ object YumaoPrefs {
         val idx = cur.indexOfFirst { it.campaignId == meta.campaignId }
         if (idx >= 0) cur[idx] = meta else cur.add(0, meta)
         saveCampaignHillMetaList(context, cur)
+    }
+
+    // ==================== V13.1 Wartime Study Override & Fast-Test Escalation ====================
+
+    fun forceStudyOverrideUntilWallMs(context: Context): Long =
+        prefs(context).getLong("v131_force_study_until_ms", 0L)
+
+    fun setForceStudyOverrideUntilWallMs(context: Context, wallMs: Long) {
+        prefs(context).edit().putLong("v131_force_study_until_ms", wallMs.coerceAtLeast(0L)).apply()
+    }
+
+    fun isForceStudyOverrideActive(context: Context, nowMs: Long = System.currentTimeMillis()): Boolean =
+        forceStudyOverrideUntilWallMs(context) > nowMs
+
+    fun fastTestEscalationEnabled(context: Context): Boolean =
+        prefs(context).getBoolean("v131_fast_test_esc", false)
+
+    fun setFastTestEscalationEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean("v131_fast_test_esc", enabled).apply()
     }
 }

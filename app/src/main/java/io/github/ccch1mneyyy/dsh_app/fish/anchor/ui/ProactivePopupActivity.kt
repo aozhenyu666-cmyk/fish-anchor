@@ -268,6 +268,7 @@ class ProactivePopupActivity : Activity() {
     override fun onResume() {
         super.onResume()
         io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorA11yService.ownUiResumed = true
+        io.github.ccch1mneyyy.dsh_app.fish.anchor.overlay.WindowOverlayGuard.dismissCapsule()
         if (appliedThemeSig != ClaudeTheme.activeThemeSignature(this)) {
             recreate()
             return
@@ -290,6 +291,7 @@ class ProactivePopupActivity : Activity() {
     override fun onPause() {
         runCatching { nfcAdapter?.disableReaderMode(this) }
         io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorA11yService.ownUiResumed = false
+        io.github.ccch1mneyyy.dsh_app.fish.anchor.overlay.WindowOverlayGuard.showOrUpdateCapsule(this)
         super.onPause()
     }
 
@@ -526,7 +528,7 @@ class ProactivePopupActivity : Activity() {
         YumaoPrefs.setLastPopupDispatchedWallMs(this, 0L)
         YumaoPrefs.clearEscalationState(this, now)
         RefreezeAlarmReceiver.cancelEscalationTick(this)
-        if (escalationStageLevel > 0) {
+        if (escalationStageLevel > 0 || YumaoPrefs.microBlockEndWallMs(this) <= now) {
             RefreezeAlarmReceiver.scheduleStillWorkingCheckAlarm(
                 this,
                 YumaoPrefs.pinnedFocusAnchor12(this).ifBlank { card.title },
@@ -1280,10 +1282,10 @@ class ProactivePopupActivity : Activity() {
                 if (!passed) {
                     showErrorFeedback(feedback)
                 } else {
-                    markAccountabilityFulfilled()
                     if (launchMicroAfter) {
                         MicroBlockService.startOrResume(this@ProactivePopupActivity, 20, answer.take(24))
                     }
+                    markAccountabilityFulfilled()
                     RefreezeAlarmReceiver.scheduleNextProactivePopup(this@ProactivePopupActivity)
                     Toast.makeText(this@ProactivePopupActivity, feedback, Toast.LENGTH_LONG).show()
                     authorizedExit = true

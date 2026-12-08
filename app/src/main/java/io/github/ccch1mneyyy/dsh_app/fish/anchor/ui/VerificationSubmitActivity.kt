@@ -438,6 +438,7 @@ class VerificationSubmitActivity : Activity() {
     override fun onResume() {
         super.onResume()
         AnchorA11yService.ownUiResumed = true
+        WindowOverlayGuard.dismissCapsule()
         WindowOverlayGuard.dismissInterceptOverlays()
         if (appliedThemeSig != ClaudeTheme.activeThemeSignature(this)) {
             recreate()
@@ -446,6 +447,7 @@ class VerificationSubmitActivity : Activity() {
 
     override fun onPause() {
         AnchorA11yService.ownUiResumed = false
+        WindowOverlayGuard.showOrUpdateCapsule(this)
         super.onPause()
     }
 

@@ -74,6 +74,11 @@ object ClaudeTheme {
     fun dp(context: Context, value: Int): Int =
         (value * context.resources.displayMetrics.density + 0.5f).toInt()
 
+    fun statusBarHeightPx(context: Context): Int {
+        val resId = context.resources.getIdentifier("status_bar_height", "dimen", "android")
+        return if (resId > 0) context.resources.getDimensionPixelSize(resId) else dp(context, 24)
+    }
+
     // Porcelain Light Surface Tokens
     fun bgColor(dark: Boolean): Int = Color.parseColor(currentVariant.canvasMid)
     fun canvasGradientDrawable(): Drawable = PorcelainCanvasDrawable(
@@ -209,26 +214,22 @@ object ClaudeTheme {
     }
 
     /**
-     * True 5-layer Physical Glazed Porcelain Card Drawable:
-     * 1) Soft contact + mid + ambient shadow layering
-     * 2) Subtle top-to-bottom porcelain glaze gradient
-     * 3) Crisp 0.75dp neutral porcelain hairline
-     * 4) Top 1.5dp pure white inner specular highlight arc (top-lit ceramic rim)
-     * 5) Bottom 1dp warm-cool dark inner bevel (2mm physical plate thickness)
+     * Physical Glazed Porcelain Card Drawable (strictly bounded inside View bounds -> zero card overlap):
+     * 1) Subtle top-to-bottom porcelain glaze gradient
+     * 2) Optional crisp 2.5dp top accent rim clipped inside card radius
+     * 3) Top 1.5dp pure white inner specular highlight arc & 1dp bottom ceramic bevel
+     * 4) Crisp 0.85dp neutral porcelain hairline
      */
     class PorcelainCardDrawable(
         private val density: Float,
         private val cornerDp: Int = 22,
         private val topColor: Int,
         private val botColor: Int,
-        private val hairlineArgb: Int = Color.argb(20, 24, 28, 38),
+        private val hairlineArgb: Int = Color.argb(24, 24, 28, 38),
         private val ambientTintArgb: Int = Color.argb(14, 20, 26, 40),
         private val topAccentColor: Int = Color.TRANSPARENT,
     ) : Drawable() {
         private val rPx = cornerDp * density
-        private val shadowP1 = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val shadowP2 = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val shadowP3 = Paint(Paint.ANTI_ALIAS_FLAG)
         private val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val topAccentPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = topAccentColor
@@ -241,7 +242,7 @@ object ClaudeTheme {
         private val botBevelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = (1.1f * density).coerceAtLeast(1f)
-            color = Color.argb(26, 22, 26, 38)
+            color = Color.argb(24, 22, 26, 38)
         }
         private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
@@ -249,28 +250,18 @@ object ClaudeTheme {
             color = hairlineArgb
         }
         private val bodyRect = RectF()
-        private val shadowRect1 = RectF()
-        private val shadowRect2 = RectF()
-        private val shadowRect3 = RectF()
         private val topArcRect = RectF()
         private val botArcRect = RectF()
         private val clipPath = Path()
 
         override fun onBoundsChange(bounds: Rect) {
             super.onBoundsChange(bounds)
-            bodyRect.set(bounds.left.toFloat(), bounds.top.toFloat(), bounds.right.toFloat(), bounds.bottom.toFloat())
+            val inset = 0.5f * density
+            bodyRect.set(bounds.left + inset, bounds.top + inset, bounds.right - inset, bounds.bottom - inset)
             bodyPaint.shader = LinearGradient(
                 0f, bodyRect.top, 0f, bodyRect.bottom,
                 topColor, botColor, Shader.TileMode.CLAMP,
             )
-            val s3 = 6f * density
-            shadowRect3.set(bodyRect.left - 1.5f * density, bodyRect.top + 3f * density, bodyRect.right + 1.5f * density, bodyRect.bottom + s3)
-            shadowP3.color = ambientTintArgb
-            shadowRect2.set(bodyRect.left - 0.5f * density, bodyRect.top + 1.5f * density, bodyRect.right + 0.5f * density, bodyRect.bottom + 3f * density)
-            shadowP2.color = Color.argb(18, 20, 25, 38)
-            shadowRect1.set(bodyRect.left, bodyRect.top + 0.8f * density, bodyRect.right, bodyRect.bottom + 1.4f * density)
-            shadowP1.color = Color.argb(22, 20, 25, 38)
-
             clipPath.reset()
             clipPath.addRoundRect(bodyRect, rPx, rPx, Path.Direction.CW)
             topArcRect.set(bodyRect.left + 0.7f * density, bodyRect.top + 0.8f * density, bodyRect.right - 0.7f * density, bodyRect.bottom - 1f * density)
@@ -278,12 +269,7 @@ object ClaudeTheme {
         }
 
         override fun draw(canvas: Canvas) {
-            // Layers 1-3: Ambient spread + mid elevation + crisp contact shadow
-            canvas.drawRoundRect(shadowRect3, rPx + 2f * density, rPx + 2f * density, shadowP3)
-            canvas.drawRoundRect(shadowRect2, rPx + 0.5f * density, rPx + 0.5f * density, shadowP2)
-            canvas.drawRoundRect(shadowRect1, rPx, rPx, shadowP1)
-
-            // Main glazed ceramic body + clipped inner 1.5dp top highlight & 1dp bottom bevel
+            // Glazed ceramic body strictly inside bounds + clipped inner 1.5dp top highlight & 1dp bottom bevel
             canvas.save()
             canvas.clipPath(clipPath)
             canvas.drawRect(bodyRect, bodyPaint)
@@ -300,7 +286,7 @@ object ClaudeTheme {
             canvas.restore()
             canvas.restore()
 
-            // Crisp hairline outer rim
+            // Crisp hairline outer rim inside bounds
             canvas.drawRoundRect(bodyRect, rPx, rPx, rimPaint)
         }
 
@@ -402,13 +388,13 @@ object ClaudeTheme {
         topAccentColor: Int = Color.TRANSPARENT,
     ): LinearLayout = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
-        clipChildren = false
-        clipToPadding = false
+        clipChildren = true
+        clipToPadding = true
         background = porcelainPhysicalDrawable(context, tintedMist = tintedMist, cornerDp = 22, topAccentColor = topAccentColor)
-        elevation = dp(context, 4).toFloat()
+        elevation = dp(context, 2).toFloat()
         if (Build.VERSION.SDK_INT >= 28) {
-            outlineAmbientShadowColor = Color.argb(34, 20, 24, 36)
-            outlineSpotShadowColor = Color.argb(42, 20, 24, 36)
+            outlineAmbientShadowColor = Color.argb(22, 20, 24, 36)
+            outlineSpotShadowColor = Color.argb(28, 20, 24, 36)
         }
         val p = dp(context, 16)
         setPadding(p, p, p, p)
@@ -416,7 +402,7 @@ object ClaudeTheme {
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT,
         ).apply {
-            bottomMargin = dp(context, 13)
+            bottomMargin = dp(context, 16)
         }
     }
 
@@ -476,13 +462,13 @@ object ClaudeTheme {
 
     fun makePorcelainCard(context: Context, tintedMist: Boolean = false): LinearLayout = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
-        clipChildren = false
-        clipToPadding = false
+        clipChildren = true
+        clipToPadding = true
         background = porcelainPhysicalDrawable(context, tintedMist = tintedMist, cornerDp = 22)
-        elevation = dp(context, 3).toFloat()
+        elevation = dp(context, 2).toFloat()
         if (Build.VERSION.SDK_INT >= 28) {
-            outlineAmbientShadowColor = Color.argb(34, 20, 24, 36)
-            outlineSpotShadowColor = Color.argb(42, 20, 24, 36)
+            outlineAmbientShadowColor = Color.argb(22, 20, 24, 36)
+            outlineSpotShadowColor = Color.argb(28, 20, 24, 36)
         }
         val p = dp(context, 16)
         setPadding(p, p, p, p)
@@ -490,7 +476,7 @@ object ClaudeTheme {
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT,
         ).apply {
-            bottomMargin = dp(context, 13)
+            bottomMargin = dp(context, 16)
         }
     }
 
@@ -697,12 +683,17 @@ object ClaudeTheme {
 
     fun makeGhostChip(context: Context, dark: Boolean, label: String, onClick: () -> Unit): TextView = TextView(context).apply {
         text = label
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+        maxLines = 1
+        setSingleLine(true)
+        ellipsize = android.text.TextUtils.TruncateAt.END
+        includeFontPadding = false
+        minHeight = dp(context, 34)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
         typeface = thickTitleTypeface()
         setTextColor(inkPrimary(dark))
         val rippleTint = rippleTintColor(dark)
         background = buttonBackground(context, softPillColor(dark), rippleTint, radiusDp = 999)
-        setPadding(dp(context, 12), dp(context, 6), dp(context, 12), dp(context, 6))
+        setPadding(dp(context, 10), dp(context, 7), dp(context, 10), dp(context, 7))
         isClickable = true
         isFocusable = true
         gravity = Gravity.CENTER
@@ -845,11 +836,15 @@ object ClaudeTheme {
 
     fun makePillBadge(context: Context, dark: Boolean, label: String, color: Int = terracotta()): TextView = TextView(context).apply {
         text = label
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+        maxLines = 1
+        setSingleLine(true)
+        ellipsize = android.text.TextUtils.TruncateAt.END
+        includeFontPadding = false
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
         typeface = thickTitleTypeface()
         setTextColor(color)
         background = badgeDrawable(context, color, dark)
-        setPadding(dp(context, 10), dp(context, 4), dp(context, 10), dp(context, 4))
+        setPadding(dp(context, 9), dp(context, 4), dp(context, 9), dp(context, 4))
         gravity = Gravity.CENTER
     }
 
@@ -870,35 +865,50 @@ object ClaudeTheme {
         val dark = isDark(context)
         text = label
         isAllCaps = false
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+        maxLines = 1
+        ellipsize = android.text.TextUtils.TruncateAt.END
+        gravity = Gravity.CENTER
+        minHeight = dp(context, 44)
+        minimumHeight = dp(context, 44)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
         typeface = thickTitleTypeface()
         setTextColor(primaryCtaInk(dark))
         stateListAnimator = null
         background = buttonBackground(context, primaryCtaFill(dark), primaryCtaPressed(dark))
         MotionKit.attachSpringPress(this, 0.97f)
-        val pv = dp(context, 12)
-        val ph = dp(context, 14)
+        val pv = dp(context, 10)
+        val ph = dp(context, 12)
         setPadding(ph, pv, ph, pv)
     }
 
     fun makeInkButton(context: Context, dark: Boolean, label: String): Button = Button(context).apply {
         text = label
         isAllCaps = false
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+        maxLines = 1
+        ellipsize = android.text.TextUtils.TruncateAt.END
+        gravity = Gravity.CENTER
+        minHeight = dp(context, 44)
+        minimumHeight = dp(context, 44)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
         typeface = thickTitleTypeface()
         setTextColor(primaryCtaInk(dark))
         stateListAnimator = null
         background = buttonBackground(context, primaryCtaFill(dark), primaryCtaPressed(dark))
         MotionKit.attachSpringPress(this, 0.97f)
-        val pv = dp(context, 12)
-        val ph = dp(context, 14)
+        val pv = dp(context, 10)
+        val ph = dp(context, 12)
         setPadding(ph, pv, ph, pv)
     }
 
     fun makeStoneButton(context: Context, dark: Boolean, label: String): Button = Button(context).apply {
         text = label
         isAllCaps = false
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+        maxLines = 1
+        ellipsize = android.text.TextUtils.TruncateAt.END
+        gravity = Gravity.CENTER
+        minHeight = dp(context, 44)
+        minimumHeight = dp(context, 44)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
         typeface = thickTitleTypeface()
         setTextColor(inkPrimary(dark))
         stateListAnimator = null

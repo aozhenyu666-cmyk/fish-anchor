@@ -139,6 +139,7 @@ class ToolHubActivity : Activity() {
     override fun onResume() {
         super.onResume()
         AnchorA11yService.ownUiResumed = true
+        io.github.ccch1mneyyy.dsh_app.fish.anchor.overlay.WindowOverlayGuard.dismissCapsule()
         if (appliedThemeSig != ClaudeTheme.activeThemeSignature(this)) {
             recreate()
             return
@@ -154,6 +155,7 @@ class ToolHubActivity : Activity() {
 
     override fun onPause() {
         AnchorA11yService.ownUiResumed = false
+        io.github.ccch1mneyyy.dsh_app.fish.anchor.overlay.WindowOverlayGuard.showOrUpdateCapsule(this)
         super.onPause()
     }
 

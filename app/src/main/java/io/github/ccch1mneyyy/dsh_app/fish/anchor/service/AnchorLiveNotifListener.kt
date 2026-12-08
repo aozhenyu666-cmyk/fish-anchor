@@ -60,6 +60,7 @@ class AnchorLiveNotifListener : NotificationListenerService() {
         var contentPi: PendingIntent? = null
         var screenSharePi: PendingIntent? = null
         var mutePi: PendingIntent? = null
+        val rawSnapshot = ArrayList<String>()
 
         for (sbn in list) {
             val pkg = sbn.packageName?.trim().orEmpty()
@@ -89,6 +90,9 @@ class AnchorLiveNotifListener : NotificationListenerService() {
                 isScreenShareLiveUpdateExtra = isScreenShareExtra,
                 callIsVideoExtra = isVideoExtra,
             )
+            rawSnapshot.add(
+                "$pkg | ch=${channelId.orEmpty()} | ongoing=$isOngoing | title=${title.orEmpty().take(28)} | text=${text.orEmpty().take(36)} | acts=${actionTitles.joinToString("/")} | parsedLive=${sig.liveActive}",
+            )
             if (sig.liveActive) {
                 foundLive = true
                 foundScreenShare = foundScreenShare || sig.screenShareActive
@@ -107,6 +111,7 @@ class AnchorLiveNotifListener : NotificationListenerService() {
             }
         }
 
+        lastGeminiNotifRawDetails = rawSnapshot
         if (foundLive) {
             liveNotificationActive = true
             notifScreenShareActive = foundScreenShare
@@ -141,6 +146,8 @@ class AnchorLiveNotifListener : NotificationListenerService() {
         @Volatile var activeMediaPkg: String = ""
             private set
         @Volatile var activeMediaTitle: String = ""
+            private set
+        @Volatile var lastGeminiNotifRawDetails: List<String> = emptyList()
             private set
 
         fun hasScreenShareAction(): Boolean = liveScreenShareActionIntent != null
