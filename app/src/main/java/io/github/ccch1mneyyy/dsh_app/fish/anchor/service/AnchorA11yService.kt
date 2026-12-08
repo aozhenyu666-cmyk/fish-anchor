@@ -726,6 +726,11 @@ class AnchorA11yService : AccessibilityService() {
         @Volatile var watchdogAlive: Boolean = false
         @Volatile var lastWatchdogTickMs: Long = 0L
 
+        val GUIDED_VISION_COMPONENT = ComponentName(
+            "com.google.android.apps.bard",
+            "com.google.android.apps.bard.shellapp.VisualInterpreterShortcutActivity",
+        )
+
         fun isEnabledInSettings(context: Context): Boolean {
             if (instance != null) return true
             val enabled = Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
@@ -746,41 +751,70 @@ class AnchorA11yService : AccessibilityService() {
         }.getOrDefault(emptyList())
 
         /**
-         * 1-Tap Guided Vision ("随行视界") / Gemini Live Launcher:
-         * 1) Taps the SystemUI Accessibility Button node if detected on screen (e.g. showing "关").
-         * 2) Launches registered `accessibility_button_targets` Gemini/Bard component if accessible.
-         * 3) Falls back to `ACTION_VOICE_COMMAND` or Gemini App directly + arms 25s connecting grace.
+         * Screenless 1-Tap Guided Vision ("随行视界") / Gemini Live Launcher:
+         * 1) If already in SCREEN_SHARE mode with voice Live online (without share yet), fire notification "屏幕" PendingIntent.
+         * 2) If Live is already active, jump losslessly via notification contentIntent.
+         * 3) Launch `VisualInterpreterShortcutActivity` directly (system accessibility shortcut target) without needing on-screen button!
+         * 4) Fallback to tapping the SystemUI Accessibility Button bounds if visible, then VOICE_COMMAND / Gemini App.
          */
         fun triggerGuidedVisionShortcut(context: Context): Pair<Boolean, String> {
             val app = context.applicationContext ?: context
             YumaoPrefs.armConnectingProtectWindow(app, 25)
+
+            if (YumaoPrefs.companionMode(app) == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.CompanionMode.SCREEN_SHARE &&
+                AnchorLiveNotifListener.liveNotificationActive &&
+                !AnchorLiveNotifListener.notifScreenShareActive &&
+                AnchorLiveNotifListener.triggerNotificationScreenShare()
+            ) {
+                return true to "Live 已在线 · 已直触发通知栏「共享屏幕」"
+            }
+
+            if (AnchorLiveNotifListener.liveNotificationActive && AnchorLiveNotifListener.triggerReturnToActiveLive()) {
+                return true to "已无损切回进行中的 Gemini Live"
+            }
+
+            // Screenless direct Intent launch using real Android 16 accessibility shortcut component
+            val targets = resolveAccessibilityButtonTargets(app)
+            val geminiTarget = targets.firstOrNull {
+                it.contains("bard", true) || it.contains("googlequicksearchbox", true) || it.contains("随行")
+            }
+            val cn = geminiTarget?.takeIf { it.contains('/') }?.let { ComponentName.unflattenFromString(it) }
+                ?: GUIDED_VISION_COMPONENT
+
+            val launchedWithCategory = runCatching {
+                app.startActivity(
+                    Intent(Intent.ACTION_MAIN).apply {
+                        addCategory("android.intent.category.ACCESSIBILITY_SHORTCUT_TARGET")
+                        component = cn
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    },
+                )
+                true
+            }.getOrDefault(false)
+            if (launchedWithCategory) {
+                return true to "已一键直启「随行视界 / Gemini Live」"
+            }
+
+            val launchedDirect = runCatching {
+                app.startActivity(
+                    Intent().apply {
+                        component = cn
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    },
+                )
+                true
+            }.getOrDefault(false)
+            if (launchedDirect) {
+                return true to "已一键直启「随行视界 / Gemini Live」"
+            }
+
+            // Fallback: tap on-screen SystemUI Accessibility Button if visible
             val svc = instance
             val bounds = guidedVisionButtonBounds
             if (svc != null && bounds != null && !bounds.isEmpty && guidedVisionButtonState != GuidedVisionButtonState.ACTIVE_ON) {
                 val tapped = svc.dispatchTapPoint(bounds.exactCenterX(), bounds.exactCenterY())
                 if (tapped) {
                     return true to "已触发左侧「随行视界」无障碍悬浮按钮"
-                }
-            }
-
-            // Try registered accessibility_button_targets component
-            val targets = resolveAccessibilityButtonTargets(app)
-            val geminiTarget = targets.firstOrNull {
-                it.contains("bard", true) || it.contains("googlequicksearchbox", true) || it.contains("随行")
-            }
-            if (geminiTarget != null && geminiTarget.contains('/')) {
-                val cn = ComponentName.unflattenFromString(geminiTarget)
-                if (cn != null) {
-                    val launched = runCatching {
-                        app.startActivity(
-                            Intent().apply {
-                                component = cn
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            },
-                        )
-                        true
-                    }.getOrDefault(false)
-                    if (launched) return true to "已直连「随行视界」系统快捷入口"
                 }
             }
 
@@ -796,6 +830,15 @@ class AnchorA11yService : AccessibilityService() {
             if (voiceLaunched) return true to "已唤起系统语音 / Gemini Live 入口"
 
             return GeminiLiveProbe.copyContextAndLaunchGemini(app, extraScenario = "请求开启 Gemini Live / 随行视界")
+        }
+
+        fun triggerScreenShareNow(context: Context): Pair<Boolean, String> {
+            val app = context.applicationContext ?: context
+            YumaoPrefs.armConnectingProtectWindow(app, 25)
+            if (AnchorLiveNotifListener.triggerNotificationScreenShare()) {
+                return true to "已通过通知底层一键触发「共享屏幕」"
+            }
+            return triggerGuidedVisionShortcut(app)
         }
     }
 }

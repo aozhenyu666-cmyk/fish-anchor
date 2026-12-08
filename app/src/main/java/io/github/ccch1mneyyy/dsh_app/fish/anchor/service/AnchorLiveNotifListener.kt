@@ -1,20 +1,24 @@
 package io.github.ccch1mneyyy.dsh_app.fish.anchor.service
 
 import android.app.Notification
+import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
 import android.media.MediaMetadata
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
+import android.os.Build
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiNotifSignalParser
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
 
 /**
  * NotificationListenerService powering:
- * 1) Ongoing Gemini / Google Voice Live notifications;
- * 2) Zero-extra-permission `MediaSessionManager.getActiveSessions` query for Option A audio mutual exclusion.
+ * 1) Ongoing Gemini / Google Voice Live notifications (`convmode_notification_channel_id` + hidden extras);
+ * 2) Direct PendingIntent remote control for Screen Share ("屏幕") & returning to active Live;
+ * 3) Zero-extra-permission `MediaSessionManager.getActiveSessions` query for Option A audio mutual exclusion.
  */
 class AnchorLiveNotifListener : NotificationListenerService() {
     override fun onListenerConnected() {
@@ -25,7 +29,7 @@ class AnchorLiveNotifListener : NotificationListenerService() {
 
     override fun onListenerDisconnected() {
         connected = false
-        liveNotificationActive = false
+        clearLiveState()
         activeMediaPkg = ""
         activeMediaTitle = ""
         super.onListenerDisconnected()
@@ -39,25 +43,81 @@ class AnchorLiveNotifListener : NotificationListenerService() {
         refreshFromActive()
     }
 
+    private fun clearLiveState() {
+        liveNotificationActive = false
+        notifScreenShareActive = false
+        notifCameraActive = false
+        liveContentIntent = null
+        liveScreenShareActionIntent = null
+        liveMuteActionIntent = null
+    }
+
     private fun refreshFromActive() {
         val list = runCatching { activeNotifications }.getOrNull().orEmpty()
-        var found = false
+        var foundLive = false
+        var foundScreenShare = false
+        var foundCamera = false
+        var contentPi: PendingIntent? = null
+        var screenSharePi: PendingIntent? = null
+        var mutePi: PendingIntent? = null
+
         for (sbn in list) {
-            val pkg = sbn.packageName ?: continue
-            if (pkg != ProtectedAppPolicy.GEMINI_PACKAGE && pkg != ProtectedAppPolicy.GOOGLE_LIVE_HOST_PACKAGE) {
+            val pkg = sbn.packageName?.trim().orEmpty()
+            if (pkg !in ProtectedAppPolicy.GEMINI_PACKAGES) {
                 continue
             }
             val n = sbn.notification ?: continue
-            val isOngoing = (n.flags and Notification.FLAG_ONGOING_EVENT) != 0
-            val title = n.extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
-            val text = n.extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
-            val joined = "$title $text".lowercase()
-            if (isOngoing && (joined.contains("live") || joined.contains("通话") || joined.contains("语音") || joined.contains("正在"))) {
-                found = true
-                break
+            val isOngoing = sbn.isOngoing ||
+                (n.flags and (Notification.FLAG_ONGOING_EVENT or Notification.FLAG_FOREGROUND_SERVICE)) != 0
+            val channelId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) n.channelId else null
+            val extras = n.extras
+            val title = extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()
+            val text = extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString()
+            val actions = n.actions.orEmpty()
+            val actionTitles = actions.mapNotNull { it.title?.toString() }
+            val isScreenShareExtra = extras?.getBoolean(GeminiNotifSignalParser.EXTRA_SCREEN_SHARE_LIVE_UPDATE, false) == true
+            val isVideoExtra = extras?.getBoolean(GeminiNotifSignalParser.EXTRA_CALL_IS_VIDEO, false) == true
+
+            val sig = GeminiNotifSignalParser.parse(
+                pkg = pkg,
+                channelId = channelId,
+                category = n.category,
+                isOngoing = isOngoing,
+                title = title,
+                text = text,
+                actionTitles = actionTitles,
+                isScreenShareLiveUpdateExtra = isScreenShareExtra,
+                callIsVideoExtra = isVideoExtra,
+            )
+            if (sig.liveActive) {
+                foundLive = true
+                foundScreenShare = foundScreenShare || sig.screenShareActive
+                foundCamera = foundCamera || sig.cameraActive
+                if (contentPi == null) contentPi = n.contentIntent
+                for (act in actions) {
+                    val actTitle = act.title?.toString()?.trim()?.lowercase().orEmpty()
+                    if (actTitle.isEmpty()) continue
+                    if (screenSharePi == null && (actTitle.contains("屏幕") || actTitle.contains("screen") || actTitle.contains("share"))) {
+                        screenSharePi = act.actionIntent
+                    }
+                    if (mutePi == null && (actTitle.contains("静音") || actTitle.contains("mute"))) {
+                        mutePi = act.actionIntent
+                    }
+                }
             }
         }
-        liveNotificationActive = found
+
+        if (foundLive) {
+            liveNotificationActive = true
+            notifScreenShareActive = foundScreenShare
+            notifCameraActive = foundCamera
+            liveContentIntent = contentPi
+            liveScreenShareActionIntent = screenSharePi
+            liveMuteActionIntent = mutePi
+        } else {
+            clearLiveState()
+        }
+
         val media = queryActivePlayingMedia(this)
         activeMediaPkg = media?.first.orEmpty()
         activeMediaTitle = media?.second.orEmpty()
@@ -68,10 +128,38 @@ class AnchorLiveNotifListener : NotificationListenerService() {
             private set
         @Volatile var liveNotificationActive: Boolean = false
             private set
+        @Volatile var notifScreenShareActive: Boolean = false
+            private set
+        @Volatile var notifCameraActive: Boolean = false
+            private set
+        @Volatile var liveContentIntent: PendingIntent? = null
+            private set
+        @Volatile var liveScreenShareActionIntent: PendingIntent? = null
+            private set
+        @Volatile var liveMuteActionIntent: PendingIntent? = null
+            private set
         @Volatile var activeMediaPkg: String = ""
             private set
         @Volatile var activeMediaTitle: String = ""
             private set
+
+        fun hasScreenShareAction(): Boolean = liveScreenShareActionIntent != null
+
+        fun triggerNotificationScreenShare(): Boolean {
+            val pi = liveScreenShareActionIntent ?: return false
+            return runCatching {
+                pi.send()
+                true
+            }.getOrDefault(false)
+        }
+
+        fun triggerReturnToActiveLive(): Boolean {
+            val pi = liveContentIntent ?: return false
+            return runCatching {
+                pi.send()
+                true
+            }.getOrDefault(false)
+        }
 
         fun isPermissionGranted(context: Context): Boolean {
             val flat = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners").orEmpty()

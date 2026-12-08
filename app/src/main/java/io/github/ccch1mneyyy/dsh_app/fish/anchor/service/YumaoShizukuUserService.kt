@@ -72,14 +72,14 @@ class YumaoShizukuUserService : Binder {
             echo "=== MEDIA_PROJECTION ==="
             dumpsys media_projection 2>/dev/null | head -n 80
             echo "=== DISPLAY_VIRTUAL ==="
-            dumpsys display 2>/dev/null | grep -i -E "VirtualDisplay|ownerPackageName|mDisplayState|DisplayDeviceInfo|MediaProjection|ScreenCapture|gemini|bard|quicksearchbox" | head -n 80
+            dumpsys display 2>/dev/null | grep -i -E "VirtualDisplay|ownerPackageName|mDisplayState|DisplayDeviceInfo|MediaProjection|ScreenCapture|ScreenRecorder|virtual:com\.google|gemini|bard|quicksearchbox" | head -n 80
             echo "=== CAMERA ==="
             dumpsys media.camera 2>/dev/null | head -n 140 | grep -i -E "Active Camera Clients|Client Package Name|Camera ID|Device .* is open|STATE_ACTIVE|bard|quicksearchbox" | head -n 40
             echo "=== AUDIO ==="
-            dumpsys audio 2>/dev/null | grep -i -E "REC_ACTIVE|AudioRecording|mode=MODE_IN|googlequicksearchbox|bard" | head -n 40
+            dumpsys audio 2>/dev/null | grep -i -E "REC_ACTIVE|AudioRecording|AudioTrack|state:started|USAGE_ASSISTANT|mode=MODE_IN|googlequicksearchbox|bard" | head -n 40
             echo "=== FGS ==="
-            dumpsys activity services com.google.android.googlequicksearchbox 2>/dev/null | grep -i -E "ServiceRecord|isForeground|foregroundServiceType|Live|Voice|Screen|Projection|Camera|Mic" | head -n 60
-            dumpsys activity services com.google.android.apps.bard 2>/dev/null | grep -i -E "ServiceRecord|isForeground|foregroundServiceType|Live|Voice|Screen|Projection|Camera|Mic" | head -n 40
+            dumpsys activity services com.google.android.googlequicksearchbox 2>/dev/null | grep -i -E "ServiceRecord|isForeground|foregroundServiceType|types=|foregroundNoti|convmode_notification_channel_id|LiveService|Live|Voice|Screen|Projection|Camera|Mic" | head -n 60
+            dumpsys activity services com.google.android.apps.bard 2>/dev/null | grep -i -E "ServiceRecord|isForeground|foregroundServiceType|types=|foregroundNoti|convmode_notification_channel_id|LiveService|Live|Voice|Screen|Projection|Camera|Mic" | head -n 40
             echo "=== APPOPS ==="
             for p in com.google.android.apps.bard com.google.android.googlequicksearchbox; do
               echo "=== ${'$'}p ==="

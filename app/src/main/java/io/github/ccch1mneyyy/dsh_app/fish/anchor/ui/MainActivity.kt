@@ -287,7 +287,7 @@ class MainActivity : Activity() {
                 io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GuidedVisionButtonState.ABSENT -> "待检出"
             }
             val mediaTag = if (hw.playingMediaTitle.isNotBlank()) " · 播《${hw.playingMediaTitle.take(10)}》" else ""
-            tv.text = "${eval.state.label} | $gvTag | 麦:${if (hw.effectiveMicOrVoice) "开" else "停"}$mediaTag"
+            tv.text = "${eval.state.label} | $gvTag | 麦:${if (hw.effectiveMicOrVoice) "开" else "停"} 屏:${if (hw.effectiveScreenShare) "开" else "停"}$mediaTag"
         }
         liveMinTvRef?.let { tv ->
             val passUntil = YumaoPrefs.tempUnfreezeUntilWallMs(this)
@@ -944,13 +944,18 @@ class MainActivity : Activity() {
                 val wave = LiveWaveformView(this).apply { setLiveActive(liveActive) }
                 liveWaveRef = wave
                 teleStrip.addView(wave, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(10) })
+                val kernelVal = when {
+                    hwSignals.shizukuKernelUsed && hwSignals.kernelSourceSummary.isNotBlank() -> hwSignals.kernelSourceSummary
+                    hwSignals.shizukuKernelUsed -> "在线"
+                    else -> "待"
+                }
                 val hwLine = listOf(
-                    "麦" to hwSignals.effectiveMicOrVoice,
-                    "屏" to hwSignals.effectiveScreenShare,
-                    "镜" to hwSignals.effectiveCamera,
-                    "视界" to AnchorA11yService.latestGuidedVisionOverlay,
-                    "核" to hwSignals.shizukuKernelUsed,
-                ).joinToString(" ") { (k, on) -> "$k:${if (on) "在线" else "待"}" }
+                    "麦" to if (hwSignals.effectiveMicOrVoice) "在线" else "待",
+                    "屏" to if (hwSignals.effectiveScreenShare) "在线" else "待",
+                    "镜" to if (hwSignals.effectiveCamera) "在线" else "待",
+                    "通" to if (hwSignals.notifLiveActive || hwSignals.notifScreenShareActive) "在线" else "待",
+                    "核" to kernelVal,
+                ).joinToString(" ") { (k, v) -> "$k:$v" }
                 val hwTv = ClaudeTheme.makeMutedText(this, false, "信号  $hwLine", 11f).apply {
                     setTextColor(ClaudeTheme.inkBody(false))
                 }

@@ -56,6 +56,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.WorkProfile
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorA11yService
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorLiveNotifListener
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.EntertainmentFreezeController
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.GeminiLiveProbe
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.LifeLedgerExporter
@@ -455,17 +456,29 @@ object WindowOverlayGuard {
             }
         }
 
-        val gvBadge = when (AnchorA11yService.guidedVisionButtonState) {
-            GuidedVisionButtonState.ACTIVE_ON -> "Live开"
-            GuidedVisionButtonState.READY_OFF -> "目前关"
-            GuidedVisionButtonState.ABSENT -> "随行"
+        val gvBadge = when {
+            AnchorLiveNotifListener.notifScreenShareActive -> "共享中"
+            AnchorA11yService.guidedVisionButtonState == GuidedVisionButtonState.ACTIVE_ON -> "Live开"
+            AnchorA11yService.guidedVisionButtonState == GuidedVisionButtonState.READY_OFF -> "目前关"
+            else -> "随行"
         }
+        val canDirectScreenShare = AnchorLiveNotifListener.liveNotificationActive &&
+            !AnchorLiveNotifListener.notifScreenShareActive &&
+            AnchorLiveNotifListener.hasScreenShareAction()
         val row1 = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
         row1.addView(
-            makeTile(R.drawable.ic_v10_live, PorcelainTokens.SIGNAL_SAGE, "唤起随行视界", gvBadge, "#EFF8F3") {
-                collapseDrawer()
-                val (_, msg) = AnchorA11yService.triggerGuidedVisionShortcut(app)
-                Toast.makeText(app, msg, Toast.LENGTH_SHORT).show()
+            if (canDirectScreenShare) {
+                makeTile(R.drawable.ic_v10_screen, PorcelainTokens.SIGNAL_SAGE, "一键共享屏幕", "直触", "#EFF8F3") {
+                    collapseDrawer()
+                    val (_, msg) = AnchorA11yService.triggerScreenShareNow(app)
+                    Toast.makeText(app, msg, Toast.LENGTH_SHORT).show()
+                }
+            } else {
+                makeTile(R.drawable.ic_v10_live, PorcelainTokens.SIGNAL_SAGE, "直启随行Live", gvBadge, "#EFF8F3") {
+                    collapseDrawer()
+                    val (_, msg) = AnchorA11yService.triggerGuidedVisionShortcut(app)
+                    Toast.makeText(app, msg, Toast.LENGTH_SHORT).show()
+                }
             },
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(ctx, 6) },
         )
@@ -871,10 +884,22 @@ object WindowOverlayGuard {
                 setPadding(0, dp(ctx, 10), 0, dp(ctx, 14))
             })
 
+            val canDirectShareFromCatchBack = mode == CompanionMode.SCREEN_SHARE &&
+                AnchorLiveNotifListener.liveNotificationActive &&
+                AnchorLiveNotifListener.hasScreenShareAction()
+            val primaryBtnLabel = if (canDirectShareFromCatchBack) {
+                "Live 在线 · 一键直开「共享屏幕」"
+            } else {
+                "一键直启「随行视界 / Gemini Live」"
+            }
             card.addView(
-                buildPorcelainBtn(ctx, "一键自动点开「随行视界 / Gemini Live」", PorcelainTokens.INK_PRIMARY, "#FFFFFF") {
+                buildPorcelainBtn(ctx, primaryBtnLabel, PorcelainTokens.INK_PRIMARY, "#FFFFFF") {
                     dismissGuardLockInternal()
-                    val (_, msg) = AnchorA11yService.triggerGuidedVisionShortcut(app)
+                    val (_, msg) = if (canDirectShareFromCatchBack) {
+                        AnchorA11yService.triggerScreenShareNow(app)
+                    } else {
+                        AnchorA11yService.triggerGuidedVisionShortcut(app)
+                    }
                     Toast.makeText(app, msg, Toast.LENGTH_SHORT).show()
                 },
                 LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 8) },

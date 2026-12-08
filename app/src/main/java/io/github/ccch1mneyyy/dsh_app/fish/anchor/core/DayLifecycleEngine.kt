@@ -177,11 +177,11 @@ object DayLifecycleEngine {
     ): LiveStateEvaluation {
         val cleanFront = frontPackage?.trim().orEmpty()
         val frontInGemini = cleanFront in ProtectedAppPolicy.GEMINI_PACKAGES
-        if (frontInGemini) {
-            return LiveStateEvaluation(LiveFrameworkState.TEXT_BRAIN_ACTIVE, "Gemini 文字主脑前台裁决中")
-        }
         if (liveSignalOnline) {
             return LiveStateEvaluation(LiveFrameworkState.LIVE_ONLINE, "随行视界 / Live 在线伴航")
+        }
+        if (frontInGemini) {
+            return LiveStateEvaluation(LiveFrameworkState.TEXT_BRAIN_ACTIVE, "Gemini 文字主脑前台裁决中")
         }
 
         val authorizedSet = HashSet<String>(studyWorkPackages.size + 2).apply {

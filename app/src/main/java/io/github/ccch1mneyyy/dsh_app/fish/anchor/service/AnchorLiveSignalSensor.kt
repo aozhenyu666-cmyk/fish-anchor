@@ -12,6 +12,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.Display
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ShizukuLiveDumpParser
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -29,19 +30,23 @@ data class HardwareLiveSignals(
     val a11yShareChip: Boolean = false,
     val a11yGeminiOverlay: Boolean = false,
     val notifLiveActive: Boolean = false,
+    val notifScreenShareActive: Boolean = false,
+    val notifCameraActive: Boolean = false,
     val kernelMicActive: Boolean = false,
     val kernelCameraActive: Boolean = false,
     val kernelScreenActive: Boolean = false,
+    val kernelFgsLiveActive: Boolean = false,
     val shizukuKernelUsed: Boolean = false,
+    val kernelSourceSummary: String = "",
 ) {
     val effectiveMicOrVoice: Boolean
-        get() = kernelMicActive || micRecording || voicePlayback || audioInComm || notifLiveActive || a11yGeminiOverlay
+        get() = kernelMicActive || kernelFgsLiveActive || micRecording || voicePlayback || audioInComm || notifLiveActive || a11yGeminiOverlay
 
     val effectiveScreenShare: Boolean
-        get() = kernelScreenActive || virtualDisplayActive || a11yShareChip
+        get() = kernelScreenActive || notifScreenShareActive || virtualDisplayActive || a11yShareChip
 
     val effectiveCamera: Boolean
-        get() = kernelCameraActive || (cameraBusy && (effectiveMicOrVoice || a11yGeminiOverlay))
+        get() = kernelCameraActive || notifCameraActive || (cameraBusy && (effectiveMicOrVoice || a11yGeminiOverlay))
 }
 
 /**
@@ -61,9 +66,12 @@ object AnchorLiveSignalSensor {
     @Volatile private var lastVoicePlaybackMs: Long = 0L
     @Volatile private var lastMediaAudioActiveMs: Long = 0L
     @Volatile private var lastShizukuProbeMs: Long = 0L
+    @Volatile private var lastShizukuSuccessMs: Long = 0L
     @Volatile private var kernelMic: Boolean = false
     @Volatile private var kernelCamera: Boolean = false
     @Volatile private var kernelScreen: Boolean = false
+    @Volatile private var kernelFgs: Boolean = false
+    @Volatile private var kernelSummary: String = ""
     @Volatile private var kernelAvailable: Boolean = false
 
     fun ensureWatchers(context: Context) {
@@ -177,7 +185,7 @@ object AnchorLiveSignalSensor {
             }
         }
 
-        val shizukuFresh = kernelAvailable && (now - lastShizukuProbeMs <= 30_000L)
+        val shizukuFresh = kernelAvailable && lastShizukuSuccessMs > 0L && (now - lastShizukuSuccessMs <= 35_000L)
         return HardwareLiveSignals(
             micRecording = micRec,
             voicePlayback = voicePlay,
@@ -191,10 +199,14 @@ object AnchorLiveSignalSensor {
             a11yShareChip = AnchorA11yService.latestShareChipActive,
             a11yGeminiOverlay = AnchorA11yService.latestGeminiFloatingLive,
             notifLiveActive = AnchorLiveNotifListener.liveNotificationActive,
+            notifScreenShareActive = AnchorLiveNotifListener.notifScreenShareActive,
+            notifCameraActive = AnchorLiveNotifListener.notifCameraActive,
             kernelMicActive = if (shizukuFresh) kernelMic else false,
             kernelCameraActive = if (shizukuFresh) kernelCamera else false,
             kernelScreenActive = if (shizukuFresh) kernelScreen else false,
+            kernelFgsLiveActive = if (shizukuFresh) kernelFgs else false,
             shizukuKernelUsed = shizukuFresh,
+            kernelSourceSummary = if (shizukuFresh) kernelSummary else "",
         )
     }
 
@@ -202,27 +214,55 @@ object AnchorLiveSignalSensor {
         val (ready, _) = ShizukuProbeClient.checkStatus()
         if (!ready) {
             kernelAvailable = false
+            kernelFgs = false
+            kernelSummary = ""
             return
         }
+        val (rawDump, _) = ShizukuProbeClient.probeRaw(app)
+        if (!rawDump.isNullOrBlank()) {
+            val parsed = ShizukuLiveDumpParser.parse(rawDump)
+            if (parsed.available) {
+                kernelAvailable = true
+                kernelMic = parsed.micRunning
+                kernelCamera = parsed.cameraRunning
+                kernelScreen = parsed.screenRunning
+                kernelFgs = parsed.fgsLiveRunning
+                kernelSummary = parsed.sourceSummary
+                lastShizukuSuccessMs = System.currentTimeMillis()
+                return
+            }
+        }
+
+        // Fallback to raw `cmd appops get` if composite UserService probe returned empty
         val pkgs = listOf(ProtectedAppPolicy.GEMINI_PACKAGE, ProtectedAppPolicy.GOOGLE_LIVE_HOST_PACKAGE)
         var mic = false
         var cam = false
         var proj = false
+        var anyOk = false
         for (p in pkgs) {
             val cmd = "cmd appops get $p RECORD_AUDIO CAMERA PROJECT_MEDIA 2>/dev/null"
             val (out, _) = ShizukuProbeClient.runShellCommand(app, cmd)
             if (out != null) {
-                kernelAvailable = true
+                anyOk = true
                 out.lines().forEach { line ->
-                    val hasRunning = line.contains("running", ignoreCase = true)
+                    val low = line.lowercase()
+                    val hasRunning = !low.contains("duration=") &&
+                        !low.contains("rejecttime=") &&
+                        Regex("\\brunning\\b", RegexOption.IGNORE_CASE).containsMatchIn(line)
                     if (hasRunning && line.contains("RECORD_AUDIO")) mic = true
                     if (hasRunning && line.contains("CAMERA")) cam = true
                     if (hasRunning && line.contains("PROJECT_MEDIA")) proj = true
                 }
             }
         }
-        kernelMic = mic
-        kernelCamera = cam
-        kernelScreen = proj
+        kernelAvailable = anyOk
+        if (anyOk) {
+            kernelMic = mic
+            kernelCamera = cam
+            kernelScreen = proj
+            kernelFgs = false
+            kernelSummary = if (mic || cam || proj) "appops" else ""
+            lastShizukuSuccessMs = System.currentTimeMillis()
+        }
     }
 }
