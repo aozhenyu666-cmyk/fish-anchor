@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>语锚 · Porcelain Cockpit</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <main id="page-content" class="stack"></main>
+  </div>
+
+  <!-- Floating Bottom Pill Dock + Detached Command Orb -->
+  <nav class="floating-dock-wrap" aria-label="主导航">
+    <div class="dock-pill">
+      <button type="button" class="dock-tab active" data-tab="now">
+        <span class="dock-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="9"></circle>
+            <polyline points="12 7 12 12 15.5 14"></polyline>
+          </svg>
+        </span>
+        <span>此刻</span>
+      </button>
+      <button type="button" class="dock-tab" data-tab="archive">
+        <span class="dock-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="4" y="12" width="3.5" height="7" rx="1"></rect>
+            <rect x="10.25" y="7" width="3.5" height="12" rx="1"></rect>
+            <rect x="16.5" y="4" width="3.5" height="15" rx="1"></rect>
+          </svg>
+        </span>
+        <span>档案</span>
+      </button>
+      <button type="button" class="dock-tab" data-tab="shield">
+        <span class="dock-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3l7 3v5c0 5-3.2 8.5-7 10-3.8-1.5-7-5-7-10V6l7-3z"></path>
+            <polyline points="9.2 12.2 11.2 14.2 15 10.4"></polyline>
+          </svg>
+        </span>
+        <span>防线</span>
+      </button>
+    </div>
+    <button type="button" id="cmd-orb" class="cmd-orb" aria-label="打开全局调度面板">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M18 3a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3H6a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3V6a3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3h12a3 3 0 0 0 3-3 3 3 0 0 0-3-3z"></path>
+      </svg>
+    </button>
+  </nav>
+
+  <!-- Modal / Drawer Layer -->
+  <div id="sheet-backdrop" class="sheet-backdrop hidden" role="dialog" aria-modal="true">
+    <div id="sheet-panel" class="sheet-panel">
+      <div class="sheet-handle"></div>
+      <div id="sheet-body"></div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

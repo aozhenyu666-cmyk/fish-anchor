@@ -570,10 +570,10 @@ object YumaoPrefs {
     }
 
     fun floatingCapsuleEnabled(context: Context): Boolean =
-        prefs(context).getBoolean("floating_capsule_enabled_v9", true)
+        prefs(context).getBoolean("floating_capsule_enabled_v14", false)
 
     fun setFloatingCapsuleEnabled(context: Context, enabled: Boolean) {
-        prefs(context).edit().putBoolean("floating_capsule_enabled_v9", enabled).apply()
+        prefs(context).edit().putBoolean("floating_capsule_enabled_v14", enabled).apply()
     }
 
     fun liveCompanionEnabled(context: Context): Boolean =
@@ -1228,4 +1228,120 @@ object YumaoPrefs {
     fun setFastTestEscalationEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean("v131_fast_test_esc", enabled).apply()
     }
+
+    // ==================== V14 Hard Live Enforcer, Deep Harvester & Cooldowns ====================
+
+    fun strictLiveGuardEnabled(context: Context): Boolean =
+        prefs(context).getBoolean("v14_strict_live_guard", true)
+
+    fun setStrictLiveGuardEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean("v14_strict_live_guard", enabled).apply()
+    }
+
+    fun liveGateGraceSec(context: Context): Int =
+        prefs(context).getInt("v14_live_gate_grace_sec", 5).coerceIn(1, 30)
+
+    fun setLiveGateGraceSec(context: Context, sec: Int) {
+        prefs(context).edit().putInt("v14_live_gate_grace_sec", sec.coerceIn(1, 30)).apply()
+    }
+
+    fun liveGuardEnforceWeChat(context: Context): Boolean =
+        prefs(context).getBoolean("v14_live_enforce_wechat", true)
+
+    fun setLiveGuardEnforceWeChat(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean("v14_live_enforce_wechat", enabled).apply()
+    }
+
+    fun liveGuardEnforceStudy(context: Context): Boolean =
+        prefs(context).getBoolean("v14_live_enforce_study", true)
+
+    fun setLiveGuardEnforceStudy(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean("v14_live_enforce_study", enabled).apply()
+    }
+
+    fun liveManualCloseTimestamps(context: Context): List<Long> {
+        val raw = prefs(context).getString("v14_live_close_ts_json", null) ?: return emptyList()
+        val parsed = runCatching { AnchorJson.parse(raw) as? List<*> }.getOrNull() ?: return emptyList()
+        return parsed.mapNotNull { (it as? Number)?.toLong() }
+    }
+
+    fun setLiveManualCloseTimestamps(context: Context, list: List<Long>) {
+        prefs(context).edit().putString("v14_live_close_ts_json", AnchorJson.encode(list.takeLast(20))).apply()
+    }
+
+    fun liveCooldownUntilWallMs(context: Context): Long =
+        prefs(context).getLong("v14_live_cooldown_until_ms", 0L)
+
+    fun setLiveCooldownUntilWallMs(context: Context, wallMs: Long) {
+        prefs(context).edit().putLong("v14_live_cooldown_until_ms", wallMs.coerceAtLeast(0L)).apply()
+    }
+
+    fun lastLiveAuditBriefNote(context: Context): String =
+        prefs(context).getString("v14_live_audit_note", "").orEmpty()
+
+    fun setLastLiveAuditBriefNote(context: Context, note: String) {
+        prefs(context).edit().putString("v14_live_audit_note", note.trim().take(160)).apply()
+    }
+
+    fun textBriefGraceUntilWallMs(context: Context): Long =
+        prefs(context).getLong("v14_text_brief_grace_until_ms", 0L)
+
+    fun armTextBriefGraceWindow(context: Context, seconds: Int = 90) {
+        val until = System.currentTimeMillis() + seconds.coerceIn(15, 300) * 1000L
+        prefs(context).edit().putLong("v14_text_brief_grace_until_ms", until).apply()
+    }
+
+    fun setLastHarvestedSnapshot(
+        context: Context,
+        rawText: String,
+        charCount: Int,
+        orderJson: String,
+        nowMs: Long = System.currentTimeMillis(),
+    ) {
+        prefs(context).edit()
+            .putString("v14_harvest_raw_text", rawText.take(600))
+            .putInt("v14_harvest_char_count", charCount.coerceAtLeast(0))
+            .putString("v14_harvest_order_json", orderJson)
+            .putLong("v14_harvest_at_ms", nowMs)
+            .apply()
+    }
+
+    fun lastHarvestedRawText(context: Context): String =
+        prefs(context).getString("v14_harvest_raw_text", "").orEmpty()
+
+    fun lastHarvestedCharCount(context: Context): Int =
+        prefs(context).getInt("v14_harvest_char_count", 0).coerceAtLeast(0)
+
+    fun lastHarvestedOrderJson(context: Context): String =
+        prefs(context).getString("v14_harvest_order_json", "").orEmpty()
+
+    fun lastHarvestedAtWallMs(context: Context): Long =
+        prefs(context).getLong("v14_harvest_at_ms", 0L)
+
+    fun clearLastHarvestedSnapshot(context: Context) {
+        prefs(context).edit()
+            .putString("v14_harvest_raw_text", "")
+            .putString("v14_harvest_order_json", "")
+            .apply()
+    }
+
+    fun lastShizukuKeepaliveAppliedMs(context: Context): Long =
+        prefs(context).getLong("v14_shizuku_keepalive_ms", 0L)
+
+    fun setLastShizukuKeepaliveAppliedMs(context: Context, ms: Long) {
+        prefs(context).edit().putLong("v14_shizuku_keepalive_ms", ms).apply()
+    }
+
+    fun pendingTierCooldownUntilWallMs(context: Context): Long =
+        prefs(context).getLong("v14_pending_tier_cd_ms", 0L)
+
+    fun setPendingTierCooldown(context: Context, untilWallMs: Long, summary: String) {
+        prefs(context).edit()
+            .putLong("v14_pending_tier_cd_ms", untilWallMs.coerceAtLeast(0L))
+            .putString("v14_pending_tier_summary", summary.take(120))
+            .apply()
+    }
+
+    fun pendingTierCooldownSummary(context: Context): String =
+        prefs(context).getString("v14_pending_tier_summary", "").orEmpty()
 }

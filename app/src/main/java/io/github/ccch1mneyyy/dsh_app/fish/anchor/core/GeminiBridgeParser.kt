@@ -120,15 +120,100 @@ object GeminiBridgeParser {
         return clean.take(12)
     }
 
+    fun stripMarkdownNoise(raw: String): String =
+        raw.replace("**", "")
+            .replace("__", "")
+            .replace("`", "")
+            .trim()
+            .trimStart('>', '•', '*', '-')
+            .replace(Regex("^\\d{1,2}[.、)]\\s*"), "")
+            .trim()
+
+    private fun extractDispatchPayloadsMultiLine(rawText: String): List<String> {
+        val cleanedLines = rawText.lineSequence().map { stripMarkdownNoise(it) }.toList()
+        val results = ArrayList<String>()
+        var i = 0
+        while (i < cleanedLines.size) {
+            val line = cleanedLines[i]
+            val m = DISPATCH_LINE_RE.find(line)
+            if (m != null) {
+                val firstPart = m.groupValues[1].trim()
+                val looksCompleteSingleLine = firstPart.contains("|") || firstPart.contains("｜")
+                if (looksCompleteSingleLine) {
+                    results.add(firstPart)
+                } else {
+                    val buf = ArrayList<String>()
+                    if (firstPart.isNotEmpty() && !firstPart.all { it == '】' || it == ':' || it == '：' }) {
+                        buf.add(firstPart)
+                    }
+                    var j = i + 1
+                    while (j < cleanedLines.size && j <= i + 8) {
+                        val sub = cleanedLines[j]
+                        if (sub.isEmpty()) break
+                        val normSub = sub.replace('：', ':')
+                        val isField = Regex("^(模式|mode|放行|allow|焦点|锚点|focus|拉回|pullback|验收|verify|明日|明日起点|tomorrow|码|挑战码|code)\\s*[=:：]", RegexOption.IGNORE_CASE).containsMatchIn(normSub)
+                        if (isField) {
+                            buf.add(sub)
+                            j++
+                        } else {
+                            break
+                        }
+                    }
+                    if (buf.isNotEmpty()) {
+                        results.add(buf.joinToString(" | "))
+                        i = (j - 1).coerceAtLeast(i)
+                    } else if (firstPart.isNotEmpty()) {
+                        results.add(firstPart)
+                    }
+                }
+            }
+            i++
+        }
+        return results
+    }
+
+    fun extractLatestGeminiNaturalReply(rawScreenText: String): String {
+        val uiChrome = setOf(
+            "向 gemini 提问", "向gemini提问", "ask gemini", "gemini 可能会犯错",
+            "gemini can make mistakes", "开启实时对话", "随行视界", "新对话", "new chat",
+            "复制", "分享", "好", "不好", "重新生成", "listen", "microphone",
+        )
+        val filtered = ArrayList<String>()
+        var inOutgoingBrief = false
+        for (raw in rawScreenText.lineSequence()) {
+            val line = stripMarkdownNoise(raw)
+            if (line.isEmpty()) {
+                inOutgoingBrief = false
+                continue
+            }
+            val low = line.lowercase()
+            if (line.startsWith("【语锚 V12 调度现场") || line.startsWith("【语锚定向")) {
+                inOutgoingBrief = true
+                continue
+            }
+            if (inOutgoingBrief) {
+                if (line.startsWith("格式约定") || line.startsWith("请直接给结论")) {
+                    inOutgoingBrief = false
+                }
+                continue
+            }
+            if (uiChrome.any { low == it || low.startsWith("gemini 可能会犯错") }) continue
+            if (line.length < 4 && !line.any { it.isDigit() }) continue
+            if (isTemplatePlaceholderLine(line)) continue
+            filtered.add(line)
+        }
+        if (filtered.isEmpty()) return ""
+        return filtered.takeLast(8).joinToString("\n").take(420)
+    }
+
     fun parseDispatchOrder(
         rawText: String,
         nowWallMs: Long = System.currentTimeMillis(),
     ): GeminiDispatchOrder? {
-        val matches = DISPATCH_LINE_RE.findAll(rawText.trim())
-            .filter { !isTemplatePlaceholderLine(it.groupValues[1]) }
-            .toList()
+        val matches = extractDispatchPayloadsMultiLine(rawText.trim())
+            .filter { !isTemplatePlaceholderLine(it) }
         if (matches.isEmpty()) return null
-        val payload = matches.last().groupValues[1].trim()
+        val payload = matches.last().trim()
         if (payload.isEmpty() || isTemplatePlaceholderLine(payload)) return null
 
         var mode = "专注"

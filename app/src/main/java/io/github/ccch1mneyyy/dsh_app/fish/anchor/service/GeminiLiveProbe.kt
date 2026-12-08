@@ -128,6 +128,7 @@ object GeminiLiveProbe {
         val liveMin = YumaoPrefs.todayLiveOnlineSec(app) / 60
         val anchor = YumaoPrefs.pinnedFocusAnchor12(app).ifBlank { camp.tomorrowFirstStep.take(12) }.ifBlank { "待定" }
         val recentDecisions = YumaoPrefs.recentGeminiDecisionSummaries(app).joinToString("；").ifBlank { "今日首轮" }
+        val liveAudit = YumaoPrefs.lastLiveAuditBriefNote(app).trim()
         val scenarioLine = extraScenario.trim().take(80).ifBlank { "常规调度对齐" }
         val unlockCount = runCatching { UsageStatsCollector.queryTodayUnlockCountSync(app) }.getOrDefault(0)
         val top3 = usage?.topApps?.take(3)?.joinToString(" · ") { "${it.appLabel} ${it.foregroundMin}m" }.orEmpty()
@@ -143,9 +144,10 @@ object GeminiLiveProbe {
             "\n• 💻 电脑端实测：正事 ${pc.workMinutes.toInt()}m | 娱乐 ${pc.entertainmentMinutes.toInt()}m | 当前 ${pc.activeApp.ifBlank { "待机" }} | 拦截 ${pc.blocksTriggered}次"
         } else ""
         val extraTelemetryRow = if (telemetryLine.isNotBlank()) "\n• 📱 手机节律：$telemetryLine" else ""
+        val liveAuditRow = if (liveAudit.isNotBlank()) "\n• 🛡️ 伴航异动：$liveAudit" else ""
         return """
 【语锚 V12 调度现场 ($logicalDay · ${phase.label} · ${camp.energyMode.label})】
-• 客观4栏用时：学习${studyMin}m | Gemini共脑${aiMin}m(Live${liveMin}m) | 灰区${greyMin}m | 娱乐${entMin}m | 放风余${YumaoPrefs.breakBankBalanceMin(app)}m$extraTelemetryRow$pcLine
+• 客观4栏用时：学习${studyMin}m | Gemini共脑${aiMin}m(Live${liveMin}m) | 灰区${greyMin}m | 娱乐${entMin}m | 放风余${YumaoPrefs.breakBankBalanceMin(app)}m$extraTelemetryRow$liveAuditRow$pcLine
 • 当前12字焦点：$anchor ｜ 明早默认起手：${camp.tomorrowFirstStep.ifBlank { "待定" }}
 • 上几棒决定：$recentDecisions
 • 本次诉求场景：$scenarioLine

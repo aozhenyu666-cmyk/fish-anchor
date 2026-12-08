@@ -253,4 +253,47 @@ object ShizukuProbeClient {
         lastStatus = "shizuku_probe_failed"
         return null to "shizuku_probe_failed"
     }
+
+    /**
+     * V14 OS Keepalive Policy (X-KeepAlive / Service-Keeper pattern):
+     * Grants battery Doze exemption, active standby bucket, and persistent background/mic AppOps
+     * to Google Live host, Gemini App, and FishAnchor itself via Shizuku without Root.
+     */
+    fun applyLiveKeepalivePolicy(
+        context: Context,
+        onDone: ((Boolean, String) -> Unit)? = null,
+    ) {
+        val app = context.applicationContext ?: context
+        val (ready, code) = checkStatus()
+        if (!ready) {
+            val msg = if (code == "shizuku_offline") "Shizuku 未启动，暂无法注入防杀保活" else "Shizuku 未授权"
+            onDone?.invoke(false, msg)
+            return
+        }
+        val pkgs = listOf(
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy.GOOGLE_LIVE_HOST_PACKAGE,
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy.GEMINI_PACKAGE,
+            app.packageName,
+        ).distinct()
+        val script = buildString {
+            for (p in pkgs) {
+                append("dumpsys deviceidle whitelist +$p >/dev/null 2>&1 || true; ")
+                append("am set-standby-bucket $p active >/dev/null 2>&1 || true; ")
+                append("cmd appops set $p RUN_IN_BACKGROUND allow >/dev/null 2>&1 || true; ")
+                append("cmd appops set $p RUN_ANY_IN_BACKGROUND allow >/dev/null 2>&1 || true; ")
+                append("cmd appops set $p RECORD_AUDIO allow >/dev/null 2>&1 || true; ")
+                append("cmd appops set $p WAKE_LOCK allow >/dev/null 2>&1 || true; ")
+            }
+            append("echo KEEPALIVE_OK")
+        }
+        Thread({
+            val (out, detail) = runShellCommand(app, script)
+            val ok = out != null && out.contains("KEEPALIVE_OK")
+            if (ok) {
+                io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs.setLastShizukuKeepaliveAppliedMs(app, System.currentTimeMillis())
+            }
+            val msg = if (ok) "已通过 Shizuku 注入防杀/Doze白名单/常驻麦权限 (3 宿主)" else "保活注入未生效 ($detail)"
+            onDone?.invoke(ok, msg)
+        }, "YumaoLiveKeepalive").start()
+    }
 }

@@ -103,6 +103,30 @@ object AnchorLiveSignalSensor {
     @Volatile private var kernelAvailable: Boolean = false
     @Volatile private var lastHardwareActiveWallMs: Long = 0L
     @Volatile private var firstNotifOnlyWallMs: Long = 0L
+    @Volatile private var lastRecordingDropWallMs: Long = 0L
+    @Volatile private var wasRecordingActive: Boolean = false
+    @Volatile private var lastUrgentProbeMs: Long = 0L
+    @Volatile private var lastMediaPlayingObserved: Boolean = false
+    @Volatile private var mediaPausedAtWallMs: Long = 0L
+
+    fun mediaPausedAtMs(): Long = mediaPausedAtWallMs
+
+    fun triggerUrgentProbe(context: Context) {
+        val now = System.currentTimeMillis()
+        if (now - lastUrgentProbeMs < 1_500L) return
+        lastUrgentProbeMs = now
+        val app = context.applicationContext ?: context
+        if (shizukuProbeInFlight.compareAndSet(false, true)) {
+            lastShizukuProbeMs = now
+            shizukuExec.execute {
+                try {
+                    probeShizukuAppOps(app)
+                } finally {
+                    shizukuProbeInFlight.set(false)
+                }
+            }
+        }
+    }
 
     fun ensureWatchers(context: Context) {
         if (!registered.compareAndSet(false, true)) return
@@ -146,6 +170,26 @@ object AnchorLiveSignalSensor {
                     },
                     main,
                 )
+                am?.registerAudioRecordingCallback(
+                    object : AudioManager.AudioRecordingCallback() {
+                        override fun onRecordingConfigChanged(configs: MutableList<AudioRecordingConfiguration>?) {
+                            val activeNow = !configs.isNullOrEmpty()
+                            val nowCb = System.currentTimeMillis()
+                            if (activeNow) {
+                                wasRecordingActive = true
+                                lastRecordingDropWallMs = 0L
+                            } else if (wasRecordingActive) {
+                                wasRecordingActive = false
+                                lastRecordingDropWallMs = nowCb
+                                kernelMic = false
+                                lastVoicePlaybackMs = 0L
+                                triggerUrgentProbe(app)
+                                AnchorA11yService.onInstantLiveDrop(app)
+                            }
+                        }
+                    },
+                    main,
+                )
             }
         }
     }
@@ -181,6 +225,13 @@ object AnchorLiveSignalSensor {
         val playingPkg = mediaSession?.first ?: AnchorLiveNotifListener.activeMediaPkg
         val playingTitle = mediaSession?.second ?: AnchorLiveNotifListener.activeMediaTitle
         val mediaAudioActive = liveMediaActiveNow || playingPkg.isNotEmpty() || (now - lastMediaAudioActiveMs) <= 4_000L
+        if (mediaAudioActive) {
+            lastMediaPlayingObserved = true
+            mediaPausedAtWallMs = 0L
+        } else if (lastMediaPlayingObserved) {
+            lastMediaPlayingObserved = false
+            mediaPausedAtWallMs = now
+        }
 
         val liveVoiceActiveNow = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && am != null) {
             runCatching {
@@ -204,7 +255,8 @@ object AnchorLiveSignalSensor {
             }
         }.getOrDefault(false)
 
-        if (now - lastShizukuProbeMs >= 10_000L && shizukuProbeInFlight.compareAndSet(false, true)) {
+        val shizukuIntervalMs = if (io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs.strictLiveGuardEnabled(app)) 4_000L else 10_000L
+        if (now - lastShizukuProbeMs >= shizukuIntervalMs && shizukuProbeInFlight.compareAndSet(false, true)) {
             lastShizukuProbeMs = now
             shizukuExec.execute {
                 try {
@@ -240,6 +292,7 @@ object AnchorLiveSignalSensor {
         val idleNoHwSec = if (!hwAny && firstNotifOnlyWallMs > 0L && now >= firstNotifOnlyWallMs) {
             ((now - firstNotifOnlyWallMs) / 1000L).toInt()
         } else 0
+        val recordingDropObserved = lastRecordingDropWallMs > 0L && (now - lastRecordingDropWallMs) in 0L..12_000L
 
         val truth = LiveTruthArbiter.resolveHardwareVerifiedLive(
             kernelMicActive = effKernelMic,
@@ -259,6 +312,7 @@ object AnchorLiveSignalSensor {
             notifCameraActive = AnchorLiveNotifListener.notifCameraActive,
             guidedVisionButtonState = gvState,
             idleWithoutHardwareSec = idleNoHwSec,
+            recordingDropObserved = recordingDropObserved,
         )
 
         return HardwareLiveSignals(

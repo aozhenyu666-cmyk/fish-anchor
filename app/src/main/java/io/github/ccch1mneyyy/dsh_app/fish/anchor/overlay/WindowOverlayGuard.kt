@@ -1026,57 +1026,26 @@ object WindowOverlayGuard {
                 }
             }.getOrDefault("三方应用")
 
-            card.addView(makeHeaderBlock(ctx, R.drawable.ic_v10_shield, PorcelainTokens.ACCENT_SAPPHIRE, "新应用智能分诊 · $catHint", "如何定位「$appLabel」？"))
+            card.addView(makeHeaderBlock(ctx, R.drawable.ic_v10_shield, PorcelainTokens.ACCENT_SAPPHIRE, "三方应用防溜号拦截 · $catHint", "「$appLabel」暂未列入可用白名单"))
             card.addView(TextView(ctx).apply {
-                text = "包名：$targetPkg\n未归类应用不再一刀切误锁。请花 1 秒定性，之后全天自动按规矩执行："
+                text = "包名：$targetPkg\n已禁用弹窗内一键加白名单防冲动逃避。如需放行，请私下进「语锚 → 防线 → 私下分层名单」设置（专注期调整 15 分钟后生效）。"
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
                 setTextColor(Color.parseColor(PorcelainTokens.INK_SECONDARY))
                 setPadding(0, dp(ctx, 8), 0, dp(ctx, 12))
             })
 
             card.addView(
-                buildPorcelainBtn(ctx, "免疫：输入法 / 系统辅助（第 0 层永不锁）", "#EFF8F3", PorcelainTokens.SIGNAL_SAGE) {
-                    val next = (YumaoPrefs.extraSafePackages(app) + targetPkg).distinct()
-                    YumaoPrefs.setExtraSafePackages(app, next)
+                buildPorcelainBtn(ctx, "找 Gemini 临时批放行（1 轮有效，不可改永久名单）", PorcelainTokens.INK_PRIMARY, "#FFFFFF") {
                     dismissGuardLockInternal()
-                    Toast.makeText(app, "已将 $appLabel 加入第0层永久免疫", Toast.LENGTH_SHORT).show()
+                    YumaoPrefs.armTextBriefGraceWindow(app, 90)
+                    GeminiLiveProbe.copyContextAndLaunchGemini(app, "申请临时使用未归类应用 $appLabel ($targetPkg)")
                 },
-                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 7) },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 8) },
             )
             card.addView(
-                buildPorcelainBtn(ctx, "一类：学习 / 工作正事白名单（随时可用）", "#EEF3FC", PorcelainTokens.ACCENT_SAPPHIRE) {
-                    val next = (YumaoPrefs.studyToolPackages(app) + targetPkg).distinct()
-                    YumaoPrefs.setStudyToolPackages(app, next)
-                    dismissGuardLockInternal()
-                    Toast.makeText(app, "已将 $appLabel 加入一类学习白名单", Toast.LENGTH_SHORT).show()
-                },
-                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 7) },
-            )
-            val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
-            row.addView(
-                buildPorcelainBtn(ctx, "二类：生活限时", "#FFFFFF", PorcelainTokens.INK_PRIMARY) {
-                    val next = (YumaoPrefs.lifeUtilityPackages(app) + targetPkg).distinct()
-                    YumaoPrefs.setLifeUtilityPackages(app, next)
-                    dismissGuardLockInternal()
-                    showUtilityTimedPassOverlay(app, targetPkg, appLabel)
-                },
-                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(ctx, 6) },
-            )
-            row.addView(
-                buildPorcelainBtn(ctx, "三类：纯娱乐红区", "#FDF1EC", PorcelainTokens.SIGNAL_VERMILION) {
-                    val next = (YumaoPrefs.blacklistPackages(app) + targetPkg).distinct()
-                    YumaoPrefs.setBlacklistPackages(app, next)
+                buildPorcelainBtn(ctx, "先不用了，直接回桌面", "#F4F5F8", PorcelainTokens.INK_SECONDARY) {
                     dismissGuardLockInternal()
                     goHome(app)
-                    Toast.makeText(app, "已归为三类红区并拦回桌面", Toast.LENGTH_SHORT).show()
-                },
-                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
-            )
-            card.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 7) })
-            card.addView(
-                buildPorcelainBtn(ctx, "找 Gemini 临时批放行（归类前先用一下）", PorcelainTokens.INK_PRIMARY, "#FFFFFF") {
-                    dismissGuardLockInternal()
-                    GeminiLiveProbe.copyContextAndLaunchGemini(app, "申请临时使用未归类应用 $appLabel ($targetPkg)")
                 },
             )
         }
@@ -1639,7 +1608,7 @@ object WindowOverlayGuard {
         }
     }
 
-    private fun applyHarvestedOrder(app: Context, order: GeminiDispatchOrder) {
+    fun applyHarvestedOrder(app: Context, order: GeminiDispatchOrder) {
         val db = YumaoDb.get(app)
         YumaoPrefs.setLastHarvestedOrderHash(app, order.hashSignature())
         AnchorA11yService.pendingHarvestedOrder = null

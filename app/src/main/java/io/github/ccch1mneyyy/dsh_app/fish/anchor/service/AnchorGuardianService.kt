@@ -74,7 +74,7 @@ class AnchorGuardianService : Service() {
             if (interactive && YumaoPrefs.floatingCapsuleEnabled(this@AnchorGuardianService)) {
                 WindowOverlayGuard.showOrUpdateCapsule(this@AnchorGuardianService)
             }
-            if (interactive && YumaoPrefs.liveCompanionEnabled(this@AnchorGuardianService)) {
+            if (YumaoPrefs.liveCompanionEnabled(this@AnchorGuardianService) || YumaoPrefs.strictLiveGuardEnabled(this@AnchorGuardianService)) {
                 bgExec.execute { runLiveHeartbeatTick(System.currentTimeMillis()) }
             }
             main.postDelayed(this, LIVE_TICK_INTERVAL_MS)
@@ -82,6 +82,22 @@ class AnchorGuardianService : Service() {
     }
 
     private fun runLiveHeartbeatTick(now: Long) {
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val wl = if (pm?.isInteractive == false && YumaoPrefs.todayLiveOnlineSec(this) > 0) {
+            runCatching {
+                pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "FishAnchor:LiveBeat").apply {
+                    acquire(3_000L)
+                }
+            }.getOrNull()
+        } else null
+        try {
+            runLiveHeartbeatTickInner(now)
+        } finally {
+            runCatching { if (wl != null && wl.isHeld) wl.release() }
+        }
+    }
+
+    private fun runLiveHeartbeatTickInner(now: Long) {
         val (hw, eval) = GeminiLiveProbe.resolveLiveEvaluationSync(this, AnchorA11yService.latestFrontPackage, now)
         val liveOn = hw.effectiveMicOrVoice || hw.effectiveScreenShare || hw.effectiveCamera || AnchorA11yService.latestGuidedVisionOverlay
         val inGeminiText = eval.state == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LiveFrameworkState.TEXT_BRAIN_ACTIVE

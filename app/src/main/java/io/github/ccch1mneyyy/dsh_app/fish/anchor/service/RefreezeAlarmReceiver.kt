@@ -127,31 +127,29 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                 }
                 val pm = app.getSystemService(Context.POWER_SERVICE) as? PowerManager
                 val interactive = pm?.isInteractive ?: true
+                triggerGentleChimeAndVibrate(app)
+                val verifyIntent = Intent(app, io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.VerificationSubmitActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                }
                 if (wasActive && interactive) {
-                    if (WindowOverlayGuard.canRenderOverlay(app)) {
-                        WindowOverlayGuard.showNextStepRelayOverlay(
-                            app,
-                            completedLabel = label,
-                            rewardMin = reward,
-                        )
-                    } else {
-                        ProactivePushRouter.dispatchSmartPush(
-                            app,
-                            triggerReasonOverride = "专注完工入账 +${reward}m（余 ${newBal}m）！现场领放风或续下一局",
-                            forceStage = FeaturePushStage.BREAK_BANK_VAULT,
-                            depositBonusMin = reward,
-                        )
-                    }
+                    runCatching { app.startActivity(verifyIntent) }
+                        .onFailure {
+                            postPopupNotification(
+                                app,
+                                "⏰ 15m 切片到点：$label（+${reward}m）",
+                                "立刻交 1 张截图或 1 句进展完成硬验收。",
+                                verifyIntent,
+                            )
+                        }
                 } else {
                     if (wasActive) {
                         YumaoPrefs.setPendingFeatureStage(app, FeaturePushStage.BREAK_BANK_VAULT.code)
                     }
-                    triggerGentleChimeAndVibrate(app)
-                    postNotification(
+                    postPopupNotification(
                         app,
-                        NOTIF_MICRO_DONE_ID,
                         "⏰ 催命哨到点：$label（+${reward}m 存款）",
-                        "当前放风余额 ${newBal}m｜解锁或点击通知立即领放风/续下一局。",
+                        "点击全屏进入 15m 硬验收或领放风（余 ${newBal}m）。",
+                        verifyIntent,
                     )
                 }
             }
@@ -805,6 +803,7 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                 android.app.Notification.Builder(context)
             }
             builder.setSmallIcon(R.drawable.ic_stat_live)
+                .setCategory(android.app.Notification.CATEGORY_ALARM)
                 .setContentTitle(title)
                 .setContentText(text)
                 .setStyle(android.app.Notification.BigTextStyle().bigText(text))

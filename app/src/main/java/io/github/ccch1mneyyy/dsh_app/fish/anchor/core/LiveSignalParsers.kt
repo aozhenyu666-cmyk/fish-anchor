@@ -338,6 +338,7 @@ object LiveTruthArbiter {
         notifCameraActive: Boolean,
         guidedVisionButtonState: GuidedVisionButtonState,
         idleWithoutHardwareSec: Int,
+        recordingDropObserved: Boolean = false,
     ): LiveTruthVerdict {
         val hwAudio = kernelMicActive || micRecording || voicePlayback || audioInComm
         val hwScreen = kernelScreenActive || virtualDisplayActive || a11yShareChip
@@ -345,6 +346,15 @@ object LiveTruthArbiter {
         val hasSoftResidual = notifLiveActive || kernelFgsLiveActive || notifScreenShareActive || notifCameraActive
 
         if (!hwAudio && !hwScreen && !hwCamera) {
+            if (recordingDropObserved && idleWithoutHardwareSec >= 3) {
+                return LiveTruthVerdict(
+                    liveOnline = false,
+                    screenShareOnline = false,
+                    cameraOnline = false,
+                    ghostNotificationSuspected = hasSoftResidual,
+                    diagnosticReason = "录音通道已中断且无硬信号，3秒内确认手动关闭/离线",
+                )
+            }
             if (guidedVisionButtonState == GuidedVisionButtonState.READY_OFF) {
                 return LiveTruthVerdict(
                     liveOnline = false,

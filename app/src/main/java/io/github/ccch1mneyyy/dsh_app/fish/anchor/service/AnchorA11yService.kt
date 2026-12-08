@@ -29,11 +29,15 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiBridgeParser
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiDispatchOrder
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GuidedVisionButtonState
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.InterceptCircuitBreaker
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LiveEnforcerConfig
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LiveFrameworkState
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LiveGateContext
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LivePresenceEnforcerEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.overlay.WindowOverlayGuard
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.LiveEnforcerGateActivity
 
 /**
  * V12 Hardened Single Active Arbiter Foreground Accessibility Guard:
@@ -62,6 +66,8 @@ class AnchorA11yService : AccessibilityService() {
     @Volatile private var lastTaintWarnedCode: String = ""
     @Volatile private var lastEmptyChatNudgeWallMs: Long = 0L
     @Volatile private var scheduledEscalationForAnchorMs: Long = 0L
+    @Volatile private var prevHwLiveOnlineForStrikes: Boolean = false
+    @Volatile private var lastGateLaunchWallMs: Long = 0L
 
     private val arbiterWatchdog = object : Runnable {
         override fun run() {
@@ -155,11 +161,15 @@ class AnchorA11yService : AccessibilityService() {
                 main.postDelayed({ tryAutoFillPendingGeminiBrief(app) }, 900L)
             }
 
-            // Exiting Gemini -> trigger Option A confirm sheet if fresh 【语锚调度】 was harvested
-            if (prevFront in ProtectedAppPolicy.GEMINI_PACKAGES && pkg !in ProtectedAppPolicy.GEMINI_PACKAGES && pkg != app.packageName) {
-                val pending = pendingHarvestedOrder
-                if (pending != null && pending.hashSignature() != YumaoPrefs.lastHarvestedOrderHash(app)) {
-                    WindowOverlayGuard.showHarvestConfirmOverlay(app, pending)
+            // Exiting Gemini -> force synchronous harvest first, then show confirm sheet if switching away to another app
+            // (If returning to FishAnchor itself, MainActivity.onResume() renders the Harvest Preview Card directly!)
+            if (prevFront in ProtectedAppPolicy.GEMINI_PACKAGES && pkg !in ProtectedAppPolicy.GEMINI_PACKAGES) {
+                scanGeminiOutputForDispatchOrder(app, force = true)
+                if (pkg != app.packageName) {
+                    val pending = pendingHarvestedOrder
+                    if (pending != null && pending.hashSignature() != YumaoPrefs.lastHarvestedOrderHash(app)) {
+                        WindowOverlayGuard.showHarvestConfirmOverlay(app, pending)
+                    }
                 }
             }
         }
@@ -191,6 +201,100 @@ class AnchorA11yService : AccessibilityService() {
         latestLiveOnline = rawLiveOn
         latestLiveFrameworkState = liveEval.state
         latestLiveYieldReason = liveEval.yieldReason
+
+        val dayPhase = GeminiLiveProbe.resolveCurrentDayPhase(app, nowWall)
+        val wartime = YumaoPrefs.isForceStudyOverrideActive(app, nowWall)
+
+        // Track hardware Live active -> offline transition to catch manual close strikes & clear cooldown on reconnect
+        if (rawLiveOn) {
+            prevHwLiveOnlineForStrikes = true
+            firstOfflineWallMs = 0L
+            if (YumaoPrefs.liveCooldownUntilWallMs(app) > 0L) {
+                YumaoPrefs.setLiveCooldownUntilWallMs(app, 0L)
+            }
+        } else {
+            if (firstOfflineWallMs == 0L && front !in ProtectedAppPolicy.GEMINI_PACKAGES) {
+                firstOfflineWallMs = nowWall
+            }
+            val justDropped = prevHwLiveOnlineForStrikes
+            prevHwLiveOnlineForStrikes = false
+            val inLegalYield = hw.inPhoneCall ||
+                liveEval.state == LiveFrameworkState.MEDIA_MUTUAL_YIELD ||
+                YumaoPrefs.tempUnfreezeUntilWallMs(app) > nowWall ||
+                YumaoPrefs.manualYieldUntilWallMs(app) > nowWall ||
+                nowWall < YumaoPrefs.connectingProtectUntilWallMs(app) ||
+                (!wartime && (dayPhase == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayPhase.BEDTIME_SHIELD ||
+                    dayPhase == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayPhase.MIDDAY_BUFFER))
+            if (justDropped && !inLegalYield && YumaoPrefs.strictLiveGuardEnabled(app)) {
+                val strike = LivePresenceEnforcerEngine.recordManualClose(
+                    existingTimestamps = YumaoPrefs.liveManualCloseTimestamps(app),
+                    nowMs = nowWall,
+                )
+                YumaoPrefs.setLiveManualCloseTimestamps(app, strike.updatedTimestamps)
+                if (strike.bankPenaltyMin > 0) {
+                    YumaoPrefs.addBreakBankMinutes(app, -strike.bankPenaltyMin)
+                }
+                if (strike.triggerCooldownSec > 0) {
+                    YumaoPrefs.setLiveCooldownUntilWallMs(app, nowWall + strike.triggerCooldownSec * 1000L)
+                }
+                if (strike.geminiAuditLine.isNotBlank()) {
+                    YumaoPrefs.setLastLiveAuditBriefNote(app, strike.geminiAuditLine)
+                    YumaoDb.get(app).saveMemory(
+                        kind = "fragment",
+                        title = "⚠️ 手动关断 Gemini Live（10m 内第 ${strike.recentManualKills} 次）",
+                        content = strike.geminiAuditLine,
+                    )
+                }
+            }
+        }
+
+        // V14 Hard Full-Screen Live Presence Enforcer (runs before regular tier shortcuts so WeChat/Study/Home cannot leak!)
+        val offlineSecNow = if (!rawLiveOn && firstOfflineWallMs > 0L && nowWall >= firstOfflineWallMs) {
+            ((nowWall - firstOfflineWallMs) / 1000L).toInt()
+        } else 0
+        val enforcerCfg = LiveEnforcerConfig(
+            enabled = YumaoPrefs.strictLiveGuardEnabled(app) && YumaoPrefs.companionEnforced(app),
+            graceSec = YumaoPrefs.liveGateGraceSec(app),
+            enforceOverWeChat = YumaoPrefs.liveGuardEnforceWeChat(app),
+            enforceOverStudy = YumaoPrefs.liveGuardEnforceStudy(app),
+        )
+        val liveGateDec = LivePresenceEnforcerEngine.evaluateLiveGate(
+            LiveGateContext(
+                frontPackage = front,
+                ownPackage = app.packageName,
+                ownUiResumed = ownUiResumed,
+                gateActivityActive = LiveEnforcerGateActivity.isShowing,
+                config = enforcerCfg,
+                liveHardwareOnline = rawLiveOn,
+                offlineSec = offlineSecNow,
+                connectingProtectActive = nowWall < YumaoPrefs.connectingProtectUntilWallMs(app),
+                textBriefGraceActive = nowWall < YumaoPrefs.textBriefGraceUntilWallMs(app),
+                inPhoneCall = hw.inPhoneCall,
+                authorizedStudyMediaPlaying = liveEval.state == LiveFrameworkState.MEDIA_MUTUAL_YIELD,
+                mediaPausedAtMs = AnchorLiveSignalSensor.mediaPausedAtMs(),
+                activePassValid = YumaoPrefs.activeBreakPkg(app) == front && nowWall < YumaoPrefs.tempUnfreezeUntilWallMs(app),
+                manualYieldValid = nowWall < YumaoPrefs.manualYieldUntilWallMs(app),
+                dayPhase = dayPhase,
+                wartimeOverrideActive = wartime,
+                isStudyPackage = front in YumaoPrefs.studyToolPackages(app),
+                strikesIn10m = YumaoPrefs.liveManualCloseTimestamps(app).count { it >= nowWall - 600_000L },
+                cooldownUntilWallMs = YumaoPrefs.liveCooldownUntilWallMs(app),
+                nowMs = nowWall,
+            ),
+        )
+        if (liveGateDec.shouldShowGate) {
+            if (nowWall - lastGateLaunchWallMs >= 1_600L && !LiveEnforcerGateActivity.isShowing) {
+                lastGateLaunchWallMs = nowWall
+                LiveEnforcerGateActivity.launchLiveRequired(
+                    context = app,
+                    reason = liveGateDec.reason,
+                    offlineSec = liveGateDec.offlineSec,
+                    strikesIn10m = liveGateDec.strikesIn10m,
+                    cooldownSec = liveGateDec.cooldownRemainingSec,
+                )
+            }
+            return
+        }
 
         // Detect Voice Hangup -> offer light 1-sentence debrief bar so spoken plans don't evaporate
         if (prevLiveWasOnline && !rawLiveOn && liveEval.state == LiveFrameworkState.LIVE_PULLBACK_REQUIRED && !ownUiResumed) {
@@ -237,7 +341,6 @@ class AnchorA11yService : AccessibilityService() {
             YumaoPrefs.setSilentFlipUntilWallMs(app, 0L)
             YumaoPrefs.resetConsecutiveLockHits(app)
         }
-        val dayPhase = GeminiLiveProbe.resolveCurrentDayPhase(app, nowWall)
 
         if (rawLiveOn || front in ProtectedAppPolicy.GEMINI_PACKAGES) {
             firstOfflineWallMs = 0L
@@ -483,6 +586,23 @@ class AnchorA11yService : AccessibilityService() {
                     if (p.isNotEmpty() && p != app.packageName && (isSystemComponent || isKnownMediaVerify) && found.add(p)) {
                         details.add(p to resolveLabel(app, p))
                     }
+                }
+            }
+        }
+        val browsersAndBlacklist = ProtectedAppPolicy.BROWSER_PACKAGES + YumaoPrefs.blacklistPackages(app)
+        runCatching {
+            val allApps = if (Build.VERSION.SDK_INT >= 33) {
+                pm.getInstalledApplications(PackageManager.ApplicationInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getInstalledApplications(0)
+            }
+            for (ai in allApps) {
+                val p = ai.packageName?.trim().orEmpty()
+                if (p.isEmpty() || p == app.packageName || p in browsersAndBlacklist) continue
+                val isSys = (ai.flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0
+                if (isSys && found.add(p)) {
+                    details.add(p to resolveLabel(app, p))
                 }
             }
         }
@@ -743,6 +863,7 @@ class AnchorA11yService : AccessibilityService() {
         lastHarvestScanElapsedMs = nowElapsed
         val wins = runCatching { windows }.getOrNull().orEmpty()
         var harvested: GeminiDispatchOrder? = null
+        var bestFullText = ""
         try {
             for (w in wins) {
                 val root = runCatching { w.root }.getOrNull() ?: continue
@@ -750,6 +871,9 @@ class AnchorA11yService : AccessibilityService() {
                     val pkg = root.packageName?.toString()?.trim().orEmpty()
                     if (pkg !in ProtectedAppPolicy.GEMINI_PACKAGES) continue
                     val fullText = collectScreenTextForHarvest(root)
+                    if (fullText.length > bestFullText.length) {
+                        bestFullText = fullText
+                    }
                     val order = GeminiBridgeParser.parseDispatchOrder(fullText, System.currentTimeMillis())
                     if (order != null) {
                         harvested = order
@@ -779,6 +903,19 @@ class AnchorA11yService : AccessibilityService() {
         } finally {
             @Suppress("DEPRECATION")
             if (Build.VERSION.SDK_INT < 33) wins.forEach { runCatching { it.recycle() } }
+        }
+        if (bestFullText.isNotBlank()) {
+            val natural = GeminiBridgeParser.extractLatestGeminiNaturalReply(bestFullText)
+            val orderJson = if (harvested != null) GeminiBridgeParser.encodeDispatchOrder(harvested) else ""
+            if (natural.isNotBlank() || orderJson.isNotBlank()) {
+                YumaoPrefs.setLastHarvestedSnapshot(
+                    context = app,
+                    rawText = natural,
+                    charCount = bestFullText.length,
+                    orderJson = orderJson,
+                    nowMs = System.currentTimeMillis(),
+                )
+            }
         }
         if (harvested != null && harvested.hashSignature() != YumaoPrefs.lastHarvestedOrderHash(app)) {
             pendingHarvestedOrder = harvested
@@ -847,19 +984,41 @@ class AnchorA11yService : AccessibilityService() {
         return sb.toString()
     }
 
-    private fun collectScreenTextForHarvest(node: AccessibilityNodeInfo?, depth: Int = 0, out: StringBuilder = StringBuilder()): String {
-        if (node == null || depth > 14 || out.length > 14_000) return out.toString()
-        node.text?.let { t ->
-            if (t.isNotBlank()) out.append(t).append('\n')
+    private fun collectScreenTextForHarvest(node: AccessibilityNodeInfo?, depth: Int = 0): String {
+        val lines = ArrayList<String>()
+        val charBudget = intArrayOf(28_000)
+        collectBottomUpLines(node, depth, lines, charBudget)
+        return lines.asReversed().joinToString("\n")
+    }
+
+    private fun collectBottomUpLines(
+        node: AccessibilityNodeInfo?,
+        depth: Int,
+        outReverse: ArrayList<String>,
+        remainingChars: IntArray,
+    ) {
+        if (node == null || depth > 32 || remainingChars[0] <= 0) return
+        if (node.isEditable) return
+        val t = node.text?.toString()?.trim().orEmpty()
+        val desc = node.contentDescription?.toString()?.trim().orEmpty()
+        val combined = when {
+            t.isNotBlank() -> t
+            desc.isNotBlank() && desc.length >= 4 -> desc
+            else -> ""
         }
-        val count = node.childCount.coerceAtMost(24)
-        for (i in 0 until count) {
+        val count = node.childCount.coerceAtMost(80)
+        // Visit bottom-most children first (so newest reply fits inside charBudget); reversed at root for chronological reading order.
+        for (i in (count - 1) downTo 0) {
             val ch = node.getChild(i) ?: continue
-            collectScreenTextForHarvest(ch, depth + 1, out)
+            collectBottomUpLines(ch, depth + 1, outReverse, remainingChars)
             @Suppress("DEPRECATION")
             if (Build.VERSION.SDK_INT < 33) runCatching { ch.recycle() }
+            if (remainingChars[0] <= 0) break
         }
-        return out.toString()
+        if (combined.isNotBlank() && remainingChars[0] > 0) {
+            outReverse.add(combined)
+            remainingChars[0] -= combined.length + 1
+        }
     }
 
     private fun resolveInstalledHomePackages(context: Context): Set<String> = runCatching {
@@ -914,6 +1073,17 @@ class AnchorA11yService : AccessibilityService() {
             if (instance != null) return true
             val enabled = Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
             return enabled.contains(AnchorA11yService::class.java.name)
+        }
+
+        fun onInstantLiveDrop(context: Context) {
+            val svc = instance ?: return
+            val app = context.applicationContext ?: context
+            svc.main.post {
+                if (YumaoPrefs.a11yGuardEnabled(app)) {
+                    svc.scanLiveSignals(force = true)
+                    svc.evaluateAndEnforce(app, System.currentTimeMillis(), fromWatchdog = false)
+                }
+            }
         }
 
         fun harvestNow(context: Context): GeminiDispatchOrder? {
