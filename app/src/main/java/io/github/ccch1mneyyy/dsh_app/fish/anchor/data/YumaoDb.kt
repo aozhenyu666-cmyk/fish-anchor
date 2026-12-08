@@ -21,7 +21,11 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LedgerEntryType
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LifeLedgerEntry
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.OfflineSeedBank
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PeriodLedgerSummary
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PlanSliceRow
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveQuestionRow
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RewardWheelAndSlices
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.StarNode
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.StarNodeStatus
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RealWorldTaskEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RealWorldTaskRow
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RuleAuditRow
@@ -323,6 +327,38 @@ class YumaoDb private constructor(context: Context) : SQLiteOpenHelper(context, 
             )
             """.trimIndent(),
         )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS plan_slices (
+                id TEXT PRIMARY KEY,
+                day TEXT NOT NULL,
+                title TEXT NOT NULL,
+                duration_min INTEGER NOT NULL DEFAULT 10,
+                work_profile_code TEXT NOT NULL DEFAULT 'general_study',
+                status TEXT NOT NULL DEFAULT 'open',
+                order_index INTEGER NOT NULL DEFAULT 0,
+                linked_star_node_id TEXT NOT NULL DEFAULT '',
+                created_at INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_slices_day_order ON plan_slices(day, order_index ASC, created_at ASC)")
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS starmap_nodes (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                ring_layer INTEGER NOT NULL DEFAULT 2,
+                angle_deg REAL NOT NULL DEFAULT 0,
+                radius_ratio REAL NOT NULL DEFAULT 0.35,
+                status TEXT NOT NULL DEFAULT 'pending',
+                verified_count INTEGER NOT NULL DEFAULT 0,
+                live_minutes INTEGER NOT NULL DEFAULT 0,
+                obsidian_path TEXT NOT NULL DEFAULT '',
+                parent_id TEXT NOT NULL DEFAULT ''
+            )
+            """.trimIndent(),
+        )
         seedInitialData(db)
     }
 
@@ -388,6 +424,27 @@ class YumaoDb private constructor(context: Context) : SQLiteOpenHelper(context, 
                 put("last_seen_at", 0L)
             }
             db.insertWithOnConflict("quiz_questions", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
+        }
+        // Seed default Wanshiming constellation nodes if empty
+        val starCount = db.rawQuery("SELECT COUNT(*) FROM starmap_nodes", null).use { c ->
+            if (c.moveToFirst()) c.getInt(0) else 0
+        }
+        if (starCount == 0) {
+            for (s in RewardWheelAndSlices.DEFAULT_STAR_NODES) {
+                val cv = ContentValues().apply {
+                    put("id", s.id)
+                    put("title", s.title)
+                    put("ring_layer", s.ringLayer)
+                    put("angle_deg", s.angleDeg)
+                    put("radius_ratio", s.radiusRatio)
+                    put("status", s.status.code)
+                    put("verified_count", s.verifiedCount)
+                    put("live_minutes", s.liveMinutes)
+                    put("obsidian_path", s.obsidianPath)
+                    put("parent_id", s.parentId)
+                }
+                db.insertWithOnConflict("starmap_nodes", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
+            }
         }
     }
 
@@ -1570,9 +1627,171 @@ class YumaoDb private constructor(context: Context) : SQLiteOpenHelper(context, 
         )
     }
 
+    // ==================== V10 Editable Plan Slices & Wanshiming StarMap ====================
+
+    fun listPlanSlices(day: String = todayKey()): List<PlanSliceRow> {
+        val out = ArrayList<PlanSliceRow>()
+        readableDatabase.rawQuery(
+            "SELECT id, day, title, duration_min, work_profile_code, status, order_index, linked_star_node_id, created_at FROM plan_slices WHERE day = ? ORDER BY CASE WHEN status = 'open' THEN 0 ELSE 1 END, order_index ASC, created_at ASC",
+            arrayOf(day),
+        ).use { c ->
+            while (c.moveToNext()) {
+                out.add(
+                    PlanSliceRow(
+                        id = c.getString(0),
+                        day = c.getString(1),
+                        title = c.getString(2),
+                        durationMin = c.getInt(3),
+                        workProfileCode = c.getString(4),
+                        status = c.getString(5),
+                        orderIndex = c.getInt(6),
+                        linkedStarNodeId = c.getString(7),
+                        createdAt = c.getLong(8),
+                    ),
+                )
+            }
+        }
+        return out
+    }
+
+    fun ensureDefaultTodaySlicesIfEmpty(day: String = todayKey()): List<PlanSliceRow> {
+        val existing = listPlanSlices(day)
+        if (existing.isNotEmpty()) return existing
+        val c = activeCampaign()
+        val urgent = listOpenRealTasks(2).firstOrNull()
+        val now = System.currentTimeMillis()
+        val seeds = buildList {
+            add(
+                PlanSliceRow(
+                    id = "sl_seed_1_$day",
+                    day = day,
+                    title = c.tomorrowFirstStep.ifBlank { c.task3dTitle }.ifBlank { "核心专题推进 10m" }.take(38),
+                    durationMin = 10,
+                    workProfileCode = "drill_exam",
+                    orderIndex = 0,
+                    linkedStarNodeId = "star_data_analysis",
+                    createdAt = now,
+                ),
+            )
+            if (urgent != null) {
+                add(
+                    PlanSliceRow(
+                        id = "sl_seed_2_$day",
+                        day = day,
+                        title = urgent.firstStep.ifBlank { urgent.title }.take(38),
+                        durationMin = 10,
+                        workProfileCode = "writing_research",
+                        orderIndex = 1,
+                        linkedStarNodeId = "star_mom_social",
+                        createdAt = now + 1,
+                    ),
+                )
+            }
+            add(
+                PlanSliceRow(
+                    id = "sl_seed_3_$day",
+                    day = day,
+                    title = "整理 1 个错因或简历微修改",
+                    durationMin = 10,
+                    workProfileCode = "writing_research",
+                    orderIndex = 2,
+                    linkedStarNodeId = "star_resume_v1",
+                    createdAt = now + 2,
+                ),
+            )
+        }
+        seeds.forEach { upsertPlanSlice(it) }
+        return seeds
+    }
+
+    fun upsertPlanSlice(slice: PlanSliceRow) {
+        val cv = ContentValues().apply {
+            put("id", slice.id)
+            put("day", slice.day)
+            put("title", slice.title.trim().take(64))
+            put("duration_min", slice.durationMin.coerceIn(5, 60))
+            put("work_profile_code", slice.workProfileCode)
+            put("status", slice.status)
+            put("order_index", slice.orderIndex)
+            put("linked_star_node_id", slice.linkedStarNodeId)
+            put("created_at", slice.createdAt)
+        }
+        writableDatabase.insertWithOnConflict("plan_slices", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    fun markPlanSliceDone(id: String, done: Boolean = true) {
+        writableDatabase.execSQL(
+            "UPDATE plan_slices SET status = ? WHERE id = ?",
+            arrayOf<Any>(if (done) "done" else "open", id),
+        )
+    }
+
+    fun deletePlanSlice(id: String) {
+        writableDatabase.delete("plan_slices", "id = ?", arrayOf(id))
+    }
+
+    fun listStarNodes(): List<StarNode> {
+        val out = ArrayList<StarNode>()
+        readableDatabase.rawQuery(
+            "SELECT id, title, ring_layer, angle_deg, radius_ratio, status, verified_count, live_minutes, obsidian_path, parent_id FROM starmap_nodes ORDER BY ring_layer ASC, angle_deg ASC",
+            null,
+        ).use { c ->
+            while (c.moveToNext()) {
+                out.add(
+                    StarNode(
+                        id = c.getString(0),
+                        title = c.getString(1),
+                        ringLayer = c.getInt(2),
+                        angleDeg = c.getFloat(3),
+                        radiusRatio = c.getFloat(4),
+                        status = StarNodeStatus.fromCode(c.getString(5)),
+                        verifiedCount = c.getInt(6),
+                        liveMinutes = c.getInt(7),
+                        obsidianPath = c.getString(8),
+                        parentId = c.getString(9),
+                    ),
+                )
+            }
+        }
+        return out
+    }
+
+    fun upsertStarNode(node: StarNode) {
+        val cv = ContentValues().apply {
+            put("id", node.id)
+            put("title", node.title.trim().take(40))
+            put("ring_layer", node.ringLayer)
+            put("angle_deg", node.angleDeg)
+            put("radius_ratio", node.radiusRatio)
+            put("status", node.status.code)
+            put("verified_count", node.verifiedCount)
+            put("live_minutes", node.liveMinutes)
+            put("obsidian_path", node.obsidianPath)
+            put("parent_id", node.parentId)
+        }
+        writableDatabase.insertWithOnConflict("starmap_nodes", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    fun incrementStarNodeOnVerification(nodeId: String = "", addLiveMin: Int = 0) {
+        val targetId = nodeId.ifBlank {
+            listStarNodes().firstOrNull { it.status == StarNodeStatus.IN_PROGRESS && it.ringLayer >= 1 }?.id ?: "star_polaris"
+        }
+        val nodes = listStarNodes()
+        val cur = nodes.firstOrNull { it.id == targetId } ?: return
+        val nextCount = cur.verifiedCount + 1
+        val nextStatus = if (nextCount >= 3) StarNodeStatus.ENGRAVED else StarNodeStatus.IN_PROGRESS
+        upsertStarNode(
+            cur.copy(
+                verifiedCount = nextCount,
+                liveMinutes = cur.liveMinutes + addLiveMin.coerceAtLeast(0),
+                status = nextStatus,
+            ),
+        )
+    }
+
     companion object {
         private const val DB_NAME = "yumao_v7.db"
-        private const val DB_VERSION = 8
+        private const val DB_VERSION = 9
 
         @Volatile private var instance: YumaoDb? = null
 

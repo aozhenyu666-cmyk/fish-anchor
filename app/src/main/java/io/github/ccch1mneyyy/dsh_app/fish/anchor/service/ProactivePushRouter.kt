@@ -126,9 +126,7 @@ object ProactivePushRouter {
         RefreezeAlarmReceiver.postPopupNotification(app, notifTitle, reasonText, launchIntent)
 
         if (WindowOverlayGuard.canRenderOverlay(app)) {
-            WindowOverlayGuard.showProactivePromptOverlay(app, notifTitle, reasonText)
-        } else if (RefreezeAlarmReceiver.canDrawOverlays(app)) {
-            runCatching { app.startActivity(launchIntent) }
+            WindowOverlayGuard.showRewardWheelOverlay(app)
         }
     }
 

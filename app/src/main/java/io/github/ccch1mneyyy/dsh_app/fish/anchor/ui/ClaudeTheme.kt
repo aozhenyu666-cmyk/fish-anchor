@@ -22,6 +22,7 @@ import android.view.Window
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -29,65 +30,73 @@ import android.widget.Toast
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EyePaletteHex
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EyeThemeMode
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EyeThemePalette
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PorcelainTokens
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PorcelainVariant
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
 
 /**
- * V7.5 Eye-Care Low-Glare Design System:
- * - Warm Sage Paper (`#E8E5DA`) / Mist Eucalyptus (`#D7E2D7`) / Soft Charcoal Dark (`#1D1F1D`)
- * - Removes blinding #FFFFFF/#FAFAFA glare and OLED pure-black halo stress while keeping >=7:1 legibility.
- * - Muted botanical emerald signal accent & crisp hairline separation.
+ * V10 Porcelain Thick-Card & Liquid Glass Design System (Zero Dark Glare, Zero Emoji):
+ * - Three curated light porcelain variants (`porcelain_cool` / `xuan_warm` / `mist_sage`).
+ * - Layered neutral elevation, 1dp crisp rim highlight, mist-tinted anchor cards, single vermilion pointer.
  */
 object ClaudeTheme {
     @Volatile
-    private var currentPalette: EyePaletteHex = EyeThemePalette.WARM_SAGE_LIGHT
+    private var currentVariant: PorcelainVariant = PorcelainVariant.PORCELAIN_COOL
 
-    private fun isSystemNight(context: Context): Boolean =
-        (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+    private fun isSystemNight(context: Context): Boolean = false
 
-    fun syncTheme(context: Context): EyePaletteHex {
-        val resolved = EyeThemePalette.resolvePalette(YumaoPrefs.eyeThemeMode(context), isSystemNight(context))
-        currentPalette = resolved
-        return resolved
+    fun syncTheme(context: Context): PorcelainVariant {
+        val v = PorcelainVariant.fromCode(YumaoPrefs.porcelainThemeVariant(context))
+        currentVariant = v
+        return v
     }
 
     fun activeThemeSignature(context: Context): String =
-        "${YumaoPrefs.eyeThemeMode(context)}_${isSystemNight(context)}"
+        PorcelainVariant.fromCode(YumaoPrefs.porcelainThemeVariant(context)).code
 
-    fun isDark(context: Context): Boolean = syncTheme(context).isDark
+    fun isDark(context: Context): Boolean {
+        syncTheme(context)
+        return false
+    }
 
     fun dp(context: Context, value: Int): Int =
         (value * context.resources.displayMetrics.density + 0.5f).toInt()
 
-    private fun paletteFor(dark: Boolean): EyePaletteHex {
-        val cur = currentPalette
-        if (cur.isDark == dark) return cur
-        return if (dark) EyeThemePalette.SOFT_CHARCOAL_DARK else EyeThemePalette.WARM_SAGE_LIGHT
-    }
+    // Porcelain Light Surface Tokens
+    fun bgColor(dark: Boolean): Int = Color.parseColor(currentVariant.canvasMid)
+    fun canvasGradientDrawable(): GradientDrawable = GradientDrawable(
+        GradientDrawable.Orientation.TOP_BOTTOM,
+        intArrayOf(
+            Color.parseColor(currentVariant.canvasTop),
+            Color.parseColor(currentVariant.canvasMid),
+            Color.parseColor(currentVariant.canvasBot),
+        ),
+    )
 
-    // Eye-Care Canvas & Surface tokens
-    fun bgColor(dark: Boolean): Int = Color.parseColor(paletteFor(dark).bg)
-    fun cardColor(dark: Boolean): Int = Color.parseColor(paletteFor(dark).card)
-    fun softPillColor(dark: Boolean): Int = Color.parseColor(paletteFor(dark).softPill)
-    fun hairlineColor(dark: Boolean): Int = Color.parseColor(paletteFor(dark).hairline)
-    fun buttonBorderColor(dark: Boolean): Int = Color.parseColor(paletteFor(dark).buttonBorder)
-    fun inputFillColor(dark: Boolean): Int = Color.parseColor(paletteFor(dark).inputFill)
-    fun rippleTintColor(dark: Boolean): Int = Color.parseColor(paletteFor(dark).rippleTint)
-    fun inkPrimary(dark: Boolean): Int = Color.parseColor(paletteFor(dark).inkPrimary)
-    fun inkBody(dark: Boolean): Int = Color.parseColor(paletteFor(dark).inkBody)
-    fun inkMuted(dark: Boolean): Int = Color.parseColor(paletteFor(dark).inkMuted)
+    fun cardColor(dark: Boolean): Int = Color.parseColor(currentVariant.cardTop)
+    fun softPillColor(dark: Boolean): Int = Color.parseColor(currentVariant.softPill)
+    fun hairlineColor(dark: Boolean): Int = Color.argb(22, 24, 28, 38)
+    fun buttonBorderColor(dark: Boolean): Int = Color.argb(26, 24, 28, 38)
+    fun inputFillColor(dark: Boolean): Int = Color.parseColor("#F4F5F8")
+    fun rippleTintColor(dark: Boolean): Int = Color.argb(24, 24, 28, 38)
+    fun inkPrimary(dark: Boolean): Int = Color.parseColor(PorcelainTokens.INK_PRIMARY)
+    fun inkBody(dark: Boolean): Int = Color.parseColor(PorcelainTokens.INK_SECONDARY)
+    fun inkMuted(dark: Boolean): Int = Color.parseColor(PorcelainTokens.INK_MUTED)
 
-    fun primaryCtaFill(dark: Boolean): Int = Color.parseColor(paletteFor(dark).ctaFill)
-    fun primaryCtaPressed(dark: Boolean): Int = Color.parseColor(paletteFor(dark).ctaPressed)
-    fun primaryCtaInk(dark: Boolean): Int = Color.parseColor(paletteFor(dark).ctaInk)
+    fun primaryCtaFill(dark: Boolean): Int = Color.parseColor(PorcelainTokens.INK_PRIMARY)
+    fun primaryCtaPressed(dark: Boolean): Int = Color.parseColor("#2D323E")
+    fun primaryCtaInk(dark: Boolean): Int = Color.WHITE
 
-    fun signalAccent(): Int = Color.parseColor(currentPalette.signalAccent)
+    fun signalAccent(): Int = Color.parseColor(PorcelainTokens.SIGNAL_SAGE)
+    fun sapphire(): Int = Color.parseColor(PorcelainTokens.ACCENT_SAPPHIRE)
+    fun vermilion(): Int = Color.parseColor(PorcelainTokens.SIGNAL_VERMILION)
     fun terracotta(): Int = signalAccent()
-    fun terracottaPressed(): Int = primaryCtaPressed(currentPalette.isDark)
-    fun obsidianInk(): Int = primaryCtaFill(currentPalette.isDark)
-    fun obsidianPressed(): Int = primaryCtaPressed(currentPalette.isDark)
+    fun terracottaPressed(): Int = primaryCtaPressed(false)
+    fun obsidianInk(): Int = primaryCtaFill(false)
+    fun obsidianPressed(): Int = primaryCtaPressed(false)
     fun okGreen(): Int = signalAccent()
-    fun warnAmber(): Int = Color.parseColor(currentPalette.warnAmber)
-    fun errRed(): Int = Color.parseColor(currentPalette.errRed)
+    fun warnAmber(): Int = Color.parseColor(PorcelainTokens.WARN_AMBER)
+    fun errRed(): Int = vermilion()
 
     private val cachedSerifDisplay: Typeface by lazy {
         if (Build.VERSION.SDK_INT >= 28) Typeface.create(Typeface.SANS_SERIF, 650, false)
@@ -126,11 +135,75 @@ object ClaudeTheme {
         }
     }
 
-    fun cardDrawable(context: Context, dark: Boolean, cornerDp: Int = 18): GradientDrawable = GradientDrawable().apply {
+    fun cardDrawable(context: Context, dark: Boolean, cornerDp: Int = 22): GradientDrawable = GradientDrawable(
+        GradientDrawable.Orientation.TOP_BOTTOM,
+        intArrayOf(
+            Color.parseColor(currentVariant.cardTop),
+            Color.parseColor(currentVariant.cardBot),
+        ),
+    ).apply {
         shape = GradientDrawable.RECTANGLE
         cornerRadius = dp(context, cornerDp).toFloat()
-        setColor(cardColor(dark))
-        setStroke(dp(context, 1).coerceAtLeast(1), hairlineColor(dark))
+        setStroke(dp(context, 1).coerceAtLeast(1), Color.argb(18, 24, 28, 38))
+    }
+
+    fun mistTintedDrawable(context: Context, cornerDp: Int = 22): GradientDrawable = GradientDrawable(
+        GradientDrawable.Orientation.TL_BR,
+        intArrayOf(
+            Color.parseColor(PorcelainTokens.MIST_TINTED_TOP),
+            Color.parseColor(PorcelainTokens.MIST_TINTED_BOT),
+        ),
+    ).apply {
+        shape = GradientDrawable.RECTANGLE
+        cornerRadius = dp(context, cornerDp).toFloat()
+        setStroke(dp(context, 1).coerceAtLeast(1), Color.argb(36, 64, 102, 178))
+    }
+
+    fun liquidGlassDrawable(context: Context, cornerDp: Int = 28): GradientDrawable = GradientDrawable().apply {
+        shape = GradientDrawable.RECTANGLE
+        cornerRadius = dp(context, cornerDp).toFloat()
+        setColor(Color.argb(218, 252, 252, 254))
+        setStroke(dp(context, 1).coerceAtLeast(1), Color.argb(245, 255, 255, 255))
+    }
+
+    fun makeCeramicIconWell(context: Context, iconResId: Int, tintColor: Int = Color.parseColor(PorcelainTokens.ACCENT_SAPPHIRE)): LinearLayout {
+        val size = dp(context, 34)
+        return LinearLayout(context).apply {
+            gravity = Gravity.CENTER
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.WHITE, Color.parseColor("#EFF1F5")),
+            ).apply {
+                cornerRadius = dp(context, 11).toFloat()
+                setStroke(dp(context, 1).coerceAtLeast(1), Color.argb(20, 24, 28, 38))
+            }
+            layoutParams = LinearLayout.LayoutParams(size, size)
+            addView(
+                ImageView(context).apply {
+                    setImageResource(iconResId)
+                    setColorFilter(tintColor)
+                },
+                LinearLayout.LayoutParams(dp(context, 19), dp(context, 19)),
+            )
+        }
+    }
+
+    fun makePorcelainCard(context: Context, tintedMist: Boolean = false): LinearLayout = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        background = if (tintedMist) mistTintedDrawable(context, 22) else cardDrawable(context, false, 22)
+        elevation = dp(context, 4).toFloat()
+        if (Build.VERSION.SDK_INT >= 28) {
+            outlineAmbientShadowColor = Color.argb(38, 22, 26, 36)
+            outlineSpotShadowColor = Color.argb(46, 22, 26, 36)
+        }
+        val p = dp(context, 16)
+        setPadding(p, p, p, p)
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+        ).apply {
+            bottomMargin = dp(context, 12)
+        }
     }
 
     fun softCardDrawable(context: Context, dark: Boolean, cornerDp: Int = 14): GradientDrawable = GradientDrawable().apply {
@@ -518,30 +591,28 @@ object ClaudeTheme {
     }
 
     fun showEyeThemeSheet(activity: Activity) {
-        val dark = isDark(activity)
-        val sysNight = isSystemNight(activity)
-        val currentCode = YumaoPrefs.eyeThemeMode(activity)
+        val currentVariantCode = PorcelainVariant.fromCode(YumaoPrefs.porcelainThemeVariant(activity)).code
         makeBottomSheetDialog(
             activity,
-            title = "护眼底色切换",
-            subtitle = "消除刺眼纯白与纯黑眩光 · 即时全端生效",
+            title = "浅色瓷感护眼混音",
+            subtitle = "三种柔光哑光浅瓷底盘 · 告别刺眼纯白与压抑黑底",
         ) { col, dialog ->
-            EyeThemeMode.entries.forEachIndexed { idx, mode ->
-                if (idx > 0) col.addView(makeHairlineDivider(activity, dark))
-                val isSelected = mode.code == currentCode
+            PorcelainVariant.entries.forEachIndexed { idx, variant ->
+                if (idx > 0) col.addView(makeHairlineDivider(activity, false))
+                val isSelected = variant.code == currentVariantCode
                 val row = LinearLayout(activity).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
                     isClickable = true
                     isFocusable = true
-                    background = buttonBackground(activity, Color.TRANSPARENT, rippleTintColor(dark), radiusDp = 12)
+                    background = buttonBackground(activity, Color.TRANSPARENT, rippleTintColor(false), radiusDp = 12)
                     setPadding(dp(activity, 4), dp(activity, 13), dp(activity, 4), dp(activity, 13))
                 }
                 val swatch = View(activity).apply {
                     background = GradientDrawable().apply {
                         shape = GradientDrawable.OVAL
-                        setColor(Color.parseColor(EyeThemePalette.swatchHexForMode(mode, sysNight)))
-                        setStroke(dp(activity, 1).coerceAtLeast(1), buttonBorderColor(dark))
+                        setColor(Color.parseColor(variant.canvasBot))
+                        setStroke(dp(activity, 1).coerceAtLeast(1), buttonBorderColor(false))
                     }
                 }
                 row.addView(
@@ -552,31 +623,31 @@ object ClaudeTheme {
                 )
                 val textCol = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
                 textCol.addView(TextView(activity).apply {
-                    text = mode.label
+                    text = variant.label
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
                     typeface = thickTitleTypeface()
-                    setTextColor(inkPrimary(dark))
+                    setTextColor(inkPrimary(false))
                 })
                 textCol.addView(TextView(activity).apply {
-                    text = mode.subtitle
+                    text = variant.subtitle
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                     typeface = thickBodyTypeface()
-                    setTextColor(inkMuted(dark))
+                    setTextColor(inkMuted(false))
                     setPadding(0, dp(activity, 2), 0, 0)
                 })
                 row.addView(textCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
                 row.addView(TextView(activity).apply {
-                    text = if (isSelected) "● 使用中" else "切换"
+                    text = if (isSelected) "使用中" else "切换"
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                     typeface = monoBoldTypeface()
-                    setTextColor(if (isSelected) signalAccent() else inkMuted(dark))
+                    setTextColor(if (isSelected) signalAccent() else inkMuted(false))
                     setPadding(dp(activity, 8), 0, dp(activity, 4), 0)
                 })
                 row.setOnClickListener {
-                    YumaoPrefs.setEyeThemeMode(activity, mode.code)
+                    YumaoPrefs.setPorcelainThemeVariant(activity, variant.code)
                     syncTheme(activity)
                     dialog.dismiss()
-                    Toast.makeText(activity, "已切至「${mode.label}」", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(activity, "已切换为「${variant.label}」", Toast.LENGTH_SHORT).show()
                     activity.recreate()
                 }
                 col.addView(row)

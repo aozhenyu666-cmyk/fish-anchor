@@ -28,13 +28,36 @@ data class DirectiveFirewallResult(
     val reason: String,
 )
 
+data class OneBoxVerificationInput(
+    val bodyText: String,
+    val category: LedgerCategory = LedgerCategory.STUDY,
+    val hasScreenshot: Boolean = false,
+    val screenshotSha256: String = "",
+    val screenshotAHash: String = "",
+    val screenshotModifiedWallMs: Long = 0L,
+    val recentSha256s: List<String> = emptyList(),
+    val recentAHashes: List<String> = emptyList(),
+    val lastVerifyWallMs: Long = 0L,
+    val consecutiveTextOnlyCount: Int = 0,
+    val rollSeed: Int = 0,
+    val randomAuditAnswer: String = "",
+    val nowWallMs: Long = System.currentTimeMillis(),
+)
+
+data class OneBoxVerificationResult(
+    val passed: Boolean,
+    val needsRandomAudit: Boolean,
+    val auditPrompt: String,
+    val bonusBankMin: Int,
+    val reason: String,
+)
+
 /**
- * Pure JVM-testable anti-cheating V9 verification engine & one-way external directive firewall:
+ * Pure JVM-testable anti-cheating V10 verification engine & one-way external directive firewall:
  * - Physical 9-minute elapsed wall since last verified unit.
- * - Rejects submission if >=3m of last 10m was spent in entertainment apps.
- * - Requires structured 3-slot answer (done / thought / next) rejecting low-entropy repeated spam.
- * - Validates visual proof freshness (modified <= 20m), SHA-256 uniqueness, and 64-bit aHash Hamming distance (>= 5 bits).
- * - Blocks any external Gemini/Clipboard directive that attempts to grant entertainment time or lower defenses.
+ * - Streamlined 1-Box input (replaces slow 3-slot friction) + Variable-Ratio random audit (20% or 2x consecutive text-only).
+ * - Visual proof freshness (<=20m), SHA-256 uniqueness, and 64-bit aHash Hamming distance (>=5 bits).
+ * - 4-char one-time Nonce helper for Gemini DFY_BRIEF tracking.
  */
 object HardVerificationEngine {
     const val MIN_ELAPSED_WALL_MIN = 9
@@ -42,6 +65,103 @@ object HardVerificationEngine {
     const val MIN_AHASH_HAMMING_DISTANCE = 5
     const val BONUS_BANK_PER_10M_MIN = 4
     private val PUNCT_AND_SPACE_RE = Regex("[\\s\\p{Punct}。，、！？；：“”‘’（）【】《》—…·]+")
+
+    val PROMPT_BANK: List<String> = listOf(
+        "刚才这 10 分钟里，哪个具体步骤或错因卡住了你？",
+        "一句话写出刚才真正产出的一样可检查的东西（页码/行数/电话结果）。",
+        "如果刚才有人用镜头盯着你屏幕，能看到你具体做了什么？",
+        "下个 10 分钟只准干一件最小物理动作，是什么？",
+        "有没有顺手发现什么之前模糊没查清的前提（日期/条款/条件）？",
+        "这道题/这段任务最容易在明天忘掉的坑点是什么？",
+    )
+
+    fun pickPromptQuestion(rollSeed: Int, openGeminiQuestions: List<String> = emptyList()): String {
+        val merged = openGeminiQuestions + PROMPT_BANK
+        val idx = (rollSeed.mod(merged.size)).let { if (it < 0) -it else it }
+        return merged[idx]
+    }
+
+    fun generateBriefNonce(nowWallMs: Long = System.currentTimeMillis()): String =
+        ((nowWallMs % 9000L) + 1000L).toInt().toString()
+
+    fun validateOneBox(input: OneBoxVerificationInput): OneBoxVerificationResult {
+        if (input.lastVerifyWallMs > 0L) {
+            val elapsedMs = input.nowWallMs - input.lastVerifyWallMs
+            val needMs = MIN_ELAPSED_WALL_MIN * 60_000L
+            if (elapsedMs < needMs) {
+                val remSec = ((needMs - elapsedMs) / 1000L).coerceAtLeast(1L)
+                return OneBoxVerificationResult(
+                    passed = false,
+                    needsRandomAudit = false,
+                    auditPrompt = "",
+                    bonusBankMin = 0,
+                    reason = "物理时间墙：距上次验收未满 9 分钟，还需 ${remSec / 60}分${remSec % 60}秒。",
+                )
+            }
+        }
+
+        val clean = extractSubstantive(input.bodyText)
+        val minLen = if (input.hasScreenshot) 4 else 10
+        if (clean.length < minLen || isLowEntropySpam(input.bodyText)) {
+            return OneBoxVerificationResult(
+                passed = false,
+                needsRandomAudit = false,
+                auditPrompt = "",
+                bonusBankMin = 0,
+                reason = if (input.hasScreenshot) {
+                    "附图至少写 4 个真实字符说明推进内容，禁止无意义刷字。"
+                } else {
+                    "纯文字 1 段验收至少写 10 个实质字符（建议点键盘语音直接说 1 句），禁止敷衍。"
+                },
+            )
+        }
+
+        if (input.hasScreenshot) {
+            val sha = input.screenshotSha256.trim()
+            if (sha.isNotEmpty() && input.recentSha256s.any { it.equals(sha, ignoreCase = true) }) {
+                return OneBoxVerificationResult(false, false, "", 0, "图片与近期已提交完全重复，请选最新截图。")
+            }
+            if (input.screenshotModifiedWallMs > 0L) {
+                val ageMs = input.nowWallMs - input.screenshotModifiedWallMs
+                if (ageMs > MAX_SCREENSHOT_AGE_MIN * 60_000L) {
+                    return OneBoxVerificationResult(false, false, "", 0, "图片超过 20 分钟新鲜期，禁止翻老图凑数。")
+                }
+            }
+            val aHash = input.screenshotAHash.trim()
+            if (aHash.length == 16) {
+                val tooClose = input.recentAHashes.any { old ->
+                    val dist = aHashHammingDistance(aHash, old)
+                    dist != null && dist < MIN_AHASH_HAMMING_DISTANCE
+                }
+                if (tooClose) {
+                    return OneBoxVerificationResult(false, false, "", 0, "画面与上一张截图相似度过高（差异 < $MIN_AHASH_HAMMING_DISTANCE），请推进后再拍。")
+                }
+            }
+        } else {
+            val hitRandomAudit = input.consecutiveTextOnlyCount >= 2 || (input.rollSeed.mod(5) == 0)
+            if (hitRandomAudit) {
+                val auditClean = extractSubstantive(input.randomAuditAnswer)
+                if (auditClean.length < 8 || isLowEntropySpam(input.randomAuditAnswer)) {
+                    val prompt = "突击抽查触发（防连点糊弄）：请补拍 1 张近 20m 实做图，或在抽查框写明 1 个具体数字/页码/卡点（≥8字）。"
+                    return OneBoxVerificationResult(
+                        passed = false,
+                        needsRandomAudit = true,
+                        auditPrompt = prompt,
+                        bonusBankMin = 0,
+                        reason = prompt,
+                    )
+                }
+            }
+        }
+
+        return OneBoxVerificationResult(
+            passed = true,
+            needsRandomAudit = false,
+            auditPrompt = "",
+            bonusBankMin = BONUS_BANK_PER_10M_MIN,
+            reason = if (input.hasScreenshot) "附图极简验收过关！+${BONUS_BANK_PER_10M_MIN}m 存款已落袋" else "1 段验收过关！+${BONUS_BANK_PER_10M_MIN}m 存款已落袋",
+        )
+    }
 
     fun compute64BitAHashFromGrayscale8x8(pixels64: IntArray): String {
         if (pixels64.size != 64) return ""

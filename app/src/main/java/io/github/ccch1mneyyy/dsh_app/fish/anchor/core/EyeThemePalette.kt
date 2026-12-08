@@ -144,3 +144,74 @@ object EyeThemePalette {
         return (lighter + 0.05) / (darker + 0.05)
     }
 }
+
+enum class PorcelainVariant(
+    val code: String,
+    val label: String,
+    val subtitle: String,
+    val canvasTop: String,
+    val canvasMid: String,
+    val canvasBot: String,
+    val cardTop: String,
+    val cardBot: String,
+    val softPill: String,
+) {
+    PORCELAIN_COOL(
+        code = "porcelain_cool",
+        label = "微冷瓷灰（标准）",
+        subtitle = "原型默认 #EDEDF0 → #F6F5F3 · 瓷感厚卡",
+        canvasTop = "#EDEDF0",
+        canvasMid = "#F3F3F5",
+        canvasBot = "#F6F5F3",
+        cardTop = "#FFFFFF",
+        cardBot = "#F8F8FA",
+        softPill = "#EAEBEF",
+    ),
+    XUAN_WARM(
+        code = "xuan_warm",
+        label = "浅宣暖瓷（护眼混音）",
+        subtitle = "柔和暖宣纸底色 · 长读低蓝光",
+        canvasTop = "#F4F1EA",
+        canvasMid = "#F1EDE4",
+        canvasBot = "#ECE8DF",
+        cardTop = "#FCFBF7",
+        cardBot = "#F5F2EA",
+        softPill = "#E6E1D6",
+    ),
+    MIST_SAGE(
+        code = "mist_sage",
+        label = "薄雾青瓷（低眼压）",
+        subtitle = "微青薄雾纸感 · 高舒适久看",
+        canvasTop = "#E9EFEA",
+        canvasMid = "#E6EDE7",
+        canvasBot = "#E2EAE4",
+        cardTop = "#F7FAF8",
+        cardBot = "#EFF5F0",
+        softPill = "#DCE6DF",
+    ),
+    ;
+
+    companion object {
+        fun fromCode(raw: String?): PorcelainVariant =
+            entries.firstOrNull { it.code.equals(raw?.trim(), ignoreCase = true) } ?: PORCELAIN_COOL
+    }
+}
+
+object PorcelainTokens {
+    const val MIST_TINTED_TOP = "#EEF3FC"
+    const val MIST_TINTED_BOT = "#E1EBF9"
+    const val INK_PRIMARY = "#181B22"
+    const val INK_SECONDARY = "#525866"
+    const val INK_MUTED = "#8A909E"
+    const val TINTED_INK = "#192742"
+    const val SIGNAL_VERMILION = "#D65A38"
+    const val SIGNAL_VERMILION_SOFT = "#FAECE7"
+    const val SIGNAL_SAGE = "#2E7D5B"
+    const val SIGNAL_SAGE_SOFT = "#E6F3ED"
+    const val ACCENT_SAPPHIRE = "#4A6FB5"
+    const val WARN_AMBER = "#B26B16"
+    const val WARN_AMBER_SOFT = "#FBF1E1"
+    const val XUAN_STARMAP_TOP = "#F6F4EE"
+    const val XUAN_STARMAP_BOT = "#EFECE3"
+    const val GOLD_ENGRAVED = "#B88A3B"
+}

@@ -82,13 +82,13 @@ class AnchorGuardianService : Service() {
     }
 
     private fun runLiveHeartbeatTick(now: Long) {
-        val snap = runCatching { GeminiLiveProbe.collectSnapshotSync(this) }.getOrNull()
-        val liveOn = LiveCompanionEngine.isLiveReallyOnline(
-            audioInComm = snap?.audioInComm == true,
-            hasLiveNotification = AnchorLiveNotifListener.liveNotificationActive,
-            hasFloatingLiveOrShareChip = AnchorA11yService.latestShareChipActive || AnchorA11yService.latestGeminiFloatingLive,
-        )
+        val hw = AnchorLiveSignalSensor.collectSync(this)
+        val liveOn = hw.effectiveMicOrVoice || hw.effectiveScreenShare || hw.effectiveCamera
+        val inGeminiText = AnchorA11yService.latestFrontPackage in ProtectedAppPolicy.GEMINI_PACKAGES
         AnchorA11yService.latestLiveOnline = liveOn
+        if (liveOn || inGeminiText) {
+            YumaoPrefs.setLastCompanionSeenWallMs(this, now)
+        }
         if (liveOn) {
             YumaoPrefs.addTodayLiveOnlineSec(this, 15)
             val prevVoice = YumaoPrefs.lastVoiceActivityWallMs(this)
@@ -117,7 +117,7 @@ class AnchorGuardianService : Service() {
             }
         } else {
             YumaoPrefs.setLastVoiceActivityWallMs(this, 0L)
-            if (AnchorA11yService.latestFrontPackage == ProtectedAppPolicy.GEMINI_PACKAGE) {
+            if (inGeminiText) {
                 YumaoPrefs.addTodayGeminiTextUsedSec(this, 15)
             }
         }

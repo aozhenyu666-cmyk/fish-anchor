@@ -12,34 +12,37 @@ import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AppTierGuardEngine
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ForegroundGuardContext
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.InterceptAction
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AppHoppingDetector
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ArbiterContext
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ArbiterDecisionKind
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.FocusArbiterEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.InterceptCircuitBreaker
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LiveCompanionEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.overlay.WindowOverlayGuard
 
 /**
- * Dual-layer foreground Accessibility guard & Live screen-share signal sensor:
- * - Dynamically resolves installed HOME launchers into Tier 0 constitutional protection.
- * - Immediately catches overdue timed passes on every window change.
- * - Routes foreground transitions via `AppTierGuardEngine`:
- *   Tier 0 (never lock) | Tier 1 (study whitelist) | Tier 2 (utility 3m/5m overlay) | Tier 3+ (hard intercept).
- * - Runs a 3s/5-hit self-locking circuit breaker so launchers/permissions can never be bricked.
+ * V10 Single Active Arbiter Foreground Accessibility Guard:
+ * - Fixes overlay self-dismiss flicker by ignoring ownPackage overlay window events unless ownUiResumed is true.
+ * - Routes foreground events through FocusArbiterEngine + AppHoppingDetector + HardwareLiveSignals.
+ * - Supports Gemini Text Homepage, Screen Share, and Guided Vision ("随行视界") companion tracking.
  */
 class AnchorA11yService : AccessibilityService() {
     private val circuitBreaker = InterceptCircuitBreaker()
+    private val hoppingDetector = AppHoppingDetector()
     @Volatile private var detectedHomes: Set<String> = emptySet()
     @Volatile private var lastWindowScanElapsedMs: Long = 0L
+    @Volatile private var lastArbiterEvalMs: Long = 0L
+    @Volatile private var lastBlockedPkg: String = ""
+    @Volatile private var lastBlockedAtMs: Long = 0L
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
         val app = applicationContext ?: this
         detectedHomes = resolveInstalledHomePackages(app)
+        AnchorLiveSignalSensor.ensureWatchers(app)
         AnchorGuardianService.startIfEnabled(app)
         WindowOverlayGuard.showOrUpdateCapsule(app)
     }
@@ -51,6 +54,12 @@ class AnchorA11yService : AccessibilityService() {
 
         val pkg = event?.packageName?.toString()?.trim()
         val evtType = event?.eventType ?: 0
+
+        // Critical flicker fix: NEVER let our own WindowManager overlay overwrite latestFrontPackage
+        if (pkg == app.packageName && !ownUiResumed) {
+            return
+        }
+
         if (!pkg.isNullOrEmpty() && !isInputMethodPackage(pkg)) {
             val isSwitch = evtType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
                 evtType == AccessibilityEvent.TYPE_WINDOWS_CHANGED
@@ -68,67 +77,105 @@ class AnchorA11yService : AccessibilityService() {
         if (!YumaoPrefs.a11yGuardEnabled(app)) return
         val front = latestFrontPackage ?: return
 
-        val liveSnap = runCatching { GeminiLiveProbe.collectSnapshotSync(app) }.getOrNull()
-        val liveOn = LiveCompanionEngine.isLiveReallyOnline(
-            audioInComm = liveSnap?.audioInComm == true,
-            hasLiveNotification = AnchorLiveNotifListener.liveNotificationActive,
-            hasFloatingLiveOrShareChip = latestShareChipActive || latestGeminiFloatingLive,
-        )
-        latestLiveOnline = liveOn
+        // Debounce same-window spam (<220ms) while preserving immediate dismissal if switching into own UI
+        if (!ownUiResumed && (nowWall - lastArbiterEvalMs) < 220L && WindowOverlayGuard.isInterceptShowing()) {
+            return
+        }
+        lastArbiterEvalMs = nowWall
 
-        val textQuota = LiveCompanionEngine.computeTextQuota(
-            todayLiveSec = YumaoPrefs.todayLiveOnlineSec(app),
-            todayGeminiTextUsedSec = YumaoPrefs.todayGeminiTextUsedSec(app),
-        )
-        val lockDecision = EntertainmentFreezeController.evaluateCurrentDefensiveLock(app)
+        val hw = AnchorLiveSignalSensor.collectSync(app)
+        latestLiveOnline = hw.effectiveMicOrVoice || hw.effectiveScreenShare || hw.effectiveCamera
 
-        val decision = AppTierGuardEngine.evaluateForeground(
-            ForegroundGuardContext(
-                frontPackage = front,
-                ownPackage = app.packageName,
-                ownUiResumed = ownUiResumed,
-                detectedHomePackages = detectedHomes,
-                studyWorkPackages = YumaoPrefs.studyToolPackages(app),
-                lifeUtilityPackages = YumaoPrefs.lifeUtilityPackages(app),
-                entertainmentPackages = YumaoPrefs.blacklistPackages(app),
-                extraSafePackages = YumaoPrefs.extraSafePackages(app),
-                defensiveLockActive = lockDecision.shouldKeepLocked,
-                activePassPkg = YumaoPrefs.activeBreakPkg(app),
-                activePassUntilMs = YumaoPrefs.tempUnfreezeUntilWallMs(app),
-                nowMs = nowWall,
-                circuitBreakerPaused = circuitBreaker.isPaused(nowWall),
-                liveOnline = liveOn,
-                liveTextQuotaBlocked = textQuota.blocked,
-            ),
+        val ignoredForHop = detectedHomes + ProtectedAppPolicy.GEMINI_PACKAGES + setOf(app.packageName, "com.android.systemui")
+        val (hopped, hopCount) = hoppingDetector.recordForeground(front, ignoredForHop, nowWall)
+
+        val microEnd = YumaoPrefs.microBlockEndWallMs(app)
+        val focusRunning = microEnd > nowWall
+        val lockDec = EntertainmentFreezeController.evaluateCurrentDefensiveLock(app)
+
+        val ctx = ArbiterContext(
+            frontPackage = front,
+            ownPackage = app.packageName,
+            ownUiResumed = ownUiResumed,
+            detectedHomePackages = detectedHomes,
+            studyWorkPackages = YumaoPrefs.studyToolPackages(app),
+            lifeUtilityPackages = YumaoPrefs.lifeUtilityPackages(app),
+            entertainmentPackages = YumaoPrefs.blacklistPackages(app),
+            extraSafePackages = YumaoPrefs.extraSafePackages(app),
+            companionMode = YumaoPrefs.companionMode(app),
+            companionEnforced = YumaoPrefs.companionEnforced(app),
+            catchBack8sEnabled = YumaoPrefs.catchBack8sEnabled(app),
+            silentFlip3mEnabled = YumaoPrefs.silentFlip3mEnabled(app),
+            defensiveLockActive = lockDec.shouldKeepLocked,
+            activeFocusSliceRunning = focusRunning,
+            activeWorkProfile = YumaoPrefs.activeWorkProfile(app),
+            micOrVoiceLiveActive = hw.effectiveMicOrVoice,
+            screenShareActive = hw.effectiveScreenShare,
+            cameraLiveActive = hw.effectiveCamera,
+            connectingProtectUntilMs = YumaoPrefs.connectingProtectUntilWallMs(app),
+            lastCompanionSeenMs = YumaoPrefs.lastCompanionSeenWallMs(app),
+            activePassPkg = YumaoPrefs.activeBreakPkg(app),
+            activePassUntilMs = YumaoPrefs.tempUnfreezeUntilWallMs(app),
+            circuitBreakerPaused = circuitBreaker.isPaused(nowWall),
+            hoppingDriftDetected = hopped,
+            recentHopCount = hopCount,
+            consecutiveLockHits = YumaoPrefs.consecutiveLockHits(app),
+            nowMs = nowWall,
         )
 
-        when (decision.action) {
-            InterceptAction.ALLOW -> {
-                WindowOverlayGuard.dismissInterceptOverlays()
+        val decision = FocusArbiterEngine.arbitrate(ctx)
+        if (decision.companionSatisfied) {
+            YumaoPrefs.setLastCompanionSeenWallMs(app, nowWall)
+        }
+
+        when (decision.kind) {
+            ArbiterDecisionKind.ALLOW -> {
+                if (ownUiResumed || !WindowOverlayGuard.isNonAutoDismissOverlay() || front !in detectedHomes) {
+                    WindowOverlayGuard.dismissInterceptOverlays()
+                }
             }
-            InterceptAction.PROMPT_UTILITY_TIMED_PASS -> {
+            ArbiterDecisionKind.SHOW_UTILITY_TIMED_PASS -> {
                 val label = resolveLabel(app, front)
                 WindowOverlayGuard.showUtilityTimedPassOverlay(app, front, label)
             }
-            InterceptAction.BLOCK_ENTERTAINMENT_OR_LOCKED -> {
+            ArbiterDecisionKind.SHOW_EXIT_CATCH_BACK -> {
+                if (decision.triggerCircuitBreakerCheck && circuitBreaker.recordInterceptHit(front, nowWall)) {
+                    WindowOverlayGuard.dismissInterceptOverlays()
+                    return
+                }
+                WindowOverlayGuard.showExitCatchBackOverlay(
+                    app,
+                    awaySec = decision.awayFromCompanionSec,
+                    mode = ctx.companionMode,
+                    reason = decision.reason,
+                )
+            }
+            ArbiterDecisionKind.SHOW_APP_HOPPING_SNIPER -> {
+                hoppingDetector.reset()
+                WindowOverlayGuard.showHoppingSniperOverlay(app, hopCount, decision.reason)
+            }
+            ArbiterDecisionKind.SHOW_HARD_BRICK_BLOCK -> {
                 if (decision.triggerCircuitBreakerCheck && circuitBreaker.recordInterceptHit(front, nowWall)) {
                     YumaoDb.get(app).saveMemory(
                         kind = "fragment",
-                        title = "🛡️ 触发防误锁熔断保护（暂停 60s）",
-                        content = "3 秒内连续触发 5 次拦截（包名：$front），已自动退避 60 秒防止死锁。",
+                        title = "防误锁熔断已触发（暂停 60s）",
+                        content = "3 秒内连续触发 5 次拦截（包名：$front），已自动退避 60 秒。",
                     )
                     WindowOverlayGuard.dismissInterceptOverlays()
                     return
                 }
+                if (lastBlockedPkg != front || (nowWall - lastBlockedAtMs) > 6_000L) {
+                    lastBlockedPkg = front
+                    lastBlockedAtMs = nowWall
+                    YumaoPrefs.incrementConsecutiveLockHits(app)
+                }
                 val label = resolveLabel(app, front)
-                WindowOverlayGuard.showHardInterceptOverlay(app, front, label, decision.reason)
-            }
-            InterceptAction.PROMPT_LIVE_TEXT_QUOTA -> {
-                WindowOverlayGuard.showProactivePromptOverlay(
+                WindowOverlayGuard.showHardInterceptOverlay(
                     app,
-                    title = "Gemini 文字配额需靠 Live 供能",
-                    body = decision.reason,
-                    actionLabel = "连 Gemini Live",
+                    blockedPkg = front,
+                    appLabel = label,
+                    reason = decision.reason,
+                    forceSilentFlipSec = decision.forceSilentFlipSec,
                 )
             }
         }
@@ -178,7 +225,7 @@ class AnchorA11yService : AccessibilityService() {
                     val isGemini = pkg == ProtectedAppPolicy.GEMINI_PACKAGE || pkg == ProtectedAppPolicy.GOOGLE_LIVE_HOST_PACKAGE
                     if (isGemini && (w.type == AccessibilityWindowInfo.TYPE_SYSTEM || pkg != latestFrontPackage)) {
                         val txt = collectCompactText(root)
-                        if (txt.contains("live", ignoreCase = true) || txt.contains("静音") || txt.contains("结束")) {
+                        if (txt.contains("live", ignoreCase = true) || txt.contains("静音") || txt.contains("结束") || txt.contains("随行")) {
                             floatingGemini = true
                         }
                     } else if (pkg == "com.android.systemui" || pkg == "android") {

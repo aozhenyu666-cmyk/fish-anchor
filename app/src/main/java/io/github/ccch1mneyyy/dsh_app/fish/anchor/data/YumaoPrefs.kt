@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorJson
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AppTierGuardEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.BreakBankPolicy
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.CompanionMode
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DefensiveLockPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EyeThemeMode
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiBridgeParser
@@ -12,6 +13,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.QueuedAiPush
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SchedulePolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TailscaleBridgeConfig
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.WorkProfile
 
 /**
  * Lightweight single-source SharedPreferences for V7 runtime clocks, API settings, and app lists.
@@ -676,5 +678,122 @@ object YumaoPrefs {
 
     fun setLastHeartbeatSpokenWallMs(context: Context, wallMs: Long) {
         prefs(context).edit().putLong("last_live_heartbeat_spoken_ms", wallMs).apply()
+    }
+
+    // ==================== V10 Companion Mode, Profile, Catch-Back & Porcelain Theme ====================
+
+    fun companionMode(context: Context): CompanionMode =
+        CompanionMode.fromCode(prefs(context).getString("v10_companion_mode", CompanionMode.TEXT_HOME.code))
+
+    fun setCompanionMode(context: Context, mode: CompanionMode) {
+        prefs(context).edit().putString("v10_companion_mode", mode.code).apply()
+    }
+
+    fun companionEnforced(context: Context): Boolean =
+        prefs(context).getBoolean("v10_companion_enforced", false)
+
+    fun setCompanionEnforced(context: Context, enforced: Boolean) {
+        prefs(context).edit().putBoolean("v10_companion_enforced", enforced).apply()
+    }
+
+    fun activeWorkProfile(context: Context): WorkProfile =
+        WorkProfile.fromCode(prefs(context).getString("v10_work_profile", WorkProfile.GENERAL_STUDY.code))
+
+    fun setActiveWorkProfile(context: Context, profile: WorkProfile) {
+        prefs(context).edit().putString("v10_work_profile", profile.code).apply()
+    }
+
+    fun activeFocusSliceId(context: Context): String =
+        prefs(context).getString("v10_active_slice_id", "").orEmpty()
+
+    fun setActiveFocusSliceId(context: Context, id: String) {
+        prefs(context).edit().putString("v10_active_slice_id", id.trim()).apply()
+    }
+
+    fun catchBack8sEnabled(context: Context): Boolean =
+        prefs(context).getBoolean("v10_catch_back_8s", true)
+
+    fun setCatchBack8sEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean("v10_catch_back_8s", enabled).apply()
+    }
+
+    fun silentFlip3mEnabled(context: Context): Boolean =
+        prefs(context).getBoolean("v10_silent_flip_3m", true)
+
+    fun setSilentFlip3mEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean("v10_silent_flip_3m", enabled).apply()
+    }
+
+    fun consecutiveLockHits(context: Context): Int =
+        prefs(context).getInt("v10_consecutive_lock_hits", 0)
+
+    fun incrementConsecutiveLockHits(context: Context): Int {
+        val next = consecutiveLockHits(context) + 1
+        prefs(context).edit().putInt("v10_consecutive_lock_hits", next).apply()
+        return next
+    }
+
+    fun resetConsecutiveLockHits(context: Context) {
+        prefs(context).edit().putInt("v10_consecutive_lock_hits", 0).apply()
+    }
+
+    fun consecutiveTextOnlyVerifyCount(context: Context): Int {
+        val day = YumaoDb.todayKey()
+        val p = prefs(context)
+        return if (p.getString("v10_text_verify_day", "") == day) p.getInt("v10_text_verify_count", 0) else 0
+    }
+
+    fun recordVerificationVisualType(context: Context, hasScreenshot: Boolean) {
+        val day = YumaoDb.todayKey()
+        val next = if (hasScreenshot) 0 else (consecutiveTextOnlyVerifyCount(context) + 1)
+        prefs(context).edit()
+            .putString("v10_text_verify_day", day)
+            .putInt("v10_text_verify_count", next)
+            .apply()
+    }
+
+    fun porcelainThemeVariant(context: Context): String =
+        prefs(context).getString("v10_porcelain_variant", "porcelain_cool").orEmpty()
+
+    fun setPorcelainThemeVariant(context: Context, variant: String) {
+        prefs(context).edit().putString("v10_porcelain_variant", variant.trim()).apply()
+    }
+
+    fun lastCompanionSeenWallMs(context: Context): Long =
+        prefs(context).getLong("v10_last_companion_seen_ms", 0L)
+
+    fun setLastCompanionSeenWallMs(context: Context, wallMs: Long) {
+        prefs(context).edit().putLong("v10_last_companion_seen_ms", wallMs).apply()
+    }
+
+    fun connectingProtectUntilWallMs(context: Context): Long =
+        prefs(context).getLong("v10_connecting_protect_until_ms", 0L)
+
+    fun armConnectingProtectWindow(context: Context, sec: Int = 20) {
+        val until = System.currentTimeMillis() + sec.coerceIn(5, 45) * 1000L
+        prefs(context).edit().putLong("v10_connecting_protect_until_ms", until).apply()
+    }
+
+    fun lastBriefNonce(context: Context): String =
+        prefs(context).getString("v10_last_brief_nonce", "").orEmpty()
+
+    fun setLastBriefNonce(context: Context, nonce: String) {
+        prefs(context).edit().putString("v10_last_brief_nonce", nonce.trim()).apply()
+    }
+
+    fun emergency15sEscapeCountMonth(context: Context): Int {
+        val ym = YumaoDb.todayKey().take(7)
+        val p = prefs(context)
+        return if (p.getString("v10_escape_month", "") == ym) p.getInt("v10_escape_month_count", 0) else 0
+    }
+
+    fun incrementEmergency15sEscapeCountMonth(context: Context): Int {
+        val ym = YumaoDb.todayKey().take(7)
+        val next = emergency15sEscapeCountMonth(context) + 1
+        prefs(context).edit()
+            .putString("v10_escape_month", ym)
+            .putInt("v10_escape_month_count", next)
+            .apply()
+        return next
     }
 }

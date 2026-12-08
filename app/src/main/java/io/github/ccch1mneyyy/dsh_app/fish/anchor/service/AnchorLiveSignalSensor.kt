@@ -1,0 +1,185 @@
+package io.github.ccch1mneyyy.dsh_app.fish.anchor.service
+
+import android.content.Context
+import android.hardware.camera2.CameraManager
+import android.hardware.display.DisplayManager
+import android.media.AudioAttributes
+import android.media.AudioManager
+import android.media.AudioPlaybackConfiguration
+import android.media.AudioRecordingConfiguration
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.view.Display
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+
+data class HardwareLiveSignals(
+    val micRecording: Boolean = false,
+    val voicePlayback: Boolean = false,
+    val audioInComm: Boolean = false,
+    val cameraBusy: Boolean = false,
+    val virtualDisplayActive: Boolean = false,
+    val a11yShareChip: Boolean = false,
+    val a11yGeminiOverlay: Boolean = false,
+    val notifLiveActive: Boolean = false,
+    val kernelMicActive: Boolean = false,
+    val kernelCameraActive: Boolean = false,
+    val kernelScreenActive: Boolean = false,
+    val shizukuKernelUsed: Boolean = false,
+) {
+    val effectiveMicOrVoice: Boolean
+        get() = kernelMicActive || micRecording || voicePlayback || audioInComm || notifLiveActive || a11yGeminiOverlay
+
+    val effectiveScreenShare: Boolean
+        get() = kernelScreenActive || virtualDisplayActive || a11yShareChip
+
+    val effectiveCamera: Boolean
+        get() = kernelCameraActive || (cameraBusy && (effectiveMicOrVoice || a11yGeminiOverlay))
+}
+
+/**
+ * Multi-layer native + Shizuku hardware signal sensor (zero Accessibility bloat):
+ * Combines AudioRecordingCallback, AudioPlaybackCallback, CameraManager availability,
+ * Virtual Display detection, NotificationListener, and optional Shizuku `cmd appops get`.
+ */
+object AnchorLiveSignalSensor {
+    private val main = Handler(Looper.getMainLooper())
+    private val registered = AtomicBoolean(false)
+    private val shizukuProbeInFlight = AtomicBoolean(false)
+    private val busyCameras = ConcurrentHashMap.newKeySet<String>()
+    private val shizukuExec = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "YumaoKernelLiveSensor").apply { isDaemon = true }
+    }
+
+    @Volatile private var lastVoicePlaybackMs: Long = 0L
+    @Volatile private var lastShizukuProbeMs: Long = 0L
+    @Volatile private var kernelMic: Boolean = false
+    @Volatile private var kernelCamera: Boolean = false
+    @Volatile private var kernelScreen: Boolean = false
+    @Volatile private var kernelAvailable: Boolean = false
+
+    fun ensureWatchers(context: Context) {
+        if (!registered.compareAndSet(false, true)) return
+        val app = context.applicationContext ?: context
+        runCatching {
+            val cm = app.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
+            cm?.registerAvailabilityCallback(
+                object : CameraManager.AvailabilityCallback() {
+                    override fun onCameraUnavailable(cameraId: String) {
+                        busyCameras.add(cameraId)
+                    }
+
+                    override fun onCameraAvailable(cameraId: String) {
+                        busyCameras.remove(cameraId)
+                    }
+                },
+                main,
+            )
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            runCatching {
+                val am = app.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                am?.registerAudioPlaybackCallback(
+                    object : AudioManager.AudioPlaybackCallback() {
+                        override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>?) {
+                            val hit = configs?.any { cfg ->
+                                val u = cfg.audioAttributes.usage
+                                u == AudioAttributes.USAGE_VOICE_COMMUNICATION ||
+                                    u == AudioAttributes.USAGE_ASSISTANT ||
+                                    u == AudioAttributes.USAGE_VOICE_COMMUNICATION_SIGNALLING
+                            } == true
+                            if (hit) lastVoicePlaybackMs = System.currentTimeMillis()
+                        }
+                    },
+                    main,
+                )
+            }
+        }
+    }
+
+    fun collectSync(context: Context): HardwareLiveSignals {
+        val app = context.applicationContext ?: context
+        ensureWatchers(app)
+        val now = System.currentTimeMillis()
+        val am = app.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+
+        val audioInComm = am?.let {
+            it.mode == AudioManager.MODE_IN_COMMUNICATION || it.mode == AudioManager.MODE_IN_CALL
+        } ?: false
+
+        val micRec = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && am != null) {
+            runCatching {
+                am.activeRecordingConfigurations.isNotEmpty()
+            }.getOrDefault(false)
+        } else false
+
+        val voicePlay = (now - lastVoicePlaybackMs) <= 25_000L
+
+        val virtualDisplay = runCatching {
+            val dm = app.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager ?: return@runCatching false
+            dm.displays.any { d ->
+                d.displayId != Display.DEFAULT_DISPLAY &&
+                    d.state != Display.STATE_OFF &&
+                    (d.flags and Display.FLAG_PRESENTATION != 0 || d.name.contains("MediaProjection", true) || d.name.contains("Screen", true))
+            }
+        }.getOrDefault(false)
+
+        if (now - lastShizukuProbeMs >= 10_000L && shizukuProbeInFlight.compareAndSet(false, true)) {
+            lastShizukuProbeMs = now
+            shizukuExec.execute {
+                try {
+                    probeShizukuAppOps(app)
+                } finally {
+                    shizukuProbeInFlight.set(false)
+                }
+            }
+        }
+
+        val shizukuFresh = kernelAvailable && (now - lastShizukuProbeMs <= 30_000L)
+        return HardwareLiveSignals(
+            micRecording = micRec,
+            voicePlayback = voicePlay,
+            audioInComm = audioInComm,
+            cameraBusy = busyCameras.isNotEmpty(),
+            virtualDisplayActive = virtualDisplay,
+            a11yShareChip = AnchorA11yService.latestShareChipActive,
+            a11yGeminiOverlay = AnchorA11yService.latestGeminiFloatingLive,
+            notifLiveActive = AnchorLiveNotifListener.liveNotificationActive,
+            kernelMicActive = if (shizukuFresh) kernelMic else false,
+            kernelCameraActive = if (shizukuFresh) kernelCamera else false,
+            kernelScreenActive = if (shizukuFresh) kernelScreen else false,
+            shizukuKernelUsed = shizukuFresh,
+        )
+    }
+
+    private fun probeShizukuAppOps(app: Context) {
+        val (ready, _) = ShizukuProbeClient.checkStatus()
+        if (!ready) {
+            kernelAvailable = false
+            return
+        }
+        val pkgs = listOf(ProtectedAppPolicy.GEMINI_PACKAGE, ProtectedAppPolicy.GOOGLE_LIVE_HOST_PACKAGE)
+        var mic = false
+        var cam = false
+        var proj = false
+        for (p in pkgs) {
+            val cmd = "cmd appops get $p RECORD_AUDIO CAMERA PROJECT_MEDIA 2>/dev/null"
+            val (out, _) = ShizukuProbeClient.runShellCommand(app, cmd)
+            if (out != null) {
+                kernelAvailable = true
+                out.lines().forEach { line ->
+                    val hasRunning = line.contains("running", ignoreCase = true)
+                    if (hasRunning && line.contains("RECORD_AUDIO")) mic = true
+                    if (hasRunning && line.contains("CAMERA")) cam = true
+                    if (hasRunning && line.contains("PROJECT_MEDIA")) proj = true
+                }
+            }
+        }
+        kernelMic = mic
+        kernelCamera = cam
+        kernelScreen = proj
+    }
+}
