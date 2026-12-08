@@ -161,22 +161,18 @@ class MainActivity : Activity() {
         val dockWrap = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(Color.TRANSPARENT)
             clipChildren = false
             clipToPadding = false
-            setPadding(dp(16), dp(8), dp(16), dp(16))
+            setPadding(dp(16), dp(8), dp(16), dp(18))
         }
-        val glassContainer = FrameLayout(this).apply {
-            clipChildren = false
-            clipToPadding = false
-            elevation = dp(8).toFloat()
-        }
-        glassContainer.addView(
-            ClaudeTheme.createFrostedBlurBackdropView(this, 28),
-            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT),
-        )
         val glassDock = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            background = ClaudeTheme.liquidGlassDrawable(this@MainActivity, 29)
+            elevation = dp(8).toFloat()
+            clipChildren = false
+            clipToPadding = false
             setPadding(dp(6), dp(6), dp(6), dp(6))
         }
 
@@ -188,7 +184,7 @@ class MainActivity : Activity() {
             val tabCell = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                setPadding(dp(8), dp(7), dp(8), dp(7))
+                setPadding(dp(8), dp(6), dp(8), dp(6))
                 setOnClickListener {
                     if (currentTab != tabId) {
                         currentTab = tabId
@@ -209,8 +205,7 @@ class MainActivity : Activity() {
             navTabIcons.add(tabId to iv)
             glassDock.addView(tabCell, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         }
-        glassContainer.addView(glassDock)
-        dockWrap.addView(glassContainer, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(10) })
+        dockWrap.addView(glassDock, LinearLayout.LayoutParams(0, dp(58), 1f).apply { marginEnd = dp(10) })
 
         val cmdOrb = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -450,6 +445,7 @@ class MainActivity : Activity() {
             io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LiveFrameworkState.LIVE_PULLBACK_REQUIRED -> ClaudeTheme.vermilion()
             io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LiveFrameworkState.NIGHT_OR_BUFFER_STANDBY -> ClaudeTheme.inkMuted(false)
         }
+        val enforced = YumaoPrefs.companionEnforced(this)
         val gvStatusText = when (AnchorA11yService.guidedVisionButtonState) {
             io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GuidedVisionButtonState.ACTIVE_ON -> "随行视界:开"
             io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GuidedVisionButtonState.READY_OFF -> "随行视界:关"
@@ -461,7 +457,25 @@ class MainActivity : Activity() {
         }
         heroTop.addView(ClaudeTheme.makePillBadge(this, false, liveEval.state.label, stateBadgeColor))
         heroTop.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-        heroTop.addView(ClaudeTheme.makePillBadge(this, false, gvStatusText, if (AnchorA11yService.latestGuidedVisionOverlay) ClaudeTheme.signalAccent() else ClaudeTheme.inkMuted(false)))
+        heroTop.addView(
+            ClaudeTheme.makePillBadge(
+                this,
+                false,
+                if (enforced) "8s强抓回:开" else "8s强抓回:关",
+                if (enforced) ClaudeTheme.signalAccent() else ClaudeTheme.vermilion(),
+            ).apply {
+                setOnClickListener {
+                    val next = !YumaoPrefs.companionEnforced(this@MainActivity)
+                    YumaoPrefs.setCompanionEnforced(this@MainActivity, next)
+                    Toast.makeText(
+                        this@MainActivity,
+                        if (next) "已开启 8s 离开 Gemini 强抓回" else "已暂停 8s 强抓回",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                    renderAll()
+                }
+            },
+        )
         heroCard.addView(heroTop, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) })
 
         val pinnedAnchor = YumaoPrefs.pinnedFocusAnchor12(this).ifBlank { camp.tomorrowFirstStep.take(12) }.ifBlank { "点击锁定12字焦点" }

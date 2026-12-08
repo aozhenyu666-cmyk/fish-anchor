@@ -896,10 +896,19 @@ object WindowOverlayGuard {
                 LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 8) },
             )
             card.addView(
-                buildPorcelainBtn(ctx, "暂歇伴航防线（先刷 5 道题或回桌面）", "#F4F5F8", PorcelainTokens.INK_SECONDARY) {
-                    YumaoPrefs.setCompanionEnforced(app, false)
+                buildPorcelainBtn(ctx, "刷 5 道题换 15 分钟免抓回", "#F4F5F8", PorcelainTokens.INK_SECONDARY) {
                     dismissGuardLockInternal()
-                    showOrUpdateCapsule(app)
+                    runCatching {
+                        app.startActivity(
+                            Intent(app, QuizGateActivity::class.java).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                putExtra(QuizGateActivity.EXTRA_TARGET_COUNT, 5)
+                                putExtra(QuizGateActivity.EXTRA_PASS_TARGET_PKG, "com.yumao.companion_pause")
+                                putExtra(QuizGateActivity.EXTRA_PASS_TARGET_LABEL, "15m免抓回静音")
+                                putExtra(QuizGateActivity.EXTRA_PASS_MINUTES, 15)
+                            },
+                        )
+                    }
                 },
             )
         }

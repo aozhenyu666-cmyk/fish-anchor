@@ -57,6 +57,7 @@ class AnchorA11yService : AccessibilityService() {
     @Volatile private var lastStudyMediaTitleSeen: String = ""
     @Volatile private var studyMediaAccumulatedTicks: Int = 0
     @Volatile private var prevLiveWasOnline: Boolean = false
+    @Volatile private var firstOfflineWallMs: Long = 0L
 
     private val arbiterWatchdog = object : Runnable {
         override fun run() {
@@ -228,6 +229,13 @@ class AnchorA11yService : AccessibilityService() {
         }
         val dayPhase = GeminiLiveProbe.resolveCurrentDayPhase(app, nowWall)
 
+        if (rawLiveOn || front in ProtectedAppPolicy.GEMINI_PACKAGES) {
+            firstOfflineWallMs = 0L
+        } else if (firstOfflineWallMs == 0L) {
+            firstOfflineWallMs = nowWall
+        }
+
+        val effectiveLastSeenMs = YumaoPrefs.lastCompanionSeenWallMs(app).let { if (it > 0L) it else firstOfflineWallMs }
         val ctx = ArbiterContext(
             frontPackage = front,
             ownPackage = app.packageName,
@@ -249,7 +257,7 @@ class AnchorA11yService : AccessibilityService() {
             screenShareActive = hw.effectiveScreenShare,
             cameraLiveActive = hw.effectiveCamera,
             connectingProtectUntilMs = YumaoPrefs.connectingProtectUntilWallMs(app),
-            lastCompanionSeenMs = YumaoPrefs.lastCompanionSeenWallMs(app),
+            lastCompanionSeenMs = effectiveLastSeenMs,
             activePassPkg = YumaoPrefs.activeBreakPkg(app),
             activePassUntilMs = YumaoPrefs.tempUnfreezeUntilWallMs(app),
             circuitBreakerPaused = circuitBreaker.isPaused(nowWall),
@@ -288,7 +296,7 @@ class AnchorA11yService : AccessibilityService() {
                 WindowOverlayGuard.showUnclassifiedTriageOverlay(app, front, label)
             }
             ArbiterDecisionKind.SHOW_EXIT_CATCH_BACK -> {
-                if (decision.triggerCircuitBreakerCheck && circuitBreaker.recordInterceptHit(front, nowWall)) {
+                if (!WindowOverlayGuard.isGuardLockShowing() && decision.triggerCircuitBreakerCheck && circuitBreaker.recordInterceptHit(front, nowWall)) {
                     WindowOverlayGuard.dismissGuardLockOverlays()
                     return
                 }
@@ -507,11 +515,13 @@ class AnchorA11yService : AccessibilityService() {
                         }
                         val foundGv = findGuidedVisionButtonNode(root)
                         if (foundGv != null) {
-                            gvState = foundGv.first
-                            gvBounds = foundGv.second
-                            if (gvState == GuidedVisionButtonState.ACTIVE_ON) {
-                                guidedVisionOn = true
+                            val combinedSt = GeminiBridgeParser.classifyGuidedVisionNodeText(txt)
+                            gvState = if (combinedSt == GuidedVisionButtonState.READY_OFF) {
+                                GuidedVisionButtonState.READY_OFF
+                            } else {
+                                foundGv.first
                             }
+                            gvBounds = foundGv.second
                         }
                     }
                 } finally {

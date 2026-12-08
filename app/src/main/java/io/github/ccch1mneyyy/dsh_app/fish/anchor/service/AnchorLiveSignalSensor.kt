@@ -144,7 +144,18 @@ object AnchorLiveSignalSensor {
         val playingTitle = mediaSession?.second ?: AnchorLiveNotifListener.activeMediaTitle
         val mediaAudioActive = liveMediaActiveNow || playingPkg.isNotEmpty() || (now - lastMediaAudioActiveMs) <= 4_000L
 
-        val voicePlay = (now - lastVoicePlaybackMs) <= 25_000L
+        val liveVoiceActiveNow = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && am != null) {
+            runCatching {
+                am.activePlaybackConfigurations.any { cfg ->
+                    val u = cfg.audioAttributes.usage
+                    u == AudioAttributes.USAGE_VOICE_COMMUNICATION ||
+                        u == AudioAttributes.USAGE_ASSISTANT ||
+                        u == AudioAttributes.USAGE_VOICE_COMMUNICATION_SIGNALLING
+                }
+            }.getOrDefault(false)
+        } else false
+        if (liveVoiceActiveNow) lastVoicePlaybackMs = now
+        val voicePlay = liveVoiceActiveNow || (now - lastVoicePlaybackMs) <= 5_000L
 
         val virtualDisplay = runCatching {
             val dm = app.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager ?: return@runCatching false

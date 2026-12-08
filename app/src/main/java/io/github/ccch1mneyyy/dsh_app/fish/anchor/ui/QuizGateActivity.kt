@@ -281,6 +281,23 @@ class QuizGateActivity : Activity() {
                     finish()
                     return
                 }
+                if (passTargetPkg == "com.yumao.companion_pause" && passTargetMinutes > 0) {
+                    YumaoPrefs.setManualYieldUntilWallMs(
+                        this,
+                        System.currentTimeMillis() + passTargetMinutes * 60_000L,
+                    )
+                    YumaoPrefs.resetConsecutiveLockHits(this)
+                    db.logDispatchEvent(
+                        channel = "quiz_gate",
+                        target = "刷${targetCorrect}题换${passTargetMinutes}m免抓回",
+                        outcome = DispatchOutcome.COMPLETED,
+                        durationSec = elapsedSec,
+                        verdictText = "已开启 ${passTargetMinutes}m 互斥免抓回",
+                    )
+                    Toast.makeText(this, "通关！已暂缓 Gemini 抓回 $passTargetMinutes 分钟", Toast.LENGTH_LONG).show()
+                    finish()
+                    return
+                }
                 if (passTargetPkg.isNotBlank() && passTargetMinutes > 0) {
                     val label = passTargetLabel.ifBlank { passTargetPkg.substringAfterLast('.') }
                     YumaoPrefs.resetConsecutiveLockHits(this)

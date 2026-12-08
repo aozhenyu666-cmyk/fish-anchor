@@ -1,6 +1,12 @@
 package io.github.ccch1mneyyy.dsh_app.fish.anchor
 
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ArbiterContext
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ArbiterDecisionKind
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.CompanionMode
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayLifecycleEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.FocusArbiterEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiBridgeParser
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GuidedVisionButtonState
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TailscaleBridgeProtocol
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -65,5 +71,43 @@ class V121DualEndHubAndPcTelemetryTest {
         val at0400 = ZonedDateTime.of(2026, 12, 8, 4, 0, 0, 0, bj).toInstant().toEpochMilli()
         assertEquals("2026-12-07", DayLifecycleEngine.logicalDayKey(before0400))
         assertEquals("2026-12-08", DayLifecycleEngine.logicalDayKey(at0400))
+    }
+
+    @Test
+    fun guidedVisionIdleNodeWithoutActiveKeywordNeverFalseReportsOnline() {
+        assertEquals(
+            GuidedVisionButtonState.READY_OFF,
+            GeminiBridgeParser.classifyGuidedVisionNodeText("随行视界"),
+        )
+        assertEquals(
+            GuidedVisionButtonState.READY_OFF,
+            GeminiBridgeParser.classifyGuidedVisionNodeText("随行视界 关"),
+        )
+        assertEquals(
+            GuidedVisionButtonState.ACTIVE_ON,
+            GeminiBridgeParser.classifyGuidedVisionNodeText("随行视界 运行中"),
+        )
+    }
+
+    @Test
+    fun killingGeminiInBackgroundTriggersCatchBackAfter8Seconds() {
+        val now = 1_765_190_000_000L
+        val decision = FocusArbiterEngine.arbitrate(
+            ArbiterContext(
+                frontPackage = "com.bbk.launcher2",
+                detectedHomePackages = setOf("com.bbk.launcher2"),
+                companionMode = CompanionMode.GUIDED_VISION,
+                companionEnforced = true,
+                catchBack8sEnabled = true,
+                micOrVoiceLiveActive = false,
+                screenShareActive = false,
+                cameraLiveActive = false,
+                guidedVisionOverlayActive = false,
+                lastCompanionSeenMs = now - 9_000L,
+                nowMs = now,
+            ),
+        )
+        assertEquals(ArbiterDecisionKind.SHOW_EXIT_CATCH_BACK, decision.kind)
+        assertTrue(decision.awayFromCompanionSec >= 8)
     }
 }

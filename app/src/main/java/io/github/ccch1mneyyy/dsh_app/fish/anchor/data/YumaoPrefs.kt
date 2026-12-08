@@ -690,7 +690,7 @@ object YumaoPrefs {
     }
 
     fun companionEnforced(context: Context): Boolean =
-        prefs(context).getBoolean("v10_companion_enforced", false)
+        prefs(context).getBoolean("v10_companion_enforced", true)
 
     fun setCompanionEnforced(context: Context, enforced: Boolean) {
         prefs(context).edit().putBoolean("v10_companion_enforced", enforced).apply()

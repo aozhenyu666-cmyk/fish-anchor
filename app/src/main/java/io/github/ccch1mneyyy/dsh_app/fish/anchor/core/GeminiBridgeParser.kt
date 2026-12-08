@@ -79,6 +79,11 @@ object GeminiBridgeParser {
     const val MAX_QUEUED_PUSHES = 8
     private const val DEFAULT_PUSH_TTL_MS = 18 * 3600_000L
 
+    private val GUIDED_ACTIVE_RE = Regex(
+        "(运行中|开启|已开启|静音|结束|正在|\\blive\\b|\\blistening\\b|\\bactive\\b|\\bon\\b)",
+        RegexOption.IGNORE_CASE,
+    )
+
     fun classifyGuidedVisionNodeText(rawText: String?): GuidedVisionButtonState {
         val text = rawText?.trim().orEmpty()
         if (text.isEmpty()) return GuidedVisionButtonState.ABSENT
@@ -90,7 +95,8 @@ object GeminiBridgeParser {
             text.contains("已关闭") ||
             text.contains("关闭") ||
             text.contains("off", ignoreCase = true)
-        return if (hasOffToken) GuidedVisionButtonState.READY_OFF else GuidedVisionButtonState.ACTIVE_ON
+        if (hasOffToken) return GuidedVisionButtonState.READY_OFF
+        return if (GUIDED_ACTIVE_RE.containsMatchIn(text)) GuidedVisionButtonState.ACTIVE_ON else GuidedVisionButtonState.READY_OFF
     }
 
     fun parseDispatchOrder(
