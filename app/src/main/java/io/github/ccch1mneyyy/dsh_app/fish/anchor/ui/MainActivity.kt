@@ -262,6 +262,25 @@ class MainActivity : Activity() {
         }
         cmdActRow.addView(commandAltBtn)
         commandDeckCard.addView(cmdActRow)
+
+        val subToolRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(7), 0, 0)
+        }
+        subToolRow.addView(
+            ClaudeTheme.makeGhostChip(this, dark, "📸 10m截图/文字验收") {
+                startActivity(Intent(this@MainActivity, VerificationSubmitActivity::class.java))
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.15f).apply { marginEnd = dp(6) },
+        )
+        subToolRow.addView(
+            ClaudeTheme.makeGhostChip(this, dark, "🔑 闲鱼办事(3-5m)") {
+                MicroPassSheetHelper.showDialog(this@MainActivity) { refreshHeader(); refreshTimerBanner() }
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        commandDeckCard.addView(subToolRow)
+
         root.addView(
             commandDeckCard,
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
@@ -378,6 +397,7 @@ class MainActivity : Activity() {
             return
         }
         EntertainmentFreezeController.checkAndEnforceOverdueRefreeze(this)
+        EntertainmentFreezeController.enforceDefensiveLockIfNeeded(this, "main_resume")
         UsageStatsCollector.refreshAsyncIfStale(this) { main.post { refreshHeader() } }
         refreshHeader()
         refreshTimerBanner()
@@ -430,11 +450,12 @@ class MainActivity : Activity() {
         } else ""
         val task = c.task3dTitle.ifBlank { "先定今日 1 个 15m 起手动作" }
         val step = c.tomorrowFirstStep.ifBlank { "坐桌前翻开第 1 页并启动 15m 专注" }
+        val defLock = EntertainmentFreezeController.evaluateCurrentDefensiveLock(this)
         anchorSummaryTv.text = if (anchorExpanded) {
-            "存款 ${bankMin}m · $guardDot · 进度 ${c.doneUnits}/${c.targetUnits}${c.unitLabel}\n主线：$task\n死线：${c.nearestDeadline.ifBlank { "待补充" }}\n起手：$step$realAlert"
+            "${defLock.statusBadge} · 存款 ${bankMin}m · $guardDot · 进度 ${c.doneUnits}/${c.targetUnits}${c.unitLabel}\n主线：$task\n死线：${c.nearestDeadline.ifBlank { "待补充" }}\n起手：$step$realAlert"
         } else {
             val shortReal = if (realAlert.isNotEmpty()) "\n● 急事：${topReal!!.title.take(16)} (${RealWorldTaskEngine.formatUrgencyTag(topReal, now)})" else ""
-            "存款 ${bankMin}m  ·  $guardDot  ·  ${task.take(16)}$shortReal"
+            "${defLock.statusBadge} · 存款 ${bankMin}m · $guardDot$shortReal"
         }
         refreshCommandDeck()
     }

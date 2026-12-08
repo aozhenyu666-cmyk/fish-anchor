@@ -2,7 +2,9 @@ package io.github.ccch1mneyyy.dsh_app.fish.anchor.ui
 
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -17,14 +19,17 @@ import android.widget.TextView
 import android.widget.Toast
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AntiFluffValidator
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.BreakBankPolicy
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DefensiveVerificationEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchOutcome
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.FeaturePushStage
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TailscaleBridgeProtocol
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.EntertainmentFreezeController
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.GeminiLiveProbe
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.MicroBlockService
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.RefreezeAlarmReceiver
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.TailscaleBridgeClient
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoVoiceSpeaker
 
 /**
@@ -151,7 +156,11 @@ class FocusLockActivity : Activity() {
             lockGoal = reqGoal.ifBlank {
                 camp.tomorrowFirstStep.ifBlank { camp.task3dTitle }.ifBlank { "${lockDurMin}m 专注锁机" }
             }.take(48)
-            val ckInterval = if (lockDurMin >= 40) 10 else 0
+            val (verifiedToday, _, _) = YumaoDb.get(this).countTodayVerificationUnits()
+            val ckInterval = DefensiveVerificationEngine.nextCheckpointIntervalMin(
+                verifiedToday,
+                YumaoPrefs.defensiveLockPolicy(this),
+            )
             val (_, endWall) = MicroBlockService.startOrResume(this, lockDurMin, lockGoal, checkpointIntervalMin = ckInterval)
             lockStartWallMs = endWall - lockDurMin * 60_000L
 
@@ -297,7 +306,11 @@ class FocusLockActivity : Activity() {
 
         // Active Controls Panel
         activePanel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        activePanel.addView(
+
+        // Study Whitelist Exclusive Quick Dock (Safe launch during lock without escape penalty)
+        val wlCard = ClaudeTheme.makeCard(this, dark)
+        wlCard.addView(ClaudeTheme.makeEyebrow(this, dark, "STUDY WHITELIST · 锁机专用安全直达区").apply { setPadding(0, 0, 0, dp(6)) })
+        wlCard.addView(
             ClaudeTheme.makeTerracottaButton(this, "🤖 进 Gemini Live 查题/语音（宪章白名单免罚）").apply {
                 setOnClickListener {
                     authorizedExit = true
@@ -307,8 +320,94 @@ class FocusLockActivity : Activity() {
                 }
             },
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-                .apply { bottomMargin = dp(10) },
+                .apply { bottomMargin = dp(8) },
         )
+
+        val pm = packageManager
+        val studyPkgs = YumaoPrefs.studyToolPackages(this).mapNotNull { pkg ->
+            val launch = pm.getLaunchIntentForPackage(pkg) ?: return@mapNotNull null
+            val lbl = runCatching {
+                val ai = if (Build.VERSION.SDK_INT >= 33) pm.getApplicationInfo(pkg, PackageManager.ApplicationInfoFlags.of(0))
+                else @Suppress("DEPRECATION") pm.getApplicationInfo(pkg, 0)
+                pm.getApplicationLabel(ai).toString()
+            }.getOrNull().orEmpty().ifBlank { pkg.substringAfterLast('.') }
+            Triple(pkg, lbl, launch)
+        }.take(6)
+
+        if (studyPkgs.isNotEmpty() || TailscaleBridgeProtocol.normalizeHost(YumaoPrefs.tailscaleBridgeConfig(this).host).isNotEmpty()) {
+            val dockRow1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val dockRow2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val dockEntries = ArrayList<Pair<String, () -> Unit>>()
+            studyPkgs.forEach { (_, lbl, launchIntent) ->
+                dockEntries.add(
+                    lbl.take(8) to {
+                        authorizedExit = true
+                        YumaoPrefs.setLastAllowedLockExitWallMs(this@FocusLockActivity, System.currentTimeMillis())
+                        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        runCatching { startActivity(launchIntent) }
+                        Toast.makeText(this@FocusLockActivity, "已免罚切入白名单：$lbl", Toast.LENGTH_SHORT).show()
+                    },
+                )
+            }
+            if (TailscaleBridgeProtocol.normalizeHost(YumaoPrefs.tailscaleBridgeConfig(this).host).isNotEmpty()) {
+                dockEntries.add(
+                    "DeepTutor" to {
+                        authorizedExit = true
+                        YumaoPrefs.setLastAllowedLockExitWallMs(this@FocusLockActivity, System.currentTimeMillis())
+                        val (_, m) = TailscaleBridgeClient.openDeepTutorInBrowser(this@FocusLockActivity)
+                        Toast.makeText(this@FocusLockActivity, m, Toast.LENGTH_SHORT).show()
+                    },
+                )
+            }
+            dockEntries.forEachIndexed { idx, (lbl, act) ->
+                val targetRow = if (idx < 3) dockRow1 else dockRow2
+                val chip = ClaudeTheme.makeGhostChip(this, dark, "📚 $lbl") { act() }
+                targetRow.addView(
+                    chip,
+                    LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        if (idx % 3 < 2) marginEnd = dp(6)
+                    },
+                )
+            }
+            if (dockRow1.childCount > 0) {
+                wlCard.addView(dockRow1, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) })
+            }
+            if (dockRow2.childCount > 0) {
+                wlCard.addView(dockRow2, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(4) })
+            }
+        }
+        activePanel.addView(wlCard)
+
+        val proofRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        proofRow.addView(
+            ClaudeTheme.makeStoneButton(this, dark, "📸 交 10m 截图/交流验收").apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                setOnClickListener {
+                    authorizedExit = true
+                    YumaoPrefs.setLastAllowedLockExitWallMs(this@FocusLockActivity, System.currentTimeMillis())
+                    startActivity(Intent(this@FocusLockActivity, VerificationSubmitActivity::class.java))
+                }
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.15f).apply { marginEnd = dp(8) },
+        )
+        proofRow.addView(
+            ClaudeTheme.makeStoneButton(this, dark, "🔑 闲鱼办事(3-5m)").apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                setOnClickListener {
+                    MicroPassSheetHelper.showDialog(this@FocusLockActivity) {
+                        authorizedExit = true
+                        YumaoPrefs.setLastAllowedLockExitWallMs(this@FocusLockActivity, System.currentTimeMillis())
+                    }
+                }
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.9f),
+        )
+        activePanel.addView(
+            proofRow,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                .apply { bottomMargin = dp(8) },
+        )
+
         val actRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         actRow.addView(
             ClaudeTheme.makeStoneButton(this, dark, "✅ 提前完工交卷").apply {

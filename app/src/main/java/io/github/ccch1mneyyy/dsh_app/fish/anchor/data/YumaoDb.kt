@@ -24,6 +24,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.StaleFragmentItem
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TaskOrchestratorEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TimeSlotTrack
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UsageBucket
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.VerificationUnitRow
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -265,6 +266,22 @@ class YumaoDb private constructor(context: Context) : SQLiteOpenHelper(context, 
             )
             """.trimIndent(),
         )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS verification_units (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                day TEXT NOT NULL,
+                period TEXT NOT NULL,
+                note_text TEXT NOT NULL,
+                screenshot_uri TEXT NOT NULL DEFAULT '',
+                screenshot_hash TEXT NOT NULL DEFAULT '',
+                unit_minutes INTEGER NOT NULL DEFAULT 10,
+                bank_award_min INTEGER NOT NULL DEFAULT 5,
+                created_at INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_verif_day_created ON verification_units(day, created_at DESC)")
         seedInitialData(db)
     }
 
@@ -1212,9 +1229,92 @@ class YumaoDb private constructor(context: Context) : SQLiteOpenHelper(context, 
         return out
     }
 
+    // ==================== V8.1 Defensive 10m Verification Units ====================
+
+    fun recordVerificationUnit(
+        period: String,
+        noteText: String,
+        screenshotUri: String = "",
+        screenshotHash: String = "",
+        unitMinutes: Int = 10,
+        bankAwardMin: Int = 5,
+        nowWallMs: Long = System.currentTimeMillis(),
+    ): Long {
+        val cv = ContentValues().apply {
+            put("day", todayKey(nowWallMs))
+            put("period", period.trim().ifBlank { "am" })
+            put("note_text", noteText.trim().take(240))
+            put("screenshot_uri", screenshotUri.trim().take(260))
+            put("screenshot_hash", screenshotHash.trim().take(80))
+            put("unit_minutes", unitMinutes.coerceIn(5, 60))
+            put("bank_award_min", bankAwardMin.coerceIn(0, 15))
+            put("created_at", nowWallMs)
+        }
+        return runCatching { writableDatabase.insert("verification_units", null, cv) }.getOrDefault(-1L)
+    }
+
+    /** Returns Triple(totalToday, amToday, pmToday). */
+    fun countTodayVerificationUnits(day: String = todayKey()): Triple<Int, Int, Int> {
+        var total = 0
+        var am = 0
+        var pm = 0
+        readableDatabase.rawQuery(
+            "SELECT period, COUNT(*) FROM verification_units WHERE day = ? GROUP BY period",
+            arrayOf(day),
+        ).use { c ->
+            while (c.moveToNext()) {
+                val p = c.getString(0)
+                val cnt = c.getInt(1)
+                total += cnt
+                if (p.equals("am", ignoreCase = true)) am += cnt else pm += cnt
+            }
+        }
+        return Triple(total, am, pm)
+    }
+
+    fun listRecentScreenshotHashes(limit: Int = 12): List<String> {
+        val out = ArrayList<String>()
+        readableDatabase.rawQuery(
+            "SELECT screenshot_hash FROM verification_units WHERE screenshot_hash != '' ORDER BY created_at DESC LIMIT ?",
+            arrayOf(limit.coerceIn(1, 40).toString()),
+        ).use { c ->
+            while (c.moveToNext()) {
+                out.add(c.getString(0))
+            }
+        }
+        return out
+    }
+
+    fun listVerificationUnits(days: Int = 7, limit: Int = 40): List<VerificationUnitRow> {
+        val since = System.currentTimeMillis() - days.coerceIn(1, 90) * 86_400_000L
+        val out = ArrayList<VerificationUnitRow>()
+        readableDatabase.rawQuery(
+            "SELECT id, day, period, note_text, screenshot_uri, screenshot_hash, unit_minutes, bank_award_min, created_at " +
+                "FROM verification_units WHERE created_at >= ? ORDER BY created_at DESC LIMIT ?",
+            arrayOf(since.toString(), limit.coerceIn(1, 100).toString()),
+        ).use { c ->
+            while (c.moveToNext()) {
+                out.add(
+                    VerificationUnitRow(
+                        id = c.getLong(0),
+                        day = c.getString(1),
+                        period = c.getString(2),
+                        noteText = c.getString(3),
+                        screenshotUri = c.getString(4),
+                        screenshotHash = c.getString(5),
+                        unitMinutes = c.getInt(6),
+                        bankAwardMin = c.getInt(7),
+                        createdAt = c.getLong(8),
+                    ),
+                )
+            }
+        }
+        return out
+    }
+
     companion object {
         private const val DB_NAME = "yumao_v7.db"
-        private const val DB_VERSION = 6
+        private const val DB_VERSION = 7
 
         @Volatile private var instance: YumaoDb? = null
 

@@ -149,6 +149,13 @@ object ProtectedAppPolicy {
         "com.hpbr.bosszhipin",
     )
 
+    val DEFAULT_CONTROLLED_UTILITIES: List<String> = listOf(
+        "com.taobao.idlefish",
+        "com.taobao.taobao",
+        "com.xunmeng.pinduoduo",
+        "com.jingdong.app.mall",
+    )
+
     val DEFAULT_L35_GREY_ZONE: Set<String> = buildSet {
         add("com.tencent.mm")
         add("com.tencent.mobileqq")
@@ -197,7 +204,7 @@ object ProtectedAppPolicy {
         configuredBlacklist: Collection<String>,
         ownPackage: String = OWN_PACKAGE,
     ): List<String> = sanitizePackageList(
-        configuredBlacklist + DEFAULT_L4_BLACKLIST + CONSTITUTIONAL_PROTECTED_PACKAGES,
+        configuredBlacklist + DEFAULT_L4_BLACKLIST + DEFAULT_CONTROLLED_UTILITIES + CONSTITUTIONAL_PROTECTED_PACKAGES,
         maxCount = 256,
     ).filterNot { it == ownPackage || it == SHIZUKU_PACKAGE }
 

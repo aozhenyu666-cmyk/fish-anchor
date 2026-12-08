@@ -129,6 +129,7 @@ class AnchorGuardianService : Service() {
     }
 
     private fun handleUserUnlock(now: Long) {
+        EntertainmentFreezeController.enforceDefensiveLockIfNeeded(this, "unlock")
         if (!YumaoPrefs.guardianEnabled(this)) return
         val rules = YumaoDb.get(this).rulesMap()
         if (ProactiveCardEngine.shouldSuppressPopup(
@@ -184,6 +185,7 @@ class AnchorGuardianService : Service() {
     }
 
     private fun runGreyLeakCheck(now: Long) {
+        EntertainmentFreezeController.enforceDefensiveLockIfNeeded(this, "periodic")
         val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
         if (pm?.isInteractive == false) return
         if (!UsageStatsCollector.hasUsageStatsAccess(this)) return

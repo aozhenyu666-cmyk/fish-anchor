@@ -27,12 +27,15 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AccountabilityEscalator
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AgentProtocol
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ApiProviderPresets
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.CustomRecurringTask
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DefensiveLockPolicy
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DefensiveQuotaMode
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchIntensityMode
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchLedgerAnalytics
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchOutcome
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EyeThemeMode
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SchedulePolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TimeSlotTrack
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.VerificationPaceMode
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.FeaturePushStage
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiBridgeParser
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiLiveReport
@@ -1416,6 +1419,144 @@ class ToolHubActivity : Activity() {
         )
         bodyCol.addView(policyCard)
 
+        // Card 0.5: V8.1 Defensive Verification Lock (Dual Quota Modes × Dual Pace × 10m Evidence)
+        val defCard = ClaudeTheme.makeCard(this, dark)
+        val defPolicy = YumaoPrefs.defensiveLockPolicy(this)
+        val defDecision = EntertainmentFreezeController.evaluateCurrentDefensiveLock(this)
+        defCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "防御性验收锁 & 10m 证据中心"))
+        defCard.addView(
+            ClaudeTheme.makePillBadge(
+                this,
+                dark,
+                "${defDecision.statusBadge} · ${defDecision.reason}",
+                if (defDecision.shouldKeepLocked) ClaudeTheme.warnAmber() else ClaudeTheme.okGreen(),
+            ).apply {
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                    .apply { bottomMargin = dp(8) }
+            },
+        )
+        defCard.addView(
+            Switch(this).apply {
+                text = "启用默认防御性验收锁（学习段默认锁 · 未过线继续锁）"
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                typeface = ClaudeTheme.thickBodyTypeface()
+                isChecked = defPolicy.enabled
+                setTextColor(ClaudeTheme.inkPrimary(dark))
+                setPadding(0, dp(2), 0, dp(8))
+                setOnCheckedChangeListener { _, checked ->
+                    val next = defPolicy.copy(enabled = checked)
+                    YumaoPrefs.saveDefensiveLockPolicy(this@ToolHubActivity, next)
+                    if (checked) {
+                        EntertainmentFreezeController.enforceDefensiveLockIfNeeded(this@ToolHubActivity, "policy_toggle")
+                    }
+                    render()
+                }
+            },
+        )
+
+        val qRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        DefensiveQuotaMode.entries.forEachIndexed { idx, qm ->
+            val act = qm == defPolicy.quotaMode
+            val targetStr = if (qm == DefensiveQuotaMode.DAILY_FLAT) "(${defPolicy.dailyTargetUnits}格)" else "(${defPolicy.amTargetUnits}+${defPolicy.pmTargetUnits}格)"
+            val b = ClaudeTheme.makeStoneButton(this, dark, "${qm.label}$targetStr").apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                setPadding(dp(4), dp(6), dp(4), dp(6))
+                if (act) {
+                    background = ClaudeTheme.buttonBackground(this@ToolHubActivity, ClaudeTheme.primaryCtaFill(dark), ClaudeTheme.primaryCtaPressed(dark))
+                    setTextColor(ClaudeTheme.primaryCtaInk(dark))
+                }
+                setOnClickListener {
+                    if (!act) {
+                        YumaoPrefs.saveDefensiveLockPolicy(this@ToolHubActivity, defPolicy.copy(quotaMode = qm))
+                        render()
+                    }
+                }
+            }
+            qRow.addView(b, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                if (idx == 0) marginEnd = dp(6)
+            })
+        }
+        defCard.addView(qRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) })
+
+        val pRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        VerificationPaceMode.entries.forEachIndexed { idx, pmMode ->
+            val act = pmMode == defPolicy.paceMode
+            val b = ClaudeTheme.makeStoneButton(this, dark, pmMode.label).apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                setPadding(dp(4), dp(6), dp(4), dp(6))
+                if (act) {
+                    background = ClaudeTheme.buttonBackground(this@ToolHubActivity, ClaudeTheme.primaryCtaFill(dark), ClaudeTheme.primaryCtaPressed(dark))
+                    setTextColor(ClaudeTheme.primaryCtaInk(dark))
+                }
+                setOnClickListener {
+                    if (!act) {
+                        YumaoPrefs.saveDefensiveLockPolicy(this@ToolHubActivity, defPolicy.copy(paceMode = pmMode))
+                        render()
+                    }
+                }
+            }
+            pRow.addView(b, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                if (idx == 0) marginEnd = dp(6)
+            })
+        }
+        defCard.addView(pRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
+
+        val defBtnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        defBtnRow.addView(
+            ClaudeTheme.makeTerracottaButton(this, "📸 交 10m 截图/交流验收").apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setOnClickListener { startActivity(Intent(this@ToolHubActivity, VerificationSubmitActivity::class.java)) }
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.15f).apply { marginEnd = dp(6) },
+        )
+        defBtnRow.addView(
+            ClaudeTheme.makeStoneButton(this, dark, "🔑 闲鱼办事(3-5m)").apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setOnClickListener { MicroPassSheetHelper.showDialog(this@ToolHubActivity) { render() } }
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.9f),
+        )
+        defCard.addView(defBtnRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) })
+
+        val defSubRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        defSubRow.addView(
+            ClaudeTheme.makeGhostChip(this, dark, "⚙ 改保底格数 (${defPolicy.dailyTargetUnits} / ${defPolicy.amTargetUnits}+${defPolicy.pmTargetUnits})") {
+                showEditDefensiveQuotasDialog(defPolicy)
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) },
+        )
+        defSubRow.addView(
+            ClaudeTheme.makeGhostChip(this, dark, "🛟 急事 15m 豁免(1次/日)") {
+                if (YumaoPrefs.activateTodayEmergencyExempt(this@ToolHubActivity, minutes = 15)) {
+                    EntertainmentFreezeController.unfreezeAllForRecovery(this@ToolHubActivity, "emergency_exempt_15m") { _, m ->
+                        main.post { Toast.makeText(this@ToolHubActivity, "已启 15m 急事豁免：$m", Toast.LENGTH_LONG).show(); render() }
+                    }
+                } else {
+                    Toast.makeText(this@ToolHubActivity, "今日急事豁免次数已用完（防破堤规则每日限 1 次）", Toast.LENGTH_SHORT).show()
+                }
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        defCard.addView(defSubRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
+
+        val todayUnits = db.listVerificationUnits(days = 1, limit = 8)
+        if (todayUnits.isNotEmpty()) {
+            val tFmt = SimpleDateFormat("HH:mm", Locale.US)
+            defCard.addView(ClaudeTheme.makeEyebrow(this, dark, "今日已提交 10m 验收记录 (${todayUnits.size} 单位)").apply { setPadding(0, dp(2), 0, dp(4)) })
+            todayUnits.forEach { u ->
+                val icon = if (u.screenshotHash.isNotEmpty()) "📸" else "✍️"
+                defCard.addView(
+                    ClaudeTheme.makeMutedText(
+                        this,
+                        dark,
+                        "• ${tFmt.format(Date(u.createdAt))} $icon [${u.period.uppercase()}] ${u.noteText.take(36)} (+${u.bankAwardMin}m)",
+                        12f,
+                    ).apply { setPadding(0, dp(2), 0, dp(2)) },
+                )
+            }
+        }
+        bodyCol.addView(defCard)
+
         // Card 1: Upcoming Schedule & Live Dispatch Control
         val schedCard = ClaudeTheme.makeCard(this, dark)
         schedCard.addView(ClaudeTheme.makeSectionTitle(this, dark, "主动排程与锁机调度控制台"))
@@ -1945,11 +2086,32 @@ class ToolHubActivity : Activity() {
             ClaudeTheme.makeStoneButton(this, dark, "勾选正事学习工具统计与免冻 (${YumaoPrefs.studyToolPackages(this).size} 个)").apply {
                 setOnClickListener {
                     showPackageMultiPicker(
-                        title = "正事工具列表（计入 L1 正事投入并受保护）",
+                        title = "正事工具列表（计入 L1 正事投入并受保护，可在锁机页一键打开）",
                         currentSelected = YumaoPrefs.studyToolPackages(this@ToolHubActivity),
                         filterOutProtected = false,
                     ) { sel ->
                         YumaoPrefs.setStudyToolPackages(this@ToolHubActivity, sel)
+                        render()
+                    }
+                }
+            },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) },
+        )
+        shCard.addView(
+            ClaudeTheme.makeStoneButton(this, dark, "勾选半刚需受控灰名单（闲鱼/淘宝等 · 默认冻，支持 3/5m 办事通行证，当前 ${YumaoPrefs.controlledUtilityPackages(this).size} 个）").apply {
+                setOnClickListener {
+                    val before = YumaoPrefs.controlledUtilityPackages(this@ToolHubActivity)
+                    showPackageMultiPicker(
+                        title = "受控半刚需灰名单（平时同黑名单冻结，但支持免费 3/5m 办事通行证）",
+                        currentSelected = before,
+                        filterOutProtected = true,
+                    ) { sel ->
+                        val removed = before.filterNot { it in sel }
+                        YumaoPrefs.setControlledUtilityPackages(this@ToolHubActivity, sel)
+                        if (removed.isNotEmpty()) {
+                            EntertainmentFreezeController.unsuspendSpecificPackages(this@ToolHubActivity, removed, "utility_unchecked")
+                        }
+                        EntertainmentFreezeController.freezeBlacklist(this@ToolHubActivity, "utility_edited")
                         render()
                     }
                 }
@@ -2263,6 +2425,52 @@ class ToolHubActivity : Activity() {
             }
             .setNegativeButton("取消", null)
             .show()
+    }
+
+    private fun showEditDefensiveQuotasDialog(cur: DefensiveLockPolicy) {
+        val dark = ClaudeTheme.isDark(this)
+        val dp = { v: Int -> ClaudeTheme.dp(this, v) }
+        ClaudeTheme.makeBottomSheetDialog(
+            this,
+            title = "调整防御性验收锁保底格数与通行证",
+            subtitle = "每个单位代表 1 次 10 分钟编写/交流/截图验收",
+        ) { col, dialog ->
+            val dailyEt = ClaudeTheme.makeEditText(this, dark, "全日保底格数 (1-12，默认 2)").apply {
+                inputType = InputType.TYPE_CLASS_NUMBER
+                setText(cur.dailyTargetUnits.toString())
+            }
+            val amEt = ClaudeTheme.makeEditText(this, dark, "上午防线格数 (1-8，默认 3)").apply {
+                inputType = InputType.TYPE_CLASS_NUMBER
+                setText(cur.amTargetUnits.toString())
+            }
+            val pmEt = ClaudeTheme.makeEditText(this, dark, "午后防线格数 (1-8，默认 3)").apply {
+                inputType = InputType.TYPE_CLASS_NUMBER
+                setText(cur.pmTargetUnits.toString())
+            }
+            val passEt = ClaudeTheme.makeEditText(this, dark, "每日免费办事通行证次数 (1-8，默认 3)").apply {
+                inputType = InputType.TYPE_CLASS_NUMBER
+                setText(cur.microPassDailyQuota.toString())
+            }
+            listOf(dailyEt, amEt, pmEt, passEt).forEach {
+                col.addView(it, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
+            }
+            col.addView(
+                ClaudeTheme.makeTerracottaButton(this, "保存验收锁设定").apply {
+                    setOnClickListener {
+                        val next = cur.copy(
+                            dailyTargetUnits = dailyEt.text.toString().toIntOrNull() ?: cur.dailyTargetUnits,
+                            amTargetUnits = amEt.text.toString().toIntOrNull() ?: cur.amTargetUnits,
+                            pmTargetUnits = pmEt.text.toString().toIntOrNull() ?: cur.pmTargetUnits,
+                            microPassDailyQuota = passEt.text.toString().toIntOrNull() ?: cur.microPassDailyQuota,
+                        ).normalized()
+                        YumaoPrefs.saveDefensiveLockPolicy(this@ToolHubActivity, next)
+                        dialog.dismiss()
+                        Toast.makeText(this@ToolHubActivity, "已保存防御性验收锁配置", Toast.LENGTH_SHORT).show()
+                        render()
+                    }
+                },
+            )
+        }.show()
     }
 
     private fun showEditScheduleHoursDialog(cur: SchedulePolicy) {

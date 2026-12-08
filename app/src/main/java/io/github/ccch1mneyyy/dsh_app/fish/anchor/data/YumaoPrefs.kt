@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorJson
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.BreakBankPolicy
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DefensiveLockPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EyeThemeMode
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiBridgeParser
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
@@ -480,5 +481,66 @@ object YumaoPrefs {
 
     fun setLastTailscaleOnlineWallMs(context: Context, wallMs: Long) {
         prefs(context).edit().putLong("last_ts_online_wall_ms", wallMs).apply()
+    }
+
+    // V8.1 Defensive Verification Lock & Controlled-Utility Micro-Pass Settings
+    fun defensiveLockPolicy(context: Context): DefensiveLockPolicy =
+        DefensiveLockPolicy.decode(prefs(context).getString("defensive_lock_policy_json", null))
+
+    fun saveDefensiveLockPolicy(context: Context, policy: DefensiveLockPolicy) {
+        prefs(context).edit().putString("defensive_lock_policy_json", DefensiveLockPolicy.encode(policy)).apply()
+    }
+
+    fun controlledUtilityPackages(context: Context): List<String> {
+        val raw = prefs(context).getString("controlled_utility_pkgs", null)
+            ?: return ProtectedAppPolicy.DEFAULT_CONTROLLED_UTILITIES
+        val parsed = (runCatching { AnchorJson.parse(raw) as? List<*> }.getOrNull() ?: emptyList<Any?>())
+            .mapNotNull { it as? String }
+        return ProtectedAppPolicy.sanitizeFreezeTargets(parsed, context.packageName, extraSafePackages(context) + studyToolPackages(context))
+    }
+
+    fun setControlledUtilityPackages(context: Context, pkgs: List<String>) {
+        val clean = ProtectedAppPolicy.sanitizeFreezeTargets(pkgs, context.packageName, extraSafePackages(context) + studyToolPackages(context))
+        prefs(context).edit().putString("controlled_utility_pkgs", AnchorJson.encode(clean)).apply()
+    }
+
+    fun todayMicroPassCount(context: Context): Int {
+        val day = YumaoDb.todayKey()
+        val p = prefs(context)
+        return if (p.getString("micro_pass_day", "") == day) p.getInt("micro_pass_count", 0) else 0
+    }
+
+    fun incrementTodayMicroPassCount(context: Context): Int {
+        val day = YumaoDb.todayKey()
+        val next = todayMicroPassCount(context) + 1
+        prefs(context).edit()
+            .putString("micro_pass_day", day)
+            .putInt("micro_pass_count", next)
+            .apply()
+        return next
+    }
+
+    fun emergencyExemptUntilWallMs(context: Context): Long =
+        prefs(context).getLong("emergency_exempt_until_wall_ms", 0L)
+
+    fun activateTodayEmergencyExempt(context: Context, minutes: Int = 15): Boolean {
+        val day = YumaoDb.todayKey()
+        val p = prefs(context)
+        if (p.getString("emergency_exempt_used_day", "") == day) {
+            return false
+        }
+        val until = System.currentTimeMillis() + minutes.coerceIn(5, 30) * 60_000L
+        p.edit()
+            .putString("emergency_exempt_used_day", day)
+            .putLong("emergency_exempt_until_wall_ms", until)
+            .apply()
+        return true
+    }
+
+    fun lastDefensiveFreezeEnforceWallMs(context: Context): Long =
+        prefs(context).getLong("last_defensive_freeze_enforce_wall_ms", 0L)
+
+    fun setLastDefensiveFreezeEnforceWallMs(context: Context, wallMs: Long) {
+        prefs(context).edit().putLong("last_defensive_freeze_enforce_wall_ms", wallMs).apply()
     }
 }

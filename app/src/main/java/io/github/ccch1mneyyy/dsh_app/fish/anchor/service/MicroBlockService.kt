@@ -174,7 +174,7 @@ class MicroBlockService : Service() {
                 val endWall = now + mins * 60_000L
                 YumaoPrefs.setMicroBlockState(app, endWall, label.ifBlank { "${mins}m 催命哨微块" }.take(60), mins)
                 RefreezeAlarmReceiver.scheduleMicroBlockAlarm(app, endWall)
-                if (checkpointIntervalMin > 0 && mins >= checkpointIntervalMin * 2) {
+                if (checkpointIntervalMin > 0 && mins >= checkpointIntervalMin + 5) {
                     val firstCkWall = now + checkpointIntervalMin * 60_000L
                     YumaoPrefs.setSessionCheckpointState(app, checkpointIntervalMin, firstCkWall, 0)
                     RefreezeAlarmReceiver.scheduleSessionCheckpointAlarm(app, firstCkWall)

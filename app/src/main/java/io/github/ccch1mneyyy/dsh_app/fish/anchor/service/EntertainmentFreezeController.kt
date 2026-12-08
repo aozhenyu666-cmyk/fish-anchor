@@ -5,8 +5,15 @@ import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Build
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DefensiveLockContext
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DefensiveLockDecision
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DefensiveVerificationEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchOutcome
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
+import java.util.Calendar
+import java.util.TimeZone
 import java.util.concurrent.Executors
 
 /**
@@ -70,7 +77,7 @@ object EntertainmentFreezeController {
             return
         }
         val targets = ProtectedAppPolicy.sanitizeFreezeTargets(
-            configuredBlacklist = YumaoPrefs.blacklistPackages(app),
+            configuredBlacklist = YumaoPrefs.blacklistPackages(app) + YumaoPrefs.controlledUtilityPackages(app),
             ownPackage = app.packageName,
             extraSafePkgs = YumaoPrefs.extraSafePackages(app) + YumaoPrefs.studyToolPackages(app),
         )
@@ -130,7 +137,7 @@ object EntertainmentFreezeController {
         }
 
         val allTargets = ProtectedAppPolicy.sanitizeFreezeTargets(
-            configuredBlacklist = YumaoPrefs.blacklistPackages(app),
+            configuredBlacklist = YumaoPrefs.blacklistPackages(app) + YumaoPrefs.controlledUtilityPackages(app),
             ownPackage = app.packageName,
             extraSafePkgs = YumaoPrefs.extraSafePackages(app) + YumaoPrefs.studyToolPackages(app),
         )
@@ -169,7 +176,7 @@ object EntertainmentFreezeController {
         }
         val safeMin = minutes.coerceIn(1, 45)
         val targets = ProtectedAppPolicy.sanitizeFreezeTargets(
-            configuredBlacklist = YumaoPrefs.blacklistPackages(app),
+            configuredBlacklist = YumaoPrefs.blacklistPackages(app) + YumaoPrefs.controlledUtilityPackages(app),
             ownPackage = app.packageName,
             extraSafePkgs = YumaoPrefs.extraSafePackages(app) + YumaoPrefs.studyToolPackages(app),
         )
@@ -241,7 +248,10 @@ object EntertainmentFreezeController {
         exec.execute {
             val installed = listInstalledThirdPartyPackages(app)
             val targets = ProtectedAppPolicy.sanitizePackageList(
-                ProtectedAppPolicy.allUnfreezeTargets(YumaoPrefs.blacklistPackages(app), app.packageName) + installed,
+                ProtectedAppPolicy.allUnfreezeTargets(
+                    YumaoPrefs.blacklistPackages(app) + YumaoPrefs.controlledUtilityPackages(app),
+                    app.packageName,
+                ) + installed,
                 maxCount = 256,
             ).filterNot { it == app.packageName || it == ProtectedAppPolicy.SHIZUKU_PACKAGE }
             val (out, detail) = ShizukuProbeClient.runShellCommand(app, ProtectedAppPolicy.buildUnsuspendShellCmd(targets))
@@ -250,5 +260,71 @@ object EntertainmentFreezeController {
             lastStatus = if (ok) "已恢复全部已冻结软件 ($reason)" else "恢复未执行 ($detail)"
             onDone?.invoke(ok, lastStatus)
         }
+    }
+
+    fun evaluateCurrentDefensiveLock(context: Context): DefensiveLockDecision {
+        val app = context.applicationContext ?: context
+        val now = System.currentTimeMillis()
+        val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai")).apply { timeInMillis = now }
+        val hour = cal.get(Calendar.HOUR_OF_DAY)
+        val sched = YumaoPrefs.schedulePolicy(app)
+        val slot = sched.resolveActiveSlot(hour)
+        val defPolicy = YumaoPrefs.defensiveLockPolicy(app)
+        val (total, am, pm) = YumaoDb.get(app).countTodayVerificationUnits()
+        val tempBreakActive = YumaoPrefs.tempUnfreezeUntilWallMs(app) > now
+        val exemptActive = YumaoPrefs.emergencyExemptUntilWallMs(app) > now
+        return DefensiveVerificationEngine.evaluateLockState(
+            DefensiveLockContext(
+                hourOfDay = hour,
+                activeTrack = slot.track,
+                policy = defPolicy,
+                verifiedTotalToday = total,
+                verifiedAmToday = am,
+                verifiedPmToday = pm,
+                tempBreakOrPassActive = tempBreakActive,
+                emergencyExemptActive = exemptActive,
+            ),
+        )
+    }
+
+    fun enforceDefensiveLockIfNeeded(context: Context, reason: String) {
+        val app = context.applicationContext ?: context
+        val now = System.currentTimeMillis()
+        val decision = evaluateCurrentDefensiveLock(app)
+        if (!decision.shouldKeepLocked) return
+        if (now - YumaoPrefs.lastDefensiveFreezeEnforceWallMs(app) < 8 * 60_000L) return
+        YumaoPrefs.setLastDefensiveFreezeEnforceWallMs(app, now)
+        freezeBlacklist(app, "defensive_$reason")
+    }
+
+    fun grantControlledUtilityMicroPass(
+        context: Context,
+        targetPkg: String,
+        targetLabel: String,
+        minutes: Int,
+        purpose: String,
+        onDone: ((Boolean, String) -> Unit)? = null,
+    ) {
+        val app = context.applicationContext ?: context
+        YumaoDb.get(app).logDispatchEvent(
+            channel = "micro_pass",
+            target = "$targetLabel ${minutes}m",
+            outcome = DispatchOutcome.COMPLETED,
+            durationSec = minutes * 60,
+            verdictText = purpose,
+        )
+        YumaoDb.get(app).saveMemory(
+            kind = "fragment",
+            title = "🔑 办事通行证 ${minutes}m -> $targetLabel",
+            content = "目的：$purpose（到点自动重锁，不耗放风存款）",
+        )
+        tempUnfreezeSingleAppForMinutes(
+            context = app,
+            targetPkg = targetPkg,
+            targetLabel = targetLabel,
+            minutes = minutes,
+            purpose = "办事：$purpose",
+            onDone = onDone,
+        )
     }
 }
