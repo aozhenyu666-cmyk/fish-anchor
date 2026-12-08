@@ -87,6 +87,7 @@ data class ArbiterContext(
     val entertainmentPackages: Collection<String> = AppTierGuardEngine.DEFAULT_ENTERTAINMENT_PACKAGES,
     val extraSafePackages: Collection<String> = emptyList(),
     val dynamicImePackages: Set<String> = emptySet(),
+    val dynamicOrganPackages: Set<String> = emptySet(),
     val companionMode: CompanionMode = CompanionMode.TEXT_HOME,
     val companionEnforced: Boolean = false,
     val catchBack8sEnabled: Boolean = true,
@@ -295,18 +296,22 @@ object FocusArbiterEngine {
             entertainmentPackages = ctx.entertainmentPackages,
             extraSafePackages = ctx.extraSafePackages,
             dynamicImePackages = ctx.dynamicImePackages,
+            dynamicOrganPackages = ctx.dynamicOrganPackages,
         )
 
         // Strict constitutional core (calls, SMS, settings, payments, gallery, files, IME, Gemini, proxies) NEVER locked
         val hardEssential = clean in ESSENTIALS_NEVER_CATCH_BACK ||
             clean in ctx.extraSafePackages ||
             clean in ctx.dynamicImePackages ||
+            clean in ctx.dynamicOrganPackages ||
             AppTierGuardEngine.isConstitutionalPackage(
                 clean,
                 ctx.ownPackage,
                 emptySet(),
                 ctx.extraSafePackages,
                 ctx.dynamicImePackages,
+                emptySet(),
+                ctx.dynamicOrganPackages,
             ) &&
             clean !in ctx.detectedHomePackages &&
             tier == AppTier.CONSTITUTIONAL_NEVER_BLOCK

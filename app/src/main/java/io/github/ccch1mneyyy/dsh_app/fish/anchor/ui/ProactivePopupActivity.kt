@@ -7,6 +7,8 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.nfc.NfcAdapter
+import android.nfc.Tag
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -25,11 +27,14 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AccountabilityEscalator
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AgentProtocol
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AntiFluffValidator
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DailyUsageSummary
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DeskAnchorConfig
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EscalationStage
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GovernanceRules
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PopupVisualArchetype
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveCard
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveCardEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveCardKind
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveEscalatorEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RealWorldTaskEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RealWorldTaskRow
@@ -56,7 +61,8 @@ class ProactivePopupActivity : Activity() {
     private lateinit var card: ProactiveCard
     private lateinit var feedbackTv: TextView
     private lateinit var submitBtn: Button
-    private lateinit var inputEt: EditText
+    private lateinit var inputEt: NoPasteEditText
+    private var escalationStageLevel: Int = 0
     private var selectedQuizLetter: String = ""
     private var submitting = false
     private var authorizedExit = false
@@ -69,6 +75,7 @@ class ProactivePopupActivity : Activity() {
     private var debateBtnRef: Button? = null
     private var todaySummaryCache: DailyUsageSummary? = null
     private var openedAtWallMs = 0L
+    private var nfcAdapter: NfcAdapter? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -115,6 +122,7 @@ class ProactivePopupActivity : Activity() {
             )
         }
         val triggerReason = intent?.getStringExtra(EXTRA_TRIGGER_REASON).orEmpty().trim()
+        escalationStageLevel = intent?.getIntExtra(EXTRA_ESCALATION_STAGE, 0) ?: YumaoPrefs.escalationStage(this)
 
         val baseCard = ProactiveCardEngine.pickRandomCard(
             rollSeed = (now / 1000L).toInt(),
@@ -168,13 +176,29 @@ class ProactivePopupActivity : Activity() {
             )
         }
 
-        val box = ClaudeTheme.makePorcelainCard(this)
+        val box = ClaudeTheme.makePorcelainCard(
+            this,
+            topAccentColor = if (escalationStageLevel > 0) ClaudeTheme.vermilion() else ClaudeTheme.sapphire(),
+        )
         if (previewMode) {
             box.addView(
                 ClaudeTheme.makePillBadge(this, dark, "● 视觉预览 · 按返回键直接退出", ClaudeTheme.signalAccent()).apply {
                     layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
                         .apply { bottomMargin = dp(8) }
                 },
+            )
+        }
+        if (escalationStageLevel > 0 && !previewMode) {
+            val st = EscalationStage.fromLevel(escalationStageLevel)
+            box.addView(
+                ClaudeTheme.makePillBadge(this, dark, "⚡ 主动升级 ${st.label} · 禁止挂机发呆", ClaudeTheme.vermilion()).apply {
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                        .apply { bottomMargin = dp(6) }
+                },
+            )
+            box.addView(
+                EscalationStageRailView(this).apply { setStage(st) },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) },
             )
         }
         if (triggerReason.isNotEmpty() && !previewMode) {
@@ -189,7 +213,7 @@ class ProactivePopupActivity : Activity() {
             attachRescueStrip(box, dark, dp)
         }
 
-        inputEt = ClaudeTheme.makeEditText(this, dark, card.inputHint).apply {
+        inputEt = ClaudeTheme.makeNoPasteEditText(this, dark, "${card.inputHint}（禁粘贴，支持豆包语音直说）").apply {
             minLines = when (archetype) {
                 PopupVisualArchetype.PULSE_STRIP_10M,
                 PopupVisualArchetype.FLASHCARD_QUIZ,
@@ -246,12 +270,60 @@ class ProactivePopupActivity : Activity() {
         io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorA11yService.ownUiResumed = true
         if (appliedThemeSig != ClaudeTheme.activeThemeSignature(this)) {
             recreate()
+            return
+        }
+        runCatching {
+            val adapter = nfcAdapter ?: NfcAdapter.getDefaultAdapter(this).also { nfcAdapter = it }
+            adapter?.enableReaderMode(
+                this,
+                { tag: Tag? ->
+                    val uidHex = tag?.id?.joinToString("") { "%02X".format(it) }.orEmpty()
+                    if (uidHex.isEmpty()) return@enableReaderMode
+                    main.post { handlePhysicalDeskNfcTag(uidHex) }
+                },
+                NfcAdapter.FLAG_READER_NFC_A or NfcAdapter.FLAG_READER_NFC_B or NfcAdapter.FLAG_READER_NFC_F or NfcAdapter.FLAG_READER_NFC_V,
+                null,
+            )
         }
     }
 
     override fun onPause() {
+        runCatching { nfcAdapter?.disableReaderMode(this) }
         io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorA11yService.ownUiResumed = false
         super.onPause()
+    }
+
+    private fun handlePhysicalDeskNfcTag(uidHex: String) {
+        val cfg = DeskAnchorConfig(YumaoPrefs.deskAnchorNfcUid(this), YumaoPrefs.deskAnchorCodeToken(this))
+        val res = ProactiveEscalatorEngine.verifyNfcUnlock(cfg, uidHex)
+        if (!res.unlocked) {
+            Toast.makeText(this, res.reason, Toast.LENGTH_SHORT).show()
+            return
+        }
+        completePhysicalDeskCheckIn(res.bonusMin, res.reason)
+    }
+
+    private fun completePhysicalDeskCheckIn(bonusMin: Int, msg: String) {
+        if (previewMode) {
+            Toast.makeText(this, "预览模式：$msg", Toast.LENGTH_SHORT).show()
+            authorizedExit = true
+            finish()
+            return
+        }
+        val now = System.currentTimeMillis()
+        val day = YumaoDb.todayKey(now)
+        YumaoPrefs.addBreakBankMinutes(this, bonusMin)
+        YumaoPrefs.addTodayEarnedTokenMin(this, day, bonusMin)
+        markAccountabilityFulfilled(bankDeltaMin = bonusMin)
+        RefreezeAlarmReceiver.scheduleStillWorkingCheckAlarm(
+            this,
+            YumaoPrefs.pinnedFocusAnchor12(this).ifBlank { card.title },
+            now,
+        )
+        RefreezeAlarmReceiver.scheduleNextProactivePopup(this)
+        Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+        authorizedExit = true
+        finish()
     }
 
     private fun attachRescueStrip(box: LinearLayout, dark: Boolean, dp: (Int) -> Int) {
@@ -452,6 +524,15 @@ class ProactivePopupActivity : Activity() {
         )
         YumaoPrefs.setUnansweredPopupStreak(this, 0)
         YumaoPrefs.setLastPopupDispatchedWallMs(this, 0L)
+        YumaoPrefs.clearEscalationState(this, now)
+        RefreezeAlarmReceiver.cancelEscalationTick(this)
+        if (escalationStageLevel > 0) {
+            RefreezeAlarmReceiver.scheduleStillWorkingCheckAlarm(
+                this,
+                YumaoPrefs.pinnedFocusAnchor12(this).ifBlank { card.title },
+                now,
+            )
+        }
         YumaoPrefs.updateDriftAnchor(
             this,
             now,
@@ -484,7 +565,28 @@ class ProactivePopupActivity : Activity() {
             },
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.85f),
         )
-        box.addView(actionRow)
+        box.addView(actionRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) })
+
+        val v13Row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        v13Row.addView(
+            ClaudeTheme.makeGhostChip(this, dark, "书桌码打卡 (+5m)") {
+                val cfg = DeskAnchorConfig(YumaoPrefs.deskAnchorNfcUid(this), YumaoPrefs.deskAnchorCodeToken(this))
+                val res = ProactiveEscalatorEngine.verifyDeskCodeAndPhoto(cfg, inputEt.text.toString(), hasFreshPhoto = false)
+                if (res.unlocked) {
+                    completePhysicalDeskCheckIn(res.bonusMin, res.reason)
+                } else {
+                    showErrorFeedback("在输入框填书桌码 ${cfg.deskCodeToken} 或将绑定 NFC 标签贴向手机背面即可打卡 +5m。")
+                }
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) },
+        )
+        v13Row.addView(
+            ClaudeTheme.makeGhostChip(this, dark, "3种合法协商") {
+                io.github.ccch1mneyyy.dsh_app.fish.anchor.overlay.WindowOverlayGuard.showBoundedNegotiatorOverlay(this)
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        box.addView(v13Row)
     }
 
     private fun injectStarterPrefix(prefix: String) {
@@ -1232,6 +1334,7 @@ class ProactivePopupActivity : Activity() {
         const val EXTRA_TRIGGER_REASON = "trigger_reason"
         const val EXTRA_PREVIEW_MODE = "preview_mode"
         const val EXTRA_RESCUE_MODE = "rescue_mode"
+        const val EXTRA_ESCALATION_STAGE = "escalation_stage"
         const val EXTRA_CUSTOM_BADGE = "custom_badge"
         const val EXTRA_CUSTOM_TITLE = "custom_title"
         const val EXTRA_CUSTOM_BODY = "custom_body"

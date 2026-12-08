@@ -47,7 +47,12 @@ object ProtectedAppPolicy {
         "com.miui.camera",
         "com.oppo.camera",
         "com.vivo.gallery",
+        "com.vivo.share",
+        "com.vivo.clipboard",
+        "com.android.gallery",
         "com.android.gallery3d",
+        "com.miui.gallery",
+        "com.coloros.gallery3d",
         "com.google.android.apps.photos",
         "com.vivo.smartshot",
         "com.vivo.filemanager",
@@ -56,6 +61,7 @@ object ProtectedAppPolicy {
         "com.google.android.providers.media.module",
         "com.android.providers.media.module",
         "com.android.intentresolver",
+        "com.bytedance.android.doubaoime",
     )
 
     val BROWSER_PACKAGES: Set<String> = setOf(

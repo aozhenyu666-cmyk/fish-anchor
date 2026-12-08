@@ -46,6 +46,48 @@ object LifeLedgerExporter {
         return day to md
     }
 
+    fun buildFourVaultFilesSync(context: Context): Map<String, String> {
+        val app = context.applicationContext ?: context
+        val db = YumaoDb.get(app)
+        val now = System.currentTimeMillis()
+        val day = YumaoDb.todayKey(now)
+        val todaySum = db.summarizeDays(1).firstOrNull()
+        val liveMin = YumaoPrefs.todayLiveOnlineSec(app) / 60
+        val chatStart = YumaoPrefs.continuousGeminiChatStartWallMs(app)
+        val contChatMin = if (chatStart > 0L && now > chatStart) ((now - chatStart) / 60_000L).toInt() else 0
+        val aiAudit = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ChallengeTaintEngine.auditEmptyAiChat(
+            aiChatMin = todaySum?.aiMin ?: 0,
+            completedWorkMin = (todaySum?.studyMin ?: 0) + (db.countTodayVerificationUnits().first * 10),
+            continuousGeminiChatMin = contChatMin,
+        )
+        val frags = db.listMemories(kindFilter = "fragment", limit = 25).filterNot { it.resolved }.map { "${it.day} · ${it.title}：${it.content}" }
+        val urgent = db.listOpenRealTasks(12).map { "${it.title} [${it.dueLabel}] -> ${it.firstStep}" }
+        return linkedMapOf(
+            "LongTerm_Campaigns.md" to io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RelayQueueAndNegotiator.buildLongTermCampaignsMarkdown(
+                YumaoPrefs.campaignHillMetaList(app),
+                day,
+            ),
+            "Inbox_Fragments.md" to io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RelayQueueAndNegotiator.buildInboxFragmentsMarkdown(
+                frags,
+                urgent,
+                day,
+            ),
+            "Today_Relay_Queue.md" to io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RelayQueueAndNegotiator.buildTodayRelayQueueMarkdown(
+                db.listTodaySlices(),
+                YumaoPrefs.activeChallengeState(app),
+                day,
+            ),
+            "Behavior_Audit_Log.md" to io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RelayQueueAndNegotiator.buildBehaviorAuditLogMarkdown(
+                day = day,
+                usage = todaySum,
+                liveMin = liveMin,
+                aiAudit = aiAudit,
+                earnTodayMin = YumaoPrefs.todayEarnedTokenMin(app, day),
+                breakBankMin = YumaoPrefs.breakBankBalanceMin(app),
+            ),
+        )
+    }
+
     fun autoExportTodayAsync(
         context: Context,
         forceSyncPc: Boolean = false,
@@ -54,13 +96,19 @@ object LifeLedgerExporter {
         val app = context.applicationContext ?: context
         exec.execute {
             val (day, md) = buildTodayMarkdownSync(app)
+            val fourVaultFiles = buildFourVaultFilesSync(app)
             val hhmm = SimpleDateFormat("HH:mm", Locale.US).apply {
                 timeZone = TimeZone.getTimeZone("Asia/Shanghai")
             }.format(Date())
 
             val treeUriStr = YumaoPrefs.obsidianSafTreeUri(app)
             val safMsg = if (treeUriStr.isNotBlank()) {
-                writeMarkdownToSafTree(app, Uri.parse(treeUriStr), "Yumao_Ledger", "${day}_语锚日志.md", md)
+                val tree = Uri.parse(treeUriStr)
+                val dailyRes = writeMarkdownToSafTree(app, tree, "Yumao_Ledger", "${day}_语锚日志.md", md)
+                fourVaultFiles.forEach { (fname, body) ->
+                    writeMarkdownToSafTree(app, tree, "Yumao_Ledger", fname, body)
+                }
+                "$dailyRes +4主档"
             } else {
                 "本地目录未绑定"
             }

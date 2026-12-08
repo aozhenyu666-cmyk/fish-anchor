@@ -31,8 +31,11 @@ import android.widget.Toast
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.R
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AppTierGuardEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.BreakBankPolicy
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ChallengeTaintEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.CompanionMode
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ContextRouterKind
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayLifecycleEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DeskAnchorConfig
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchOutcome
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EmergencyPolicyAndReports
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EmergencyQuotaKind
@@ -43,12 +46,16 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GuidedVisionButtonState
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HardVerificationEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LedgerCategory
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LedgerEntryType
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LegalNegotiationOp
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LiveFrameworkState
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MicroReportKind
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NegotiationRequest
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.OneBoxVerificationInput
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PlanSliceRow
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PorcelainTokens
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveEscalatorEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RelayQueueAndNegotiator
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RewardModalKind
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RewardWheelAndSlices
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RewardWheelContext
@@ -61,9 +68,12 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.EntertainmentFreezeCont
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.GeminiLiveProbe
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.LifeLedgerExporter
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.MicroBlockService
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.RefreezeAlarmReceiver
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoApiAgent
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.ClaudeTheme
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusLockActivity
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.MainActivity
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.NoPasteEditText
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.QuizGateActivity
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.VerificationSubmitActivity
 
@@ -483,9 +493,15 @@ object WindowOverlayGuard {
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(ctx, 6) },
         )
         row1.addView(
-            makeTile(R.drawable.ic_v10_radar, PorcelainTokens.ACCENT_SAPPHIRE, "进 Gemini 裁决", "带账本", "#EEF3FC") {
+            makeTile(R.drawable.ic_v10_radar, PorcelainTokens.ACCENT_SAPPHIRE, "交图直投 Gemini", "SEND", "#EEF3FC") {
                 collapseDrawer()
-                GeminiLiveProbe.copyContextAndLaunchGemini(app, "悬浮胶囊发起动态裁决")
+                val (_, msg) = GeminiLiveProbe.dispatchToGeminiViaRouter(
+                    app,
+                    ContextRouterKind.VERIFY_15M,
+                    attachLatestScreenshot = true,
+                    extraNote = "悬浮胶囊直投现场验收",
+                )
+                Toast.makeText(app, msg, Toast.LENGTH_LONG).show()
             },
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
         )
@@ -526,7 +542,7 @@ object WindowOverlayGuard {
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(ctx, 6) },
         )
         row3.addView(
-            makeTile(R.drawable.ic_v10_plus, PorcelainTokens.INK_PRIMARY, "随手记碎片", "归档") {
+            makeTile(R.drawable.ic_v10_plus, PorcelainTokens.SIGNAL_SAGE, "丢碎碎念", "+1m币", "#EFF8F3") {
                 showInlineFragmentEditor(app)
             },
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
@@ -607,10 +623,28 @@ object WindowOverlayGuard {
                     val txt = et.text.toString().trim()
                     if (txt.isNotEmpty()) {
                         val db = YumaoDb.get(app)
-                        db.insertLifeLedgerEntry(LedgerEntryType.FRAGMENT, pickedCat, txt.take(40), doneSlot = txt)
+                        val now = System.currentTimeMillis()
+                        val day = YumaoDb.todayKey(now)
                         db.saveMemory("fragment", txt.take(32), txt)
+                        db.insertLifeLedgerEntry(LedgerEntryType.FRAGMENT, pickedCat, txt.take(40), doneSlot = txt, nowWallMs = now)
+                        val dec = RelayQueueAndNegotiator.evaluateFragmentReward(
+                            rawText = txt,
+                            todayFragmentRewardMin = YumaoPrefs.todayFragmentRewardMin(app, day),
+                            lastFragmentRewardWallMs = YumaoPrefs.lastFragmentRewardWallMs(app),
+                            nowWallMs = now,
+                        )
+                        if (dec.eligible) {
+                            YumaoPrefs.addTodayFragmentRewardMin(app, day, dec.rewardMin, now)
+                            YumaoPrefs.addTodayEarnedTokenMin(app, day, dec.rewardMin)
+                            YumaoPrefs.addBreakBankMinutes(app, dec.rewardMin)
+                        }
+                        YumaoApiAgent.autoTagInboxFragmentAsync(app, txt) { tag ->
+                            if (tag != null && tag.isRisk72h) {
+                                db.addRealWorldTask(tag.summary, firstStepOverride = tag.firstStep.ifBlank { txt.take(30) })
+                            }
+                        }
                         LifeLedgerExporter.autoExportTodayAsync(app)
-                        Toast.makeText(app, "已按「${pickedCat.label}」写入档案", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(app, dec.reason, Toast.LENGTH_LONG).show()
                     }
                     sub.removeAllViews()
                     setCapsuleFocusable(false)
@@ -825,14 +859,17 @@ object WindowOverlayGuard {
             this.text = text
             gravity = Gravity.CENTER
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-            typeface = Typeface.DEFAULT_BOLD
+            typeface = ClaudeTheme.thickTitleTypeface()
             setTextColor(Color.parseColor(textHex))
             setPadding(dp(ctx, 14), dp(ctx, 12), dp(ctx, 14), dp(ctx, 12))
-            background = GradientDrawable().apply {
-                cornerRadius = dp(ctx, 14).toFloat()
-                setColor(Color.parseColor(fillHex))
-                setStroke(dp(ctx, 1), Color.argb(26, 24, 28, 38))
-            }
+            val fillInt = Color.parseColor(fillHex)
+            background = ClaudeTheme.buttonBackground(
+                ctx,
+                fillInt,
+                ClaudeTheme.rippleTintColor(false),
+                strokeColor = Color.argb(28, 24, 28, 38),
+                radiusDp = 14,
+            )
             setOnClickListener {
                 performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                 onTap()
@@ -2252,6 +2289,272 @@ object WindowOverlayGuard {
             showContextualRewardModal(app, RewardModalKind.FORCE_GEMINI_HANDOFF, titleOverride = title, bodyOverride = body)
         } else {
             showRewardWheelOverlay(app)
+        }
+    }
+
+    /**
+     * V13 Breakthrough 1: 5-Minute Still-Working ("回马枪") Verification Modal after Morning/Break-Ice unlock.
+     */
+    fun showStillWorkingCheckOverlay(context: Context, anchorTask: String) {
+        val app = context.applicationContext ?: context
+        presentGuardLock(app, tag = "still_working_5m", stickyNoAutoDismiss = true, consumeBackKey = true, focusableInput = true) { ctx, card ->
+            card.addView(makeHeaderBlock(ctx, R.drawable.ic_v10_shield, PorcelainTokens.SIGNAL_VERMILION, "5 分钟回马枪核查", "确认你没有关掉弹窗又发呆"))
+            card.addView(TextView(ctx).apply {
+                text = "目标起手：「$anchorTask」\n用 10 秒写下你此刻真实推进到了哪一步（禁粘贴，可用语音），或输入书桌视觉码 ${YumaoPrefs.deskAnchorCodeToken(app)} 直接过关。"
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                setTextColor(Color.parseColor(PorcelainTokens.INK_SECONDARY))
+                setPadding(0, dp(ctx, 8), 0, dp(ctx, 10))
+            })
+            val et = ClaudeTheme.makeNoPasteEditText(ctx, false, "写此刻正在做的页码/步骤，或输书桌码 ${YumaoPrefs.deskAnchorCodeToken(app)}").apply {
+                minLines = 2
+            }
+            card.addView(et, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 10) })
+            card.addView(
+                buildPorcelainBtn(ctx, "确认仍在推进（入账 +5m 起步币）", PorcelainTokens.SIGNAL_SAGE, "#FFFFFF") {
+                    val raw = et.text.toString().trim()
+                    val cfg = DeskAnchorConfig(YumaoPrefs.deskAnchorNfcUid(app), YumaoPrefs.deskAnchorCodeToken(app))
+                    val deskMatch = ProactiveEscalatorEngine.verifyDeskCodeAndPhoto(cfg, raw, hasFreshPhoto = false).unlocked
+                    if (!deskMatch && raw.length < 6) {
+                        Toast.makeText(app, "请写 ≥6 字具体实推进度，或输入书桌码 ${cfg.deskCodeToken}", Toast.LENGTH_SHORT).show()
+                        return@buildPorcelainBtn
+                    }
+                    val now = System.currentTimeMillis()
+                    val day = YumaoDb.todayKey(now)
+                    YumaoPrefs.stillWorkingCheckState(app)?.let {
+                        YumaoPrefs.setStillWorkingCheckState(app, it.copy(completed = true))
+                    }
+                    YumaoPrefs.clearEscalationState(app, now)
+                    RefreezeAlarmReceiver.cancelEscalationTick(app)
+                    YumaoPrefs.addBreakBankMinutes(app, ProactiveEscalatorEngine.DESK_START_BONUS_MIN)
+                    YumaoPrefs.addTodayEarnedTokenMin(app, day, ProactiveEscalatorEngine.DESK_START_BONUS_MIN)
+                    YumaoDb.get(app).logDispatchEvent("still_working_5m", anchorTask, DispatchOutcome.COMPLETED, bankDeltaMin = 5, verdictText = raw, nowWallMs = now)
+                    dismissGuardLockInternal()
+                    showOrUpdateCapsule(app)
+                    Toast.makeText(app, "✓ 5m回马枪通过！入账 +5m 启动奖", Toast.LENGTH_LONG).show()
+                },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 7) },
+            )
+            card.addView(
+                buildPorcelainBtn(ctx, "还没动手 -> 立刻锁进 15m 切片", PorcelainTokens.INK_PRIMARY, "#FFFFFF") {
+                    YumaoPrefs.stillWorkingCheckState(app)?.let {
+                        YumaoPrefs.setStillWorkingCheckState(app, it.copy(completed = true))
+                    }
+                    YumaoPrefs.clearEscalationState(app, System.currentTimeMillis())
+                    MicroBlockService.startOrResume(app, 15, anchorTask.take(24))
+                    dismissGuardLockInternal()
+                    app.startActivity(Intent(app, FocusLockActivity::class.java).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        putExtra(FocusLockActivity.EXTRA_START_DURATION_MIN, 15)
+                        putExtra(FocusLockActivity.EXTRA_GOAL_LABEL, anchorTask.take(24))
+                    })
+                },
+            )
+            et.requestFocus()
+        }
+    }
+
+    /**
+     * V13 Quick Frictionless Inbox Dump (+1m earned token when substantive >=10 chars).
+     */
+    fun showQuickInboxDumpOverlay(context: Context) {
+        val app = context.applicationContext ?: context
+        presentUserModal(app, tag = "quick_inbox_dump", focusableInput = true) { ctx, card ->
+            card.addView(makeHeaderBlock(ctx, R.drawable.ic_v10_fragment, PorcelainTokens.SIGNAL_SAGE, "信息收集部 · 零阻力入库", "丢 1 条碎碎念 (+1m 休息代币)"))
+            card.addView(TextView(ctx).apply {
+                text = "任何念头、卡点、72h 待查事项直接语音口述或输入：满 10 个实质字且间隔 ≥2m 自动奖 +1m（日上限 10m），不打断手头主线。"
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                setTextColor(Color.parseColor(PorcelainTokens.INK_SECONDARY))
+                setPadding(0, dp(ctx, 8), 0, dp(ctx, 10))
+            })
+            var cat = LedgerCategory.THOUGHT
+            val catRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, 0, 0, dp(ctx, 8)) }
+            val pills = ArrayList<Pair<LedgerCategory, TextView>>()
+            LedgerCategory.entries.forEachIndexed { i, c ->
+                val p = TextView(ctx).apply {
+                    text = c.label
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                    typeface = ClaudeTheme.thickTitleTypeface()
+                    setPadding(dp(ctx, 9), dp(ctx, 5), dp(ctx, 9), dp(ctx, 5))
+                    setOnClickListener {
+                        cat = c
+                        pills.forEach { (cc, tv) ->
+                            val sel = cc == cat
+                            tv.setTextColor(if (sel) Color.WHITE else Color.parseColor(PorcelainTokens.INK_SECONDARY))
+                            tv.background = GradientDrawable().apply {
+                                cornerRadius = dp(ctx, 999).toFloat()
+                                setColor(Color.parseColor(if (sel) PorcelainTokens.SIGNAL_SAGE else "#EEF0F5"))
+                            }
+                        }
+                    }
+                }
+                pills.add(c to p)
+                catRow.addView(p, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    if (i < LedgerCategory.entries.size - 1) marginEnd = dp(ctx, 5)
+                })
+            }
+            pills.first().second.performClick()
+            card.addView(catRow)
+
+            val et = ClaudeTheme.makeNoPasteEditText(ctx, false, "例：明天下午3点前要给妈妈医保局打电话确认缴费年限").apply {
+                minLines = 3
+            }
+            card.addView(et, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 10) })
+            val btns = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+            btns.addView(
+                buildPorcelainBtn(ctx, "存档并领代币", PorcelainTokens.INK_PRIMARY, "#FFFFFF") {
+                    val txt = et.text.toString().trim()
+                    if (txt.isEmpty()) {
+                        Toast.makeText(app, "请先口述或写下内容", Toast.LENGTH_SHORT).show()
+                        return@buildPorcelainBtn
+                    }
+                    val now = System.currentTimeMillis()
+                    val day = YumaoDb.todayKey(now)
+                    val db = YumaoDb.get(app)
+                    db.saveMemory("fragment", txt.take(36), txt)
+                    db.insertLifeLedgerEntry(LedgerEntryType.FRAGMENT, cat, txt.take(40), doneSlot = txt, nowWallMs = now)
+                    val dec = RelayQueueAndNegotiator.evaluateFragmentReward(
+                        rawText = txt,
+                        todayFragmentRewardMin = YumaoPrefs.todayFragmentRewardMin(app, day),
+                        lastFragmentRewardWallMs = YumaoPrefs.lastFragmentRewardWallMs(app),
+                        nowWallMs = now,
+                    )
+                    if (dec.eligible) {
+                        YumaoPrefs.addTodayFragmentRewardMin(app, day, dec.rewardMin, now)
+                        YumaoPrefs.addTodayEarnedTokenMin(app, day, dec.rewardMin)
+                        YumaoPrefs.addBreakBankMinutes(app, dec.rewardMin)
+                    }
+                    YumaoApiAgent.autoTagInboxFragmentAsync(app, txt) { tag ->
+                        if (tag != null && tag.isRisk72h) {
+                            db.addRealWorldTask(tag.summary, firstStepOverride = tag.firstStep.ifBlank { txt.take(28) })
+                        }
+                    }
+                    LifeLedgerExporter.autoExportTodayAsync(app)
+                    dismissUserModalInternal()
+                    showOrUpdateCapsule(app)
+                    Toast.makeText(app, dec.reason, Toast.LENGTH_LONG).show()
+                },
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.3f).apply { marginEnd = dp(ctx, 8) },
+            )
+            btns.addView(
+                buildPorcelainBtn(ctx, "取消", "#F4F5F8", PorcelainTokens.INK_SECONDARY) { dismissUserModalInternal() },
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.7f),
+            )
+            card.addView(btns)
+            et.requestFocus()
+        }
+    }
+
+    /**
+     * V13 Breakthrough 4: Bounded Plan Negotiator Modal (strictly 3 legal ops, hard-blocked against 0-core or entertainment).
+     */
+    fun showBoundedNegotiatorOverlay(context: Context, onUpdated: (() -> Unit)? = null) {
+        val app = context.applicationContext ?: context
+        val db = YumaoDb.get(app)
+        val slices = db.ensureDefaultTodaySlicesIfEmpty()
+        val open = slices.filter { it.status != "done" }
+        val target = open.firstOrNull()
+        presentUserModal(app, tag = "bounded_negotiator", focusableInput = true) { ctx, card ->
+            card.addView(makeHeaderBlock(ctx, R.drawable.ic_v10_slice, PorcelainTokens.ACCENT_SAPPHIRE, "有界计划协商器 · 防大模型顺从", "仅限 3 种合法调整，绝不清零主线"))
+            if (target == null) {
+                card.addView(TextView(ctx).apply {
+                    text = "今日队列暂无待调切片，请先点「找 Gemini 统筹排班」补充接力队列。"
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                    setTextColor(Color.parseColor(PorcelainTokens.INK_SECONDARY))
+                    setPadding(0, dp(ctx, 10), 0, dp(ctx, 12))
+                })
+                card.addView(buildPorcelainBtn(ctx, "关闭", "#F4F5F8", PorcelainTokens.INK_PRIMARY) { dismissUserModalInternal() })
+                return@presentUserModal
+            }
+            card.addView(TextView(ctx).apply {
+                text = "当前第1棒：「${target.title}」(${target.durationMin}m)\n请选择唯一合法改判动作（学习窗禁止改成刷娱乐或设为0m）："
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                setTextColor(Color.parseColor(PorcelainTokens.INK_SECONDARY))
+                setPadding(0, dp(ctx, 8), 0, dp(ctx, 10))
+            })
+            val noteEt = ClaudeTheme.makeNoPasteEditText(ctx, false, "若选「突发急事替换」，写明：事务名称（例：去医院拿化验单）")
+            val ddlEt = ClaudeTheme.makeNoPasteEditText(ctx, false, "急事死线时限（例：16:30前）")
+            card.addView(noteEt, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 6) })
+            card.addView(ddlEt, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 10) })
+
+            val second = open.getOrNull(1)
+            card.addView(
+                buildPorcelainBtn(
+                    ctx,
+                    if (second != null) "① 调换顺序：改先做「${second.title.take(12)}」" else "① 调换顺序（需至少2块切片）",
+                    "#EEF3FC",
+                    PorcelainTokens.ACCENT_SAPPHIRE,
+                ) {
+                    val v = RelayQueueAndNegotiator.negotiatePlan(
+                        slices,
+                        NegotiationRequest(LegalNegotiationOp.SWAP_ORDER, target.id, swapWithSliceId = second?.id.orEmpty()),
+                    )
+                    Toast.makeText(app, v.reason, Toast.LENGTH_LONG).show()
+                    if (v.allowed) {
+                        db.replaceTodaySlices(v.updatedSlices)
+                        dismissUserModalInternal()
+                        onUpdated?.invoke()
+                    }
+                },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 7) },
+            )
+            card.addView(
+                buildPorcelainBtn(ctx, "② 降阶为 10m 最小微步（保留主线防卡死）", "#EFF8F3", PorcelainTokens.SIGNAL_SAGE) {
+                    val v = RelayQueueAndNegotiator.negotiatePlan(
+                        slices,
+                        NegotiationRequest(
+                            LegalNegotiationOp.DOWNSCALE_MICRO,
+                            target.id,
+                            downscaledMin = 10,
+                            downscaledTitle = noteEt.text.toString().trim().ifBlank { target.title },
+                        ),
+                    )
+                    Toast.makeText(app, v.reason, Toast.LENGTH_LONG).show()
+                    if (v.allowed) {
+                        db.replaceTodaySlices(v.updatedSlices)
+                        dismissUserModalInternal()
+                        onUpdated?.invoke()
+                    }
+                },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 7) },
+            )
+            card.addView(
+                buildPorcelainBtn(ctx, "③ 突发急事合法替换（强制死线 + 事后回执）", "#FFF3EE", PorcelainTokens.SIGNAL_VERMILION) {
+                    val v = RelayQueueAndNegotiator.negotiatePlan(
+                        slices,
+                        NegotiationRequest(
+                            LegalNegotiationOp.SUBSTITUTE_URGENT,
+                            target.id,
+                            urgentTitle = noteEt.text.toString().trim(),
+                            urgentDeadline = ddlEt.text.toString().trim(),
+                        ),
+                    )
+                    Toast.makeText(app, v.reason, Toast.LENGTH_LONG).show()
+                    if (v.allowed) {
+                        db.replaceTodaySlices(v.updatedSlices)
+                        if (v.requiresPostReceipt) {
+                            YumaoPrefs.setEmergencyPendingReceipt(app, noteEt.text.toString().trim().take(24))
+                        }
+                        dismissUserModalInternal()
+                        onUpdated?.invoke()
+                    }
+                },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 7) },
+            )
+            card.addView(
+                buildPorcelainBtn(ctx, "带硬边界简报找 Gemini 联合商讨", PorcelainTokens.INK_PRIMARY, "#FFFFFF") {
+                    dismissUserModalInternal()
+                    GeminiLiveProbe.dispatchToGeminiViaRouter(
+                        app,
+                        ContextRouterKind.SCHEDULE_DISPATCH,
+                        attachLatestScreenshot = false,
+                        extraNote = "我在协商器里想调整「${target.title}」，卡点：${noteEt.text.toString().trim().ifBlank { "启动阻力高" }}",
+                    )
+                },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 7) },
+            )
+            card.addView(
+                buildPorcelainBtn(ctx, "返回", "#F4F5F8", PorcelainTokens.INK_SECONDARY) { dismissUserModalInternal() },
+            )
         }
     }
 

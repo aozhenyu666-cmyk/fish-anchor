@@ -319,6 +319,67 @@ object GeminiLiveProbe {
         )
     }
 
+    fun buildTargetedBriefSync(
+        context: Context,
+        kind: io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ContextRouterKind,
+        extraNote: String = "",
+        nowMs: Long = System.currentTimeMillis(),
+    ): String {
+        val app = context.applicationContext ?: context
+        val db = YumaoDb.get(app)
+        val logicalDay = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayLifecycleEngine.logicalDayKey(nowMs)
+        val phase = resolveCurrentDayPhase(app, nowMs)
+        val camp = db.activeCampaign()
+        val usage = db.summarizeDays(1).firstOrNull()
+        val liveMin = YumaoPrefs.todayLiveOnlineSec(app) / 60
+        val frags = db.listMemories(kindFilter = "fragment", limit = 12).filterNot { it.resolved }.map { "${it.title}: ${it.content.take(50)}" }
+        val urgent72h = db.listOpenRealTasks(8).map { "${it.title} (${it.dueLabel} | 下步:${it.firstStep.take(24)})" }
+        val pc = YumaoPrefs.lastPcActivitySnapshot(app)
+        val pcLine = if (pc != null && (pc.dayKey == logicalDay || (nowMs - pc.updatedAtUtcMs) in 0L..(6 * 3_600_000L))) {
+            "正事${pc.workMinutes.toInt()}m | 娱乐${pc.entertainmentMinutes.toInt()}m | 当前${pc.activeApp}"
+        } else ""
+        val chatStart = YumaoPrefs.continuousGeminiChatStartWallMs(app)
+        val contChatMin = if (chatStart > 0L && nowMs > chatStart) ((nowMs - chatStart) / 60_000L).toInt() else 0
+        val aiChatAudit = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ChallengeTaintEngine.auditEmptyAiChat(
+            aiChatMin = usage?.aiMin ?: 0,
+            completedWorkMin = (usage?.studyMin ?: 0) + (db.countTodayVerificationUnits().first * 10),
+            continuousGeminiChatMin = contChatMin,
+        )
+        return io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RelayQueueAndNegotiator.buildTargetedBrief(
+            kind = kind,
+            s = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TargetedBriefSnapshot(
+                logicalDay = logicalDay,
+                dayPhaseLabel = phase.label,
+                energyModeLabel = camp.energyMode.label,
+                openSlices = db.listTodaySlices().filter { it.status != "done" },
+                activeChallenge = YumaoPrefs.activeChallengeState(app),
+                hillCampaigns = YumaoPrefs.campaignHillMetaList(app),
+                unprocessedFragments = frags,
+                urgent72hTasks = urgent72h,
+                usageSummary = usage,
+                liveMin = liveMin,
+                breakBankMin = YumaoPrefs.breakBankBalanceMin(app),
+                pcSnapshotLine = pcLine,
+                aiChatAudit = aiChatAudit,
+                extraNote = extraNote,
+            ),
+        )
+    }
+
+    fun dispatchToGeminiViaRouter(
+        context: Context,
+        kind: io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ContextRouterKind,
+        attachLatestScreenshot: Boolean = false,
+        extraNote: String = "",
+    ): Pair<Boolean, String> {
+        val app = context.applicationContext ?: context
+        val brief = buildTargetedBriefSync(app, kind, extraNote)
+        val imageUri = if (attachLatestScreenshot) {
+            ScreenshotHandoffHelper.queryLatestFreshImage(app)?.uri
+        } else null
+        return ScreenshotHandoffHelper.sendToGeminiMultimodal(app, brief, imageUri)
+    }
+
     private fun probeEndpointReachability(): Triple<Boolean, Int?, String> {
         val targets = listOf(
             "https://generativelanguage.googleapis.com",

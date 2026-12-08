@@ -13,13 +13,15 @@ import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
-import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.R
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AntiFluffValidator
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.BreakBankPolicy
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ChallengeCodeStatus
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ChallengeTaintEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ContextRouterKind
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DefensiveVerificationEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchOutcome
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.FeaturePushStage
@@ -53,9 +55,8 @@ class FocusLockActivity : Activity() {
     private var customTaskId = ""
 
     private lateinit var statusPillTv: TextView
-    private lateinit var countdownTv: TextView
+    private lateinit var chronoDial: ChronoArcDialView
     private lateinit var subStatsTv: TextView
-    private lateinit var lockProgress: ProgressBar
     private lateinit var activePanel: LinearLayout
     private lateinit var donePanel: LinearLayout
     private lateinit var doneSummaryTv: TextView
@@ -168,6 +169,12 @@ class FocusLockActivity : Activity() {
             val (_, endWall) = MicroBlockService.startOrResume(this, lockDurMin, lockGoal, checkpointIntervalMin = ckInterval)
             lockStartWallMs = endWall - lockDurMin * 60_000L
 
+            val sliceId = YumaoPrefs.activeFocusSliceId(this).ifBlank { "lock_${now.toString(36)}" }
+            val issued = ChallengeTaintEngine.issueChallengeCode(sliceId, lockGoal, now)
+            YumaoPrefs.setActiveChallengeState(this, issued)
+            YumaoPrefs.clearEscalationState(this, now)
+            RefreezeAlarmReceiver.cancelEscalationTick(this)
+
             verdictScript = reqVerdict.ifBlank {
                 "已进入${lockDurMin}分钟专注锁机，目标$lockGoal。请放下无关软件，做完这局再领放风。"
             }
@@ -197,6 +204,10 @@ class FocusLockActivity : Activity() {
             lockGoal = camp.tomorrowFirstStep.ifBlank { camp.task3dTitle }.ifBlank { "15m 破冰锁机" }
             val (_, endWall) = MicroBlockService.startOrResume(this, lockDurMin, lockGoal, checkpointIntervalMin = 0)
             lockStartWallMs = endWall - lockDurMin * 60_000L
+            val issued = ChallengeTaintEngine.issueChallengeCode("lock_${now.toString(36)}", lockGoal, now)
+            YumaoPrefs.setActiveChallengeState(this, issued)
+            YumaoPrefs.clearEscalationState(this, now)
+            RefreezeAlarmReceiver.cancelEscalationTick(this)
             verdictScript = "已启动15分钟专注锁机，目标$lockGoal。"
             YumaoDb.get(this).logDispatchEvent(
                 channel = "focus_lock",
@@ -262,7 +273,7 @@ class FocusLockActivity : Activity() {
                 .apply { bottomMargin = dp(14) },
         )
 
-        val heroCard = ClaudeTheme.makePorcelainCard(this, tintedMist = true)
+        val heroCard = ClaudeTheme.makePorcelainCard(this, tintedMist = true, topAccentColor = ClaudeTheme.sapphire())
         val lockHeaderRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -271,33 +282,19 @@ class FocusLockActivity : Activity() {
         lockHeaderRow.addView(ClaudeTheme.makeEyebrow(this, false, "ACTIVE FOCUS LOCK · 白名单已收窄：$profLabel"))
         heroCard.addView(lockHeaderRow)
         heroCard.addView(
-            ClaudeTheme.makeDisplayTitle(this, false, lockGoal, 21f).apply {
+            ClaudeTheme.makeDisplayTitle(this, false, lockGoal, 20f).apply {
                 setPadding(0, dp(8), 0, dp(10))
             },
         )
 
-        countdownTv = TextView(this).apply {
-            text = "%02d:00".format(lockDurMin)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 52f)
-            typeface = ClaudeTheme.monoBoldTypeface()
-            letterSpacing = -0.02f
-            gravity = Gravity.CENTER
-            setTextColor(ClaudeTheme.inkPrimary(false))
-            setPadding(0, dp(6), 0, dp(6))
-        }
-        heroCard.addView(countdownTv)
-
-        lockProgress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-            max = 1000
-            progress = 0
-            progressDrawable = GradientDrawable().apply {
-                cornerRadius = dp(4).toFloat()
-            }
-        }
+        chronoDial = ChronoArcDialView(this)
         heroCard.addView(
-            lockProgress,
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(8))
-                .apply { topMargin = dp(4); bottomMargin = dp(12) },
+            chronoDial,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                topMargin = dp(4)
+                bottomMargin = dp(8)
+            },
         )
 
         subStatsTv = ClaudeTheme.makeMutedText(this, false, "已专注 0m · 完工奖 +5m 放风", 12.5f).apply {
@@ -456,7 +453,24 @@ class FocusLockActivity : Activity() {
         }
         donePanel.addView(doneSummaryTv)
         donePanel.addView(
-            ClaudeTheme.makeTerracottaButton(this, "立即进下一棒接力（零真空续跑 / 看课 / 找 Gemini）").apply {
+            ClaudeTheme.makeTerracottaButton(this, "1键抓近20m截图 + 挑战码直投 Gemini").apply {
+                setOnClickListener {
+                    authorizedExit = true
+                    YumaoPrefs.setLastAllowedLockExitWallMs(this@FocusLockActivity, System.currentTimeMillis())
+                    val (_, msg) = GeminiLiveProbe.dispatchToGeminiViaRouter(
+                        this@FocusLockActivity,
+                        ContextRouterKind.VERIFY_15M,
+                        attachLatestScreenshot = true,
+                        extraNote = "刚完成专注切片：$lockGoal",
+                    )
+                    Toast.makeText(this@FocusLockActivity, msg, Toast.LENGTH_LONG).show()
+                }
+            },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                .apply { bottomMargin = dp(8) },
+        )
+        donePanel.addView(
+            ClaudeTheme.makeStoneButton(this, false, "立即进下一棒接力（零真空续跑 / 看课 / 找 Gemini）").apply {
                 setOnClickListener {
                     authorizedExit = true
                     val label = lockGoal
@@ -539,13 +553,23 @@ class FocusLockActivity : Activity() {
         val remSec = (remMs / 1000L).toInt()
         val totalSec = (lockDurMin * 60).coerceAtLeast(60)
         val elapsedSec = (totalSec - remSec).coerceAtLeast(0)
-        countdownTv.text = "%02d:%02d".format(remSec / 60, remSec % 60)
-        lockProgress.progress = ((elapsedSec * 1000L) / totalSec).toInt().coerceIn(0, 1000)
+        val frac = (elapsedSec.toFloat() / totalSec.toFloat()).coerceIn(0.03f, 1f)
+        val ch = YumaoPrefs.activeChallengeState(this)
+        val codeStr = if (ch != null) "${ch.code} · ${ch.status.label.take(2)}" else "${lockDurMin}m 局"
+        chronoDial.setState(
+            timeDisplay = "%02d:%02d".format(remSec / 60, remSec % 60),
+            fraction = frac,
+            codeText = codeStr,
+            status = ch?.status ?: ChallengeCodeStatus.CLEAN,
+            caption = "进行中",
+            animate = false,
+        )
 
         val expectedReward = if (lockDurMin >= 40) BreakBankPolicy.REWARD_SESSION_45_MIN else BreakBankPolicy.REWARD_MICRO_15_20_MIN
         val ckDone = YumaoPrefs.sessionCheckpointsDone(this)
         val ckStr = if (YumaoPrefs.sessionCheckpointIntervalMin(this) > 0) " · 打点已完成 $ckDone 次" else ""
-        subStatsTv.text = "已专注 ${elapsedSec / 60}m · 完工奖 +${expectedReward}m 放风$ckStr"
+        val taintWarn = if (ch?.status == ChallengeCodeStatus.TAINTED) " · 挑战码已污染" else ""
+        subStatsTv.text = "已专注 ${elapsedSec / 60}m · 完工奖 +${expectedReward}m$ckStr$taintWarn"
     }
 
     private fun onCountdownCompleted() {
@@ -586,8 +610,15 @@ class FocusLockActivity : Activity() {
                 YumaoVoiceSpeaker.speak(this, "恭喜，${lockDurMin}分钟专注锁机全部完成！放风金库入账${reward}分钟。")
             }
         }
-        countdownTv.text = "00:00"
-        lockProgress.progress = 1000
+        val ch = YumaoPrefs.activeChallengeState(this)
+        chronoDial.setState(
+            timeDisplay = "00:00",
+            fraction = 1f,
+            codeText = ch?.code ?: "已完成",
+            status = ch?.status ?: ChallengeCodeStatus.CLEAN,
+            caption = "完工待交图",
+            animate = true,
+        )
         activePanel.visibility = View.GONE
         donePanel.visibility = View.VISIBLE
         doneSummaryTv.text = if (awardedMin > 0) {
@@ -604,9 +635,9 @@ class FocusLockActivity : Activity() {
         ClaudeTheme.makeBottomSheetDialog(
             this,
             title = "提前完工交卷（已锁 ${elapsedMin}m）",
-            subtitle = "请写下你实际完成的具体页码或产出物，拒绝空话敷衍",
+            subtitle = "禁剪贴板粘贴（支持手打或豆包语音），写明真实产出物",
         ) { col, dialog ->
-            val et = ClaudeTheme.makeEditText(this, dark, "例：已写完资料分析P14第1-8题并对完错因").apply {
+            val et = ClaudeTheme.makeNoPasteEditText(this, dark, "例：已写完资料分析P14第1-8题并对完错因").apply {
                 minLines = 2
             }
             col.addView(et, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) })
@@ -666,9 +697,9 @@ class FocusLockActivity : Activity() {
         ClaudeTheme.makeBottomSheetDialog(
             this,
             title = "破锁撤退裁决（罚扣 -5m 存款）",
-            subtitle = "倒计时未到不得免费退出；若确有突发急事，写明具体原因后记录破锁档案",
+            subtitle = "禁剪贴板粘贴；若确有突发急事，写明具体原因后记录破锁档案",
         ) { col, dialog ->
-            val et = ClaudeTheme.makeEditText(this, dark, "写明真实中断原因（如：家人来电需下楼取快递，≥8字）").apply {
+            val et = ClaudeTheme.makeNoPasteEditText(this, dark, "写明真实中断原因（如：家人来电需下楼取快递，≥8字）").apply {
                 minLines = 2
             }
             col.addView(et, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) })

@@ -1730,6 +1730,22 @@ class YumaoDb private constructor(context: Context) : SQLiteOpenHelper(context, 
         writableDatabase.delete("plan_slices", "id = ?", arrayOf(id))
     }
 
+    fun listTodaySlices(day: String = todayKey()): List<PlanSliceRow> = listPlanSlices(day)
+
+    fun replaceTodaySlices(slices: List<PlanSliceRow>, day: String = todayKey()) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.delete("plan_slices", "day = ?", arrayOf(day))
+            slices.forEachIndexed { idx, s ->
+                upsertPlanSlice(s.copy(day = day, orderIndex = idx))
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     fun listStarNodes(): List<StarNode> {
         val out = ArrayList<StarNode>()
         readableDatabase.rawQuery(

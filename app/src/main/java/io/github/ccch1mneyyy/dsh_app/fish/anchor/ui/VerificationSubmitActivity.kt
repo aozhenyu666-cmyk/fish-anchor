@@ -20,6 +20,9 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.R
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ChallengeCodeStatus
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ChallengeTaintEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ContextRouterKind
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchOutcome
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HardVerificationEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LedgerCategory
@@ -31,7 +34,10 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.overlay.WindowOverlayGuard
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorA11yService
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.EntertainmentFreezeController
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.GeminiLiveProbe
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.LifeLedgerExporter
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.ScreenshotHandoffHelper
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoApiAgent
 import java.security.MessageDigest
 import java.util.Calendar
 import java.util.TimeZone
@@ -54,9 +60,9 @@ class VerificationSubmitActivity : Activity() {
     private var promptSeed: Int = 0
     private val starViews = ArrayList<Pair<String, TextView>>()
 
-    private lateinit var bodyEt: EditText
+    private lateinit var bodyEt: NoPasteEditText
     private lateinit var auditCol: LinearLayout
-    private lateinit var auditEt: EditText
+    private lateinit var auditEt: NoPasteEditText
     private lateinit var previewIv: ImageView
     private lateinit var picInfoTv: TextView
     private lateinit var feedbackTv: TextView
@@ -113,13 +119,24 @@ class VerificationSubmitActivity : Activity() {
         val openQs = db.listOpenProactiveQuestions(3).map { it.questionText }
         val chosenQuestion = HardVerificationEngine.pickPromptQuestion(promptSeed, openQs)
 
-        val card = ClaudeTheme.makePorcelainCard(this)
+        val card = ClaudeTheme.makePorcelainCard(this, topAccentColor = ClaudeTheme.signalAccent())
+        val activeChallenge = YumaoPrefs.activeChallengeState(this)
+        val challengePillText = when {
+            activeChallenge == null -> "未绑挑战码（自由提交）"
+            activeChallenge.status == ChallengeCodeStatus.TAINTED -> "⚠️ 挑战码 ${activeChallenge.code} 已污染 (${activeChallenge.taintOffenderPkg})"
+            else -> "🛡 挑战码 ${activeChallenge.code} 干净有效"
+        }
+        val challengePillColor = when {
+            activeChallenge == null -> ClaudeTheme.inkMuted(false)
+            activeChallenge.status == ChallengeCodeStatus.TAINTED -> ClaudeTheme.vermilion()
+            else -> ClaudeTheme.sapphire()
+        }
         card.addView(
             ClaudeTheme.makePillBadge(
                 this,
                 false,
-                if (wallOk) "9m 时间墙已就绪 · 过关奖 +4m 存款" else "距上次验收仅 ${elapsedMin}m（满 9m 可提交）",
-                if (wallOk) ClaudeTheme.signalAccent() else ClaudeTheme.warnAmber(),
+                if (wallOk) "9m 时间墙就绪 · $challengePillText" else "距上次 ${elapsedMin}m（满 9m 可交）· $challengePillText",
+                if (activeChallenge?.status == ChallengeCodeStatus.TAINTED) challengePillColor else if (wallOk) ClaudeTheme.signalAccent() else ClaudeTheme.warnAmber(),
             ),
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = dp(10)
@@ -170,8 +187,8 @@ class VerificationSubmitActivity : Activity() {
             },
         )
 
-        // Single Low-Friction Input Box
-        bodyEt = ClaudeTheme.makeEditText(this, false, "写 1 段话（或用键盘语音直接说 1 句 ≥10字；附图仅需 ≥4字）").apply {
+        // Single Low-Friction Anti-Paste Input Box (Doubao voice dictation preserved)
+        bodyEt = ClaudeTheme.makeNoPasteEditText(this, false, "写 1 段话（禁粘贴 · 可直接用豆包语音口述 ≥10字；附图仅需 ≥4字）").apply {
             minLines = 3
             val prefill = intent?.getStringExtra(EXTRA_PREFILL_NOTE).orEmpty().trim()
             if (prefill.isNotEmpty()) setText(prefill)
@@ -193,9 +210,22 @@ class VerificationSubmitActivity : Activity() {
                 setColor(Color.parseColor(PorcelainTokens.WARN_AMBER_SOFT))
             }
         }
-        auditCol.addView(ClaudeTheme.makeBodyText(this, false, "**随机抽查命中**：请补拍 1 张近 20 分钟图，或在此写明 1 个具体数字/页码/错因（≥8字）：", 12.5f))
-        auditEt = ClaudeTheme.makeEditText(this, false, "例：资料分析P18第3题乘积公式分母看反")
+        val auditPromptTv = ClaudeTheme.makeBodyText(this, false, "**随机抽查 / 变式核验**：请补拍 1 张近 20 分钟图，或在此写明 1 个具体数字/页码/错因（≥8字）：", 12.5f)
+        auditCol.addView(auditPromptTv)
+        auditEt = ClaudeTheme.makeNoPasteEditText(this, false, "例：资料分析P18第3题乘积公式分母看反")
         auditCol.addView(auditEt, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
+        auditCol.addView(
+            ClaudeTheme.makeGhostChip(this, false, "让弱API出 1 道变式填空检验") {
+                val topic = bodyEt.text.toString().trim().ifBlank { chosenQuestion }
+                YumaoApiAgent.generateDynamicVariantClozeAsync(this@VerificationSubmitActivity, topic) { cloze ->
+                    bodyEt.post {
+                        auditPromptTv.text = "${cloze.question}\n（提示：${cloze.hint}）"
+                        auditEt.hint = "写出精确公式/关键词即可"
+                    }
+                }
+            },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) },
+        )
         card.addView(
             auditCol,
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
@@ -203,10 +233,49 @@ class VerificationSubmitActivity : Activity() {
             },
         )
 
-        // Optional Screenshot Picker
-        card.addView(
-            ClaudeTheme.makeStoneButton(this, false, "附选近 20m 现场截图 / 纸笔照片（可选）").apply {
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+        val autoPicRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        autoPicRow.addView(
+            ClaudeTheme.makeStoneButton(this, false, "自动抓近20m最新截图").apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setOnClickListener {
+                    if (!ScreenshotHandoffHelper.hasImageReadPermission(this@VerificationSubmitActivity)) {
+                        val perm = if (android.os.Build.VERSION.SDK_INT >= 33) {
+                            android.Manifest.permission.READ_MEDIA_IMAGES
+                        } else {
+                            android.Manifest.permission.READ_EXTERNAL_STORAGE
+                        }
+                        requestPermissions(arrayOf(perm), 8102)
+                        Toast.makeText(this@VerificationSubmitActivity, "请先授予相册读取权限，或点右侧手动选图", Toast.LENGTH_LONG).show()
+                        return@setOnClickListener
+                    }
+                    val fresh = ScreenshotHandoffHelper.queryLatestFreshImage(this@VerificationSubmitActivity)
+                    if (fresh == null) {
+                        Toast.makeText(this@VerificationSubmitActivity, "近 20 分钟内未发现新截图", Toast.LENGTH_SHORT).show()
+                        return@setOnClickListener
+                    }
+                    pickedUri = fresh.uri
+                    pickedSha256 = fresh.sha256
+                    pickedAHash = fresh.aHash
+                    pickedModifiedWallMs = fresh.modifiedWallMs
+                    runCatching {
+                        contentResolver.openInputStream(fresh.uri)?.use { stream ->
+                            BitmapFactory.decodeStream(stream, null, BitmapFactory.Options().apply { inSampleSize = 4 })
+                        }
+                    }.getOrNull()?.let { bmp ->
+                        previewIv.setImageBitmap(bmp)
+                        previewIv.visibility = View.VISIBLE
+                    }
+                    auditCol.visibility = View.GONE
+                    picInfoTv.text = "已自动抓取：${fresh.displayName} (${fresh.sizeKb}KB · ${fresh.aHash.take(8).ifBlank { fresh.sha256.take(8) }})"
+                    picInfoTv.setTextColor(ClaudeTheme.signalAccent())
+                    feedbackTv.visibility = View.GONE
+                }
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.15f).apply { marginEnd = dp(6) },
+        )
+        autoPicRow.addView(
+            ClaudeTheme.makeStoneButton(this, false, "手动相册选图").apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                 setOnClickListener {
                     val pick = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                         addCategory(Intent.CATEGORY_OPENABLE)
@@ -217,6 +286,10 @@ class VerificationSubmitActivity : Activity() {
                     }
                 }
             },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.9f),
+        )
+        card.addView(
+            autoPicRow,
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = dp(6)
             },
@@ -307,6 +380,27 @@ class VerificationSubmitActivity : Activity() {
         card.addView(
             ClaudeTheme.makeTerracottaButton(this, "提交 10m 硬验收 (+4m & 点亮星图)").apply {
                 setOnClickListener { submitOneBox() }
+            },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) },
+        )
+        card.addView(
+            ClaudeTheme.makeStoneButton(this, false, "1 键交图 + 简报直投 Gemini (ACTION_SEND)").apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                setOnClickListener {
+                    val note = bodyEt.text.toString().trim()
+                    val brief = GeminiLiveProbe.buildTargetedBriefSync(
+                        this@VerificationSubmitActivity,
+                        ContextRouterKind.VERIFY_15M,
+                        extraNote = note,
+                    )
+                    val targetUri = pickedUri ?: ScreenshotHandoffHelper.queryLatestFreshImage(this@VerificationSubmitActivity)?.uri
+                    val (_, msg) = ScreenshotHandoffHelper.sendToGeminiMultimodal(
+                        this@VerificationSubmitActivity,
+                        brief,
+                        targetUri,
+                    )
+                    Toast.makeText(this@VerificationSubmitActivity, msg, Toast.LENGTH_LONG).show()
+                }
             },
         )
 
@@ -473,14 +567,34 @@ class VerificationSubmitActivity : Activity() {
         YumaoPrefs.recordVerificationVisualType(this, hasScreenshot = hasPic)
         YumaoPrefs.resetConsecutiveLockHits(this)
         YumaoPrefs.setSilentFlipUntilWallMs(this, 0L)
-        val newBal = YumaoPrefs.addBreakBankMinutes(this, res.bonusBankMin)
+        YumaoPrefs.clearEscalationState(this, now)
+        io.github.ccch1mneyyy.dsh_app.fish.anchor.service.RefreezeAlarmReceiver.cancelEscalationTick(this)
+
+        var challengeNote = ""
+        var actualAward = res.bonusBankMin
+        val chState = YumaoPrefs.activeChallengeState(this)
+        if (chState != null) {
+            val burned = YumaoPrefs.burnedChallengeCodes(this)
+            val chRes = ChallengeTaintEngine.validateAndBurnCode(chState, chState.code, burned, now)
+            if (chRes.valid && chRes.bonusEligible) {
+                YumaoPrefs.markChallengeCodeBurned(this, chState.code)
+                YumaoPrefs.setActiveChallengeState(this, null)
+                challengeNote = "｜挑战码 ${chState.code} 干净核销"
+            } else {
+                actualAward = 0
+                YumaoPrefs.setActiveChallengeState(this, null)
+                challengeNote = "｜⚠️ ${chRes.reason}"
+            }
+        }
+        val newBal = if (actualAward > 0) YumaoPrefs.addBreakBankMinutes(this, actualAward) else YumaoPrefs.breakBankBalanceMin(this)
+        if (actualAward > 0) YumaoPrefs.addTodayEarnedTokenMin(this, YumaoDb.todayKey(now), actualAward)
         db.logDispatchEvent(
             channel = "one_box_verify_10m",
             target = "${selectedCategory.tag} · ${bodyClean.take(24)}",
             outcome = DispatchOutcome.COMPLETED,
             durationSec = 600,
-            bankDeltaMin = res.bonusBankMin,
-            verdictText = bodyClean,
+            bankDeltaMin = actualAward,
+            verdictText = "$bodyClean$challengeNote",
             nowWallMs = now,
         )
         LifeLedgerExporter.autoExportTodayAsync(this)
@@ -488,7 +602,7 @@ class VerificationSubmitActivity : Activity() {
 
         feedbackTv.visibility = View.GONE
         MotionKit.animateStampSlam(stampBadge)
-        Toast.makeText(this, "${res.reason}（存款余 ${newBal}m）", Toast.LENGTH_LONG).show()
+        Toast.makeText(this, "${res.reason}$challengeNote（存款余 ${newBal}m）", Toast.LENGTH_LONG).show()
         setResult(RESULT_OK)
         bodyEt.postDelayed({ if (!isFinishing) finish() }, 550L)
     }

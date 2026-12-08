@@ -12,6 +12,7 @@ import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
+import android.graphics.RadialGradient
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.RenderEffect
@@ -75,14 +76,75 @@ object ClaudeTheme {
 
     // Porcelain Light Surface Tokens
     fun bgColor(dark: Boolean): Int = Color.parseColor(currentVariant.canvasMid)
-    fun canvasGradientDrawable(): GradientDrawable = GradientDrawable(
-        GradientDrawable.Orientation.TOP_BOTTOM,
-        intArrayOf(
-            Color.parseColor(currentVariant.canvasTop),
-            Color.parseColor(currentVariant.canvasMid),
-            Color.parseColor(currentVariant.canvasBot),
-        ),
+    fun canvasGradientDrawable(): Drawable = PorcelainCanvasDrawable(
+        topColor = Color.parseColor(currentVariant.canvasTop),
+        midColor = Color.parseColor(currentVariant.canvasMid),
+        botColor = Color.parseColor(currentVariant.canvasBot),
     )
+
+    /**
+     * Multi-stop porcelain wash + top-left alabaster bloom + subtle 3% architectural dot-grid.
+     */
+    class PorcelainCanvasDrawable(
+        private val topColor: Int,
+        private val midColor: Int,
+        private val botColor: Int,
+    ) : Drawable() {
+        private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val bloomPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(11, 24, 28, 38)
+        }
+        private var w = 1f
+        private var h = 1f
+        private var density = 3f
+
+        override fun onBoundsChange(bounds: Rect) {
+            super.onBoundsChange(bounds)
+            w = bounds.width().toFloat().coerceAtLeast(1f)
+            h = bounds.height().toFloat().coerceAtLeast(1f)
+            density = (w / 360f).coerceIn(1.5f, 4.5f)
+            bgPaint.shader = LinearGradient(
+                0f, 0f, 0f, h,
+                intArrayOf(topColor, midColor, botColor),
+                floatArrayOf(0f, 0.45f, 1f),
+                Shader.TileMode.CLAMP,
+            )
+            bloomPaint.shader = RadialGradient(
+                w * 0.16f, h * 0.08f, w * 0.72f,
+                intArrayOf(Color.argb(115, 255, 255, 255), Color.argb(0, 255, 255, 255)),
+                floatArrayOf(0f, 1f),
+                Shader.TileMode.CLAMP,
+            )
+        }
+
+        override fun draw(canvas: Canvas) {
+            canvas.drawRect(bounds, bgPaint)
+            canvas.drawRect(bounds, bloomPaint)
+            val step = 18f * density
+            val r = 0.85f * density
+            var y = step
+            while (y < h) {
+                var x = step
+                while (x < w) {
+                    canvas.drawCircle(x, y, r, dotPaint)
+                    x += step
+                }
+                y += step
+            }
+        }
+
+        override fun setAlpha(alpha: Int) {
+            bgPaint.alpha = alpha
+        }
+
+        override fun setColorFilter(colorFilter: ColorFilter?) {
+            bgPaint.colorFilter = colorFilter
+        }
+
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity(): Int = PixelFormat.OPAQUE
+    }
 
     fun cardColor(dark: Boolean): Int = Color.parseColor(currentVariant.cardTop)
     fun softPillColor(dark: Boolean): Int = Color.parseColor(currentVariant.softPill)
@@ -161,12 +223,16 @@ object ClaudeTheme {
         private val botColor: Int,
         private val hairlineArgb: Int = Color.argb(20, 24, 28, 38),
         private val ambientTintArgb: Int = Color.argb(14, 20, 26, 40),
+        private val topAccentColor: Int = Color.TRANSPARENT,
     ) : Drawable() {
         private val rPx = cornerDp * density
         private val shadowP1 = Paint(Paint.ANTI_ALIAS_FLAG)
         private val shadowP2 = Paint(Paint.ANTI_ALIAS_FLAG)
         private val shadowP3 = Paint(Paint.ANTI_ALIAS_FLAG)
         private val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val topAccentPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = topAccentColor
+        }
         private val topHighlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = (1.5f * density).coerceAtLeast(1.5f)
@@ -221,6 +287,9 @@ object ClaudeTheme {
             canvas.save()
             canvas.clipPath(clipPath)
             canvas.drawRect(bodyRect, bodyPaint)
+            if (topAccentColor != Color.TRANSPARENT) {
+                canvas.drawRect(bodyRect.left, bodyRect.top, bodyRect.right, bodyRect.top + 2.5f * density, topAccentPaint)
+            }
             canvas.save()
             canvas.clipRect(bodyRect.left, bodyRect.top, bodyRect.right, bodyRect.top + rPx + 4f * density)
             canvas.drawRoundRect(topArcRect, rPx, rPx, topHighlightPaint)
@@ -247,7 +316,76 @@ object ClaudeTheme {
         override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
     }
 
-    fun porcelainPhysicalDrawable(context: Context, tintedMist: Boolean = false, cornerDp: Int = 22): Drawable =
+    /** Recessed ceramic instrument tray for gauges, timers, and embedded status panels. */
+    class CeramicRecessDrawable(
+        private val density: Float,
+        private val cornerDp: Int = 16,
+        private val fillColor: Int = Color.parseColor("#EEF0F5"),
+    ) : Drawable() {
+        private val rPx = cornerDp * density
+        private val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val innerTopShadow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = (1.5f * density).coerceAtLeast(1.5f)
+            color = Color.argb(26, 20, 26, 40)
+        }
+        private val outerLip = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = (1f * density).coerceAtLeast(1f)
+            color = Color.argb(180, 255, 255, 255)
+        }
+        private val rect = RectF()
+        private val clip = Path()
+
+        override fun onBoundsChange(bounds: Rect) {
+            super.onBoundsChange(bounds)
+            rect.set(bounds.left.toFloat(), bounds.top.toFloat(), bounds.right.toFloat(), bounds.bottom.toFloat())
+            val darker = Color.rgb(
+                (Color.red(fillColor) - 8).coerceAtLeast(0),
+                (Color.green(fillColor) - 8).coerceAtLeast(0),
+                (Color.blue(fillColor) - 6).coerceAtLeast(0),
+            )
+            bodyPaint.shader = LinearGradient(0f, rect.top, 0f, rect.bottom, darker, fillColor, Shader.TileMode.CLAMP)
+            clip.reset()
+            clip.addRoundRect(rect, rPx, rPx, Path.Direction.CW)
+        }
+
+        override fun draw(canvas: Canvas) {
+            canvas.save()
+            canvas.clipPath(clip)
+            canvas.drawRect(rect, bodyPaint)
+            canvas.drawRoundRect(
+                rect.left + 0.5f * density,
+                rect.top + 0.8f * density,
+                rect.right - 0.5f * density,
+                rect.bottom + 2f * density,
+                rPx,
+                rPx,
+                innerTopShadow,
+            )
+            canvas.restore()
+            canvas.drawRoundRect(rect, rPx, rPx, outerLip)
+        }
+
+        override fun setAlpha(alpha: Int) { bodyPaint.alpha = alpha }
+        override fun setColorFilter(colorFilter: ColorFilter?) { bodyPaint.colorFilter = colorFilter }
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+    }
+
+    fun ceramicRecessDrawable(context: Context, cornerDp: Int = 16, fillHex: String = "#F0F2F6"): Drawable =
+        CeramicRecessDrawable(
+            density = context.resources.displayMetrics.density,
+            cornerDp = cornerDp,
+            fillColor = Color.parseColor(fillHex),
+        )
+
+    fun porcelainPhysicalDrawable(
+        context: Context,
+        tintedMist: Boolean = false,
+        cornerDp: Int = 22,
+        topAccentColor: Int = Color.TRANSPARENT,
+    ): Drawable =
         PorcelainCardDrawable(
             density = context.resources.displayMetrics.density,
             cornerDp = cornerDp,
@@ -255,7 +393,32 @@ object ClaudeTheme {
             botColor = Color.parseColor(if (tintedMist) PorcelainTokens.MIST_TINTED_BOT else currentVariant.cardBot),
             hairlineArgb = if (tintedMist) Color.argb(38, 64, 102, 178) else Color.argb(20, 24, 28, 38),
             ambientTintArgb = if (tintedMist) Color.argb(18, 56, 98, 175) else Color.argb(15, 22, 26, 38),
+            topAccentColor = topAccentColor,
         )
+
+    fun makePorcelainCard(
+        context: Context,
+        tintedMist: Boolean = false,
+        topAccentColor: Int = Color.TRANSPARENT,
+    ): LinearLayout = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        clipChildren = false
+        clipToPadding = false
+        background = porcelainPhysicalDrawable(context, tintedMist = tintedMist, cornerDp = 22, topAccentColor = topAccentColor)
+        elevation = dp(context, 4).toFloat()
+        if (Build.VERSION.SDK_INT >= 28) {
+            outlineAmbientShadowColor = Color.argb(34, 20, 24, 36)
+            outlineSpotShadowColor = Color.argb(42, 20, 24, 36)
+        }
+        val p = dp(context, 16)
+        setPadding(p, p, p, p)
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+        ).apply {
+            bottomMargin = dp(context, 13)
+        }
+    }
 
     fun cardDrawable(context: Context, dark: Boolean, cornerDp: Int = 22): Drawable =
         porcelainPhysicalDrawable(context, tintedMist = false, cornerDp = cornerDp)
@@ -360,10 +523,29 @@ object ClaudeTheme {
         radiusDp: Int = 14,
     ): RippleDrawable {
         val radius = dp(context, radiusDp).toFloat()
-        val content = GradientDrawable().apply {
-            cornerRadius = radius
-            setColor(fillColor)
-            if (strokeColor != Color.TRANSPARENT) setStroke(dp(context, 1).coerceAtLeast(1), strokeColor)
+        val topTint = if (fillColor == Color.TRANSPARENT) Color.TRANSPARENT else Color.rgb(
+            (Color.red(fillColor) + 12).coerceAtMost(255),
+            (Color.green(fillColor) + 12).coerceAtMost(255),
+            (Color.blue(fillColor) + 12).coerceAtMost(255),
+        )
+        val content = if (fillColor == Color.TRANSPARENT) {
+            GradientDrawable().apply {
+                cornerRadius = radius
+                setColor(fillColor)
+                if (strokeColor != Color.TRANSPARENT) setStroke(dp(context, 1).coerceAtLeast(1), strokeColor)
+            }
+        } else {
+            GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(topTint, fillColor),
+            ).apply {
+                cornerRadius = radius
+                if (strokeColor != Color.TRANSPARENT) {
+                    setStroke(dp(context, 1).coerceAtLeast(1), strokeColor)
+                } else {
+                    setStroke(dp(context, 1).coerceAtLeast(1), Color.argb(26, 255, 255, 255))
+                }
+            }
         }
         val mask = GradientDrawable().apply {
             cornerRadius = radius
@@ -372,6 +554,20 @@ object ClaudeTheme {
         val rippleColor = ColorStateList.valueOf(pressedFill)
         return RippleDrawable(rippleColor, content, mask)
     }
+
+    fun makeNoPasteEditText(context: Context, dark: Boolean, hint: String): NoPasteEditText =
+        NoPasteEditText(context).apply {
+            this.hint = hint
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            typeface = thickBodyTypeface()
+            setTextColor(inkPrimary(dark))
+            setHintTextColor(inkMuted(dark))
+            background = inputDrawable(context, dark)
+            val pv = dp(context, 11)
+            val ph = dp(context, 13)
+            setPadding(ph, pv, ph, pv)
+        }
 
     fun formatEditorialSpan(raw: String, ink: Int, accent: Int = terracotta()): CharSequence {
         val sb = SpannableStringBuilder()

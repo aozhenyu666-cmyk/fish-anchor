@@ -31,6 +31,7 @@ data class ForegroundGuardContext(
     val circuitBreakerPaused: Boolean = false,
     val liveOnline: Boolean = false,
     val liveTextQuotaBlocked: Boolean = false,
+    val dynamicOrganPackages: Set<String> = emptySet(),
 )
 
 data class ForegroundGuardDecision(
@@ -121,6 +122,12 @@ object AppTierGuardEngine {
         add("com.v2ray.ang")
         add("com.github.kr328.clash")
         add("com.github.metacubex.clash.meta")
+        add("com.bytedance.android.doubaoime")
+        add("com.vivo.share")
+        add("com.vivo.clipboard")
+        add("com.android.gallery")
+        add("com.miui.gallery")
+        add("com.coloros.gallery3d")
         add(TAILSCALE_PACKAGE)
     }
 
@@ -181,11 +188,12 @@ object AppTierGuardEngine {
         extraSafePackages: Collection<String> = emptyList(),
         dynamicImePackages: Set<String> = emptySet(),
         dynamicSystemTransientPackages: Set<String> = emptySet(),
+        dynamicOrganPackages: Set<String> = emptySet(),
     ): Boolean {
         val clean = pkg?.trim().orEmpty()
         if (clean.isEmpty()) return true
         if (clean == ownPackage || clean in STRICT_CONSTITUTIONAL_PACKAGES) return true
-        if (clean in dynamicImePackages || clean in dynamicSystemTransientPackages) return true
+        if (clean in dynamicImePackages || clean in dynamicSystemTransientPackages || clean in dynamicOrganPackages) return true
         if (clean in detectedHomePackages) return true
         if (extraSafePackages.any { it.trim() == clean }) return true
         val low = clean.lowercase()
@@ -204,6 +212,7 @@ object AppTierGuardEngine {
         extraSafePackages: Collection<String> = emptyList(),
         dynamicImePackages: Set<String> = emptySet(),
         dynamicSystemTransientPackages: Set<String> = emptySet(),
+        dynamicOrganPackages: Set<String> = emptySet(),
     ): AppTier {
         val clean = pkg?.trim().orEmpty()
         if (clean.isEmpty()) return AppTier.CONSTITUTIONAL_NEVER_BLOCK
@@ -214,6 +223,7 @@ object AppTierGuardEngine {
                 extraSafePackages,
                 dynamicImePackages,
                 dynamicSystemTransientPackages,
+                dynamicOrganPackages,
             )
         ) {
             return AppTier.CONSTITUTIONAL_NEVER_BLOCK
@@ -248,6 +258,7 @@ object AppTierGuardEngine {
             lifeUtilityPackages = ctx.lifeUtilityPackages,
             entertainmentPackages = ctx.entertainmentPackages,
             extraSafePackages = ctx.extraSafePackages,
+            dynamicOrganPackages = ctx.dynamicOrganPackages,
         )
 
         if (tier == AppTier.CONSTITUTIONAL_NEVER_BLOCK) {

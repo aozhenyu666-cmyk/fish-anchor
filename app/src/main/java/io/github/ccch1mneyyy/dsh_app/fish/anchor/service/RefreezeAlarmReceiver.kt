@@ -288,6 +288,61 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                 }
                 scheduleNextDayWatchdogTick(app, now)
             }
+            ACTION_ESCALATION_TICK -> {
+                val now = System.currentTimeMillis()
+                val focusRunning = YumaoPrefs.microBlockEndWallMs(app) > now
+                val legalYield = YumaoPrefs.manualYieldUntilWallMs(app) > now || YumaoPrefs.tempUnfreezeUntilWallMs(app) > now
+                val phase = GeminiLiveProbe.resolveCurrentDayPhase(app, now)
+                val isStudyWin = phase != io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayPhase.BEDTIME_SHIELD &&
+                    phase != io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayPhase.MIDDAY_BUFFER
+                val pm = app.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                val interactive = pm?.isInteractive ?: true
+                val dec = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveEscalatorEngine.evaluateEscalation(
+                    io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EscalationContext(
+                        isStudyWindow = isStudyWin,
+                        hasActiveFocusSlice = focusRunning,
+                        hasLegalYield = legalYield,
+                        idleSinceWallMs = YumaoPrefs.idleAnchorWallMs(app),
+                        stage1FiredWallMs = YumaoPrefs.escalationStage1WallMs(app),
+                        ignoredOrScreenOff = !interactive,
+                        nowWallMs = now,
+                    ),
+                )
+                if (dec.stage != io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EscalationStage.NONE) {
+                    val s1Ms = YumaoPrefs.escalationStage1WallMs(app).let { if (it > 0L) it else now }
+                    YumaoPrefs.setEscalationState(app, dec.stage.level, s1Ms)
+                    if (dec.shouldFreezeNonEssential) {
+                        EntertainmentFreezeController.freezeBlacklist(app, "escalation_stage3")
+                    }
+                    if (dec.shouldVibrateAndTts) {
+                        triggerStrongEscalationAlert(app, dec.reason)
+                    }
+                    if (dec.shouldLaunchTakeover) {
+                        triggerEscalationTakeover(app, dec.stage.level, dec.reason)
+                    }
+                    if (dec.stage != io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EscalationStage.STAGE_3_SHIZUKU_FREEZE) {
+                        scheduleNextEscalationTick(app, now + 3 * 60_000L)
+                    }
+                }
+            }
+            ACTION_STILL_WORKING_CHECK -> {
+                val st = YumaoPrefs.stillWorkingCheckState(app)
+                val now = System.currentTimeMillis()
+                if (io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveEscalatorEngine.isStillWorkingCheckDue(st, now)) {
+                    val task = st?.anchorTask.orEmpty().ifBlank { "既定起手动作" }
+                    triggerGentleChimeAndVibrate(app)
+                    if (WindowOverlayGuard.canRenderOverlay(app)) {
+                        WindowOverlayGuard.showStillWorkingCheckOverlay(app, task)
+                    } else {
+                        val pop = Intent(app, ProactivePopupActivity::class.java).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                            putExtra(ProactivePopupActivity.EXTRA_TRIGGER_REASON, "5分钟回马枪核查：$task")
+                        }
+                        postPopupNotification(app, "5分钟回马枪：是否还在推进「$task」？", "10秒说明实际进度（或书桌物理打卡）以防发呆回落。", pop)
+                        runCatching { app.startActivity(pop) }
+                    }
+                }
+            }
             Intent.ACTION_BOOT_COMPLETED,
             Intent.ACTION_LOCKED_BOOT_COMPLETED,
             Intent.ACTION_MY_PACKAGE_REPLACED -> {
@@ -313,6 +368,8 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
         const val ACTION_SESSION_CHECKPOINT = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_SESSION_CHECKPOINT"
         const val ACTION_DAY_PHASE_CHECKPOINT = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_DAY_PHASE_CHECKPOINT"
         const val ACTION_DAY_WATCHDOG_TICK = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_DAY_WATCHDOG_TICK"
+        const val ACTION_ESCALATION_TICK = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_ESCALATION_TICK"
+        const val ACTION_STILL_WORKING_CHECK = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_STILL_WORKING_CHECK"
 
         private const val CHANNEL_ID = "yumao_v7_alerts"
         private const val REQ_REFREEZE = 7101
@@ -322,6 +379,8 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
         private const val REQ_SESSION_CHECKPOINT = 7105
         private const val REQ_DAY_PHASE = 7106
         private const val REQ_DAY_WATCHDOG = 7107
+        private const val REQ_ESCALATION_TICK = 7108
+        private const val REQ_STILL_WORKING = 7109
         private const val NOTIF_REFREEZE_ID = 7201
         private const val NOTIF_NIGHT_ID = 7202
         private const val NOTIF_MICRO_DONE_ID = 7203
@@ -393,6 +452,71 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                 } else {
                     am.set(AlarmManager.RTC_WAKEUP, targetWall, pi)
                 }
+            }
+        }
+
+        fun scheduleNextEscalationTick(context: Context, triggerAtWallMs: Long) {
+            val app = context.applicationContext ?: context
+            scheduleAlarmClockInternal(app, triggerAtWallMs, pendingIntentFor(app, ACTION_ESCALATION_TICK, REQ_ESCALATION_TICK))
+        }
+
+        fun cancelEscalationTick(context: Context) {
+            val app = context.applicationContext ?: context
+            val am = app.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+            runCatching { am.cancel(pendingIntentFor(app, ACTION_ESCALATION_TICK, REQ_ESCALATION_TICK)) }
+        }
+
+        fun scheduleStillWorkingCheckAlarm(context: Context, anchorTask: String, nowMs: Long = System.currentTimeMillis()) {
+            val app = context.applicationContext ?: context
+            val st = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveEscalatorEngine.armStillWorkingCheck(anchorTask, nowMs)
+            YumaoPrefs.setStillWorkingCheckState(app, st)
+            scheduleAlarmClockInternal(app, st.dueAtWallMs, pendingIntentFor(app, ACTION_STILL_WORKING_CHECK, REQ_STILL_WORKING))
+        }
+
+        fun triggerStrongEscalationAlert(context: Context, reason: String) {
+            val app = context.applicationContext ?: context
+            runCatching {
+                val vib = if (Build.VERSION.SDK_INT >= 31) {
+                    (app.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
+                } else {
+                    @Suppress("DEPRECATION")
+                    app.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+                }
+                if (vib != null && vib.hasVibrator()) {
+                    vib.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 350, 150, 420, 150, 480), -1))
+                }
+            }
+            YumaoVoiceSpeaker.speak(app, reason, forceEvenIfQuiet = true)
+        }
+
+        fun triggerEscalationTakeover(context: Context, stageLevel: Int, reason: String) {
+            val app = context.applicationContext ?: context
+            val popIntent = Intent(app, ProactivePopupActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                putExtra(ProactivePopupActivity.EXTRA_TRIGGER_REASON, reason)
+                putExtra(ProactivePopupActivity.EXTRA_ESCALATION_STAGE, stageLevel)
+            }
+            postPopupNotification(
+                app,
+                "语锚 S$stageLevel 强主动接管",
+                reason,
+                popIntent,
+            )
+            val (ready, _) = ShizukuProbeClient.checkStatus()
+            if (ready) {
+                Thread({
+                    runCatching {
+                        val cmd = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveEscalatorEngine.buildShizukuAmStartTakeoverCmd(
+                            app.packageName,
+                            ProactivePopupActivity::class.java.name,
+                            stageLevel,
+                        )
+                        ShizukuProbeClient.runShellCommand(app, cmd)
+                    }
+                }, "YumaoEscAmStart").apply { isDaemon = true }.start()
+            }
+            Handler(Looper.getMainLooper()).post {
+                runCatching { app.startActivity(popIntent) }
             }
         }
 

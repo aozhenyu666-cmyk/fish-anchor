@@ -740,4 +740,120 @@ object YumaoApiAgent {
         }
         return null
     }
+
+    // ==================== V13 Weak White-Box Secretary Helpers ====================
+
+    fun parseGeminiReplyToRelaySlicesAsync(
+        context: Context,
+        rawText: String,
+        onResult: (List<io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ParsedRelaySlice>, String) -> Unit,
+    ) {
+        val app = context.applicationContext ?: context
+        val clean = rawText.trim()
+        if (clean.isEmpty()) {
+            onResult(emptyList(), "输入为空")
+            return
+        }
+        val directJson = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RelayQueueAndNegotiator.parseWeakApiSlices(clean)
+        if (directJson.isNotEmpty()) {
+            onResult(directJson, "已直接解析 JSON 接力切片 ${directJson.size} 块")
+            return
+        }
+        val apiKey = YumaoPrefs.apiKey(app)
+        if (apiKey.isBlank()) {
+            val fallback = clean.lines()
+                .map { it.trim().removePrefix("-").removePrefix("•").replace(Regex("^\\d+[.、)）]\\s*"), "").trim() }
+                .filter { it.length >= 4 }
+                .take(5)
+                .map {
+                    io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ParsedRelaySlice(
+                        title = it.take(28),
+                        durationMin = 15,
+                        profileCode = "general_study",
+                        proofSpec = "完成15m并交图",
+                    )
+                }
+            onResult(fallback, if (fallback.isNotEmpty()) "离线规则切出 ${fallback.size} 块切片" else "未配置弱API且无法识别切片")
+            return
+        }
+        exec.execute {
+            val prompt = "把下面这段排班/对话拆解为严格的 JSON 数组（不要输出多余文字），每项包含字段：title(<=20字), durationMin(10或15), profileCode(drill_exam或writing_research或general_study), proofSpec(验收动作)：\n$clean"
+            val (ok, raw, err) = callChatCompletions(
+                baseUrl = YumaoPrefs.apiBaseUrl(app),
+                apiKey = apiKey,
+                model = YumaoPrefs.apiModel(app),
+                messages = listOf(
+                    mapOf("role" to "system", "content" to "你是弱白盒结构化秘书，只返回严格 JSON 数组。"),
+                    mapOf("role" to "user", "content" to prompt),
+                ),
+            )
+            if (!ok) {
+                onResult(emptyList(), "弱API解析失败：$err")
+                return@execute
+            }
+            val parsed = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RelayQueueAndNegotiator.parseWeakApiSlices(raw)
+            onResult(parsed, if (parsed.isNotEmpty()) "弱API提炼出 ${parsed.size} 块可执行切片" else "未提取到有效切片")
+        }
+    }
+
+    fun autoTagInboxFragmentAsync(
+        context: Context,
+        rawText: String,
+        onDone: (io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ParsedInboxTag?) -> Unit,
+    ) {
+        val app = context.applicationContext ?: context
+        val apiKey = YumaoPrefs.apiKey(app)
+        if (apiKey.isBlank()) {
+            onDone(null)
+            return
+        }
+        exec.execute {
+            val prompt = "为这条碎碎念输出严格 JSON 对象：{categoryCode:\"study|work|thought|real_life\", summary:\"...\", isRisk72h:true/false, firstStep:\"2分钟动作\"}：\n$rawText"
+            val (ok, raw, _) = callChatCompletions(
+                baseUrl = YumaoPrefs.apiBaseUrl(app),
+                apiKey = apiKey,
+                model = YumaoPrefs.apiModel(app),
+                messages = listOf(
+                    mapOf("role" to "system", "content" to "只输出严格 JSON 对象，勿添废话。"),
+                    mapOf("role" to "user", "content" to prompt),
+                ),
+            )
+            val parsed = if (ok) io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RelayQueueAndNegotiator.parseWeakApiInboxTag(raw) else null
+            onDone(parsed)
+        }
+    }
+
+    fun generateDynamicVariantClozeAsync(
+        context: Context,
+        topicOrMistake: String,
+        onResult: (io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ParsedVariantCloze) -> Unit,
+    ) {
+        val app = context.applicationContext ?: context
+        val apiKey = YumaoPrefs.apiKey(app)
+        val topic = topicOrMistake.trim().ifBlank { "资料分析基期与现期辨析" }
+        val offlineFallback = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ParsedVariantCloze(
+            question = "【变式核验 · $topic】如果把题干条件从「同比增长」改为「环比下降」，公式分母中的 1+r 应当改成什么？（写出具体式子或关键词）",
+            expectedAnswer = "1-r",
+            hint = "注意下降时增长率为负",
+            explanation = "基期量 = 现期量 / (1 - 下降率)，防套话只认精确运算表达。",
+        )
+        if (apiKey.isBlank()) {
+            onResult(offlineFallback)
+            return
+        }
+        exec.execute {
+            val prompt = "围绕「$topic」出 1 道极短的反套话变式填空题，输出严格 JSON：{question:\"...\", expectedAnswer:\"唯一短关键词\", hint:\"...\", explanation:\"...\"}："
+            val (ok, raw, _) = callChatCompletions(
+                baseUrl = YumaoPrefs.apiBaseUrl(app),
+                apiKey = apiKey,
+                model = YumaoPrefs.apiModel(app),
+                messages = listOf(
+                    mapOf("role" to "system", "content" to "你是严格出题秘书，只输出严格 JSON。"),
+                    mapOf("role" to "user", "content" to prompt),
+                ),
+            )
+            val parsed = if (ok) io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RelayQueueAndNegotiator.parseWeakApiVariantCloze(raw) else null
+            onResult(parsed ?: offlineFallback)
+        }
+    }
 }

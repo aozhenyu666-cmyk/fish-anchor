@@ -988,4 +988,212 @@ object YumaoPrefs {
             updatedAtUtcMs = (m["updatedAtUtcMs"] as? Number)?.toLong() ?: 0L,
         )
     }
+
+    // ==================== V13 Three-Layer & 5 Breakthroughs Persistence ====================
+
+    fun activeChallengeState(
+        context: Context,
+    ): io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SliceChallengeState? {
+        val raw = prefs(context).getString("v13_active_challenge_json", "").orEmpty()
+        return io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ChallengeTaintEngine.decodeState(raw)
+    }
+
+    fun setActiveChallengeState(
+        context: Context,
+        state: io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SliceChallengeState?,
+    ) {
+        val encoded = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ChallengeTaintEngine.encodeState(state)
+        prefs(context).edit().putString("v13_active_challenge_json", encoded).apply()
+    }
+
+    fun burnedChallengeCodes(context: Context): Set<String> {
+        val raw = prefs(context).getString("v13_burned_challenge_codes", null) ?: return emptySet()
+        val parsed = runCatching { AnchorJson.parse(raw) as? List<*> }.getOrNull() ?: return emptySet()
+        return parsed.mapNotNull { it?.toString()?.trim()?.uppercase() }.toSet()
+    }
+
+    fun markChallengeCodeBurned(context: Context, code: String) {
+        val clean = code.trim().uppercase()
+        if (clean.isEmpty()) return
+        val next = (listOf(clean) + burnedChallengeCodes(context).toList()).distinct().take(60)
+        prefs(context).edit().putString("v13_burned_challenge_codes", AnchorJson.encode(next)).apply()
+    }
+
+    fun todayFragmentRewardMin(context: Context, day: String): Int {
+        val p = prefs(context)
+        return if (p.getString("v13_frag_reward_day", "") == day) {
+            p.getInt("v13_frag_reward_min", 0).coerceAtLeast(0)
+        } else 0
+    }
+
+    fun addTodayFragmentRewardMin(context: Context, day: String, delta: Int, nowMs: Long = System.currentTimeMillis()): Int {
+        val next = (todayFragmentRewardMin(context, day) + delta).coerceAtLeast(0)
+        prefs(context).edit()
+            .putString("v13_frag_reward_day", day)
+            .putInt("v13_frag_reward_min", next)
+            .putLong("v13_last_frag_reward_ms", nowMs)
+            .apply()
+        return next
+    }
+
+    fun lastFragmentRewardWallMs(context: Context): Long =
+        prefs(context).getLong("v13_last_frag_reward_ms", 0L)
+
+    fun todayEarnedTokenMin(context: Context, day: String): Int {
+        val p = prefs(context)
+        return if (p.getString("v13_earn_tok_day", "") == day) {
+            p.getInt("v13_earn_tok_min", 0).coerceAtLeast(0)
+        } else 0
+    }
+
+    fun addTodayEarnedTokenMin(context: Context, day: String, delta: Int): Int {
+        val next = (todayEarnedTokenMin(context, day) + delta).coerceAtLeast(0)
+        prefs(context).edit()
+            .putString("v13_earn_tok_day", day)
+            .putInt("v13_earn_tok_min", next)
+            .apply()
+        return next
+    }
+
+    fun escalationStage(context: Context): Int =
+        prefs(context).getInt("v13_esc_stage", 0).coerceIn(0, 3)
+
+    fun escalationStage1WallMs(context: Context): Long =
+        prefs(context).getLong("v13_esc_stage1_ms", 0L)
+
+    fun idleAnchorWallMs(context: Context): Long =
+        prefs(context).getLong("v13_idle_anchor_ms", 0L)
+
+    fun setIdleAnchorWallMs(context: Context, ms: Long) {
+        prefs(context).edit().putLong("v13_idle_anchor_ms", ms).apply()
+    }
+
+    fun setEscalationState(context: Context, stage: Int, stage1WallMs: Long) {
+        prefs(context).edit()
+            .putInt("v13_esc_stage", stage.coerceIn(0, 3))
+            .putLong("v13_esc_stage1_ms", stage1WallMs)
+            .apply()
+    }
+
+    fun clearEscalationState(context: Context, nowMs: Long = System.currentTimeMillis()) {
+        prefs(context).edit()
+            .putInt("v13_esc_stage", 0)
+            .putLong("v13_esc_stage1_ms", 0L)
+            .putLong("v13_idle_anchor_ms", nowMs)
+            .apply()
+    }
+
+    fun stillWorkingCheckState(
+        context: Context,
+    ): io.github.ccch1mneyyy.dsh_app.fish.anchor.core.StillWorkingCheckState? {
+        val raw = prefs(context).getString("v13_still_working_json", "").orEmpty()
+        return io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveEscalatorEngine.decodeStillWorkingState(raw)
+    }
+
+    fun setStillWorkingCheckState(
+        context: Context,
+        state: io.github.ccch1mneyyy.dsh_app.fish.anchor.core.StillWorkingCheckState?,
+    ) {
+        val encoded = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveEscalatorEngine.encodeStillWorkingState(state)
+        prefs(context).edit().putString("v13_still_working_json", encoded).apply()
+    }
+
+    fun deskAnchorNfcUid(context: Context): String =
+        prefs(context).getString("v13_desk_nfc_uid", "").orEmpty()
+
+    fun setDeskAnchorNfcUid(context: Context, uidHex: String) {
+        prefs(context).edit().putString("v13_desk_nfc_uid", uidHex.trim().uppercase()).apply()
+    }
+
+    fun deskAnchorCodeToken(context: Context): String {
+        val existing = prefs(context).getString("v13_desk_code_token", "").orEmpty().trim()
+        if (existing.isNotEmpty()) return existing
+        val generated = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveEscalatorEngine.generateDeskCodeToken()
+        prefs(context).edit().putString("v13_desk_code_token", generated).apply()
+        return generated
+    }
+
+    fun regenerateDeskAnchorCodeToken(context: Context): String {
+        val generated = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveEscalatorEngine.generateDeskCodeToken(System.nanoTime())
+        prefs(context).edit().putString("v13_desk_code_token", generated).apply()
+        return generated
+    }
+
+    fun continuousGeminiChatStartWallMs(context: Context): Long =
+        prefs(context).getLong("v13_cont_gemini_chat_ms", 0L)
+
+    fun setContinuousGeminiChatStartWallMs(context: Context, ms: Long) {
+        prefs(context).edit().putLong("v13_cont_gemini_chat_ms", ms).apply()
+    }
+
+    fun campaignHillMetaList(
+        context: Context,
+    ): List<io.github.ccch1mneyyy.dsh_app.fish.anchor.core.CampaignHillMeta> {
+        val raw = prefs(context).getString("v13_campaign_hill_json", null)
+        if (raw.isNullOrBlank()) {
+            return listOf(
+                io.github.ccch1mneyyy.dsh_app.fish.anchor.core.CampaignHillMeta(
+                    campaignId = "camp_exam",
+                    name = "省考行测 75%+ 攻坚",
+                    hillPos = 35,
+                    lastBreakpoint10s = "资料分析基期增长率第2组P14",
+                    bottleneckAssumption = "乘法估算误差边界与比重差口径",
+                    isActiveWip = true,
+                ),
+                io.github.ccch1mneyyy.dsh_app.fish.anchor.core.CampaignHillMeta(
+                    campaignId = "camp_career",
+                    name = "软工简历与面试准备",
+                    hillPos = 62,
+                    lastBreakpoint10s = "压缩Android并发项目到2行量化结果",
+                    bottleneckAssumption = "待定投递城市与高响应投递窗口",
+                    isActiveWip = true,
+                ),
+            )
+        }
+        val list = runCatching { AnchorJson.parse(raw) as? List<*> }.getOrNull() ?: return emptyList()
+        return list.mapNotNull { elem ->
+            val m = elem as? Map<*, *> ?: return@mapNotNull null
+            val cid = m["campaignId"]?.toString()?.trim().orEmpty()
+            val name = m["name"]?.toString()?.trim().orEmpty()
+            if (cid.isEmpty() || name.isEmpty()) return@mapNotNull null
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.CampaignHillMeta(
+                campaignId = cid,
+                name = name,
+                hillPos = (m["hillPos"] as? Number)?.toInt()?.coerceIn(0, 100) ?: 25,
+                lastBreakpoint10s = m["lastBreakpoint10s"]?.toString().orEmpty(),
+                bottleneckAssumption = m["bottleneckAssumption"]?.toString().orEmpty(),
+                isActiveWip = (m["isActiveWip"] as? Boolean) ?: true,
+            )
+        }
+    }
+
+    fun saveCampaignHillMetaList(
+        context: Context,
+        list: List<io.github.ccch1mneyyy.dsh_app.fish.anchor.core.CampaignHillMeta>,
+    ) {
+        val capped = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RelayQueueAndNegotiator.enforceWipLimit(list)
+        val raw = AnchorJson.encode(
+            capped.map {
+                linkedMapOf(
+                    "campaignId" to it.campaignId,
+                    "name" to it.name,
+                    "hillPos" to it.hillPos,
+                    "lastBreakpoint10s" to it.lastBreakpoint10s,
+                    "bottleneckAssumption" to it.bottleneckAssumption,
+                    "isActiveWip" to it.isActiveWip,
+                )
+            },
+        )
+        prefs(context).edit().putString("v13_campaign_hill_json", raw).apply()
+    }
+
+    fun upsertCampaignHillMeta(
+        context: Context,
+        meta: io.github.ccch1mneyyy.dsh_app.fish.anchor.core.CampaignHillMeta,
+    ) {
+        val cur = campaignHillMetaList(context).toMutableList()
+        val idx = cur.indexOfFirst { it.campaignId == meta.campaignId }
+        if (idx >= 0) cur[idx] = meta else cur.add(0, meta)
+        saveCampaignHillMetaList(context, cur)
+    }
 }

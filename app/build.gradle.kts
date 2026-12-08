@@ -28,7 +28,7 @@ android {
         minSdk = 26
         targetSdk = 34
         versionCode = buildMinuteVersionCode()
-        versionName = "12.2.0-fish-anchor"
+        versionName = "13.0.0-fish-anchor"
     }
 
     signingConfigs {

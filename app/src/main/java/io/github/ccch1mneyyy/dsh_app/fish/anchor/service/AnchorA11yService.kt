@@ -58,6 +58,7 @@ class AnchorA11yService : AccessibilityService() {
     @Volatile private var studyMediaAccumulatedTicks: Int = 0
     @Volatile private var prevLiveWasOnline: Boolean = false
     @Volatile private var firstOfflineWallMs: Long = 0L
+    @Volatile private var lastTaintWarnedCode: String = ""
 
     private val arbiterWatchdog = object : Runnable {
         override fun run() {
@@ -71,6 +72,7 @@ class AnchorA11yService : AccessibilityService() {
             }
             val now = lastWatchdogTickMs
             refreshDynamicImesIfNeeded(app, force = false)
+            refreshDynamicOrgansIfNeeded(app, force = false)
             EntertainmentFreezeController.checkAndEnforceOverdueRefreeze(app)
             val flipUntil = YumaoPrefs.silentFlipUntilWallMs(app)
             if (flipUntil > 0L && now >= flipUntil) {
@@ -85,6 +87,9 @@ class AnchorA11yService : AccessibilityService() {
                 }
                 scanLiveSignals(force = false)
                 evaluateAndEnforce(app, now, fromWatchdog = true)
+                tickV13TaintChatAndEscalation(app, now)
+            } else if (YumaoPrefs.a11yGuardEnabled(app)) {
+                tickV13TaintChatAndEscalation(app, now)
             }
             if (YumaoPrefs.floatingCapsuleEnabled(app)) {
                 WindowOverlayGuard.showOrUpdateCapsule(app)
@@ -100,6 +105,7 @@ class AnchorA11yService : AccessibilityService() {
         val app = applicationContext ?: this
         detectedHomes = resolveInstalledHomePackages(app)
         refreshDynamicImesIfNeeded(app, force = true)
+        refreshDynamicOrgansIfNeeded(app, force = true)
         AnchorLiveSignalSensor.ensureWatchers(app)
         AnchorGuardianService.startIfEnabled(app)
         if (YumaoPrefs.floatingCapsuleEnabled(app)) {
@@ -132,7 +138,8 @@ class AnchorA11yService : AccessibilityService() {
         val isTransientPkg = pkg.isEmpty() ||
             pkg == "com.android.systemui" ||
             pkg == "android" ||
-            isDynamicImePackage(pkg)
+            isDynamicImePackage(pkg) ||
+            pkg in detectedOrganPackages
 
         if (!isHardwareTransientWindow && !isTransientPkg &&
             (evtType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || evtType == AccessibilityEvent.TYPE_WINDOWS_CHANGED)
@@ -246,6 +253,7 @@ class AnchorA11yService : AccessibilityService() {
             entertainmentPackages = YumaoPrefs.blacklistPackages(app),
             extraSafePackages = YumaoPrefs.extraSafePackages(app),
             dynamicImePackages = detectedImePackages,
+            dynamicOrganPackages = detectedOrganPackages,
             companionMode = YumaoPrefs.companionMode(app),
             companionEnforced = YumaoPrefs.companionEnforced(app),
             catchBack8sEnabled = YumaoPrefs.catchBack8sEnabled(app),
@@ -440,6 +448,124 @@ class AnchorA11yService : AccessibilityService() {
         }
         detectedImePackages = pkgs
         detectedImeDetails = labeled
+    }
+
+    private fun refreshDynamicOrgansIfNeeded(app: Context, force: Boolean) {
+        if (!force && detectedOrganPackages.isNotEmpty()) return
+        val pm = app.packageManager
+        val found = LinkedHashSet<String>()
+        val details = ArrayList<Pair<String, String>>()
+        val probes = listOf(
+            Intent(Intent.ACTION_PICK).apply { type = "image/*" },
+            Intent(Intent.ACTION_GET_CONTENT).apply { type = "*/*"; addCategory(Intent.CATEGORY_OPENABLE) },
+            Intent("android.media.action.IMAGE_CAPTURE"),
+            Intent(Intent.ACTION_DIAL),
+            Intent(Intent.ACTION_SENDTO, android.net.Uri.parse("smsto:")),
+            Intent(Settings.ACTION_SETTINGS),
+        )
+        for (probe in probes) {
+            runCatching {
+                val infos = if (Build.VERSION.SDK_INT >= 33) {
+                    pm.queryIntentActivities(probe, PackageManager.ResolveInfoFlags.of(0))
+                } else {
+                    @Suppress("DEPRECATION")
+                    pm.queryIntentActivities(probe, 0)
+                }
+                for (ri in infos) {
+                    val p = ri.activityInfo?.packageName?.trim().orEmpty()
+                    if (p.isNotEmpty() && p != app.packageName && found.add(p)) {
+                        details.add(p to resolveLabel(app, p))
+                    }
+                }
+            }
+        }
+        detectedOrganPackages = found
+        detectedOrganDetails = details
+    }
+
+    private fun tickV13TaintChatAndEscalation(app: Context, nowWall: Long) {
+        val front = latestFrontPackage.orEmpty()
+        val focusRunning = YumaoPrefs.microBlockEndWallMs(app) > nowWall
+
+        // 1. Challenge Code Taint accumulation
+        val chState = YumaoPrefs.activeChallengeState(app)
+        if (chState != null && focusRunning && front.isNotEmpty() && !ownUiResumed) {
+            val tier = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AppTierGuardEngine.classifyPackage(
+                pkg = front,
+                ownPackage = app.packageName,
+                detectedHomePackages = detectedHomes,
+                studyWorkPackages = YumaoPrefs.studyToolPackages(app),
+                lifeUtilityPackages = YumaoPrefs.lifeUtilityPackages(app),
+                entertainmentPackages = YumaoPrefs.blacklistPackages(app),
+                extraSafePackages = YumaoPrefs.extraSafePackages(app),
+                dynamicImePackages = detectedImePackages,
+                dynamicOrganPackages = detectedOrganPackages,
+            )
+            val authorized = tier == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AppTier.CONSTITUTIONAL_NEVER_BLOCK ||
+                tier == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AppTier.STUDY_WORK_WHITELIST
+            val next = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ChallengeTaintEngine.accumulateUnauthorizedUsage(
+                state = chState,
+                pkg = front,
+                deltaSec = 2,
+                isAuthorizedForSlice = authorized,
+            )
+            if (next != chState) {
+                YumaoPrefs.setActiveChallengeState(app, next)
+                if (next.status == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ChallengeCodeStatus.TAINTED && lastTaintWarnedCode != next.code) {
+                    lastTaintWarnedCode = next.code
+                    main.post {
+                        android.widget.Toast.makeText(
+                            app,
+                            "⚠️ 挑战码 ${next.code} 已被「${resolveLabel(app, front)}」污染作废！",
+                            android.widget.Toast.LENGTH_LONG,
+                        ).show()
+                    }
+                }
+            }
+        }
+
+        // 2. Continuous empty Gemini chat tracker
+        if (front in ProtectedAppPolicy.GEMINI_PACKAGES && !focusRunning) {
+            if (YumaoPrefs.continuousGeminiChatStartWallMs(app) <= 0L) {
+                YumaoPrefs.setContinuousGeminiChatStartWallMs(app, nowWall)
+            }
+        } else if (focusRunning) {
+            YumaoPrefs.setContinuousGeminiChatStartWallMs(app, 0L)
+        }
+
+        // 3. 3-Stage Proactive Escalator & Idle Anchor
+        val phase = GeminiLiveProbe.resolveCurrentDayPhase(app, nowWall)
+        val isStudyWin = phase != io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayPhase.BEDTIME_SHIELD &&
+            phase != io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayPhase.MIDDAY_BUFFER
+        val legalYield = YumaoPrefs.manualYieldUntilWallMs(app) > nowWall ||
+            YumaoPrefs.tempUnfreezeUntilWallMs(app) > nowWall ||
+            latestLiveFrameworkState == LiveFrameworkState.MEDIA_MUTUAL_YIELD ||
+            latestLiveFrameworkState == LiveFrameworkState.YIELD_COOLDOWN
+
+        if (focusRunning || legalYield || !isStudyWin) {
+            YumaoPrefs.clearEscalationState(app, nowWall)
+            return
+        }
+        if (YumaoPrefs.idleAnchorWallMs(app) <= 0L) {
+            YumaoPrefs.setIdleAnchorWallMs(app, nowWall)
+        }
+        val escDec = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveEscalatorEngine.evaluateEscalation(
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EscalationContext(
+                isStudyWindow = isStudyWin,
+                hasActiveFocusSlice = focusRunning,
+                hasLegalYield = legalYield,
+                idleSinceWallMs = YumaoPrefs.idleAnchorWallMs(app),
+                stage1FiredWallMs = YumaoPrefs.escalationStage1WallMs(app),
+                ignoredOrScreenOff = false,
+                nowWallMs = nowWall,
+            ),
+        )
+        if (escDec.shouldLaunchTakeover && escDec.stage.level > YumaoPrefs.escalationStage(app)) {
+            val s1Ms = YumaoPrefs.escalationStage1WallMs(app).let { if (it > 0L) it else nowWall }
+            YumaoPrefs.setEscalationState(app, escDec.stage.level, s1Ms)
+            RefreezeAlarmReceiver.triggerEscalationTakeover(app, escDec.stage.level, escDec.reason)
+            RefreezeAlarmReceiver.scheduleNextEscalationTick(app, nowWall + 3 * 60_000L)
+        }
     }
 
     private fun isDynamicImePackage(pkg: String): Boolean {
@@ -722,6 +848,8 @@ class AnchorA11yService : AccessibilityService() {
         @Volatile var guidedVisionButtonBounds: Rect? = null
         @Volatile var detectedImePackages: Set<String> = emptySet()
         @Volatile var detectedImeDetails: List<Pair<String, String>> = emptyList()
+        @Volatile var detectedOrganPackages: Set<String> = emptySet()
+        @Volatile var detectedOrganDetails: List<Pair<String, String>> = emptyList()
         @Volatile var pendingHarvestedOrder: GeminiDispatchOrder? = null
         @Volatile var watchdogAlive: Boolean = false
         @Volatile var lastWatchdogTickMs: Long = 0L
