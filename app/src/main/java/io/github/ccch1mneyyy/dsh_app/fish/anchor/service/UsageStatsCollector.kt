@@ -77,16 +77,16 @@ object UsageStatsCollector {
 
         for (offset in 0..daysBack.coerceIn(0, 6)) {
             val cal = Calendar.getInstance(tz).apply {
-                timeInMillis = nowWall
+                timeInMillis = nowWall - (4 * 3_600_000L)
                 add(Calendar.DAY_OF_MONTH, -offset)
-                set(Calendar.HOUR_OF_DAY, 0)
+                set(Calendar.HOUR_OF_DAY, 4)
                 set(Calendar.MINUTE, 0)
                 set(Calendar.SECOND, 0)
                 set(Calendar.MILLISECOND, 0)
             }
             val dayStartWall = cal.timeInMillis
             val dayEndWall = if (offset == 0) nowWall else (dayStartWall + 86_400_000L - 1L)
-            val dayKey = YumaoDb.todayKey(dayStartWall)
+            val dayKey = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayLifecycleEngine.logicalDayKey(dayStartWall + 4 * 3_600_000L)
             if (offset > 0 && db.listDayAppUsage(dayKey).isNotEmpty()) continue
 
             val summary = collectWindow(app, usm, db, dayKey, dayStartWall, dayEndWall)
@@ -105,14 +105,29 @@ object UsageStatsCollector {
         val usm = app.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager ?: return null
         val nowWall = System.currentTimeMillis()
         val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai")).apply {
-            timeInMillis = nowWall
-            set(Calendar.HOUR_OF_DAY, 0)
+            timeInMillis = nowWall - (4 * 3_600_000L)
+            set(Calendar.HOUR_OF_DAY, 4)
             set(Calendar.MINUTE, 0)
             set(Calendar.SECOND, 0)
             set(Calendar.MILLISECOND, 0)
         }
         val queryStart = (cal.timeInMillis - 30 * 60_000L).coerceAtLeast(0L)
         return queryRawEvents(usm, queryStart, nowWall)
+    }
+
+    fun queryTodayUnlockCountSync(context: Context): Int {
+        val app = context.applicationContext ?: context
+        val events = queryTodayEventsSync(app) ?: return 0
+        val nowWall = System.currentTimeMillis()
+        val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai")).apply {
+            timeInMillis = nowWall - (4 * 3_600_000L)
+            set(Calendar.HOUR_OF_DAY, 4)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val logicalStart = cal.timeInMillis
+        return events.count { it.type == RawUsageEvent.TYPE_KEYGUARD_HIDDEN && it.timestampWall >= logicalStart }
     }
 
     /**

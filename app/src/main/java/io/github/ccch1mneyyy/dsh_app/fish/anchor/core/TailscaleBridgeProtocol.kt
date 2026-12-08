@@ -9,10 +9,24 @@ data class TailscaleBridgeConfig(
     val autoSyncEnabled: Boolean = false,
 )
 
+data class PcActivitySnapshot(
+    val online: Boolean,
+    val dayKey: String,
+    val workMinutes: Double,
+    val entertainmentMinutes: Double,
+    val dualMinutes: Double,
+    val afkMinutes: Double,
+    val activeApp: String,
+    val activeTitle: String,
+    val blocksTriggered: Int,
+    val updatedAtUtcMs: Long,
+)
+
 data class InboundSyncPayload(
     val queuedPushes: List<QueuedAiPush>,
     val quizItems: List<OfflineSeedBank.SeedQuestion>,
     val serverMessage: String,
+    val pcActivity: PcActivitySnapshot? = null,
 )
 
 /**
@@ -152,27 +166,44 @@ $memBlock
                 )
             }
         }
+        val pcMap = root["pc_activity"] as? Map<*, *>
+        val pcActivity = if (pcMap != null) {
+            PcActivitySnapshot(
+                online = true,
+                dayKey = (pcMap["dayKey"] as? String).orEmpty(),
+                workMinutes = (pcMap["workMinutes"] as? Number)?.toDouble() ?: 0.0,
+                entertainmentMinutes = (pcMap["entertainmentMinutes"] as? Number)?.toDouble() ?: 0.0,
+                dualMinutes = (pcMap["dualMinutes"] as? Number)?.toDouble() ?: 0.0,
+                afkMinutes = (pcMap["afkMinutes"] as? Number)?.toDouble() ?: 0.0,
+                activeApp = (pcMap["activeApp"] as? String).orEmpty(),
+                activeTitle = (pcMap["activeTitle"] as? String).orEmpty(),
+                blocksTriggered = (pcMap["blocksTriggered"] as? Number)?.toInt() ?: 0,
+                updatedAtUtcMs = (pcMap["updatedAtUtcMs"] as? Number)?.toLong() ?: nowWallMs,
+            )
+        } else null
         return InboundSyncPayload(
             queuedPushes = pushes.take(GeminiBridgeParser.MAX_QUEUED_PUSHES),
             quizItems = quizzes.take(20),
             serverMessage = serverMsg,
+            pcActivity = pcActivity,
         )
     }
 
     fun generatePcBridgePythonScript(): String = """
 #!/usr/bin/env python3
 \"\"\"
-语锚 (Fish Anchor) <-> Obsidian Vault / DeepTutor 零依赖跨端桥接服务
-启动方式：python yumao_pc_bridge.py --vault "C:\\Users\\你的用户名\\Documents\\antigravity\\mysterious-galileo" --port 8765
+语锚 (Fish Anchor V12) <-> Obsidian Vault / Windows PC 统一双端中枢桥 (:8765)
+启动方式：python yumao_hub_bridge.py --vault "C:\\Users\\你的用户名\\Documents\\antigravity\\mysterious-galileo" --port 8765
 配合 Tailscale 使用：手机端填写电脑的 Tailscale IP (100.x.y.z) 即可在 4G/Wi-Fi 下双向自动同步！
 \"\"\"
-import argparse, json, os
+import argparse, json, os, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 def make_handler(vault_dir, token):
     inbox_dir = os.path.join(vault_dir, "01_Inbox_Raw")
     outbound_file = os.path.join(vault_dir, "02_Staging_Review", "yumao_outbound_pushes.json")
     os.makedirs(inbox_dir, exist_ok=True)
+    state = {"phone": None, "pc": None, "pushes": []}
 
     class Handler(BaseHTTPRequestHandler):
         def _send(self, code, obj):
@@ -184,19 +215,39 @@ def make_handler(vault_dir, token):
             self.wfile.write(body)
 
         def do_GET(self):
-            if self.path.startswith("/health"):
-                self._send(200, {"ok": True, "vault": vault_dir})
+            path = self.path.split("?", 1)[0]
+            if path == "/health":
+                self._send(200, {"ok": True, "hubVersion": "v12.1-hub", "vault": vault_dir})
+            elif path in ("/api/pc/state", "/bridge/local/today"):
+                self._send(200, {
+                    "ok": True,
+                    "sourceHub": "yumao_v12_8765",
+                    "phoneOnline": state["phone"] is not None,
+                    "syncedAt": (state["phone"] or {}).get("syncedAt", 0),
+                    "pcActivity": state["pc"],
+                    "yumaoV12": state["phone"] or {},
+                })
             else:
                 self._send(404, {"ok": False, "error": "not found"})
 
         def do_POST(self):
-            if self.path != "/api/sync":
-                return self._send(404, {"ok": False, "error": "not found"})
-            if token and self.headers.get("X-Yumao-Token", "") != token:
+            path = self.path.split("?", 1)[0]
+            if token and self.headers.get("X-Yumao-Token", "") != token and self.headers.get("Authorization", "") != f"Bearer {token}":
                 return self._send(403, {"ok": False, "error": "invalid token"})
             length = int(self.headers.get("Content-Length", "0"))
             raw = self.rfile.read(length).decode("utf-8", errors="replace")
             data = json.loads(raw or "{}")
+            if path in ("/api/pc/activity", "/bridge/local/pc-activity"):
+                data["updatedAtUtcMs"] = int(time.time() * 1000)
+                state["pc"] = data
+                return self._send(200, {"ok": True})
+            if path in ("/api/pc/outbound", "/bridge/local/v6-op"):
+                state["pushes"].append(data)
+                return self._send(200, {"ok": True, "text": "已入队"})
+            if path != "/api/sync":
+                return self._send(404, {"ok": False, "error": "not found"})
+            now_ms = int(time.time() * 1000)
+            state["phone"] = {**data, "syncedAt": now_ms}
             name = os.path.basename(data.get("filename") or f"Yumao_Sync_{data.get('day', 'today')}.md")
             target = os.path.join(inbox_dir, name)
             with open(target, "w", encoding="utf-8") as f:
@@ -209,11 +260,14 @@ def make_handler(vault_dir, token):
                     os.remove(outbound_file)
                 except Exception:
                     outbound = {}
+            queued = list(state["pushes"]) + list(outbound.get("pending_pushes", []))
+            state["pushes"].clear()
             self._send(200, {
                 "ok": True,
                 "message": f"已写入 {name}",
-                "pending_pushes": outbound.get("pending_pushes", []),
+                "pending_pushes": queued,
                 "quiz_items": outbound.get("quiz_items", []),
+                "pc_activity": state["pc"],
             })
 
     return Handler
@@ -225,7 +279,7 @@ if __name__ == "__main__":
     p.add_argument("--token", default="")
     args = p.parse_args()
     srv = ThreadingHTTPServer(("0.0.0.0", args.port), make_handler(args.vault, args.token))
-    print(f"Yumao PC Bridge listening on 0.0.0.0:{args.port} -> {args.vault}/01_Inbox_Raw")
+    print(f"Yumao V12 Dual-End Hub listening on 0.0.0.0:{args.port} -> {args.vault}/01_Inbox_Raw")
     srv.serve_forever()
     """.trim()
 }

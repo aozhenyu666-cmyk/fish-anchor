@@ -165,13 +165,30 @@ object TailscaleBridgeClient {
                 }
             }
 
+            val logicalDay = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayLifecycleEngine.logicalDayKey(now)
+            val phase = GeminiLiveProbe.resolveCurrentDayPhase(app, now)
+            val nightShield = phase == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayPhase.BEDTIME_SHIELD
+            val focusRunning = YumaoPrefs.microBlockEndWallMs(app) > now
+
             val payload = AnchorJson.encode(
                 linkedMapOf<String, Any?>(
                     "day" to day,
+                    "logical_day" to logicalDay,
                     "filename" to "Yumao_Sync_$day.md",
                     "markdown" to md,
                     "break_bank_min" to bankMin,
                     "core_invested_min" to (todaySum?.coreInvestedMin ?: 0),
+                    "day_phase" to phase.label,
+                    "pinned_anchor_12" to YumaoPrefs.pinnedFocusAnchor12(app),
+                    "live_online" to AnchorA11yService.latestLiveOnline,
+                    "companion_enforced" to YumaoPrefs.companionEnforced(app),
+                    "night_shield_active" to nightShield,
+                    "focus_running" to focusRunning,
+                    "active_pass_pkg" to YumaoPrefs.activeBreakPkg(app),
+                    "active_pass_until_ms" to YumaoPrefs.tempUnfreezeUntilWallMs(app),
+                    "phone_study_min" to (todaySum?.studyMin ?: 0),
+                    "phone_ent_min" to (todaySum?.entertainmentMin ?: 0),
+                    "phone_live_min" to (YumaoPrefs.todayLiveOnlineSec(app) / 60),
                 ),
             )
 
@@ -205,9 +222,16 @@ object TailscaleBridgeClient {
                         db.upsertQuizQuestions("cross_device_sync", inbound.quizItems)
                         quizAdded = inbound.quizItems.size
                     }
+                    var pcNote: String? = null
+                    val pc = inbound.pcActivity
+                    if (pc != null) {
+                        YumaoPrefs.savePcActivitySnapshot(app, pc)
+                        pcNote = "PC 正事 ${pc.workMinutes.toInt()}m/娱乐 ${pc.entertainmentMinutes.toInt()}m"
+                    }
                     val extras = listOfNotNull(
                         if (pushAdded > 0) "带回 $pushAdded 张活弹窗" else null,
                         if (quizAdded > 0) "导入 $quizAdded 道同步题" else null,
+                        pcNote,
                     ).joinToString(" · ")
                     val summary = if (extras.isNotEmpty()) "${inbound.serverMessage}（$extras）" else inbound.serverMessage
                     YumaoPrefs.setLastBridgeSyncWallMs(app, now)

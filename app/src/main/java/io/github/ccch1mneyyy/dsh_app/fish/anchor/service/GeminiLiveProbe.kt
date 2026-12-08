@@ -126,9 +126,23 @@ object GeminiLiveProbe {
         val anchor = YumaoPrefs.pinnedFocusAnchor12(app).ifBlank { camp.tomorrowFirstStep.take(12) }.ifBlank { "待定" }
         val recentDecisions = YumaoPrefs.recentGeminiDecisionSummaries(app).joinToString("；").ifBlank { "今日首轮" }
         val scenarioLine = extraScenario.trim().take(80).ifBlank { "常规调度对齐" }
+        val unlockCount = runCatching { UsageStatsCollector.queryTodayUnlockCountSync(app) }.getOrDefault(0)
+        val top3 = usage?.topApps?.take(3)?.joinToString(" · ") { "${it.appLabel} ${it.foregroundMin}m" }.orEmpty()
+        val telemetryLine = buildString {
+            if (unlockCount > 0) append("解锁${unlockCount}次")
+            if (top3.isNotBlank()) {
+                if (isNotEmpty()) append(" · ")
+                append("Top3: $top3")
+            }
+        }
+        val pc = YumaoPrefs.lastPcActivitySnapshot(app)
+        val pcLine = if (pc != null && (pc.dayKey == logicalDay || (nowMs - pc.updatedAtUtcMs) in 0L..(6 * 3_600_000L))) {
+            "\n• 💻 电脑端实测：正事 ${pc.workMinutes.toInt()}m | 娱乐 ${pc.entertainmentMinutes.toInt()}m | 当前 ${pc.activeApp.ifBlank { "待机" }} | 拦截 ${pc.blocksTriggered}次"
+        } else ""
+        val extraTelemetryRow = if (telemetryLine.isNotBlank()) "\n• 📱 手机节律：$telemetryLine" else ""
         return """
 【语锚 V12 调度现场 ($logicalDay · ${phase.label} · ${camp.energyMode.label})】
-• 客观4栏用时：学习${studyMin}m | Gemini共脑${aiMin}m(Live${liveMin}m) | 灰区${greyMin}m | 娱乐${entMin}m | 放风余${YumaoPrefs.breakBankBalanceMin(app)}m
+• 客观4栏用时：学习${studyMin}m | Gemini共脑${aiMin}m(Live${liveMin}m) | 灰区${greyMin}m | 娱乐${entMin}m | 放风余${YumaoPrefs.breakBankBalanceMin(app)}m$extraTelemetryRow$pcLine
 • 当前12字焦点：$anchor ｜ 明早默认起手：${camp.tomorrowFirstStep.ifBlank { "待定" }}
 • 上几棒决定：$recentDecisions
 • 本次诉求场景：$scenarioLine

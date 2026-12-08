@@ -946,4 +946,46 @@ object YumaoPrefs {
             .putLong("v12_emg_pending_until_ms", 0L)
             .apply()
     }
+
+    fun savePcActivitySnapshot(
+        context: Context,
+        pc: io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PcActivitySnapshot,
+    ) {
+        val json = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorJson.encode(
+            linkedMapOf<String, Any?>(
+                "dayKey" to pc.dayKey,
+                "workMinutes" to pc.workMinutes,
+                "entertainmentMinutes" to pc.entertainmentMinutes,
+                "dualMinutes" to pc.dualMinutes,
+                "afkMinutes" to pc.afkMinutes,
+                "activeApp" to pc.activeApp,
+                "activeTitle" to pc.activeTitle,
+                "blocksTriggered" to pc.blocksTriggered,
+                "updatedAtUtcMs" to pc.updatedAtUtcMs,
+            ),
+        )
+        prefs(context).edit().putString("v12_last_pc_activity_json", json).apply()
+    }
+
+    fun lastPcActivitySnapshot(
+        context: Context,
+    ): io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PcActivitySnapshot? {
+        val raw = prefs(context).getString("v12_last_pc_activity_json", "").orEmpty()
+        if (raw.isBlank()) return null
+        val m = runCatching {
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorJson.parse(raw) as? Map<*, *>
+        }.getOrNull() ?: return null
+        return io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PcActivitySnapshot(
+            online = true,
+            dayKey = (m["dayKey"] as? String).orEmpty(),
+            workMinutes = (m["workMinutes"] as? Number)?.toDouble() ?: 0.0,
+            entertainmentMinutes = (m["entertainmentMinutes"] as? Number)?.toDouble() ?: 0.0,
+            dualMinutes = (m["dualMinutes"] as? Number)?.toDouble() ?: 0.0,
+            afkMinutes = (m["afkMinutes"] as? Number)?.toDouble() ?: 0.0,
+            activeApp = (m["activeApp"] as? String).orEmpty(),
+            activeTitle = (m["activeTitle"] as? String).orEmpty(),
+            blocksTriggered = (m["blocksTriggered"] as? Number)?.toInt() ?: 0,
+            updatedAtUtcMs = (m["updatedAtUtcMs"] as? Number)?.toLong() ?: 0L,
+        )
+    }
 }
