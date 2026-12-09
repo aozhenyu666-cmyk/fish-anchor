@@ -69,6 +69,9 @@ class AnchorA11yService : AccessibilityService() {
     @Volatile private var scheduledEscalationForAnchorMs: Long = 0L
     @Volatile private var prevHwLiveOnlineForStrikes: Boolean = false
     @Volatile private var lastGateLaunchWallMs: Long = 0L
+    @Volatile private var desktopEnteredWallMs: Long = 0L
+    @Volatile private var lastFrictionShownPkg: String = ""
+    @Volatile private var lastFrictionShownAtMs: Long = 0L
 
     private val arbiterWatchdog = object : Runnable {
         override fun run() {
@@ -235,12 +238,16 @@ class AnchorA11yService : AccessibilityService() {
             }
             prevHwLiveOnlineForStrikes = true
             firstOfflineWallMs = 0L
+            latestOfflineSinceWallMs = 0L
             if (YumaoPrefs.liveCooldownUntilWallMs(app) > 0L) {
                 YumaoPrefs.setLiveCooldownUntilWallMs(app, 0L)
             }
         } else {
             if (firstOfflineWallMs == 0L && front !in ProtectedAppPolicy.GEMINI_PACKAGES) {
                 firstOfflineWallMs = nowWall
+                latestOfflineSinceWallMs = nowWall
+            } else if (latestOfflineSinceWallMs <= 0L && firstOfflineWallMs > 0L) {
+                latestOfflineSinceWallMs = firstOfflineWallMs
             }
             val justDropped = prevHwLiveOnlineForStrikes
             prevHwLiveOnlineForStrikes = false
@@ -274,78 +281,43 @@ class AnchorA11yService : AccessibilityService() {
             }
         }
 
+        val focusRunning = YumaoPrefs.microBlockEndWallMs(app) > nowWall
         val anyOwnUiActive = ownUiResumed || sanctuaryResumed ||
-            io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.isShowing
+            front == app.packageName ||
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.isShowing ||
+            LiveEnforcerGateActivity.isShowing
+        val lockDec = EntertainmentFreezeController.evaluateCurrentDefensiveLock(app)
+        val defensiveLockNow = lockDec.shouldKeepLocked
         val sanctuaryMode = YumaoPrefs.sanctuaryMode(app)
         val sanctuaryPaused = YumaoPrefs.isSanctuaryTrialPaused(app, nowWall)
         val mandatoryPending = YumaoPrefs.mandatoryTakeoverPending(app)
         val escStage = YumaoPrefs.escalationStage(app)
-        val isSystemCoreOrPhone = front in ProtectedAppPolicy.SYSTEM_CORE_PACKAGES ||
-            front in ProtectedAppPolicy.PHONE_AND_SMS_PACKAGES ||
-            front in ProtectedAppPolicy.MEDIA_AND_VERIFY_PACKAGES
-        val defensiveLockNow = EntertainmentFreezeController.evaluateCurrentDefensiveLock(app).shouldKeepLocked
         val frontInBlacklist = front in YumaoPrefs.blacklistPackages(app)
-        val frontIsSafeOrStudy = front in YumaoPrefs.studyToolPackages(app) ||
-            front in YumaoPrefs.lifeUtilityPackages(app) ||
-            front in YumaoPrefs.extraSafePackages(app) ||
-            isSystemCoreOrPhone ||
-            front in detectedHomes ||
-            (YumaoPrefs.activeBreakPkg(app) == front && nowWall < YumaoPrefs.tempUnfreezeUntilWallMs(app))
-        val surfaceVerdict = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SurfaceArbitratorEngine.evaluate(
-            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SurfaceArbitrationInput(
-                frontPackage = front,
-                ownAppPackage = app.packageName,
-                ownUiResumed = ownUiResumed,
-                sanctuaryResumed = sanctuaryResumed || io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.isShowing,
-                proactivePopupShowing = false,
-                liveEnforcerShowing = LiveEnforcerGateActivity.isShowing,
-                overlayGuardShowing = WindowOverlayGuard.isGuardLockShowing(),
-                isImePackage = isDynamicImePackage(front),
-                isSystemEssential = isSystemCoreOrPhone,
-                isGeminiOrHelper = front in ProtectedAppPolicy.GEMINI_PACKAGES ||
-                    ProtectedAppPolicy.isGeminiOrHelperPackage(front, detectedGeminiHelperPackages),
-                isSafeOrWhitelisted = frontIsSafeOrStudy,
-                isBlacklistedOrOutsidePortal = (defensiveLockNow || wartime || dayPhase == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayPhase.BEDTIME_SHIELD) &&
-                    (frontInBlacklist || (sanctuaryMode == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryEnforcementMode.STRICT_PORTAL && !frontIsSafeOrStudy)),
-                sanctuaryMode = sanctuaryMode,
-                sanctuaryTrialPaused = sanctuaryPaused,
-                mandatoryTakeoverPending = mandatoryPending,
-                escalationStage = escStage,
-                liveRequiredMissing = !rawLiveOn && YumaoPrefs.companionEnforced(app),
-            ),
-        )
-        if (surfaceVerdict.surface == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ArbitratedSurfaceKind.SUPPRESS_OWN_UI) {
-            if (WindowOverlayGuard.isGuardLockShowing()) {
-                WindowOverlayGuard.dismissGuardLockOverlays()
-            }
-            return
+        val isHomeLauncherNow = front in detectedHomes ||
+            (front.lowercase().contains("launcher") && front != app.packageName)
+        val isSystemCoreOrPhone = !isHomeLauncherNow &&
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AppTierGuardEngine.isConstitutionalPackage(
+                pkg = front,
+                ownPackage = app.packageName,
+                detectedHomePackages = emptySet(),
+                extraSafePackages = YumaoPrefs.extraSafePackages(app),
+                dynamicImePackages = detectedImePackages,
+                dynamicOrganPackages = detectedOrganPackages,
+            )
+        if (isHomeLauncherNow && !anyOwnUiActive) {
+            if (desktopEnteredWallMs == 0L) desktopEnteredWallMs = nowWall
+        } else {
+            desktopEnteredWallMs = 0L
         }
-        if (surfaceVerdict.surface == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ArbitratedSurfaceKind.SANCTUARY_MANDATORY_TAKEOVER) {
-            if (nowWall - lastGateLaunchWallMs >= 1_400L) {
-                lastGateLaunchWallMs = nowWall
-                WindowOverlayGuard.dismissGuardLockOverlays()
-                io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.launchMandatoryTakeover(
-                    context = app,
-                    stageLevel = escStage.coerceAtLeast(1),
-                    reason = surfaceVerdict.reason,
-                )
-            }
-            return
-        }
-        if (surfaceVerdict.surface == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ArbitratedSurfaceKind.SANCTUARY_PORTAL_PULLBACK) {
-            if (nowWall - lastGateLaunchWallMs >= 1_400L) {
-                lastGateLaunchWallMs = nowWall
-                runCatching { performGlobalAction(GLOBAL_ACTION_HOME) }
-                io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.launchPortalPullback(
-                    context = app,
-                    blockedPkg = front,
-                    reason = surfaceVerdict.reason,
-                )
-            }
-            return
-        }
+        val desktopDwellMs = if (desktopEnteredWallMs > 0L && nowWall > desktopEnteredWallMs) nowWall - desktopEnteredWallMs else 0L
 
-        // V14 Hard Full-Screen Live Presence Enforcer (runs before regular tier shortcuts so WeChat/Study/Home cannot leak!)
+        val isGeminiOrHelperNow = front in ProtectedAppPolicy.GEMINI_PACKAGES ||
+            ProtectedAppPolicy.isGeminiOrHelperPackage(front, detectedGeminiHelperPackages)
+        val isStudyOrExtraNow = front in YumaoPrefs.studyToolPackages(app) ||
+            front in YumaoPrefs.extraSafePackages(app)
+        val isUtilityNow = front in YumaoPrefs.lifeUtilityPackages(app)
+        val activePassValidNow = YumaoPrefs.activeBreakPkg(app) == front && nowWall < YumaoPrefs.tempUnfreezeUntilWallMs(app)
+
         val offlineSecNow = if (!rawLiveOn && firstOfflineWallMs > 0L && nowWall >= firstOfflineWallMs) {
             ((nowWall - firstOfflineWallMs) / 1000L).toInt()
         } else 0
@@ -369,7 +341,7 @@ class AnchorA11yService : AccessibilityService() {
                 inPhoneCall = hw.inPhoneCall,
                 authorizedStudyMediaPlaying = liveEval.state == LiveFrameworkState.MEDIA_MUTUAL_YIELD,
                 mediaPausedAtMs = AnchorLiveSignalSensor.mediaPausedAtMs(),
-                activePassValid = YumaoPrefs.activeBreakPkg(app) == front && nowWall < YumaoPrefs.tempUnfreezeUntilWallMs(app),
+                activePassValid = activePassValidNow,
                 manualYieldValid = nowWall < YumaoPrefs.manualYieldUntilWallMs(app),
                 dayPhase = dayPhase,
                 wartimeOverrideActive = wartime,
@@ -380,59 +352,6 @@ class AnchorA11yService : AccessibilityService() {
                 nowMs = nowWall,
             ),
         )
-        if (liveGateDec.shouldShowGate) {
-            if (sanctuaryMode != io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryEnforcementMode.OFF) {
-                if (nowWall - lastGateLaunchWallMs >= 1_600L && !io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.isShowing) {
-                    lastGateLaunchWallMs = nowWall
-                    WindowOverlayGuard.dismissGuardLockOverlays()
-                    io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.launchLivePullback(
-                        context = app,
-                        reason = liveGateDec.reason,
-                        offlineSec = liveGateDec.offlineSec,
-                    )
-                }
-            } else if (nowWall - lastGateLaunchWallMs >= 1_600L && !LiveEnforcerGateActivity.isShowing) {
-                lastGateLaunchWallMs = nowWall
-                LiveEnforcerGateActivity.launchLiveRequired(
-                    context = app,
-                    reason = liveGateDec.reason,
-                    offlineSec = liveGateDec.offlineSec,
-                    strikesIn10m = liveGateDec.strikesIn10m,
-                    cooldownSec = liveGateDec.cooldownRemainingSec,
-                )
-            }
-            return
-        }
-
-        // Detect Voice Hangup -> offer light 1-sentence debrief bar so spoken plans don't evaporate
-        if (prevLiveWasOnline && !rawLiveOn && liveEval.state == LiveFrameworkState.LIVE_PULLBACK_REQUIRED && !ownUiResumed) {
-            prevLiveWasOnline = false
-            // Keep light: only record timestamp; pullback overlay or debrief handles follow-up
-        } else if (rawLiveOn) {
-            prevLiveWasOnline = true
-        }
-
-        // Track continuous Study Media completion -> prompt Next-Step Relay when finished
-        if (liveEval.state == LiveFrameworkState.MEDIA_MUTUAL_YIELD && hw.playingMediaTitle.isNotBlank()) {
-            lastStudyMediaTitleSeen = hw.playingMediaTitle
-            if (fromWatchdog) studyMediaAccumulatedTicks++
-        } else if (lastStudyMediaTitleSeen.isNotBlank() &&
-            liveEval.state == LiveFrameworkState.LIVE_PULLBACK_REQUIRED &&
-            studyMediaAccumulatedTicks >= 60 && // >= ~2m study playback
-            !ownUiResumed
-        ) {
-            val finishedTitle = lastStudyMediaTitleSeen
-            lastStudyMediaTitleSeen = ""
-            studyMediaAccumulatedTicks = 0
-            WindowOverlayGuard.showNextStepRelayOverlay(
-                app,
-                completedLabel = "刚学完《${finishedTitle.take(18)}》",
-                rewardMin = 0,
-            )
-        } else if (liveEval.state == LiveFrameworkState.LIVE_ONLINE) {
-            lastStudyMediaTitleSeen = ""
-            studyMediaAccumulatedTicks = 0
-        }
 
         val ignoredForHop = detectedHomes + ProtectedAppPolicy.GEMINI_PACKAGES + detectedImePackages +
             setOf(app.packageName, "com.android.systemui", "android")
@@ -442,8 +361,184 @@ class AnchorA11yService : AccessibilityService() {
             hoppingDetector.recordForeground(front, ignoredForHop, nowWall)
         }
 
-        val focusRunning = YumaoPrefs.microBlockEndWallMs(app) > nowWall
-        val lockDec = EntertainmentFreezeController.evaluateCurrentDefensiveLock(app)
+        val attemptMap = YumaoPrefs.frictionAttemptHistoryMap(app)
+        val recentPkgAttempts = attemptMap[front]?.count { it >= nowWall - 15 * 60_000L } ?: 0
+        val isUnclassifiedNow = !isSystemCoreOrPhone && !isHomeLauncherNow && !isGeminiOrHelperNow &&
+            !isStudyOrExtraNow && !isUtilityNow && !frontInBlacklist && !isDynamicImePackage(front)
+        val allowFriction = YumaoPrefs.progressiveFrictionEnabled(app) && (isUtilityNow || isUnclassifiedNow)
+
+        val unified = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UnifiedPopupPolicyEngine.evaluate(
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UnifiedPolicyInput(
+                frontPackage = front,
+                ownAppPackage = app.packageName,
+                ownUiResumed = ownUiResumed,
+                sanctuaryResumed = sanctuaryResumed || io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.isShowing,
+                verificationOrQuizShowing = false,
+                isImePackage = isDynamicImePackage(front),
+                isSystemEssential = isSystemCoreOrPhone,
+                isHomeLauncher = isHomeLauncherNow,
+                isGeminiOrHelper = isGeminiOrHelperNow,
+                isStudyOrExtraSafe = isStudyOrExtraNow,
+                isTier2Utility = if (allowFriction) isUtilityNow else false,
+                isBlacklist = frontInBlacklist,
+                isUnclassified = if (allowFriction) isUnclassifiedNow else false,
+                activePassValid = activePassValidNow,
+                sanctuaryMode = sanctuaryMode,
+                sanctuaryTrialPaused = sanctuaryPaused,
+                desktopReclaimEnabled = YumaoPrefs.desktopReclaimEnabled(app),
+                desktopDwellMs = desktopDwellMs,
+                mandatoryTakeoverPending = mandatoryPending,
+                escalationStage = escStage,
+                defensiveLockActive = defensiveLockNow || dayPhase == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayPhase.BEDTIME_SHIELD,
+                focusSliceRunning = focusRunning,
+                wartimeActive = wartime,
+                liveRequiredMissing = !rawLiveOn && YumaoPrefs.companionEnforced(app),
+                liveOfflineSec = offlineSecNow,
+                liveGraceSec = YumaoPrefs.liveGateGraceSec(app),
+                liveGateShouldTrigger = liveGateDec.shouldShowGate,
+                hoppingDetected = hopped,
+                recentAppAttempts = recentPkgAttempts,
+            ),
+        )
+
+        when (unified.action) {
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UnifiedPolicyAction.SUPPRESS_OWN_UI -> {
+                if (WindowOverlayGuard.isGuardLockShowing()) {
+                    WindowOverlayGuard.dismissGuardLockOverlays()
+                }
+                return
+            }
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UnifiedPolicyAction.ALLOW_CONSTITUTIONAL -> return
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UnifiedPolicyAction.SANCTUARY_MANDATORY_TAKEOVER -> {
+                if (nowWall - lastGateLaunchWallMs >= 1_400L) {
+                    lastGateLaunchWallMs = nowWall
+                    WindowOverlayGuard.dismissGuardLockOverlays()
+                    io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.launchMandatoryTakeover(
+                        context = app,
+                        stageLevel = escStage.coerceAtLeast(1),
+                        reason = unified.reason,
+                    )
+                }
+                return
+            }
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UnifiedPolicyAction.SANCTUARY_LIVE_PULLBACK -> {
+                if (nowWall - lastGateLaunchWallMs >= 1_600L && !io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.isShowing) {
+                    lastGateLaunchWallMs = nowWall
+                    WindowOverlayGuard.dismissGuardLockOverlays()
+                    io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.launchLivePullback(
+                        context = app,
+                        reason = liveGateDec.reason,
+                        offlineSec = liveGateDec.offlineSec,
+                    )
+                }
+                return
+            }
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UnifiedPolicyAction.SANCTUARY_DESKTOP_RECLAIM -> {
+                if (nowWall - lastGateLaunchWallMs >= 2_000L && !io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.isShowing) {
+                    lastGateLaunchWallMs = nowWall
+                    desktopEnteredWallMs = 0L
+                    WindowOverlayGuard.dismissGuardLockOverlays()
+                    io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.launchDesktopReclaim(
+                        context = app,
+                        reason = unified.reason,
+                    )
+                }
+                return
+            }
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UnifiedPolicyAction.SANCTUARY_BLACKLIST_PULLBACK -> {
+                if (nowWall - lastGateLaunchWallMs >= 1_400L) {
+                    lastGateLaunchWallMs = nowWall
+                    WindowOverlayGuard.dismissGuardLockOverlays()
+                    if (unified.shouldKickHomeFirst) runCatching { performGlobalAction(GLOBAL_ACTION_HOME) }
+                    io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.launchPortalPullback(
+                        context = app,
+                        blockedPkg = front,
+                        reason = unified.reason,
+                    )
+                }
+                return
+            }
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UnifiedPolicyAction.PROGRESSIVE_FRICTION_GATE -> {
+                if (WindowOverlayGuard.isGuardLockShowing() && lastFrictionShownPkg == front && (nowWall - lastFrictionShownAtMs) < 3_000L) {
+                    return
+                }
+                if (lastFrictionShownPkg == front && (nowWall - lastFrictionShownAtMs) < 3_500L) {
+                    return
+                }
+                lastFrictionShownPkg = front
+                lastFrictionShownAtMs = nowWall
+                val label = resolveLabel(app, front)
+                val (spec, updatedTs) = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProgressiveFrictionEngine.evaluateAppAttempt(
+                    pkg = front,
+                    appLabel = label,
+                    recentAttemptTimestamps = attemptMap[front].orEmpty(),
+                    nowMs = nowWall,
+                    baseTapCount = YumaoPrefs.frictionBaseTapCount(app),
+                    isBlacklist = frontInBlacklist,
+                )
+                val nextMap = attemptMap.toMutableMap()
+                nextMap[front] = updatedTs
+                YumaoPrefs.saveFrictionAttemptHistoryMap(app, nextMap)
+                if (spec.escalateToSanctuary && sanctuaryMode != io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryEnforcementMode.OFF) {
+                    WindowOverlayGuard.dismissGuardLockOverlays()
+                    runCatching { performGlobalAction(GLOBAL_ACTION_HOME) }
+                    io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.launchPortalPullback(
+                        context = app,
+                        blockedPkg = front,
+                        reason = spec.headline,
+                    )
+                } else {
+                    WindowOverlayGuard.showProgressiveFrictionOverlay(
+                        context = app,
+                        targetPkg = front,
+                        appLabel = label,
+                        spec = spec,
+                        isUtility = isUtilityNow,
+                    )
+                }
+                return
+            }
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UnifiedPolicyAction.HOPPING_SANCTUARY_RESET -> {
+                hoppingDetector.reset()
+                if (nowWall - lastGateLaunchWallMs >= 1_600L) {
+                    lastGateLaunchWallMs = nowWall
+                    WindowOverlayGuard.dismissGuardLockOverlays()
+                    io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.launchWithCard(
+                        context = app,
+                        cardCode = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryCardKind.LOW_RESISTANCE_RESET.code,
+                        reason = unified.reason,
+                    )
+                }
+                return
+            }
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UnifiedPolicyAction.EXIT_CATCHBACK_RING -> {
+                if (nowWall - lastGateLaunchWallMs >= 1_600L && !LiveEnforcerGateActivity.isShowing) {
+                    lastGateLaunchWallMs = nowWall
+                    LiveEnforcerGateActivity.launchLiveRequired(
+                        context = app,
+                        reason = liveGateDec.reason,
+                        offlineSec = liveGateDec.offlineSec,
+                        strikesIn10m = liveGateDec.strikesIn10m,
+                        cooldownSec = liveGateDec.cooldownRemainingSec,
+                    )
+                }
+                return
+            }
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UnifiedPolicyAction.HARD_BLOCK_OVERLAY,
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UnifiedPolicyAction.ALLOW_SAFE -> {
+                if (unified.action == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UnifiedPolicyAction.ALLOW_SAFE) {
+                    val wavePkg = YumaoPrefs.pendingMidSessionCheckPkg(app)
+                    val waveDue = YumaoPrefs.pendingMidSessionCheckWallMs(app)
+                    if (wavePkg == front && waveDue > 0L && nowWall >= waveDue) {
+                        YumaoPrefs.clearPendingMidSessionCheck(app)
+                        WindowOverlayGuard.showMidSessionWaveCheckOverlay(app, front, resolveLabel(app, front))
+                        return
+                    }
+                }
+            }
+        }
+
+        // Legacy fallback path when Sanctuary is OFF or supplemental Live media tracking continues
         val persistedFlipUntil = YumaoPrefs.silentFlipUntilWallMs(app)
         if (persistedFlipUntil > 0L && nowWall >= persistedFlipUntil) {
             YumaoPrefs.setSilentFlipUntilWallMs(app, 0L)
@@ -1248,6 +1343,7 @@ class AnchorA11yService : AccessibilityService() {
         @Volatile var pendingHarvestedOrder: GeminiDispatchOrder? = null
         @Volatile var watchdogAlive: Boolean = false
         @Volatile var lastWatchdogTickMs: Long = 0L
+        @Volatile var latestOfflineSinceWallMs: Long = 0L
 
         val GUIDED_VISION_COMPONENT = ComponentName(
             "com.google.android.apps.bard",

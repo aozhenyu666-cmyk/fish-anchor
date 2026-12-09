@@ -88,6 +88,12 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                 val pendingReceipt = YumaoPrefs.emergencyPendingReceiptLabel(app)
                 if (pendingReceipt.isNotBlank()) {
                     WindowOverlayGuard.showEmergencyReceiptOverlay(app, pendingReceipt)
+                } else if (YumaoPrefs.sanctuaryMode(app) != io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryEnforcementMode.OFF) {
+                    io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.launchWithCard(
+                        context = app,
+                        cardCode = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryCardKind.WHEEL_IGNITE.code,
+                        reason = "「$breakLabel」放风到点收回，拨转时之轮回到下一块动作",
+                    )
                 } else {
                     WindowOverlayGuard.forceTakeoverOnExpiry(app, breakLabel)
                 }
@@ -175,16 +181,24 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                         verdictText = reason,
                     )
                     triggerGentleChimeAndVibrate(app)
-                    postPopupNotification(app, reason, "花 15 秒打点报出本段实推进度（禁止长文），马上接下一段！")
-                    if (interactive && canDrawOverlays(app)) {
-                        runCatching {
-                            app.startActivity(
-                                Intent(app, ProactivePopupActivity::class.java).apply {
-                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                                    putExtra(ProactivePopupActivity.EXTRA_FORCE_KIND, ProactiveCardKind.CHECKPOINT_10M.name)
-                                    putExtra(ProactivePopupActivity.EXTRA_TRIGGER_REASON, reason)
-                                },
+                    postPopupNotification(app, reason, "花 15 秒核对本段实推进度，马上接下一段！")
+                    if (interactive) {
+                        if (YumaoPrefs.sanctuaryMode(app) != io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryEnforcementMode.OFF) {
+                            io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.launchWithCard(
+                                context = app,
+                                cardCode = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryCardKind.VERIFY_RESULT_CHECK.code,
+                                reason = reason,
                             )
+                        } else if (canDrawOverlays(app)) {
+                            runCatching {
+                                app.startActivity(
+                                    Intent(app, ProactivePopupActivity::class.java).apply {
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                                        putExtra(ProactivePopupActivity.EXTRA_FORCE_KIND, ProactiveCardKind.CHECKPOINT_10M.name)
+                                        putExtra(ProactivePopupActivity.EXTRA_TRIGGER_REASON, reason)
+                                    },
+                                )
+                            }
                         }
                     }
                 }
@@ -256,12 +270,31 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                 val pm = app.getSystemService(Context.POWER_SERVICE) as? PowerManager
                 val interactive = pm?.isInteractive ?: true
                 val phase = GeminiLiveProbe.resolveCurrentDayPhase(app, now)
-                if (interactive && WindowOverlayGuard.canRenderOverlay(app) && !AnchorA11yService.ownUiResumed) {
+                if (interactive && !AnchorA11yService.ownUiResumed) {
+                    val useSanctuary = YumaoPrefs.sanctuaryMode(app) != io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryEnforcementMode.OFF
                     when (phase) {
-                        io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayPhase.MIDDAY_RECALIBRATE ->
-                            WindowOverlayGuard.showMiddayRecalibrateOverlay(app)
-                        io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayPhase.EVENING_WRAP_UP ->
-                            WindowOverlayGuard.showEveningWrapUpOverlay(app)
+                        io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayPhase.MIDDAY_RECALIBRATE -> {
+                            if (useSanctuary) {
+                                io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.launchWithCard(
+                                    context = app,
+                                    cardCode = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryCardKind.LEGO_QUEUE_EDIT.code,
+                                    reason = "午间重新对齐积木队列，保住下午前 2 槽起手",
+                                )
+                            } else if (WindowOverlayGuard.canRenderOverlay(app)) {
+                                WindowOverlayGuard.showMiddayRecalibrateOverlay(app)
+                            }
+                        }
+                        io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayPhase.EVENING_WRAP_UP -> {
+                            if (useSanctuary) {
+                                io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.launchWithCard(
+                                    context = app,
+                                    cardCode = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryCardKind.DAY_JOURNAL_RESULT.code,
+                                    reason = "晚间 10 秒封账：给今日精力打分并定明早第 1 步",
+                                )
+                            } else if (WindowOverlayGuard.canRenderOverlay(app)) {
+                                WindowOverlayGuard.showEveningWrapUpOverlay(app)
+                            }
+                        }
                         else -> Unit
                     }
                 }
@@ -339,7 +372,13 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                 if (io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveEscalatorEngine.isStillWorkingCheckDue(st, now)) {
                     val task = st?.anchorTask.orEmpty().ifBlank { "既定起手动作" }
                     triggerGentleChimeAndVibrate(app)
-                    if (WindowOverlayGuard.canRenderOverlay(app)) {
+                    if (YumaoPrefs.sanctuaryMode(app) != io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryEnforcementMode.OFF) {
+                        io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.launchWithCard(
+                            context = app,
+                            cardCode = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryCardKind.LOW_RESISTANCE_RESET.code,
+                            reason = "5 分钟回马枪核查：是否还在推进「$task」？",
+                        )
+                    } else if (WindowOverlayGuard.canRenderOverlay(app)) {
                         WindowOverlayGuard.showStillWorkingCheckOverlay(app, task)
                     } else {
                         val pop = Intent(app, ProactivePopupActivity::class.java).apply {
@@ -514,12 +553,18 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                 popIntent,
             )
             val (ready, _) = ShizukuProbeClient.checkStatus()
+            val sanctuaryEnabled = YumaoPrefs.sanctuaryMode(app) != io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryEnforcementMode.OFF
             if (ready) {
                 Thread({
                     runCatching {
+                        val targetActivity = if (sanctuaryEnabled) {
+                            io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity::class.java.name
+                        } else {
+                            ProactivePopupActivity::class.java.name
+                        }
                         val cmd = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveEscalatorEngine.buildShizukuAmStartTakeoverCmd(
                             app.packageName,
-                            ProactivePopupActivity::class.java.name,
+                            targetActivity,
                             stageLevel,
                         )
                         ShizukuProbeClient.runShellCommand(app, cmd)

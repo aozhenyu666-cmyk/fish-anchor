@@ -11,7 +11,7 @@
     <main id="page-content" class="stack"></main>
   </div>
 
-  <!-- Floating Bottom Pill Dock + Detached Command Orb -->
+  <!-- Floating 4-Tab Liquid Glass Bottom Dock + Detached Command Orb -->
   <nav class="floating-dock-wrap" aria-label="主导航">
     <div class="dock-pill">
       <button type="button" class="dock-tab active" data-tab="now">
@@ -22,6 +22,15 @@
           </svg>
         </span>
         <span>此刻</span>
+      </button>
+      <button type="button" class="dock-tab" data-tab="portal">
+        <span class="dock-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="8.5"></circle>
+            <polygon points="12 7 14.5 12 12 17 9.5 12"></polygon>
+          </svg>
+        </span>
+        <span>圣殿</span>
       </button>
       <button type="button" class="dock-tab" data-tab="archive">
         <span class="dock-icon" aria-hidden="true">
@@ -50,10 +59,13 @@
     </button>
   </nav>
 
-  <!-- Modal / Drawer Layer -->
+  <!-- Spring Frosted Modal / Drawer Layer -->
   <div id="sheet-backdrop" class="sheet-backdrop hidden" role="dialog" aria-modal="true">
     <div id="sheet-panel" class="sheet-panel">
-      <div class="sheet-handle"></div>
+      <div class="sheet-head">
+        <div class="sheet-handle"></div>
+        <button type="button" id="sheet-close-btn" class="sheet-close-btn" aria-label="关闭弹窗">x</button>
+      </div>
       <div id="sheet-body"></div>
     </div>
   </div>

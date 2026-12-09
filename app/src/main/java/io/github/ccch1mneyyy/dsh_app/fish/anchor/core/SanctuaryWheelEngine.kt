@@ -3,15 +3,13 @@ package io.github.ccch1mneyyy.dsh_app.fish.anchor.core
 import kotlin.math.abs
 
 /**
- * V16.0.0 「时之轮」随机聚焦调度卡引擎 (Sanctuary Wheel Spotlight Engine) —— 纯 JVM。
+ * V18.0.0 「时之轮」随机交互与结果总控卡引擎 (Sanctuary Wheel Spotlight Engine) —— 纯 JVM。
  *
- * 解决用户痛点：
- * - 「要填写的东西越来越多，我的专注力和意志力支撑不住固定枯燥表单，希望弹出页主焦点能随机轮转、低摩擦、好看又有效。」
- *
- * 特性：
- * - 6 张形态各异的行动卡片（10m 最小起手、1 题破冰、语音 Live 一键唤醒、1 条碎碎念记账、今日最紧切片推进、5m 冷静复归）；
- * - 反重复轮转队列（近 2 张不连续撞车）+ 确定性伪随机偏移（支持测试传入 seed）；
- * - 严防“卡死期还要敲大段字”的挫败感：每张卡均可在 1 次点击或 1 句话内完成起手并点亮时之轮倒计时。
+ * 兼具「随机轮转发现 + 可当场管理/编辑/核对结果」双重属性：
+ * - 保留原有 6 张核心起手/破冰卡 (`wheel_ignite`, `one_quiz_spark`, `gemini_live_bridge`, `one_thought_harvest`, `next_slice_execute`, `low_resistance_reset`)；
+ * - 新增 4 张直编与结果审计卡 (`lego_queue_edit`, `horizon_edit`, `verify_result_check`, `four_bucket_result`, `day_journal_result`, `gemini_harvest_exec` —— 共 11 张或精炼 10 张交互卡)；
+ * - 支持在底部导航栏「圣殿」标签页与全屏 `FocusSanctuaryActivity` 共用同一套随机抽取与状态渲染逻辑；
+ * - 严格零 Emoji，反重复抽签（近 2 次不撞车），支持 `forceKindCode` 按需直切任意模块。
  */
 enum class SanctuaryCardKind(
     val code: String,
@@ -24,6 +22,12 @@ enum class SanctuaryCardKind(
     ONE_THOUGHT_HARVEST("one_thought_harvest", "1 句碎碎念", "#C56B12"),
     NEXT_SLICE_EXECUTE("next_slice_execute", "当前唯一切片", "#111622"),
     LOW_RESISTANCE_RESET("low_resistance_reset", "10s 止损断点", "#C83E37"),
+    LEGO_QUEUE_EDIT("lego_queue_edit", "积木排班直编", "#B45309"),
+    HORIZON_EDIT("horizon_edit", "周日规划直编", "#0D8A6A"),
+    VERIFY_RESULT_CHECK("verify_result_check", "验收结果与三锁", "#2457D6"),
+    FOUR_BUCKET_RESULT("four_bucket_result", "四栏实测结果", "#141923"),
+    DAY_JOURNAL_RESULT("day_journal_result", "复盘与精力打分", "#5B21B6"),
+    GEMINI_HARVEST_EXEC("gemini_harvest_exec", "外脑收割直执", "#0F766E"),
 }
 
 data class SanctuarySpotlightCard(
@@ -55,6 +59,21 @@ data class SanctuaryWheelContext(
     val quizExplain: String,
     val recentCardCodes: List<String>,
     val seed: Long,
+    val openSliceCount: Int = 0,
+    val weekOneThing: String = "",
+    val todayPlanNote: String = "",
+    val breakpoint10s: String = "",
+    val urgentRealTaskCount: Int = 0,
+    val urgentRealTaskTitle: String = "",
+    val studyMin: Int = 0,
+    val aiMin: Int = 0,
+    val greyMin: Int = 0,
+    val entMin: Int = 0,
+    val hasPendingHarvestOrCompiled: Boolean = false,
+    val pendingHarvestSummary: String = "",
+    val todayEnergyScore: Int = 3,
+    val todayJournalSummary: String = "",
+    val forceKindCode: String = "",
 )
 
 object SanctuaryWheelEngine {
@@ -85,7 +104,7 @@ object SanctuaryWheelEngine {
                 kind = SanctuaryCardKind.GEMINI_LIVE_BRIDGE,
                 title = if (ctx.liveConnected) "Live 已伴航 · 对着说话直接开始" else "一键唤起 Gemini Live 共驾",
                 subtitle = if (ctx.liveConnected) {
-                    "检测到伴航在线，保持外脑语言牵引可额外折算文字/放风配额。"
+                    "检测到伴航在线，保持外脑语言牵引可额外折算文字配额。"
                 } else {
                     "思维转不动时别硬扛，拉起 Live 讲出此刻最卡的那一小步。"
                 },
@@ -95,21 +114,98 @@ object SanctuaryWheelEngine {
             ),
             SanctuarySpotlightCard(
                 kind = SanctuaryCardKind.ONE_THOUGHT_HARVEST,
-                title = "倾倒 1 句碎碎念（秒拿 +1m 余额）",
-                subtitle = "脑子里还在乱转的杂念直接丢进收集箱，写 4 个字就放行你的注意力。",
+                title = if (ctx.urgentRealTaskCount > 0) {
+                    "72h 硬死线 (${ctx.urgentRealTaskCount} 项) 与碎碎念仓"
+                } else {
+                    "倾倒 1 句碎碎念（秒拿 +1m 余额）"
+                },
+                subtitle = if (ctx.urgentRealTaskTitle.isNotBlank()) {
+                    "最近紧要：${ctx.urgentRealTaskTitle}（可在此直接记念头或销账）"
+                } else {
+                    "脑子里还在乱转的杂念直接丢进收集箱，写 4 个字就放行你的注意力。"
+                },
                 primaryActionLabel = "存 1 条并返航",
                 suggestedMinutes = 10,
                 requiresTyping = true,
             ),
             SanctuarySpotlightCard(
                 kind = SanctuaryCardKind.LOW_RESISTANCE_RESET,
-                title = if (ctx.escalationStage >= 1) "S${ctx.escalationStage} 低阻力断点核销" else "10s 深呼吸物理重置",
-                subtitle = "不用自责也无需解释，点一下确认「我人回到桌前」，直接切回 10 分钟最小哨。",
+                title = if (ctx.escalationStage >= 1) "S${ctx.escalationStage} 低阻力断点核销" else "10s 物理重置 · 人回桌前",
+                subtitle = if (ctx.breakpoint10s.isNotBlank()) {
+                    "直接接起上次 10 秒断点：「${ctx.breakpoint10s}」"
+                } else {
+                    "不用自责也无需解释，点一下确认回到桌前，直接切回 10 分钟最小哨。"
+                },
                 primaryActionLabel = "人在桌前 · 解除警报并开跑",
                 suggestedMinutes = 10,
                 requiresTyping = false,
             ),
+            SanctuarySpotlightCard(
+                kind = SanctuaryCardKind.LEGO_QUEUE_EDIT,
+                title = "今日积木排班直编（待跑 ${ctx.openSliceCount} 块）",
+                subtitle = if (ctx.openSliceCount < 2) {
+                    "当前队列不足 2 块！直接在这里点预制积木补齐或将卡死任务降成 10m。"
+                } else {
+                    "可直接在下方调整先后顺序、一键降 10m 微步或增补今日接力队列。"
+                },
+                primaryActionLabel = "拼入并立刻开跑 15m",
+                suggestedMinutes = 15,
+                requiresTyping = false,
+            ),
+            SanctuarySpotlightCard(
+                kind = SanctuaryCardKind.HORIZON_EDIT,
+                title = "周 / 日规划与 10 秒断点直编",
+                subtitle = if (ctx.weekOneThing.isNotBlank()) {
+                    "本周头等大事：${ctx.weekOneThing}（可随时在此微调今日单句排期）"
+                } else {
+                    "尚未锚定本周头等大事：写一句本周核心与今日唯一微排期即刻收敛。"
+                },
+                primaryActionLabel = "保存规划并锁焦 15m",
+                suggestedMinutes = 15,
+                requiresTyping = false,
+            ),
+            SanctuarySpotlightCard(
+                kind = SanctuaryCardKind.VERIFY_RESULT_CHECK,
+                title = "验收实况：已核销 ${ctx.todayCompletedSlices}/${ctx.dailyTargetSlots} 槽",
+                subtitle = "可用放风余额 ${ctx.breakBankMin}m · 查 3 把机械锁状态并一键交图+口述硬验收。",
+                primaryActionLabel = "进入 10m 硬验收台",
+                suggestedMinutes = 10,
+                requiresTyping = false,
+            ),
+            SanctuarySpotlightCard(
+                kind = SanctuaryCardKind.FOUR_BUCKET_RESULT,
+                title = "今日四栏实测结果总览",
+                subtitle = "正事 ${ctx.studyMin}m · AI ${ctx.aiMin}m · 灰区 ${ctx.greyMin}m · 红区 ${ctx.entMin}m（对照结果防空聊跑偏）",
+                primaryActionLabel = "发行为审计单给 Gemini",
+                suggestedMinutes = 15,
+                requiresTyping = false,
+            ),
+            SanctuarySpotlightCard(
+                kind = SanctuaryCardKind.DAY_JOURNAL_RESULT,
+                title = "今日精力打分 (${ctx.todayEnergyScore}/5) 与 1 句复盘",
+                subtitle = if (ctx.todayJournalSummary.isNotBlank()) {
+                    "已记录：${ctx.todayJournalSummary}"
+                } else {
+                    "随手点选 1-5 精力分写 1 句今日得失，晚上无需再单独打开表格补账。"
+                },
+                primaryActionLabel = "保存复盘并定明早第 1 步",
+                suggestedMinutes = 10,
+                requiresTyping = false,
+            ),
         )
+
+        if (ctx.hasPendingHarvestOrCompiled) {
+            list.add(
+                SanctuarySpotlightCard(
+                    kind = SanctuaryCardKind.GEMINI_HARVEST_EXEC,
+                    title = "外脑新指令 / DS 编译草案待生效",
+                    subtitle = ctx.pendingHarvestSummary.ifBlank { "刚刚捕获到 Gemini 调度回复或编译切片，点一下立刻生效入库。" },
+                    primaryActionLabel = "一键采纳生效",
+                    suggestedMinutes = 15,
+                    requiresTyping = false,
+                ),
+            )
+        }
 
         if (hasQuiz) {
             list.add(
@@ -124,26 +220,36 @@ object SanctuaryWheelEngine {
                     quizChoices = ctx.quizChoices.take(4),
                     quizCorrectIndex = ctx.quizCorrectIndex.coerceIn(0, (ctx.quizChoices.size - 1).coerceAtLeast(0)),
                     quizExplain = ctx.quizExplain,
-                )
+                ),
             )
         }
         return list
     }
 
     /**
-     * 优先避开最近连续出现过的卡片，强接管(escalationStage >= 1)时提高破冰/时之轮/热身一题权重。
+     * 优先响应 `forceKindCode`；否则避开最近连续 2 次卡片，按当前现场缺口加权抽取随机编辑/结果/起手卡。
      */
     fun pickNextSpotlightCard(ctx: SanctuaryWheelContext): SanctuarySpotlightCard {
         val candidates = buildCandidateCards(ctx)
+        val forced = ctx.forceKindCode.trim()
+        if (forced.isNotEmpty()) {
+            val matched = candidates.firstOrNull { it.kind.code == forced }
+            if (matched != null) return matched
+        }
+
         val recentSet = ctx.recentCardCodes.takeLast(2).toSet()
         val freshPool = candidates.filterNot { it.kind.code in recentSet }.ifEmpty { candidates }
 
         val weighted = buildList {
             for (card in freshPool) {
                 val weight = when {
+                    ctx.hasPendingHarvestOrCompiled && card.kind == SanctuaryCardKind.GEMINI_HARVEST_EXEC -> 4
                     ctx.escalationStage >= 1 && card.kind == SanctuaryCardKind.LOW_RESISTANCE_RESET -> 3
                     ctx.escalationStage >= 1 && card.kind == SanctuaryCardKind.ONE_QUIZ_SPARK -> 2
                     !ctx.liveConnected && card.kind == SanctuaryCardKind.GEMINI_LIVE_BRIDGE -> 2
+                    ctx.openSliceCount < 2 && card.kind == SanctuaryCardKind.LEGO_QUEUE_EDIT -> 3
+                    ctx.weekOneThing.isBlank() && card.kind == SanctuaryCardKind.HORIZON_EDIT -> 2
+                    ctx.urgentRealTaskCount > 0 && card.kind == SanctuaryCardKind.ONE_THOUGHT_HARVEST -> 2
                     card.kind == SanctuaryCardKind.WHEEL_IGNITE -> 2
                     else -> 1
                 }

@@ -26,16 +26,50 @@
       quizExplain: '',
     },
     safeApps: [],
+    quickBricks: [],
+    openSlices: [],
+    horizonEdit: { weekOneThing: '', todayPlanNote: '', breakpoint10s: '' },
+    latches: { timeWallOk: true, freshPicOk: false, deepSeekReady: false },
+    fourBuckets: { studyMin: 0, aiMin: 0, greyMin: 0, entMin: 0 },
+    realTasks: [],
+    journal: { energyScore: 3, summaryLine: '', tomorrowFirst10s: '' },
+    pendingHarvest: { hasAny: false, hasCompiled: false, summary: '' },
+    moduleKinds: [
+      { code: 'wheel_ignite', label: '转动时之轮' },
+      { code: 'lego_queue_edit', label: '积木排班直编' },
+      { code: 'horizon_edit', label: '周日规划直编' },
+      { code: 'verify_result_check', label: '验收结果与三锁' },
+      { code: 'four_bucket_result', label: '四栏实测结果' },
+      { code: 'day_journal_result', label: '复盘与精力打分' },
+      { code: 'gemini_harvest_exec', label: '外脑收割直执' },
+      { code: 'one_thought_harvest', label: '碎碎念与72h' },
+      { code: 'one_quiz_spark', label: '一题破冰' },
+      { code: 'gemini_live_bridge', label: 'Live 伴航点火' },
+      { code: 'low_resistance_reset', label: '10s 止损断点' },
+    ],
   };
 
-  var wheelPhase = 0;
   var displayMinutes = 10;
   var lastSnappedMin = 10;
   var negotiatingStartMs = 0;
-  var wheelRaf = 0;
+  var animRaf = 0;
   var draggingWheel = false;
   var quizSolved = false;
+  var selectedEnergy = 3;
   var toastTimer = 0;
+
+  // Pause 5-tap progressive resistance state
+  var pauseTimer = 0;
+  var pauseReady = false;
+  var pauseTaps = 0;
+  var pauseLastTapMs = 0;
+  var pausePrompts = [
+    '第 1 步：确认并非因为一时卡壳想逃避',
+    '第 2 步：确定不用「参谋降阶 10m」直接开转？',
+    '第 3 步：确认白名单里没有可替代的工具吗',
+    '第 4 步：暂停期满 15 分钟将自动恢复圣殿接管',
+    '第 5 步：最后确认暂停柔和试做 15 分钟',
+  ];
 
   function bridge() {
     return typeof window.SanctuaryBridge !== 'undefined' ? window.SanctuaryBridge : null;
@@ -50,6 +84,14 @@
     toastTimer = setTimeout(function () {
       bar.classList.add('hidden');
     }, 2200);
+  }
+
+  function escapeHtml(s) {
+    return String(s || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
   }
 
   function minutesFromPointer(clientX, clientY) {
@@ -69,9 +111,9 @@
 
   function drawWheelCanvas() {
     var canvas = document.getElementById('wheelCanvas');
-    if (!canvas) return;
+    if (!canvas) return false;
     var ctx = canvas.getContext('2d');
-    if (!ctx) return;
+    if (!ctx) return false;
 
     var dpr = typeof window.devicePixelRatio === 'number' ? Math.min(window.devicePixelRatio, 2.5) : 1;
     var cssSize = 248;
@@ -88,20 +130,12 @@
     var r = 98;
     ctx.clearRect(0, 0, cssSize, cssSize);
 
-    // Outer ambient Halo ring
+    // Outer static structural dial rim (zero fake orbiting star dot)
     ctx.beginPath();
     ctx.arc(cx, cy, r + 15, 0, Math.PI * 2);
-    ctx.strokeStyle = 'rgba(47, 90, 246, 0.08)';
+    ctx.strokeStyle = 'rgba(47, 90, 246, 0.09)';
     ctx.lineWidth = 2;
     ctx.stroke();
-
-    // Orbiting spark dot on outer bezel
-    var orbX = cx + Math.cos(wheelPhase) * (r + 15);
-    var orbY = cy + Math.sin(wheelPhase) * (r + 15);
-    ctx.beginPath();
-    ctx.arc(orbX, orbY, 3.8, 0, Math.PI * 2);
-    ctx.fillStyle = state.mandatoryTakeover ? '#C83E37' : '#2F5AF6';
-    ctx.fill();
 
     // 30 discrete watchmaker tick marks
     for (var i = 0; i < 30; i++) {
@@ -123,11 +157,13 @@
     ctx.lineWidth = 14;
     ctx.stroke();
 
-    // Damped angular interpolation toward real selectedMinutes or countdown
-    displayMinutes += (state.selectedMinutes - displayMinutes) * 0.26;
-    if (Math.abs(state.selectedMinutes - displayMinutes) < 0.05) displayMinutes = state.selectedMinutes;
+    // Damped angular interpolation toward real selectedMinutes
+    var delta = state.selectedMinutes - displayMinutes;
+    displayMinutes += delta * 0.26;
+    var needsMoreFrames = Math.abs(delta) >= 0.05;
+    if (!needsMoreFrames) displayMinutes = state.selectedMinutes;
 
-    // 6.0s DeepSeek Counsel Pressure Ring (strictly real elapsed timeout meter, zero decorative stars)
+    // 6.5s DeepSeek Counsel Pressure Ring (strictly real elapsed timeout meter)
     if (negotiatingStartMs > 0) {
       var elMs = Math.max(0, Date.now() - negotiatingStartMs);
       var remRatio = Math.max(0, 1 - elMs / 6500);
@@ -136,6 +172,7 @@
       ctx.strokeStyle = '#2F5AF6';
       ctx.lineWidth = 3;
       ctx.stroke();
+      needsMoreFrames = true;
     }
 
     // Active sweep arc (running countdown or damped ratchet crown minutes)
@@ -163,20 +200,143 @@
     ctx.stroke();
 
     ctx.restore();
+    return needsMoreFrames;
   }
 
-  function animateWheel() {
-    wheelPhase += state.microBlockRemainingSec > 0 ? 0.032 : 0.014;
-    if (wheelPhase > Math.PI * 2) wheelPhase -= Math.PI * 2;
-    drawWheelCanvas();
-    if (typeof window.requestAnimationFrame === 'function') {
-      wheelRaf = window.requestAnimationFrame(animateWheel);
+  function scheduleDraw() {
+    if (animRaf) return;
+    if (typeof window.requestAnimationFrame !== 'function') {
+      drawWheelCanvas();
+      return;
     }
+    var step = function () {
+      animRaf = 0;
+      if (drawWheelCanvas()) {
+        animRaf = window.requestAnimationFrame(step);
+      }
+    };
+    animRaf = window.requestAnimationFrame(step);
+  }
+
+  function renderModuleStrip(activeKind) {
+    var strip = document.getElementById('moduleStrip');
+    if (!strip) return;
+    strip.innerHTML = '';
+    (state.moduleKinds || []).forEach(function (mk) {
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'mod-chip' + (mk.code === activeKind ? ' active' : '');
+      btn.textContent = mk.label;
+      btn.onclick = function () {
+        if (bridge() && bridge().selectCardKind) {
+          bridge().selectCardKind(mk.code);
+        } else {
+          state.card.kind = mk.code;
+          state.card.badge = mk.label;
+          renderDom();
+        }
+      };
+      strip.appendChild(btn);
+    });
+  }
+
+  function renderModuleCustomBody(card) {
+    var box = document.getElementById('moduleCustomBody');
+    if (!box) return;
+    var active = document.activeElement;
+    if (active && box.contains(active)) return; // Protect active typing focus!
+
+    var kind = (card && card.kind) || '';
+    if (kind === 'lego_queue_edit') {
+      box.classList.remove('hidden');
+      var parts = [];
+      (state.openSlices || []).slice(0, 4).forEach(function (sl) {
+        parts.push(
+          '<div class="mini-row-card"><div class="mini-row-title">' + escapeHtml(sl.title) + ' (' + sl.durationMin + 'm)</div>' +
+          '<div class="mini-row-actions">' +
+          '<button type="button" class="mini-pill-btn primary" onclick="onQuickStartSlice(\'' + escapeHtml(sl.id) + '\')">开跑</button>' +
+          '<button type="button" class="mini-pill-btn" onclick="onQuickDownscaleSlice(\'' + escapeHtml(sl.id) + '\')">降10m</button>' +
+          '</div></div>'
+        );
+      });
+      if ((state.quickBricks || []).length > 0) {
+        parts.push('<div class="chip-row" style="display:flex;flex-wrap:wrap;gap:6px;">');
+        state.quickBricks.slice(0, 4).forEach(function (bk) {
+          parts.push('<button type="button" class="mini-pill-btn" onclick="onQuickAddBrick(\'' + escapeHtml(bk.id) + '\')">+ ' + escapeHtml(bk.title) + '</button>');
+        });
+        parts.push('</div>');
+      }
+      box.innerHTML = parts.join('');
+      return;
+    }
+
+    if (kind === 'horizon_edit') {
+      box.classList.remove('hidden');
+      var he = state.horizonEdit || {};
+      box.innerHTML =
+        '<input id="sanHzWeekOne" class="thought-input" value="' + escapeHtml(he.weekOneThing || '') + '" placeholder="本周唯一头等大事 (One Thing)" maxlength="50" />' +
+        '<input id="sanHzDayNote" class="thought-input" value="' + escapeHtml(he.todayPlanNote || '') + '" placeholder="今日单句微排期（如：做完资料 P14 前 5 题）" maxlength="50" />' +
+        '<input id="sanHzBp" class="thought-input" value="' + escapeHtml(he.breakpoint10s || '') + '" placeholder="精确到页码的 10 秒断点" maxlength="60" />' +
+        '<button type="button" class="mini-pill-btn primary" style="padding:9px 12px;" onclick="onSaveHorizonQuick()">直接保存周/日/断点</button>';
+      return;
+    }
+
+    if (kind === 'verify_result_check') {
+      box.classList.remove('hidden');
+      var lt = state.latches || {};
+      box.innerHTML =
+        '<div class="latch-grid-3">' +
+        '<div class="latch-chip ' + (lt.timeWallOk ? 'ok' : '') + '">' + (lt.timeWallOk ? '已开 · 9m墙' : '待等 · 9m墙') + '</div>' +
+        '<div class="latch-chip ' + (lt.freshPicOk ? 'ok' : '') + '">' + (lt.freshPicOk ? '已备 · 20m图' : '待拍 · 20m图') + '</div>' +
+        '<div class="latch-chip ' + (lt.deepSeekReady ? 'ok' : '') + '">' + (lt.deepSeekReady ? '就绪 · DS多模态' : '离线 · 规则审') + '</div>' +
+        '</div>';
+      return;
+    }
+
+    if (kind === 'four_bucket_result') {
+      box.classList.remove('hidden');
+      var fb = state.fourBuckets || {};
+      box.innerHTML =
+        '<div class="bucket-grid-4">' +
+        '<div class="bucket-cell"><strong>' + (fb.studyMin || 0) + 'm</strong><span>学习正事</span></div>' +
+        '<div class="bucket-cell"><strong>' + (fb.aiMin || 0) + 'm</strong><span>Gemini共脑</span></div>' +
+        '<div class="bucket-cell"><strong>' + (fb.greyMin || 0) + 'm</strong><span>灰区漏电</span></div>' +
+        '<div class="bucket-cell"><strong>' + (fb.entMin || 0) + 'm</strong><span>娱乐红区</span></div>' +
+        '</div>';
+      return;
+    }
+
+    if (kind === 'day_journal_result') {
+      box.classList.remove('hidden');
+      var j = state.journal || {};
+      selectedEnergy = j.energyScore || selectedEnergy || 3;
+      var btns = [1, 2, 3, 4, 5].map(function (sc) {
+        return '<button type="button" class="energy-btn ' + (sc === selectedEnergy ? 'active' : '') + '" onclick="onPickEnergy(' + sc + ')">' + sc + '分</button>';
+      }).join('');
+      box.innerHTML =
+        '<div class="energy-row">' + btns + '</div>' +
+        '<input id="sanJrSummary" class="thought-input" value="' + escapeHtml(j.summaryLine || '') + '" placeholder="一句话记录今日得失" maxlength="100" />' +
+        '<input id="sanJrTomorrow" class="thought-input" value="' + escapeHtml(j.tomorrowFirst10s || '') + '" placeholder="明早 10 秒物理起手第 1 步" maxlength="60" />' +
+        '<button type="button" class="mini-pill-btn primary" style="padding:9px 12px;" onclick="onSaveJournalQuick()">保存今日精力与复盘</button>';
+      return;
+    }
+
+    if (kind === 'one_thought_harvest' && Array.isArray(state.realTasks) && state.realTasks.length > 0) {
+      box.classList.remove('hidden');
+      box.innerHTML = state.realTasks.slice(0, 3).map(function (rt) {
+        return '<div class="mini-row-card"><div class="mini-row-title">[' + escapeHtml(rt.dueLabel) + '] ' + escapeHtml(rt.title) + '</div>' +
+          '<button type="button" class="mini-pill-btn primary" onclick="onCompleteRealTaskQuick(\'' + escapeHtml(rt.id) + '\')">销账</button></div>';
+      }).join('');
+      return;
+    }
+
+    box.classList.add('hidden');
+    box.innerHTML = '';
   }
 
   function renderDom() {
     var activeInput = document.activeElement;
-    var typingInThought = activeInput && (activeInput.id === 'thoughtInput' || activeInput.id === 'negotiateInput');
+    var typingInInput = activeInput && (activeInput.id === 'thoughtInput' || activeInput.id === 'negotiateInput');
 
     var liveDot = document.getElementById('liveDot');
     var liveTxt = document.getElementById('livePillText');
@@ -200,7 +360,7 @@
     if (banner && reasonEl) {
       if (state.mandatoryTakeover || state.blockedPkg) {
         banner.classList.remove('hidden');
-        reasonEl.textContent = state.takeoverReason || ('已拦截越界尝试，请从时之轮正向起手。');
+        reasonEl.textContent = state.takeoverReason || '已拦截越界尝试，请从时之轮正向起手。';
       } else {
         banner.classList.add('hidden');
       }
@@ -221,7 +381,7 @@
     } else {
       if (modeTag) modeTag.textContent = state.mandatoryTakeover ? '点转即核销' : '拨转定槽';
       if (digitsEl) digitsEl.innerHTML = state.selectedMinutes + '<span class="unit">m</span>';
-      if (subHintEl) subHintEl.textContent = '指尖顺时针拨环 · 低阻起手';
+      if (subHintEl) subHintEl.textContent = '指尖顺时针拨环 · 零阻起手';
     }
 
     var presets = document.querySelectorAll('.preset-chip');
@@ -233,6 +393,8 @@
     }
 
     var card = state.card || {};
+    renderModuleStrip(card.kind || '');
+
     var badgeEl = document.getElementById('cardBadge');
     var titleEl = document.getElementById('cardTitle');
     var subEl = document.getElementById('cardSubtitle');
@@ -276,10 +438,12 @@
     }
 
     var thoughtBox = document.getElementById('thoughtBox');
-    if (thoughtBox && !typingInThought) {
+    if (thoughtBox && !typingInInput) {
       if (card.kind === 'one_thought_harvest') thoughtBox.classList.remove('hidden');
       else thoughtBox.classList.add('hidden');
     }
+
+    renderModuleCustomBody(card);
 
     var bankStat = document.getElementById('bankStatText');
     if (bankStat) {
@@ -301,15 +465,52 @@
       });
     }
 
-    drawWheelCanvas();
+    scheduleDraw();
   }
 
-  function escapeHtml(s) {
-    return String(s || '')
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;');
-  }
+  window.onQuickAddBrick = function (brickId) {
+    if (bridge() && bridge().quickAddBrick) bridge().quickAddBrick(brickId);
+  };
+  window.onQuickStartSlice = function (sliceId) {
+    if (bridge() && bridge().quickStartSlice) bridge().quickStartSlice(sliceId);
+  };
+  window.onQuickDownscaleSlice = function (sliceId) {
+    if (bridge() && bridge().quickDownscaleSlice) bridge().quickDownscaleSlice(sliceId);
+  };
+  window.onCompleteRealTaskQuick = function (taskId) {
+    if (bridge() && bridge().completeRealTaskQuick) bridge().completeRealTaskQuick(taskId);
+  };
+  window.onPickEnergy = function (sc) {
+    selectedEnergy = sc;
+    var row = document.querySelectorAll('.energy-btn');
+    for (var i = 0; i < row.length; i++) {
+      row[i].classList.toggle('active', (i + 1) === sc);
+    }
+  };
+  window.onSaveHorizonQuick = function () {
+    var wEl = document.getElementById('sanHzWeekOne');
+    var dEl = document.getElementById('sanHzDayNote');
+    var bEl = document.getElementById('sanHzBp');
+    var payload = {
+      weekOneThing: wEl ? String(wEl.value || '').trim() : '',
+      todayPlanNote: dEl ? String(dEl.value || '').trim() : '',
+      breakpoint10s: bEl ? String(bEl.value || '').trim() : '',
+    };
+    if (bridge() && bridge().saveHorizonQuickEdit) {
+      bridge().saveHorizonQuickEdit(JSON.stringify(payload));
+    }
+  };
+  window.onSaveJournalQuick = function () {
+    var sEl = document.getElementById('sanJrSummary');
+    var tEl = document.getElementById('sanJrTomorrow');
+    if (bridge() && bridge().saveDayJournalQuick) {
+      bridge().saveDayJournalQuick(
+        selectedEnergy || 3,
+        sEl ? String(sEl.value || '').trim() : '',
+        tEl ? String(tEl.value || '').trim() : '',
+      );
+    }
+  };
 
   window.selectWheelMinutes = function (mins) {
     var next = Math.max(5, Math.min(30, parseInt(mins, 10) || 10));
@@ -329,6 +530,7 @@
       return;
     }
     negotiatingStartMs = Date.now();
+    scheduleDraw();
     var bar = document.getElementById('compilerPulseBar');
     if (bar) bar.classList.remove('hidden');
     if (bridge() && bridge().negotiateIcebreaker) {
@@ -393,8 +595,81 @@
     if (bridge() && bridge().openGeminiLive) bridge().openGeminiLive();
   };
 
+  function renderPauseFrictionUi() {
+    var stepsRow = document.getElementById('pauseStepsRow');
+    var hintEl = document.getElementById('pauseFrictionHint');
+    var btnEl = document.getElementById('pauseConfirmTapBtn');
+    if (stepsRow) {
+      var h = [];
+      for (var i = 0; i < 5; i++) {
+        h.push('<div class="pause-step-bar ' + (i < pauseTaps ? 'done' : '') + '"></div>');
+      }
+      stepsRow.innerHTML = h.join('');
+    }
+    if (hintEl && pauseReady) {
+      hintEl.textContent = pausePrompts[pauseTaps] || pausePrompts[0];
+    }
+    if (btnEl && pauseReady) {
+      btnEl.textContent = '继续确认暂停 (' + pauseTaps + '/5)';
+    }
+  }
+
   window.onTapTrialPause = function () {
-    if (bridge() && bridge().pauseTrialFor15m) bridge().pauseTrialFor15m();
+    var modal = document.getElementById('pauseFrictionModal');
+    if (!modal) return;
+    pauseReady = false;
+    pauseTaps = 0;
+    pauseLastTapMs = 0;
+    if (pauseTimer) clearInterval(pauseTimer);
+    modal.classList.remove('hidden');
+    var rem = 4;
+    var btnEl = document.getElementById('pauseConfirmTapBtn');
+    var hintEl = document.getElementById('pauseFrictionHint');
+    if (hintEl) hintEl.textContent = '先完成 4 秒静默呼吸，再按步骤连续确认 5 次防误触逃避。';
+    if (btnEl) btnEl.textContent = '停顿中 (' + rem + 's)...';
+    renderPauseFrictionUi();
+    pauseTimer = setInterval(function () {
+      rem -= 1;
+      if (rem <= 0) {
+        clearInterval(pauseTimer);
+        pauseTimer = 0;
+        pauseReady = true;
+        renderPauseFrictionUi();
+      } else if (btnEl) {
+        btnEl.textContent = '停顿中 (' + rem + 's)...';
+      }
+    }, 1000);
+  };
+
+  window.closePauseFriction = function () {
+    if (pauseTimer) {
+      clearInterval(pauseTimer);
+      pauseTimer = 0;
+    }
+    var modal = document.getElementById('pauseFrictionModal');
+    if (modal) modal.classList.add('hidden');
+  };
+
+  window.advancePauseFriction = function () {
+    if (!pauseReady) {
+      showToast('先等呼吸停顿结束再开始点击');
+      return;
+    }
+    var now = Date.now();
+    if (now - pauseLastTapMs < 400) {
+      showToast('放慢节奏看清每步确认');
+      return;
+    }
+    pauseLastTapMs = now;
+    pauseTaps += 1;
+    if (bridge() && bridge().hapticTick) bridge().hapticTick();
+    if (pauseTaps >= 5) {
+      window.closePauseFriction();
+      if (bridge() && bridge().requestTrialPauseConfirmed) bridge().requestTrialPauseConfirmed();
+      else if (bridge() && bridge().pauseTrialFor15m) bridge().pauseTrialFor15m();
+      return;
+    }
+    renderPauseFrictionUi();
   };
 
   window.onReturnCockpit = function () {
@@ -431,7 +706,7 @@
 
   // Headless verification hook
   window.__sanctuarySmoke = function () {
-    var kinds = ['wheel_ignite', 'one_quiz_spark', 'gemini_live_bridge', 'one_thought_harvest', 'next_slice_execute', 'low_resistance_reset'];
+    var kinds = state.moduleKinds.map(function (m) { return m.code; });
     kinds.forEach(function (k, idx) {
       window.renderSanctuaryState({
         focusAnchor12: '烟雾校验第' + (idx + 1) + '步',
@@ -449,12 +724,20 @@
           quizChoices: k === 'one_quiz_spark' ? ['选A', '选B'] : [],
           quizCorrectIndex: 0,
         },
+        openSlices: [{ id: 's1', title: '测试积木1', durationMin: 15 }],
+        quickBricks: [{ id: 'b1', title: '行测5题', slotsCount: 1 }],
         safeApps: [
           { pkg: 'com.google.android.apps.bard', label: 'Gemini', tag: '外脑' },
           { pkg: 'fish.anchor', label: '主控制台', tag: '驾驶舱' },
         ],
       });
     });
+    window.onTapTrialPause();
+    pauseReady = true;
+    for (var t = 0; t < 5; t++) {
+      pauseLastTapMs = 0;
+      window.advancePauseFriction();
+    }
     window.onNegotiateResult({
       action: 'downscale',
       anchor12: '翻开P14做1题',
@@ -463,6 +746,7 @@
     });
     return {
       ok: true,
+      moduleCount: kinds.length,
       selectedMinutes: state.selectedMinutes,
       renderedApps: document.getElementById('safeAppGrid').children.length,
     };
@@ -470,5 +754,4 @@
 
   bindCanvasDrag();
   renderDom();
-  animateWheel();
 })();

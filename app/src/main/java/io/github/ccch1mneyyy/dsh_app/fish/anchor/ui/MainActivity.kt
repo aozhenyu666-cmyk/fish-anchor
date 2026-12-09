@@ -102,6 +102,10 @@ class MainActivity : Activity() {
     @Volatile private var selectedHorizonMonth = ""
     @Volatile private var selectedHorizonWeek = ""
     @Volatile private var selectedHorizonDay = ""
+    @Volatile private var portalForceCardCode = ""
+    @Volatile private var portalSeed = System.currentTimeMillis()
+    @Volatile private var portalQuiz: io.github.ccch1mneyyy.dsh_app.fish.anchor.core.OfflineSeedBank.SeedQuestion? = null
+    @Volatile private var portalCurrentCard: io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuarySpotlightCard? = null
     private lateinit var webView: WebView
     private var webReady = false
     private var nfcBindPending: Boolean = false
@@ -447,11 +451,18 @@ class MainActivity : Activity() {
         val dsKeySet = YumaoPrefs.apiKey(this).isNotBlank()
         val lastVerWall = db.lastVerificationWallMs()
         val freshRecentImg = ScreenshotHandoffHelper.queryLatestFreshImage(this) != null
+        val offSinceMs = AnchorA11yService.latestOfflineSinceWallMs
+        val realOfflineSec = if (!liveActive && offSinceMs > 0L && now >= offSinceMs) {
+            ((now - offSinceMs) / 1000L).toInt().coerceIn(0, 3600)
+        } else {
+            0
+        }
+        val liveGrace = YumaoPrefs.liveGateGraceSec(this)
         val kineticsSnap = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.KineticTelemetryCalculator.compute(
             liveOnline = liveActive,
             lastHeartbeatWallMs = YumaoPrefs.lastLiveHeartbeatWallMs(this),
-            offlineSec = 0,
-            liveGraceSec = YumaoPrefs.liveGateGraceSec(this),
+            offlineSec = realOfflineSec,
+            liveGraceSec = liveGrace,
             verifiedSlotsToday = vTotal,
             dailyTargetSlots = dailyTargetSlots,
             breakBankMin = bankBal,
@@ -464,6 +475,26 @@ class MainActivity : Activity() {
             entMin = usage?.entertainmentMin ?: 0,
             nowMs = now,
         )
+        val textQuota = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LiveCompanionEngine.computeTextQuota(
+            todayLiveSec = liveSecTotal,
+            todayGeminiTextUsedSec = YumaoPrefs.todayGeminiTextUsedSec(this),
+        )
+        val hStudy = usage?.hourlyStudyMin ?: List(24) { 0 }
+        val hGrey = usage?.hourlyGreyMin ?: List(24) { 0 }
+        val hTotal = usage?.hourlyTotalMin ?: List(24) { 0 }
+        val hourly24h = (0..23).map { hr ->
+            val st = hStudy.getOrElse(hr) { 0 }
+            val gr = hGrey.getOrElse(hr) { 0 }
+            val tot = hTotal.getOrElse(hr) { 0 }
+            val rem = (tot - st - gr).coerceAtLeast(0)
+            linkedMapOf(
+                "h" to hr,
+                "study" to st,
+                "grey" to gr,
+                "other" to rem,
+                "total" to tot,
+            )
+        }
         val compiledBundle = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DeepSeekCounselEngine.decodeCompiledHarvest(
             YumaoPrefs.lastCompiledHarvestJson(this),
         )
@@ -528,7 +559,94 @@ class MainActivity : Activity() {
         val pendingTierUntil = YumaoPrefs.pendingTierCooldownUntilWallMs(this)
         val pendingTierRem = if (pendingTierUntil > now) ((pendingTierUntil - now + 999L) / 1000L).toInt() else 0
 
+        val blacklistAppsMeta = YumaoPrefs.blacklistPackages(this).take(14).map { pkg ->
+            linkedMapOf("pkg" to pkg, "label" to resolveAppLabel(pkg))
+        }
+        val portalQuizItem = portalQuiz ?: runCatching { db.pickNextQuizQuestion(emptySet()) }.getOrNull().also { portalQuiz = it }
+        val portalCorrectIdx = ((portalQuizItem?.answer?.trim()?.uppercase()?.firstOrNull() ?: 'A') - 'A')
+            .coerceIn(0, ((portalQuizItem?.options?.size ?: 1) - 1).coerceAtLeast(0))
+        val curTodaySlices = db.listTodaySlices(todayKeyStr)
+        val curOpenSlices = curTodaySlices.filter { it.status != "done" }
+        val primaryActiveTrack = rawTracks.firstOrNull { it.active } ?: rawTracks.firstOrNull()
+        val portalCard = if (portalForceCardCode.isNotEmpty() || portalCurrentCard == null) {
+            val picked = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryWheelEngine.pickNextSpotlightCard(
+                io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryWheelContext(
+                    focusAnchor12 = anchor12,
+                    activeTrackTitle = primaryActiveTrack?.title.orEmpty(),
+                    currentSliceTitle = curOpenSlices.firstOrNull()?.title.orEmpty(),
+                    liveConnected = liveActive,
+                    escalationStage = YumaoPrefs.escalationStage(this),
+                    todayCompletedSlices = vTotal,
+                    dailyTargetSlots = dailyTargetSlots,
+                    breakBankMin = bankBal,
+                    openFragmentCount = frags.size,
+                    quizQuestionTitle = portalQuizItem?.stem.orEmpty(),
+                    quizChoices = portalQuizItem?.options.orEmpty(),
+                    quizCorrectIndex = portalCorrectIdx,
+                    quizExplain = portalQuizItem?.analysis.orEmpty(),
+                    recentCardCodes = YumaoPrefs.recentSanctuaryCardCodes(this),
+                    seed = portalSeed,
+                    openSliceCount = curOpenSlices.size,
+                    weekOneThing = weekVm.focusOneThing,
+                    todayPlanNote = weekVm.days.firstOrNull { it.dayKey == todayKeyStr }?.planNote.orEmpty(),
+                    breakpoint10s = primaryActiveTrack?.lastBreakpoint10s.orEmpty(),
+                    urgentRealTaskCount = real72h.size,
+                    urgentRealTaskTitle = real72h.firstOrNull()?.get("title")?.toString().orEmpty(),
+                    studyMin = studyMin,
+                    aiMin = usage?.aiMin ?: 0,
+                    greyMin = usage?.effectiveGreyZoneMin ?: 0,
+                    entMin = usage?.entertainmentMin ?: 0,
+                    hasPendingHarvestOrCompiled = hasHarvest || compiledBundle != null,
+                    pendingHarvestSummary = compiledBundle?.summary ?: harvestOrderSummary.ifBlank { harvestRaw.take(48) },
+                    todayEnergyScore = dayJournal.energyScore,
+                    todayJournalSummary = dayJournal.summaryLine,
+                    forceKindCode = portalForceCardCode,
+                ),
+            )
+            portalForceCardCode = ""
+            portalCurrentCard = picked
+            picked
+        } else {
+            portalCurrentCard!!
+        }
+
         val state = linkedMapOf<String, Any?>(
+            "desktopReclaimEnabled" to YumaoPrefs.desktopReclaimEnabled(this),
+            "progressiveFrictionEnabled" to YumaoPrefs.progressiveFrictionEnabled(this),
+            "frictionBaseTapCount" to YumaoPrefs.frictionBaseTapCount(this),
+            "sanctuaryLauncherEnabled" to YumaoPrefs.sanctuaryLauncherAliasEnabled(this),
+            "capsuleEnabled" to YumaoPrefs.floatingCapsuleEnabled(this),
+            "blacklistApps" to blacklistAppsMeta,
+            "hourly24h" to hourly24h,
+            "liveTextQuota" to linkedMapOf(
+                "earnedMin" to (textQuota.earnedTextSec / 60),
+                "usedMin" to (textQuota.todayGeminiTextUsedSec / 60),
+                "remainingMin" to (textQuota.remainingTextSec / 60),
+                "blocked" to textQuota.blocked,
+            ),
+            "sanctuaryPortal" to linkedMapOf(
+                "card" to linkedMapOf(
+                    "kind" to portalCard.kind.code,
+                    "badge" to portalCard.kind.badge,
+                    "colorHex" to portalCard.kind.colorHex,
+                    "title" to portalCard.title,
+                    "subtitle" to portalCard.subtitle,
+                    "primaryActionLabel" to portalCard.primaryActionLabel,
+                    "suggestedMinutes" to portalCard.suggestedMinutes,
+                    "quizChoices" to portalCard.quizChoices,
+                    "quizCorrectIndex" to portalCard.quizCorrectIndex,
+                    "quizExplain" to portalCard.quizExplain,
+                ),
+                "moduleKinds" to io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryCardKind.entries.map {
+                    linkedMapOf("code" to it.code, "label" to it.badge)
+                },
+                "weekOneThing" to weekVm.focusOneThing,
+                "todayPlanNote" to weekVm.days.firstOrNull { it.dayKey == todayKeyStr }?.planNote.orEmpty(),
+                "breakpoint10s" to primaryActiveTrack?.lastBreakpoint10s.orEmpty(),
+                "energyScore" to dayJournal.energyScore,
+                "summaryLine" to dayJournal.summaryLine,
+                "tomorrowFirst10s" to YumaoPrefs.lastTomorrowFirst10s(this),
+            ),
             "heroScore" to heroScore,
             "anchor12" to anchor12,
             "dayPhaseLabel" to dayPhase.label,
@@ -1376,6 +1494,223 @@ class MainActivity : Activity() {
                 }
             }
         }
+
+        @JavascriptInterface
+        fun setDesktopReclaimEnabled(enabledStr: String) {
+            main.post {
+                val en = enabledStr == "true" || enabledStr == "1"
+                YumaoPrefs.setDesktopReclaimEnabled(this@MainActivity, en)
+                Toast.makeText(this@MainActivity, if (en) "已开启专注期桌面自动收拢" else "已关闭桌面自动收拢", Toast.LENGTH_SHORT).show()
+                pushStateToWebView(force = true)
+            }
+        }
+
+        @JavascriptInterface
+        fun setProgressiveFrictionEnabled(enabledStr: String) {
+            main.post {
+                val en = enabledStr == "true" || enabledStr == "1"
+                YumaoPrefs.setProgressiveFrictionEnabled(this@MainActivity, en)
+                Toast.makeText(this@MainActivity, if (en) "已开启点 App 连续渐进阻尼" else "已关闭渐进多击阻尼", Toast.LENGTH_SHORT).show()
+                pushStateToWebView(force = true)
+            }
+        }
+
+        @JavascriptInterface
+        fun setFrictionBaseTapCount(countStr: String) {
+            main.post {
+                val cnt = (countStr.toIntOrNull() ?: 4).coerceIn(3, 8)
+                YumaoPrefs.setFrictionBaseTapCount(this@MainActivity, cnt)
+                Toast.makeText(this@MainActivity, "渐进确认基础点击次数已设为 $cnt 下", Toast.LENGTH_SHORT).show()
+                pushStateToWebView(force = true)
+            }
+        }
+
+        @JavascriptInterface
+        fun toggleSanctuaryLauncherAlias() {
+            main.post {
+                val next = !YumaoPrefs.sanctuaryLauncherAliasEnabled(this@MainActivity)
+                YumaoPrefs.setSanctuaryLauncherAliasEnabled(this@MainActivity, next)
+                runCatching {
+                    val cn = android.content.ComponentName(packageName, "$packageName.ui.SanctuaryHomeLauncherAlias")
+                    val mode = if (next) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+                    packageManager.setComponentEnabledSetting(cn, mode, PackageManager.DONT_KILL_APP)
+                }
+                Toast.makeText(
+                    this@MainActivity,
+                    if (next) "已启用时之轮专注桌面入口（请在系统默认桌面里选语锚）" else "已还原普通系统桌面",
+                    Toast.LENGTH_LONG,
+                ).show()
+                if (next) {
+                    runCatching { startActivity(Intent(Settings.ACTION_HOME_SETTINGS)) }
+                }
+                pushStateToWebView(force = true)
+            }
+        }
+
+        @JavascriptInterface
+        fun withdrawBreakForApp(pkg: String) {
+            main.post {
+                val cleanPkg = pkg.trim()
+                if (cleanPkg.isEmpty()) return@post
+                val db = YumaoDb.get(this@MainActivity)
+                val day = YumaoDb.todayKey()
+                val vTotal = db.countTodayVerificationUnits(day).first
+                val bal = YumaoPrefs.breakBankBalanceMin(this@MainActivity)
+                val verdict = LegoBlockSchedulerEngine.evaluateFlexibleSlotVaultGate(
+                    verifiedSlotsToday = vTotal,
+                    dailyTargetSlots = YumaoPrefs.dailyTargetSlots(this@MainActivity),
+                    slotsPerPass = YumaoPrefs.slotsPerWithdrawPass(this@MainActivity),
+                    withdrawsUsedToday = YumaoPrefs.todayWithdrawPassesUsed(this@MainActivity, day),
+                    bankBalanceMin = bal,
+                )
+                if (!verdict.canWithdraw) {
+                    Toast.makeText(this@MainActivity, verdict.reason, Toast.LENGTH_LONG).show()
+                    return@post
+                }
+                val spend = minOf(10, bal)
+                if (spend <= 0) {
+                    Toast.makeText(this@MainActivity, "放风余额不足 1 分钟", Toast.LENGTH_SHORT).show()
+                    return@post
+                }
+                val lbl = resolveAppLabel(cleanPkg)
+                YumaoPrefs.incrementTodayWithdrawPassesUsed(this@MainActivity, day)
+                YumaoPrefs.addBreakBankMinutes(this@MainActivity, -spend)
+                EntertainmentFreezeController.grantTimedPassForApp(
+                    this@MainActivity, cleanPkg, lbl, spend, "entertainment", "阶梯验收券单放风",
+                )
+                Toast.makeText(this@MainActivity, "已放行「$lbl」${spend}m，到点自动收回", Toast.LENGTH_LONG).show()
+                pushStateToWebView(force = true)
+            }
+        }
+
+        @JavascriptInterface
+        fun runSelfCheckJsonAsync() {
+            RuntimeSelfCheckRunner.runDiagnosticAsync(this@MainActivity, pingApiIfConfigured = false) { report ->
+                val payload = AnchorJson.encode(
+                    linkedMapOf(
+                        "versionName" to report.versionName,
+                        "passCount" to report.passCount,
+                        "warnCount" to report.warnCount,
+                        "failCount" to report.failCount,
+                        "markdownReport" to report.markdownReport,
+                        "items" to report.items.map { it ->
+                            linkedMapOf(
+                                "title" to it.title,
+                                "severity" to it.severity.tag,
+                                "summary" to it.summary,
+                                "fixHint" to it.fixHint,
+                            )
+                        },
+                    ),
+                )
+                main.post {
+                    if (this@MainActivity::webView.isInitialized && webReady && !isDestroyed) {
+                        val arg = AnchorJson.encode(payload)
+                        webView.evaluateJavascript("window.onSelfCheckResult && window.onSelfCheckResult($arg);", null)
+                    }
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun copyTextToClipboard(raw: String) {
+            main.post {
+                runCatching {
+                    (getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
+                        ?.setPrimaryClip(ClipData.newPlainText("语锚自检报告", raw))
+                    Toast.makeText(this@MainActivity, "已复制到剪贴板", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun shufflePortalCard() {
+            main.post {
+                portalForceCardCode = ""
+                portalSeed = System.currentTimeMillis()
+                portalQuiz = runCatching { YumaoDb.get(this@MainActivity).pickNextQuizQuestion(emptySet()) }.getOrNull()
+                portalCurrentCard = null
+                pushStateToWebView(force = true)
+            }
+        }
+
+        @JavascriptInterface
+        fun selectPortalCard(code: String) {
+            main.post {
+                portalForceCardCode = code.trim()
+                portalCurrentCard = null
+                pushStateToWebView(force = true)
+            }
+        }
+
+        @JavascriptInterface
+        fun answerPortalQuiz(correctStr: String) {
+            val q = portalQuiz ?: return
+            val ok = correctStr == "true" || correctStr == "1"
+            uiJsonExec.execute {
+                runCatching {
+                    YumaoDb.get(this@MainActivity).recordQuizAttempt(q.id, ok)
+                    if (ok) YumaoPrefs.addBreakBankMinutes(this@MainActivity, 1)
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun savePortalHorizonEdit(jsonStr: String) {
+            main.post {
+                val m = runCatching { AnchorJson.parse(jsonStr) as? Map<*, *> }.getOrNull() ?: return@post
+                val today = YumaoDb.todayKey()
+                val wk = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HierarchicalHorizonEngine.isoWeekKey(
+                    io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HierarchicalHorizonEngine.parseDayOrToday(today),
+                )
+                val weekOne = (m["weekOneThing"] as? String).orEmpty().trim()
+                val dayNote = (m["todayPlanNote"] as? String).orEmpty().trim()
+                val bp = (m["breakpoint10s"] as? String).orEmpty().trim()
+                val prevWp = YumaoPrefs.weekPlanFor(this@MainActivity, wk)
+                    ?: io.github.ccch1mneyyy.dsh_app.fish.anchor.core.WeekPlanRecord(weekKey = wk)
+                val dayMap = prevWp.dayNotes.toMutableMap()
+                if (dayNote.isNotEmpty()) dayMap[today] = dayNote
+                YumaoPrefs.saveWeekPlan(
+                    this@MainActivity,
+                    prevWp.copy(focusOneThing = weekOne.ifBlank { prevWp.focusOneThing }, dayNotes = dayMap),
+                )
+                if (bp.isNotEmpty()) {
+                    val tracks = YumaoPrefs.longHorizonTracks(this@MainActivity)
+                    val activeId = YumaoPrefs.activeHorizonTrackId(this@MainActivity)
+                    YumaoPrefs.saveLongHorizonTracks(
+                        this@MainActivity,
+                        tracks.map { t -> if (t.id == activeId) t.copy(lastBreakpoint10s = bp) else t },
+                    )
+                    YumaoPrefs.setPinnedFocusAnchor12(this@MainActivity, bp.take(12))
+                }
+                Toast.makeText(this@MainActivity, "已保存本周/今日焦点与断点", Toast.LENGTH_SHORT).show()
+                pushStateToWebView(force = true)
+            }
+        }
+
+        @JavascriptInterface
+        fun savePortalJournal(jsonStr: String) {
+            main.post {
+                val m = runCatching { AnchorJson.parse(jsonStr) as? Map<*, *> }.getOrNull() ?: return@post
+                val today = YumaoDb.todayKey()
+                val sc = ((m["energyScore"] as? Number)?.toInt() ?: 3).coerceIn(1, 5)
+                val sum = (m["summaryLine"] as? String).orEmpty().trim()
+                val tom = (m["tomorrowFirst10s"] as? String).orEmpty().trim()
+                val prev = YumaoPrefs.dayJournalFor(this@MainActivity, today)
+                YumaoPrefs.saveDayJournal(
+                    this@MainActivity,
+                    io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayJournalNote(
+                        dayKey = today,
+                        focusLine = prev?.focusLine?.ifBlank { YumaoPrefs.pinnedFocusAnchor12(this@MainActivity) } ?: YumaoPrefs.pinnedFocusAnchor12(this@MainActivity),
+                        energyScore = sc,
+                        summaryLine = sum,
+                    ),
+                )
+                if (tom.isNotEmpty()) YumaoPrefs.setLastTomorrowFirst10s(this@MainActivity, tom)
+                Toast.makeText(this@MainActivity, "已保存精力评分 ($sc/5) 与今日复盘", Toast.LENGTH_SHORT).show()
+                pushStateToWebView(force = true)
+            }
+        }
     }
 
     private fun handleNativeAction(act: String) {
@@ -1462,13 +1797,42 @@ class MainActivity : Activity() {
                 showQuickBreakWithdrawSheet()
             }
             "drillLiveGate" -> {
-                LiveEnforcerGateActivity.launchLiveRequired(
+                FocusSanctuaryActivity.launchLivePullback(
                     this,
-                    reason = "真机全屏强门禁演练：关闭 Live 后即由此页死守防偷溜",
+                    reason = "真机全屏强门禁演练：关闭 Live 后统一由时之轮圣殿接管防偷溜",
                     offlineSec = 6,
-                    strikesIn10m = YumaoPrefs.liveManualCloseTimestamps(this).size,
-                    cooldownSec = 0,
                 )
+            }
+            "drillCatchBackRing" -> {
+                WindowOverlayGuard.showExitCatchBackOverlay(
+                    this,
+                    awaySec = 6,
+                    mode = YumaoPrefs.companionMode(this),
+                    reason = "8 秒收紧警戒环实景演练（关闭 Live 立刻抓回）",
+                )
+            }
+            "drillFrictionGate" -> {
+                val (spec, _) = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProgressiveFrictionEngine.evaluateAppAttempt(
+                    pkg = "com.tencent.mm",
+                    appLabel = "实景连击测试应用",
+                    recentAttemptTimestamps = listOf(System.currentTimeMillis() - 30_000L),
+                    nowMs = System.currentTimeMillis(),
+                    baseTapCount = YumaoPrefs.frictionBaseTapCount(this),
+                )
+                WindowOverlayGuard.showProgressiveFrictionOverlay(
+                    context = this,
+                    targetPkg = "com.tencent.mm",
+                    appLabel = "实景连击测试",
+                    spec = spec,
+                    isUtility = true,
+                )
+            }
+            "toggleCapsuleNow" -> {
+                val next = !YumaoPrefs.floatingCapsuleEnabled(this)
+                YumaoPrefs.setFloatingCapsuleEnabled(this, next)
+                if (next) WindowOverlayGuard.showOrUpdateCapsule(this) else WindowOverlayGuard.dismissCapsule()
+                Toast.makeText(this, if (next) "已开启边缘随行胶囊（切出语锚即显示）" else "已关闭边缘随行胶囊", Toast.LENGTH_SHORT).show()
+                pushStateToWebView(force = true)
             }
             "drillMorning" -> {
                 if (WindowOverlayGuard.canRenderOverlay(this)) {
@@ -1528,10 +1892,10 @@ class MainActivity : Activity() {
                 }
             }
             "drillIdleGate" -> {
-                LiveEnforcerGateActivity.launchIdleIcebreaker(
+                FocusSanctuaryActivity.launchMandatoryTakeover(
                     this,
                     stageLevel = 1,
-                    reason = "15m 学习窗空转破冰门禁演练：接住 10 秒断点立刻开跑 10 分钟",
+                    reason = "15m 学习窗空转破冰接管演练：拨转时之轮立刻开跑 10 分钟",
                 )
             }
             "toggleStrictLive" -> {

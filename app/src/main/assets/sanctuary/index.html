@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>时之轮 · 正向锁机圣殿</title>
+  <title>时之轮 · 随机交互与正向锁机圣殿</title>
   <link rel="stylesheet" href="sanctuary.css" />
 </head>
 <body>
@@ -16,21 +16,21 @@
       </button>
       <div class="top-actions">
         <span id="modeBadge" class="mode-badge">柔和试做</span>
-        <button id="trialPauseBtn" class="ghost-mini-btn" type="button" onclick="onTapTrialPause()">试做暂停15m</button>
+        <button id="trialPauseBtn" class="ghost-mini-btn" type="button" onclick="onTapTrialPause()">多击暂停15m</button>
       </div>
     </header>
 
     <!-- Mandatory Takeover Banner (shown when S1/S2/S3 not cleared) -->
     <section id="takeoverBanner" class="takeover-banner hidden">
       <div class="takeover-title">主动强接管未核销 · 不可划走绕过</div>
-      <div id="takeoverReason" class="takeover-reason">请拨动时之轮开跑 10 分钟，或完成下方 1 张低阻力破冰卡。</div>
+      <div id="takeoverReason" class="takeover-reason">请拨动时之轮开跑 10 分钟，或完成下方 1 张随机核销卡。</div>
     </section>
 
-    <!-- Kinetic Wheel of Time Canvas -->
+    <!-- Kinetic Wheel of Time Canvas (Zero Decorative Stars) -->
     <section class="wheel-stage porcelain-card">
       <div class="wheel-head">
         <div>
-          <div class="eyebrow">WHEEL OF TIME · 时之轮正向入口</div>
+          <div class="eyebrow">WHEEL OF TIME · 时之轮正向总入口</div>
           <div id="focusAnchorLabel" class="focus-anchor">12字焦点加载中...</div>
         </div>
         <button class="chip-btn" type="button" onclick="onReturnCockpit()">进主台</button>
@@ -41,7 +41,7 @@
         <div class="wheel-center-overlay">
           <div id="wheelModeTag" class="wheel-tag">拨转定槽</div>
           <div id="wheelDigits" class="wheel-digits">10<span class="unit">m</span></div>
-          <div id="wheelSubHint" class="wheel-subhint">指尖顺时针拨环 · 低阻起手</div>
+          <div id="wheelSubHint" class="wheel-subhint">指尖顺时针拨环 · 零阻起手</div>
         </div>
       </div>
 
@@ -53,12 +53,15 @@
       </div>
     </section>
 
-    <!-- Random Anti-Repeat Spotlight Card with V17 2px Compiler Telemetry Scanline -->
+    <!-- 10-Module Quick Capsule Switcher + Random Roll -->
+    <div id="moduleStrip" class="module-strip"></div>
+
+    <!-- Random Editable & Result Spotlight Card with V17 2px Compiler Telemetry Scanline -->
     <section class="spotlight-card porcelain-card" id="spotlightCard">
       <div id="compilerPulseBar" class="compiler-pulse hidden"></div>
       <div class="spotlight-head">
         <span id="cardBadge" class="card-badge">转动时之轮</span>
-        <button id="shuffleCardBtn" class="shuffle-btn" type="button" onclick="onShuffleSpotlight()">换一张随机焦点 ↻</button>
+        <button id="shuffleCardBtn" class="shuffle-btn" type="button" onclick="onShuffleSpotlight()">随机抽一张</button>
       </div>
       <div id="cardTitle" class="card-title">拨动时之轮 · 先转 10 分钟</div>
       <div id="cardSubtitle" class="card-subtitle">先物理启动 10 分钟，绝不在静止期消耗意志力。</div>
@@ -70,6 +73,9 @@
       <div id="thoughtBox" class="thought-box hidden">
         <input id="thoughtInput" class="thought-input" type="text" maxlength="120" placeholder="写 4~20 字碎碎念（立刻 +1m 余额并放行）" />
       </div>
+
+      <!-- Rich Dynamic Editable / Result Module Slot (Lego / Horizon / Verify / 4-Bucket / Journal / 72h / Harvest) -->
+      <div id="moduleCustomBody" class="module-custom-body hidden"></div>
 
       <button id="primaryActionBtn" class="primary-cta" type="button" onclick="onPrimaryCardAction()">转动开跑 10m</button>
 
@@ -88,6 +94,18 @@
       </div>
       <div id="safeAppGrid" class="app-grid"></div>
     </section>
+  </div>
+
+  <!-- 5-Tap Anti-Impulse Pause Friction Overlay -->
+  <div id="pauseFrictionModal" class="friction-backdrop hidden">
+    <div class="friction-card">
+      <div class="eyebrow">防冲动高阻尼确认</div>
+      <div class="card-title" style="margin-top:4px;">暂停柔和试做圣殿 15 分钟</div>
+      <div id="pauseFrictionHint" class="card-subtitle">先完成 4 秒静默呼吸，再按步骤连续确认 5 次防误触逃避。</div>
+      <div id="pauseStepsRow" class="pause-steps-row"></div>
+      <button id="pauseKeepFocusBtn" class="primary-cta" type="button" onclick="closePauseFriction()">放弃暂停 · 留在时之轮</button>
+      <button id="pauseConfirmTapBtn" class="secondary-cta" type="button" onclick="advancePauseFriction()">停顿中 (4s)...</button>
+    </div>
   </div>
 
   <div id="toastBar" class="toast-bar hidden"></div>

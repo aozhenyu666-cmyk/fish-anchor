@@ -125,7 +125,26 @@ object ProactivePushRouter {
 
         val pm = app.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
         val interactive = pm?.isInteractive ?: true
-        if (interactive && WindowOverlayGuard.canRenderOverlay(app) && !AnchorA11yService.ownUiResumed) {
+        val sanctuaryMode = YumaoPrefs.sanctuaryMode(app)
+        if (interactive && sanctuaryMode != io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryEnforcementMode.OFF && !AnchorA11yService.ownUiResumed) {
+            RefreezeAlarmReceiver.triggerGentleChimeAndVibrate(app)
+            val cardCode = when {
+                queuedItem != null -> io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryCardKind.GEMINI_HARVEST_EXEC.code
+                decision.featureStage == FeaturePushStage.EVENING_SETTLEMENT -> io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryCardKind.DAY_JOURNAL_RESULT.code
+                decision.featureStage == FeaturePushStage.FOCUS_LAUNCHPAD -> io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryCardKind.LEGO_QUEUE_EDIT.code
+                decision.featureStage == FeaturePushStage.GEMINI_VOICE_STAGE -> io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryCardKind.GEMINI_LIVE_BRIDGE.code
+                decision.featureStage == FeaturePushStage.USAGE_RHYTHM_STUDIO -> io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryCardKind.FOUR_BUCKET_RESULT.code
+                decision.cognitiveKind == ProactiveCardKind.QUIZ_FLASH -> io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryCardKind.ONE_QUIZ_SPARK.code
+                decision.cognitiveKind == ProactiveCardKind.USAGE_MIRROR -> io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryCardKind.FOUR_BUCKET_RESULT.code
+                decision.cognitiveKind == ProactiveCardKind.REAL_TASK_PUSH -> io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryCardKind.ONE_THOUGHT_HARVEST.code
+                else -> ""
+            }
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.launchWithCard(
+                context = app,
+                cardCode = cardCode,
+                reason = queuedItem?.let { "${it.title} · ${it.body.take(40)}" } ?: reasonText,
+            )
+        } else if (interactive && WindowOverlayGuard.canRenderOverlay(app) && !AnchorA11yService.ownUiResumed) {
             RefreezeAlarmReceiver.triggerGentleChimeAndVibrate(app)
             val modalKind = FocusArbiterEngine.resolveContextualRewardKind(
                 stageCode = decision.featureStage?.code,

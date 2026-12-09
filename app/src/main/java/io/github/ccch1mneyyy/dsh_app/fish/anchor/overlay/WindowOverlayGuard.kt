@@ -364,6 +364,11 @@ object WindowOverlayGuard {
         val extraTimer = when {
             passUntil > now -> " 放${((passUntil - now) / 1000L)}s"
             microEnd > now -> " 专${((microEnd - now) / 60_000L + 1)}m"
+            AnchorA11yService.latestLiveOnline -> {
+                val hb = YumaoPrefs.lastLiveHeartbeatWallMs(app)
+                val rem90 = if (hb > 0L) (90 - ((now - hb) / 1000L).toInt()).coerceIn(0, 90) else 90
+                " L${rem90}s"
+            }
             else -> ""
         }
         val baseLabel = anchor12.take(10).ifBlank { compMode.label.take(4) }
@@ -700,7 +705,7 @@ object WindowOverlayGuard {
                 clipChildren = false
                 clipToPadding = false
                 setBackgroundColor(Color.argb(196, 20, 24, 34))
-                setPadding(dp(ctx, 18), dp(ctx, 28), dp(ctx, 18), dp(ctx, 28))
+                setPadding(dp(ctx, 18), dp(ctx, if (focusableInput) 44 else 28), dp(ctx, 18), dp(ctx, 24))
                 isFocusableInTouchMode = true
                 alpha = 0f
             }
@@ -712,8 +717,9 @@ object WindowOverlayGuard {
                 setPadding(dp(ctx, 20), dp(ctx, 20), dp(ctx, 20), dp(ctx, 20))
                 background = ClaudeTheme.porcelainPhysicalDrawable(ctx, tintedMist = false, cornerDp = 26)
                 elevation = dp(ctx, 12).toFloat()
-                scaleX = 0.95f
-                scaleY = 0.95f
+                translationY = dp(ctx, 28).toFloat()
+                scaleX = 0.96f
+                scaleY = 0.96f
             }
             builder(ctx, card)
 
@@ -725,15 +731,25 @@ object WindowOverlayGuard {
             }
             backdrop.addView(
                 scroller,
-                FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER),
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    if (focusableInput) Gravity.TOP else Gravity.CENTER,
+                ),
             )
 
             guardLockView = backdrop
             runCatching {
                 wm.addView(backdrop, lp)
                 backdrop.requestFocus()
-                backdrop.animate().alpha(1f).setDuration(180L).start()
-                card.animate().scaleX(1f).scaleY(1f).setDuration(180L).start()
+                backdrop.animate().alpha(1f).setDuration(220L).start()
+                card.animate()
+                    .translationY(0f)
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .setInterpolator(android.view.animation.OvershootInterpolator(0.85f))
+                    .setDuration(260L)
+                    .start()
             }.onFailure {
                 guardLockView = null
                 guardWm = null
@@ -774,7 +790,7 @@ object WindowOverlayGuard {
                 clipChildren = false
                 clipToPadding = false
                 setBackgroundColor(Color.argb(176, 224, 228, 238))
-                setPadding(dp(ctx, 18), dp(ctx, 28), dp(ctx, 18), dp(ctx, 28))
+                setPadding(dp(ctx, 18), dp(ctx, if (focusableInput) 44 else 28), dp(ctx, 18), dp(ctx, 24))
                 alpha = 0f
             }
             val card = LinearLayout(ctx).apply {
@@ -784,8 +800,9 @@ object WindowOverlayGuard {
                 setPadding(dp(ctx, 20), dp(ctx, 20), dp(ctx, 20), dp(ctx, 20))
                 background = ClaudeTheme.porcelainPhysicalDrawable(ctx, tintedMist = false, cornerDp = 26)
                 elevation = dp(ctx, 12).toFloat()
-                scaleX = 0.95f
-                scaleY = 0.95f
+                translationY = dp(ctx, 28).toFloat()
+                scaleX = 0.96f
+                scaleY = 0.96f
             }
             builder(ctx, card)
 
@@ -797,14 +814,24 @@ object WindowOverlayGuard {
             }
             backdrop.addView(
                 scroller,
-                FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER),
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    if (focusableInput) Gravity.TOP else Gravity.CENTER,
+                ),
             )
 
             userModalView = backdrop
             runCatching {
                 wm.addView(backdrop, lp)
-                backdrop.animate().alpha(1f).setDuration(180L).start()
-                card.animate().scaleX(1f).scaleY(1f).setDuration(180L).start()
+                backdrop.animate().alpha(1f).setDuration(220L).start()
+                card.animate()
+                    .translationY(0f)
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .setInterpolator(android.view.animation.OvershootInterpolator(0.85f))
+                    .setDuration(260L)
+                    .start()
             }.onFailure {
                 userModalView = null
                 userWm = null
@@ -896,7 +923,229 @@ object WindowOverlayGuard {
         return row
     }
 
+    // ==================== 2.5 True 1-Function Physics Countdown Ring ====================
+
+    private class CountdownRingView(
+        context: Context,
+        private val ringColorHex: String = PorcelainTokens.SIGNAL_VERMILION,
+    ) : View(context) {
+        private var fraction: Float = 1f
+        private val trackPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            style = android.graphics.Paint.Style.STROKE
+            color = Color.parseColor("#E6EBF3")
+        }
+        private val arcPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            style = android.graphics.Paint.Style.STROKE
+            strokeCap = android.graphics.Paint.Cap.ROUND
+            color = Color.parseColor(ringColorHex)
+        }
+        private val arcRect = android.graphics.RectF()
+
+        fun setFraction(f: Float) {
+            fraction = f.coerceIn(0f, 1f)
+            invalidate()
+        }
+
+        override fun onDraw(canvas: android.graphics.Canvas) {
+            super.onDraw(canvas)
+            val stroke = resources.displayMetrics.density * 5.5f
+            trackPaint.strokeWidth = stroke
+            arcPaint.strokeWidth = stroke
+            val pad = stroke / 2f + 2f
+            arcRect.set(pad, pad, width - pad, height - pad)
+            canvas.drawOval(arcRect, trackPaint)
+            if (fraction > 0f) {
+                canvas.drawArc(arcRect, -90f, 360f * fraction, false, arcPaint)
+            }
+        }
+    }
+
     // ==================== 3. Hardened GuardLockChannel Overlays ====================
+
+    fun showProgressiveFrictionOverlay(
+        context: Context,
+        targetPkg: String,
+        appLabel: String,
+        spec: io.github.ccch1mneyyy.dsh_app.fish.anchor.core.FrictionGateSpec,
+        isUtility: Boolean,
+    ) {
+        val app = context.applicationContext ?: context
+        presentGuardLock(app, tag = "friction:$targetPkg:${spec.attemptNumber}", stickyNoAutoDismiss = true, consumeBackKey = true, focusableInput = true) { ctx, card ->
+            card.addView(makeHeaderBlock(ctx, R.drawable.ic_v10_shield, PorcelainTokens.ACCENT_SAPPHIRE, "渐进多击阻尼 · 15m 内第 ${spec.attemptNumber} 次", spec.headline))
+
+            val ringRow = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(ctx, 10), 0, dp(ctx, 8))
+            }
+            val ringView = CountdownRingView(ctx, PorcelainTokens.ACCENT_SAPPHIRE)
+            ringRow.addView(ringView, LinearLayout.LayoutParams(dp(ctx, 44), dp(ctx, 44)).apply { marginEnd = dp(ctx, 12) })
+            val promptTv = TextView(ctx).apply {
+                text = spec.subline
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                setTextColor(Color.parseColor(PorcelainTokens.INK_SECONDARY))
+                setLineSpacing(0f, 1.3f)
+            }
+            ringRow.addView(promptTv, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            card.addView(ringRow)
+
+            // Step Progress Dots
+            val dotsRow = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, dp(ctx, 4), 0, dp(ctx, 10))
+            }
+            val stepViews = ArrayList<View>()
+            for (i in 0 until spec.requiredTaps) {
+                val bar = View(ctx).apply {
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(ctx, 4).toFloat()
+                        setColor(Color.parseColor("#E3E8F2"))
+                    }
+                }
+                stepViews.add(bar)
+                dotsRow.addView(
+                    bar,
+                    LinearLayout.LayoutParams(0, dp(ctx, 6), 1f).apply {
+                        if (i < spec.requiredTaps - 1) marginEnd = dp(ctx, 4)
+                    },
+                )
+            }
+            card.addView(dotsRow)
+
+            var reasonEt: NoPasteEditText? = null
+            if (spec.requireReasonInput) {
+                reasonEt = ClaudeTheme.makeNoPasteEditText(ctx, false, "写 1 句真实理由（≥4字，防顺手惯性点开）").apply {
+                    minLines = 1
+                }
+                card.addView(
+                    reasonEt,
+                    LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                        bottomMargin = dp(ctx, 10)
+                    },
+                )
+            }
+
+            // Prominent Primary CTA: Return to Wheel of Time Sanctuary!
+            card.addView(
+                buildPorcelainBtn(ctx, "放弃点开 · 立刻回时之轮圣殿", PorcelainTokens.INK_PRIMARY, "#FFFFFF") {
+                    dismissGuardLockInternal()
+                    goHome(app)
+                    io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.launchManual(app)
+                },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(ctx, 8)
+                },
+            )
+
+            var pauseDone = false
+            var tapsDone = 0
+            var lastTapMs = 0L
+
+            val tapBtn = buildPorcelainBtn(ctx, "呼吸停顿中 (${spec.pauseSeconds}s)...", "#F2F5FA", PorcelainTokens.INK_MUTED) {
+                val nowTap = System.currentTimeMillis()
+                if (!pauseDone) {
+                    Toast.makeText(app, "请先等待呼吸停顿倒计时结束", Toast.LENGTH_SHORT).show()
+                    return@buildPorcelainBtn
+                }
+                if (nowTap - lastTapMs < 420L) {
+                    Toast.makeText(app, "放慢节奏，请看清当前提示再点击确认", Toast.LENGTH_SHORT).show()
+                    return@buildPorcelainBtn
+                }
+                if (tapsDone == 0 && reasonEt != null && reasonEt.text.toString().trim().length < 4) {
+                    Toast.makeText(app, "第 2 次以上点开需先写至少 4 个字的真实用途", Toast.LENGTH_SHORT).show()
+                    return@buildPorcelainBtn
+                }
+                lastTapMs = nowTap
+                tapsDone++
+                stepViews.getOrNull(tapsDone - 1)?.let { v ->
+                    (v.background as? GradientDrawable)?.setColor(Color.parseColor(PorcelainTokens.ACCENT_SAPPHIRE))
+                }
+                if (tapsDone < spec.requiredTaps) {
+                    promptTv.text = spec.stepPrompts.getOrElse(tapsDone) { "继续第 ${tapsDone + 1} 步清醒确认" }
+                    return@buildPorcelainBtn
+                }
+                val grantMin = if (isUtility) 4 else 3
+                val reasonClean = reasonEt?.text?.toString()?.trim().orEmpty().ifBlank { "多击阻尼确认通过" }
+                EntertainmentFreezeController.grantTimedPassForApp(
+                    context = app,
+                    targetPkg = targetPkg,
+                    targetLabel = appLabel,
+                    minutes = grantMin,
+                    passType = if (isUtility) "utility" else "friction_triage",
+                    purpose = reasonClean.take(24),
+                )
+                YumaoPrefs.setPendingMidSessionCheck(app, targetPkg, nowTap + spec.midSessionRecheckSec * 1000L)
+                dismissGuardLockInternal()
+                showOrUpdateCapsule(app)
+                Toast.makeText(app, "已放行「$appLabel」${grantMin}m（${spec.midSessionRecheckSec}s后第2波复核）", Toast.LENGTH_LONG).show()
+            }
+            card.addView(tapBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+
+            val startPauseMs = System.currentTimeMillis()
+            val totalPauseMs = spec.pauseSeconds * 1000L
+            val r = object : Runnable {
+                override fun run() {
+                    if (guardLockView == null) return
+                    val el = System.currentTimeMillis() - startPauseMs
+                    if (el < totalPauseMs) {
+                        val remSec = ((totalPauseMs - el + 999L) / 1000L).toInt()
+                        ringView.setFraction(1f - el.toFloat() / totalPauseMs.toFloat())
+                        tapBtn.text = "呼吸停顿中 (${remSec}s)..."
+                        main.postDelayed(this, 80L)
+                    } else {
+                        pauseDone = true
+                        ringView.setFraction(1f)
+                        promptTv.text = spec.stepPrompts.firstOrNull().orEmpty()
+                        tapBtn.setTextColor(Color.parseColor(PorcelainTokens.ACCENT_SAPPHIRE))
+                        tapBtn.text = "继续确认 ($tapsDone/${spec.requiredTaps})"
+                        main.postDelayed({
+                            if (guardLockView != null && pauseDone && tapsDone < spec.requiredTaps) {
+                                tapBtn.text = "继续确认 ($tapsDone/${spec.requiredTaps})"
+                            }
+                        }, 100L)
+                    }
+                }
+            }
+            activeGuardTicker = r
+            main.post(r)
+        }
+    }
+
+    fun showMidSessionWaveCheckOverlay(context: Context, targetPkg: String, appLabel: String) {
+        val app = context.applicationContext ?: context
+        presentGuardLock(app, tag = "wave2:$targetPkg", stickyNoAutoDismiss = true, consumeBackKey = true, focusableInput = false) { ctx, card ->
+            card.addView(makeHeaderBlock(ctx, R.drawable.ic_v10_radar, PorcelainTokens.WARN_AMBER, "第 2 波专注核查 · 斩断连刷惯性", "「$appLabel」正事处理完了吗？"))
+            card.addView(TextView(ctx).apply {
+                text = "多数滑水从“原本只想看一眼，结果多刷了 20 分钟”开始。现在停下来做一次快速切换。"
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                setTextColor(Color.parseColor(PorcelainTokens.INK_SECONDARY))
+                setPadding(0, dp(ctx, 8), 0, dp(ctx, 12))
+            })
+            card.addView(
+                buildPorcelainBtn(ctx, "已办完 · 立刻退出并回时之轮", PorcelainTokens.INK_PRIMARY, "#FFFFFF") {
+                    YumaoPrefs.setTempUnfreezeUntilWallMs(app, 0L)
+                    YumaoPrefs.clearPendingMidSessionCheck(app)
+                    dismissGuardLockInternal()
+                    goHome(app)
+                    io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.launchManual(app)
+                },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 8) },
+            )
+            var extraConfirm = 0
+            val keepBtn = buildPorcelainBtn(ctx, "还差 2 分钟收尾 (确认 0/2)", "#F4F5F8", PorcelainTokens.INK_SECONDARY) {}
+            keepBtn.setOnClickListener {
+                keepBtn.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                extraConfirm++
+                if (extraConfirm < 2) {
+                    keepBtn.text = "确定非消遣且只剩收尾？(确认 $extraConfirm/2)"
+                } else {
+                    dismissGuardLockInternal()
+                    Toast.makeText(app, "再宽限 2 分钟收尾，务必自行返回", Toast.LENGTH_SHORT).show()
+                }
+            }
+            card.addView(keepBtn)
+        }
+    }
 
     fun showExitCatchBackOverlay(context: Context, awaySec: Int, mode: CompanionMode, reason: String) {
         val app = context.applicationContext ?: context
@@ -907,13 +1156,35 @@ object WindowOverlayGuard {
                 GuidedVisionButtonState.ABSENT -> "底层伴航已离线 · 已离开 ${awaySec}s"
                 GuidedVisionButtonState.ACTIVE_ON -> "伴航维持中 · ${awaySec}s"
             }
-            card.addView(makeHeaderBlock(ctx, R.drawable.ic_v10_live, PorcelainTokens.SIGNAL_VERMILION, badgeText, "回到 ${mode.label} 或进 Gemini 裁决"))
-            card.addView(TextView(ctx).apply {
-                text = "$reason\n默认保持 Gemini Live / 随行视界常驻。若你在看学习网课或离线静修，可直接声明互斥。"
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            card.addView(makeHeaderBlock(ctx, R.drawable.ic_v10_live, PorcelainTokens.SIGNAL_VERMILION, badgeText, "回到 ${mode.label} 或进时之轮圣殿"))
+            val ringRow = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(ctx, 10), 0, dp(ctx, 10))
+            }
+            val catchRing = CountdownRingView(ctx, PorcelainTokens.SIGNAL_VERMILION)
+            ringRow.addView(catchRing, LinearLayout.LayoutParams(dp(ctx, 44), dp(ctx, 44)).apply { marginEnd = dp(ctx, 12) })
+            val ringInfoTv = TextView(ctx).apply {
+                text = "$reason\n8s 收紧警戒环运转中：回到 Gemini Live 或入圣殿开跑 10m。"
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
                 setTextColor(Color.parseColor(PorcelainTokens.INK_SECONDARY))
-                setPadding(0, dp(ctx, 10), 0, dp(ctx, 14))
-            })
+            }
+            ringRow.addView(ringInfoTv, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            card.addView(ringRow)
+
+            val startWall = System.currentTimeMillis()
+            val graceTotalMs = 8_000L
+            val tickRing = object : Runnable {
+                override fun run() {
+                    if (guardLockView == null) return
+                    val el = System.currentTimeMillis() - startWall
+                    val frac = 1f - (el.toFloat() / graceTotalMs.toFloat())
+                    catchRing.setFraction(frac)
+                    if (el < graceTotalMs) main.postDelayed(this, 90L)
+                }
+            }
+            activeGuardTicker = tickRing
+            main.post(tickRing)
 
             val canDirectShareFromCatchBack = mode == CompanionMode.SCREEN_SHARE &&
                 AnchorLiveNotifListener.liveNotificationActive &&
@@ -936,9 +1207,9 @@ object WindowOverlayGuard {
                 LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 8) },
             )
             card.addView(
-                buildPorcelainBtn(ctx, "带客观账本进 Gemini 文字主脑裁决", "#EEF3FC", PorcelainTokens.ACCENT_SAPPHIRE) {
+                buildPorcelainBtn(ctx, "切入「时之轮圣殿」直接开跑", "#EEF3FC", PorcelainTokens.ACCENT_SAPPHIRE) {
                     dismissGuardLockInternal()
-                    GeminiLiveProbe.copyContextAndLaunchGemini(app, "Live 离线抓回：决定下一步行动或批静音互斥")
+                    io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.launchLivePullback(app, reason, awaySec)
                 },
                 LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 8) },
             )

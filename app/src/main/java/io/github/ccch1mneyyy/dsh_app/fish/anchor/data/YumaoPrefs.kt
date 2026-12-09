@@ -1675,4 +1675,64 @@ object YumaoPrefs {
     fun setLastLiveHeartbeatWallMs(context: Context, nowMs: Long = System.currentTimeMillis()) {
         prefs(context).edit().putLong("v17_last_live_heartbeat_ms", nowMs).apply()
     }
+
+    // ==================== V18.0.0 统一弹窗引擎 + 桌面收拢 + 渐进连击阻尼 ====================
+
+    fun desktopReclaimEnabled(context: Context): Boolean =
+        prefs(context).getBoolean("v18_desktop_reclaim_enabled", true)
+
+    fun setDesktopReclaimEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean("v18_desktop_reclaim_enabled", enabled).apply()
+    }
+
+    fun progressiveFrictionEnabled(context: Context): Boolean =
+        prefs(context).getBoolean("v18_progressive_friction_enabled", true)
+
+    fun setProgressiveFrictionEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean("v18_progressive_friction_enabled", enabled).apply()
+    }
+
+    fun frictionBaseTapCount(context: Context): Int =
+        prefs(context).getInt("v18_friction_base_taps", 4).coerceIn(3, 8)
+
+    fun setFrictionBaseTapCount(context: Context, count: Int) {
+        prefs(context).edit().putInt("v18_friction_base_taps", count.coerceIn(3, 8)).apply()
+    }
+
+    fun frictionAttemptHistoryMap(context: Context): Map<String, List<Long>> =
+        io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProgressiveFrictionEngine.decodeAttemptMap(
+            prefs(context).getString("v18_friction_attempts_json", null),
+        )
+
+    fun saveFrictionAttemptHistoryMap(context: Context, map: Map<String, List<Long>>) {
+        val raw = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProgressiveFrictionEngine.encodeAttemptMap(map)
+        prefs(context).edit().putString("v18_friction_attempts_json", raw).apply()
+    }
+
+    fun pendingMidSessionCheckPkg(context: Context): String =
+        prefs(context).getString("v18_mid_session_check_pkg", "").orEmpty()
+
+    fun pendingMidSessionCheckWallMs(context: Context): Long =
+        prefs(context).getLong("v18_mid_session_check_ms", 0L)
+
+    fun setPendingMidSessionCheck(context: Context, pkg: String, dueWallMs: Long) {
+        prefs(context).edit()
+            .putString("v18_mid_session_check_pkg", pkg.trim())
+            .putLong("v18_mid_session_check_ms", dueWallMs)
+            .apply()
+    }
+
+    fun clearPendingMidSessionCheck(context: Context) {
+        prefs(context).edit()
+            .putString("v18_mid_session_check_pkg", "")
+            .putLong("v18_mid_session_check_ms", 0L)
+            .apply()
+    }
+
+    fun sanctuaryLauncherAliasEnabled(context: Context): Boolean =
+        prefs(context).getBoolean("v18_sanctuary_launcher_alias", false)
+
+    fun setSanctuaryLauncherAliasEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean("v18_sanctuary_launcher_alias", enabled).apply()
+    }
 }

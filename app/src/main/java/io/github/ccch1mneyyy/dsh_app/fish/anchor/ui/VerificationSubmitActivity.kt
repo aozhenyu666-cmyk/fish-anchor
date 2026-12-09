@@ -455,11 +455,19 @@ class VerificationSubmitActivity : Activity() {
         val picOk = pickedSha256.isNotEmpty()
         val dsOk = YumaoPrefs.apiKey(this).isNotBlank()
         fun styleLatch(tv: TextView, ok: Boolean, title: String) {
-            tv.text = if (ok) "✓ $title" else "□ $title"
+            val prevText = tv.text?.toString().orEmpty()
+            val nextText = if (ok) "已开 · $title" else "待办 · $title"
+            tv.text = nextText
             tv.setTextColor(Color.parseColor(if (ok) "#0D8A6A" else "#5A6478"))
             tv.background = GradientDrawable().apply {
                 cornerRadius = ClaudeTheme.dp(this@VerificationSubmitActivity, 10).toFloat()
                 setColor(Color.parseColor(if (ok) "#ECF8F4" else "#F2F5FA"))
+                if (ok) setStroke(ClaudeTheme.dp(this@VerificationSubmitActivity, 1), Color.parseColor("#6EE7B7"))
+            }
+            if (ok && !prevText.startsWith("已开")) {
+                tv.animate().scaleX(1.06f).scaleY(1.06f).setDuration(140L).withEndAction {
+                    tv.animate().scaleX(1f).scaleY(1f).setDuration(140L).start()
+                }.start()
             }
         }
         styleLatch(latch1Tv, timeOk, "9m 时间墙")
@@ -657,6 +665,21 @@ class VerificationSubmitActivity : Activity() {
         )
         db.incrementStarNodeOnVerification(nodeId = selectedStarId, addLiveMin = 10)
         YumaoPrefs.advanceActiveHorizonSlots(this, deltaSlots = 1, newBreakpoint10s = bodyClean.take(48))
+        runCatching {
+            val dayKey = YumaoDb.todayKey(now)
+            val prevJournal = YumaoPrefs.dayJournalFor(this, dayKey)
+            if (prevJournal == null || prevJournal.focusLine.isBlank()) {
+                YumaoPrefs.saveDayJournal(
+                    this,
+                    io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayJournalNote(
+                        dayKey = dayKey,
+                        focusLine = bodyClean.take(44),
+                        energyScore = prevJournal?.energyScore ?: 4,
+                        summaryLine = prevJournal?.summaryLine.orEmpty(),
+                    ),
+                )
+            }
+        }
         val activeSliceId = YumaoPrefs.activeFocusSliceId(this)
         if (activeSliceId.isNotBlank()) {
             db.markPlanSliceDone(activeSliceId, true)

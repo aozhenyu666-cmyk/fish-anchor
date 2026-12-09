@@ -17,12 +17,22 @@ import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import android.widget.Toast
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorJson
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayJournalNote
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DeepSeekCounselEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchOutcome
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiBridgeParser
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HierarchicalHorizonEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LegalNegotiationOp
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LegoBlockSchedulerEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NegotiationRequest
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.OfflineSeedBank
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RelayQueueAndNegotiator
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryCardKind
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuarySpotlightCard
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryWheelContext
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryWheelEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.WeekPlanRecord
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.overlay.WindowOverlayGuard
@@ -30,14 +40,18 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorA11yService
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.GeminiLiveProbe
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.MicroBlockService
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.RefreezeAlarmReceiver
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.ScreenshotHandoffHelper
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoApiAgent
 import java.util.concurrent.Executors
 import kotlin.math.max
 
 /**
- * V16.0.0 「时之轮 · 正向锁机圣殿」专属入口 Activity。
+ * V18.0.0 「时之轮 · 随机交互与结果圣殿」全屏统一主弹面 Activity。
  *
- * 与黑屏硬拦截不同：构建“只允许正向行动与白名单工具”的可视化旋转入场门，
- * 同时作为 S1/S2/S3 强接管防划走兜底终点页（零全屏模糊、全异步状态构建、不卡键盘）。
+ * 将早晚巡检、主动抽查、S1-S3 强接管、黑名单踢出、专注期桌面收拢、Live 伴航断线全数收归此单页：
+ * - 随机轮转 10+ 种可直编/直查结果卡片，也可由顶部模块化胶囊条一键切入指定卡片；
+ * - 零全屏模糊、全异步 状态构建、不卡豆包输入法；
+ * - 暂停试做需先通过渐进多击阻尼（不再允许 1 键误触跳过）。
  */
 class FocusSanctuaryActivity : Activity() {
 
@@ -52,6 +66,7 @@ class FocusSanctuaryActivity : Activity() {
     @Volatile private var stageLevel = 0
     @Volatile private var takeoverReason = ""
     @Volatile private var blockedPkg = ""
+    @Volatile private var forcedCardCode = ""
     @Volatile private var seedOffset = System.currentTimeMillis()
     @Volatile private var currentCard: SanctuarySpotlightCard? = null
     @Volatile private var currentQuiz: OfflineSeedBank.SeedQuestion? = null
@@ -121,6 +136,7 @@ class FocusSanctuaryActivity : Activity() {
         stageLevel = src.getIntExtra(EXTRA_STAGE_LEVEL, YumaoPrefs.escalationStage(this))
         takeoverReason = src.getStringExtra(EXTRA_REASON).orEmpty()
         blockedPkg = src.getStringExtra(EXTRA_BLOCKED_PKG).orEmpty()
+        forcedCardCode = src.getStringExtra(EXTRA_FORCE_CARD_CODE).orEmpty().trim()
     }
 
     override fun onResume() {
@@ -166,98 +182,171 @@ class FocusSanctuaryActivity : Activity() {
         runCatching {
             bgExec.execute {
                 runCatching {
-                val now = System.currentTimeMillis()
-                val db = YumaoDb.get(app)
-                val todayKey = YumaoDb.todayKey()
-                val slices = db.listTodaySlices(todayKey)
-                val doneSlices = slices.count { it.status == "done" }
-                val activeSlice = slices.firstOrNull { it.status == "running" } ?: slices.firstOrNull { it.status != "done" }
-                val tracks = YumaoPrefs.longHorizonTracks(app)
-                val activeTrack = tracks.firstOrNull { it.id == YumaoPrefs.activeHorizonTrackId(app) } ?: tracks.firstOrNull()
-                val quiz: OfflineSeedBank.SeedQuestion? = if (shuffle || currentQuiz == null) {
-                    runCatching { db.pickNextQuizQuestion(emptySet()) }.getOrNull()
-                } else {
-                    currentQuiz
-                }
-                currentQuiz = quiz
-                val qCorrectIdx = ((quiz?.answer?.trim()?.uppercase()?.firstOrNull() ?: 'A') - 'A')
-                    .coerceIn(0, ((quiz?.options?.size ?: 1) - 1).coerceAtLeast(0))
+                    val now = System.currentTimeMillis()
+                    val db = YumaoDb.get(app)
+                    val todayKey = YumaoDb.todayKey(now)
+                    val todayLocal = HierarchicalHorizonEngine.parseDayOrToday(todayKey)
+                    val wkKey = HierarchicalHorizonEngine.isoWeekKey(todayLocal)
+                    val slices = db.listTodaySlices(todayKey)
+                    val openSlices = slices.filter { it.status != "done" }
+                    val doneSlices = db.countTodayVerificationUnits(todayKey).first.coerceAtLeast(slices.count { it.status == "done" })
+                    val activeSlice = slices.firstOrNull { it.status == "running" } ?: openSlices.firstOrNull()
+                    val tracks = YumaoPrefs.longHorizonTracks(app)
+                    val activeTrack = tracks.firstOrNull { it.id == YumaoPrefs.activeHorizonTrackId(app) } ?: tracks.firstOrNull()
 
-                val (hw, _) = GeminiLiveProbe.resolveLiveEvaluationSync(app, packageName, now)
-                val liveOn = hw.effectiveMicOrVoice || hw.effectiveScreenShare || hw.effectiveCamera ||
-                    AnchorA11yService.latestLiveOnline || AnchorA11yService.latestGuidedVisionOverlay
+                    val usage = db.summarizeDays(1).firstOrNull()
+                    val real72h = db.listOpenRealTasks(8)
+                    val weekRec = YumaoPrefs.weekPlanFor(app, wkKey)
+                    val dayJournal = YumaoPrefs.dayJournalFor(app, todayKey)
+                    val harvestRaw = YumaoPrefs.lastHarvestedRawText(app)
+                    val compiled = DeepSeekCounselEngine.decodeCompiledHarvest(YumaoPrefs.lastCompiledHarvestJson(app))
+                    val hasPendingHarvest = harvestRaw.isNotBlank() || compiled != null
+                    val harvestSummary = compiled?.summary?.ifBlank { harvestRaw.take(48) } ?: harvestRaw.take(48)
 
-                val recent = YumaoPrefs.recentSanctuaryCardCodes(app)
-                val anchor12 = YumaoPrefs.pinnedFocusAnchor12(app).ifBlank {
-                    activeSlice?.title ?: "此刻专心攻克眼下 1 小步"
-                }
+                    val quiz: OfflineSeedBank.SeedQuestion? = if (shuffle || currentQuiz == null) {
+                        runCatching { db.pickNextQuizQuestion(emptySet()) }.getOrNull()
+                    } else {
+                        currentQuiz
+                    }
+                    currentQuiz = quiz
+                    val qCorrectIdx = ((quiz?.answer?.trim()?.uppercase()?.firstOrNull() ?: 'A') - 'A')
+                        .coerceIn(0, ((quiz?.options?.size ?: 1) - 1).coerceAtLeast(0))
 
-                val card = if (shuffle || currentCard == null) {
-                    val picked = SanctuaryWheelEngine.pickNextSpotlightCard(
-                        SanctuaryWheelContext(
-                            focusAnchor12 = anchor12,
-                            activeTrackTitle = activeTrack?.title.orEmpty(),
-                            currentSliceTitle = activeSlice?.title.orEmpty(),
-                            liveConnected = liveOn,
-                            escalationStage = if (mandatoryTakeover) max(1, stageLevel) else YumaoPrefs.escalationStage(app),
-                            todayCompletedSlices = doneSlices,
-                            dailyTargetSlots = YumaoPrefs.dailyTargetSlots(app),
-                            breakBankMin = YumaoPrefs.breakBankBalanceMin(app),
-                            openFragmentCount = db.listMemories(kindFilter = "fragment", limit = 30).count { !it.resolved },
-                            quizQuestionTitle = quiz?.stem.orEmpty(),
-                            quizChoices = quiz?.options.orEmpty(),
-                            quizCorrectIndex = qCorrectIdx,
-                            quizExplain = quiz?.analysis.orEmpty(),
-                            recentCardCodes = recent,
-                            seed = seedOffset,
+                    val (hw, _) = GeminiLiveProbe.resolveLiveEvaluationSync(app, packageName, now)
+                    val liveOn = hw.effectiveMicOrVoice || hw.effectiveScreenShare || hw.effectiveCamera ||
+                        AnchorA11yService.latestLiveOnline || AnchorA11yService.latestGuidedVisionOverlay
+
+                    val recent = YumaoPrefs.recentSanctuaryCardCodes(app)
+                    val anchor12 = YumaoPrefs.pinnedFocusAnchor12(app).ifBlank {
+                        activeSlice?.title ?: "此刻专心攻克眼下 1 小步"
+                    }
+
+                    val effectiveForce = if (shuffle) forcedCardCode else ""
+                    val card = if (shuffle || currentCard == null) {
+                        val picked = SanctuaryWheelEngine.pickNextSpotlightCard(
+                            SanctuaryWheelContext(
+                                focusAnchor12 = anchor12,
+                                activeTrackTitle = activeTrack?.title.orEmpty(),
+                                currentSliceTitle = activeSlice?.title.orEmpty(),
+                                liveConnected = liveOn,
+                                escalationStage = if (mandatoryTakeover) max(1, stageLevel) else YumaoPrefs.escalationStage(app),
+                                todayCompletedSlices = doneSlices,
+                                dailyTargetSlots = YumaoPrefs.dailyTargetSlots(app),
+                                breakBankMin = YumaoPrefs.breakBankBalanceMin(app),
+                                openFragmentCount = db.listMemories(kindFilter = "fragment", limit = 30).count { !it.resolved },
+                                quizQuestionTitle = quiz?.stem.orEmpty(),
+                                quizChoices = quiz?.options.orEmpty(),
+                                quizCorrectIndex = qCorrectIdx,
+                                quizExplain = quiz?.analysis.orEmpty(),
+                                recentCardCodes = recent,
+                                seed = seedOffset,
+                                openSliceCount = openSlices.size,
+                                weekOneThing = weekRec?.focusOneThing.orEmpty(),
+                                todayPlanNote = weekRec?.dayNotes?.get(todayKey).orEmpty(),
+                                breakpoint10s = activeTrack?.lastBreakpoint10s.orEmpty(),
+                                urgentRealTaskCount = real72h.size,
+                                urgentRealTaskTitle = real72h.firstOrNull()?.title.orEmpty(),
+                                studyMin = usage?.studyMin ?: 0,
+                                aiMin = usage?.aiMin ?: 0,
+                                greyMin = usage?.effectiveGreyZoneMin ?: 0,
+                                entMin = usage?.entertainmentMin ?: 0,
+                                hasPendingHarvestOrCompiled = hasPendingHarvest,
+                                pendingHarvestSummary = harvestSummary,
+                                todayEnergyScore = dayJournal?.energyScore ?: 3,
+                                todayJournalSummary = dayJournal?.summaryLine.orEmpty(),
+                                forceKindCode = effectiveForce,
+                            ),
+                        )
+                        if (forcedCardCode.isNotEmpty() && shuffle) {
+                            forcedCardCode = ""
+                        }
+                        YumaoPrefs.pushRecentSanctuaryCardCode(app, picked.kind.code)
+                        currentCard = picked
+                        picked
+                    } else {
+                        currentCard!!
+                    }
+
+                    val microEnd = YumaoPrefs.microBlockEndWallMs(app)
+                    val remSec = if (microEnd > now) ((microEnd - now) / 1000L).toInt() else 0
+                    val lastVerWall = db.lastVerificationWallMs()
+                    val freshRecentImg = ScreenshotHandoffHelper.queryLatestFreshImage(app) != null
+                    val dsKeySet = YumaoPrefs.apiKey(app).isNotBlank()
+
+                    val payload = linkedMapOf<String, Any?>(
+                        "focusAnchor12" to anchor12,
+                        "sanctuaryMode" to YumaoPrefs.sanctuaryMode(app).code,
+                        "sanctuaryModeLabel" to YumaoPrefs.sanctuaryMode(app).label,
+                        "mandatoryTakeover" to (mandatoryTakeover && YumaoPrefs.mandatoryTakeoverPending(app)),
+                        "takeoverReason" to takeoverReason.ifBlank {
+                            if (blockedPkg.isNotBlank()) "已从[$blockedPkg]拉回时之轮正面入口，先拨 10m 起手再决定。"
+                            else "主动强接管未核销，选 1 个动作立刻开转即可解除。"
+                        },
+                        "blockedPkg" to blockedPkg,
+                        "liveConnected" to liveOn,
+                        "liveLabel" to if (liveOn) "Live 伴航在线" else "Live 离线 · 点此唤起",
+                        "microBlockRemainingSec" to remSec,
+                        "todayCompletedSlices" to doneSlices,
+                        "dailyTargetSlots" to YumaoPrefs.dailyTargetSlots(app),
+                        "breakBankMin" to YumaoPrefs.breakBankBalanceMin(app),
+                        "card" to mapOf(
+                            "kind" to card.kind.code,
+                            "badge" to card.kind.badge,
+                            "colorHex" to card.kind.colorHex,
+                            "title" to card.title,
+                            "subtitle" to card.subtitle,
+                            "primaryActionLabel" to card.primaryActionLabel,
+                            "suggestedMinutes" to card.suggestedMinutes,
+                            "quizChoices" to card.quizChoices,
+                            "quizCorrectIndex" to card.quizCorrectIndex,
+                            "quizExplain" to card.quizExplain,
                         ),
+                        "safeApps" to buildSafeDockEntries(app),
+                        "quickBricks" to LegoBlockSchedulerEngine.DEFAULT_BRICKS.take(6).map { b ->
+                            mapOf("id" to b.id, "title" to b.title, "slotsCount" to b.slotsCount)
+                        },
+                        "openSlices" to openSlices.take(6).map { sl ->
+                            mapOf("id" to sl.id, "title" to sl.title, "durationMin" to sl.durationMin)
+                        },
+                        "horizonEdit" to mapOf(
+                            "weekKey" to wkKey,
+                            "todayKey" to todayKey,
+                            "weekOneThing" to (weekRec?.focusOneThing.orEmpty()),
+                            "todayPlanNote" to (weekRec?.dayNotes?.get(todayKey).orEmpty()),
+                            "breakpoint10s" to (activeTrack?.lastBreakpoint10s.orEmpty()),
+                        ),
+                        "latches" to mapOf(
+                            "timeWallOk" to (lastVerWall <= 0L || (now - lastVerWall) >= 9 * 60_000L),
+                            "freshPicOk" to freshRecentImg,
+                            "deepSeekReady" to dsKeySet,
+                        ),
+                        "fourBuckets" to mapOf(
+                            "studyMin" to (usage?.studyMin ?: 0),
+                            "aiMin" to (usage?.aiMin ?: 0),
+                            "greyMin" to (usage?.effectiveGreyZoneMin ?: 0),
+                            "entMin" to (usage?.entertainmentMin ?: 0),
+                        ),
+                        "realTasks" to real72h.take(4).map { rt ->
+                            mapOf("id" to rt.id, "title" to rt.title, "dueLabel" to rt.dueLabel, "firstStep" to rt.firstStep)
+                        },
+                        "journal" to mapOf(
+                            "energyScore" to (dayJournal?.energyScore ?: 3),
+                            "summaryLine" to (dayJournal?.summaryLine.orEmpty()),
+                            "tomorrowFirst10s" to YumaoPrefs.lastTomorrowFirst10s(app),
+                        ),
+                        "pendingHarvest" to mapOf(
+                            "hasAny" to hasPendingHarvest,
+                            "hasCompiled" to (compiled != null),
+                            "summary" to harvestSummary,
+                        ),
+                        "moduleKinds" to SanctuaryCardKind.entries.map {
+                            mapOf("code" to it.code, "label" to it.badge)
+                        },
                     )
-                    YumaoPrefs.pushRecentSanctuaryCardCode(app, picked.kind.code)
-                    currentCard = picked
-                    picked
-                } else {
-                    currentCard!!
-                }
-
-                val microEnd = YumaoPrefs.microBlockEndWallMs(app)
-                val remSec = if (microEnd > now) ((microEnd - now) / 1000L).toInt() else 0
-
-                val safeApps = buildSafeDockEntries(app)
-                val mode = YumaoPrefs.sanctuaryMode(app)
-                val payload = mapOf(
-                    "focusAnchor12" to anchor12,
-                    "sanctuaryMode" to mode.code,
-                    "sanctuaryModeLabel" to mode.label,
-                    "mandatoryTakeover" to (mandatoryTakeover && YumaoPrefs.mandatoryTakeoverPending(app)),
-                    "takeoverReason" to takeoverReason.ifBlank {
-                        if (blockedPkg.isNotBlank()) "已从[$blockedPkg]拉回时之轮正面入口，先拨 10m 起手再决定。"
-                        else "主动强接管未核销，选 1 个动作立刻开转即可解除。"
-                    },
-                    "blockedPkg" to blockedPkg,
-                    "liveConnected" to liveOn,
-                    "liveLabel" to if (liveOn) "Live 伴航在线" else "Live 离线 · 点此唤起",
-                    "microBlockRemainingSec" to remSec,
-                    "todayCompletedSlices" to doneSlices,
-                    "dailyTargetSlots" to YumaoPrefs.dailyTargetSlots(app),
-                    "breakBankMin" to YumaoPrefs.breakBankBalanceMin(app),
-                    "card" to mapOf(
-                        "kind" to card.kind.code,
-                        "badge" to card.kind.badge,
-                        "colorHex" to card.kind.colorHex,
-                        "title" to card.title,
-                        "subtitle" to card.subtitle,
-                        "primaryActionLabel" to card.primaryActionLabel,
-                        "suggestedMinutes" to card.suggestedMinutes,
-                        "quizChoices" to card.quizChoices,
-                        "quizCorrectIndex" to card.quizCorrectIndex,
-                        "quizExplain" to card.quizExplain,
-                    ),
-                    "safeApps" to safeApps,
-                )
-                val json = AnchorJson.encode(payload)
-                val h = json.hashCode()
-                if (h == lastPushedHash) return@runCatching
-                lastPushedHash = h
+                    val json = AnchorJson.encode(payload)
+                    val h = json.hashCode()
+                    if (h == lastPushedHash) return@runCatching
+                    lastPushedHash = h
                     mainHandler.post {
                         if (webReady && !isDestroyed) {
                             webView.evaluateJavascript("window.renderSanctuaryState($json)", null)
@@ -309,7 +398,7 @@ class FocusSanctuaryActivity : Activity() {
         @JavascriptInterface
         fun negotiateIcebreaker(utterance: String) {
             val app = applicationContext ?: this@FocusSanctuaryActivity
-            io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoApiAgent.negotiateSanctuaryIcebreakerAsync(
+            YumaoApiAgent.negotiateSanctuaryIcebreakerAsync(
                 context = app,
                 userUtterance = utterance,
             ) { res ->
@@ -335,6 +424,14 @@ class FocusSanctuaryActivity : Activity() {
 
         @JavascriptInterface
         fun shuffleCard() {
+            forcedCardCode = ""
+            lastPushedHash = 0
+            pushStateAsync(shuffle = true)
+        }
+
+        @JavascriptInterface
+        fun selectCardKind(kindCode: String) {
+            forcedCardCode = kindCode.trim()
             lastPushedHash = 0
             pushStateAsync(shuffle = true)
         }
@@ -353,48 +450,296 @@ class FocusSanctuaryActivity : Activity() {
         }
 
         @JavascriptInterface
+        fun quickAddBrick(brickId: String) {
+            val app = applicationContext ?: this@FocusSanctuaryActivity
+            bgExec.execute {
+                runCatching {
+                    val all = LegoBlockSchedulerEngine.DEFAULT_BRICKS + YumaoPrefs.customActionBricks(app)
+                    val brick = all.firstOrNull { it.id == brickId } ?: return@runCatching
+                    val db = YumaoDb.get(app)
+                    val today = YumaoDb.todayKey()
+                    val nextQ = LegoBlockSchedulerEngine.appendBrickToQueue(db.listPlanSlices(today), brick, today)
+                    db.replaceTodaySlices(nextQ, today)
+                    YumaoPrefs.setPinnedFocusAnchor12(app, brick.title.take(12))
+                    mainHandler.post {
+                        Toast.makeText(this@FocusSanctuaryActivity, "已拼入积木：${brick.title}", Toast.LENGTH_SHORT).show()
+                        lastPushedHash = 0
+                        pushStateAsync(shuffle = false)
+                    }
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun quickDownscaleSlice(sliceId: String) {
+            val app = applicationContext ?: this@FocusSanctuaryActivity
+            bgExec.execute {
+                runCatching {
+                    val db = YumaoDb.get(app)
+                    val today = YumaoDb.todayKey()
+                    val res = RelayQueueAndNegotiator.negotiatePlan(
+                        db.listPlanSlices(today),
+                        NegotiationRequest(op = LegalNegotiationOp.DOWNSCALE_MICRO, targetSliceId = sliceId),
+                    )
+                    if (res.allowed) {
+                        db.replaceTodaySlices(res.updatedSlices, today)
+                        mainHandler.post {
+                            Toast.makeText(this@FocusSanctuaryActivity, res.reason, Toast.LENGTH_SHORT).show()
+                            lastPushedHash = 0
+                            pushStateAsync(shuffle = false)
+                        }
+                    }
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun quickStartSlice(sliceId: String) {
+            val app = applicationContext ?: this@FocusSanctuaryActivity
+            bgExec.execute {
+                runCatching {
+                    val db = YumaoDb.get(app)
+                    val sl = db.listTodaySlices().firstOrNull { it.id == sliceId } ?: return@runCatching
+                    YumaoPrefs.setPinnedFocusAnchor12(app, sl.title.take(12))
+                    YumaoPrefs.setActiveFocusSliceId(app, sl.id)
+                    YumaoPrefs.setMandatoryTakeoverPending(app, false)
+                    YumaoPrefs.clearEscalationState(app, System.currentTimeMillis())
+                    mandatoryTakeover = false
+                    mainHandler.post {
+                        MicroBlockService.startOrResume(this@FocusSanctuaryActivity, sl.durationMin.coerceIn(10, 25), sl.title)
+                        Toast.makeText(this@FocusSanctuaryActivity, "已启动切片：${sl.title}", Toast.LENGTH_SHORT).show()
+                        lastPushedHash = 0
+                        pushStateAsync(shuffle = false)
+                    }
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun saveHorizonQuickEdit(jsonStr: String) {
+            val app = applicationContext ?: this@FocusSanctuaryActivity
+            bgExec.execute {
+                runCatching {
+                    val m = AnchorJson.parse(jsonStr) as? Map<*, *> ?: return@runCatching
+                    val today = YumaoDb.todayKey()
+                    val wk = HierarchicalHorizonEngine.isoWeekKey(HierarchicalHorizonEngine.parseDayOrToday(today))
+                    val weekOne = (m["weekOneThing"] as? String).orEmpty().trim()
+                    val dayNote = (m["todayPlanNote"] as? String).orEmpty().trim()
+                    val bp = (m["breakpoint10s"] as? String).orEmpty().trim()
+
+                    val prevWp = YumaoPrefs.weekPlanFor(app, wk) ?: WeekPlanRecord(weekKey = wk)
+                    val nextDayMap = prevWp.dayNotes.toMutableMap()
+                    if (dayNote.isNotEmpty()) nextDayMap[today] = dayNote
+                    YumaoPrefs.saveWeekPlan(
+                        app,
+                        prevWp.copy(
+                            focusOneThing = if (weekOne.isNotEmpty()) weekOne else prevWp.focusOneThing,
+                            dayNotes = nextDayMap,
+                        ),
+                    )
+                    if (bp.isNotEmpty()) {
+                        val tracks = YumaoPrefs.longHorizonTracks(app)
+                        val activeId = YumaoPrefs.activeHorizonTrackId(app)
+                        YumaoPrefs.saveLongHorizonTracks(
+                            app,
+                            tracks.map { t -> if (t.id == activeId) t.copy(lastBreakpoint10s = bp) else t },
+                        )
+                        YumaoPrefs.setPinnedFocusAnchor12(app, bp.take(12))
+                    }
+                    mainHandler.post {
+                        Toast.makeText(this@FocusSanctuaryActivity, "已保存本周/今日焦点与 10 秒断点", Toast.LENGTH_SHORT).show()
+                        lastPushedHash = 0
+                        pushStateAsync(shuffle = false)
+                    }
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun saveDayJournalQuick(energyScore: Int, summaryLine: String, tomorrowStep: String) {
+            val app = applicationContext ?: this@FocusSanctuaryActivity
+            bgExec.execute {
+                runCatching {
+                    val today = YumaoDb.todayKey()
+                    val prev = YumaoPrefs.dayJournalFor(app, today)
+                    val cleanScore = energyScore.coerceIn(1, 5)
+                    val cleanSummary = summaryLine.trim().ifBlank { prev?.summaryLine.orEmpty() }
+                    val cleanTomorrow = tomorrowStep.trim()
+                    YumaoPrefs.saveDayJournal(
+                        app,
+                        DayJournalNote(
+                            dayKey = today,
+                            focusLine = prev?.focusLine?.ifBlank { YumaoPrefs.pinnedFocusAnchor12(app) } ?: YumaoPrefs.pinnedFocusAnchor12(app),
+                            energyScore = cleanScore,
+                            summaryLine = cleanSummary,
+                        ),
+                    )
+                    if (cleanTomorrow.isNotEmpty()) {
+                        YumaoPrefs.setLastTomorrowFirst10s(app, cleanTomorrow)
+                    }
+                    mainHandler.post {
+                        Toast.makeText(this@FocusSanctuaryActivity, "已保存今日精力 ($cleanScore/5) 与复盘", Toast.LENGTH_SHORT).show()
+                        lastPushedHash = 0
+                        pushStateAsync(shuffle = false)
+                    }
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun completeRealTaskQuick(taskId: String) {
+            val app = applicationContext ?: this@FocusSanctuaryActivity
+            bgExec.execute {
+                runCatching {
+                    YumaoDb.get(app).completeRealWorldTask(taskId)
+                    mainHandler.post {
+                        Toast.makeText(this@FocusSanctuaryActivity, "已销账一项 72h 硬死线", Toast.LENGTH_SHORT).show()
+                        lastPushedHash = 0
+                        pushStateAsync(shuffle = false)
+                    }
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun addRealTaskQuick(rawInput: String) {
+            val clean = rawInput.trim()
+            if (clean.length < 3) return
+            val app = applicationContext ?: this@FocusSanctuaryActivity
+            bgExec.execute {
+                runCatching {
+                    YumaoDb.get(app).addRealWorldTask(rawInput = clean)
+                    mainHandler.post {
+                        Toast.makeText(this@FocusSanctuaryActivity, "已挂入 72h 排雷雷达", Toast.LENGTH_SHORT).show()
+                        lastPushedHash = 0
+                        pushStateAsync(shuffle = false)
+                    }
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun applyHarvestQuick() {
+            val app = applicationContext ?: this@FocusSanctuaryActivity
+            bgExec.execute {
+                runCatching {
+                    val compiled = DeepSeekCounselEngine.decodeCompiledHarvest(YumaoPrefs.lastCompiledHarvestJson(app))
+                    if (compiled != null) {
+                        val db = YumaoDb.get(app)
+                        val today = YumaoDb.todayKey()
+                        var q = db.listPlanSlices(today)
+                        for (sl in compiled.slices) {
+                            q = LegoBlockSchedulerEngine.appendBrickToQueue(
+                                q,
+                                io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ActionBrickTemplate(
+                                    id = "ds_${System.currentTimeMillis().toString(36)}_${sl.title.hashCode()}",
+                                    categoryCode = "study",
+                                    categoryLabel = "DS编译",
+                                    title = sl.title,
+                                    slotsCount = 1,
+                                    profileCode = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.WorkProfile.GENERAL_STUDY.code,
+                                    proofHint = sl.proofSpec,
+                                ),
+                                today,
+                            )
+                        }
+                        if (compiled.slices.isNotEmpty()) db.replaceTodaySlices(q, today)
+                        YumaoPrefs.setLastCompiledHarvestJson(app, "")
+                    } else {
+                        val order = GeminiBridgeParser.decodeDispatchOrder(YumaoPrefs.lastHarvestedOrderJson(app))
+                            ?: AnchorA11yService.pendingHarvestedOrder
+                        if (order != null) {
+                            WindowOverlayGuard.applyHarvestedOrder(app, order)
+                            YumaoPrefs.clearLastHarvestedSnapshot(app)
+                        }
+                    }
+                    mainHandler.post {
+                        Toast.makeText(this@FocusSanctuaryActivity, "已采纳外脑/编译结果并生效", Toast.LENGTH_SHORT).show()
+                        lastPushedHash = 0
+                        pushStateAsync(shuffle = false)
+                    }
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun openVerifyScreen() {
+            mainHandler.post {
+                runCatching { startActivity(Intent(this@FocusSanctuaryActivity, VerificationSubmitActivity::class.java)) }
+            }
+        }
+
+        @JavascriptInterface
+        fun fireGeminiAudit() {
+            val app = applicationContext ?: this@FocusSanctuaryActivity
+            mainHandler.post {
+                YumaoPrefs.armTextBriefGraceWindow(app, 90)
+                val (_, msg) = GeminiLiveProbe.dispatchToGeminiViaRouter(
+                    app,
+                    io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ContextRouterKind.BEHAVIOR_AUDIT,
+                    attachLatestScreenshot = false,
+                )
+                Toast.makeText(this@FocusSanctuaryActivity, msg, Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        @JavascriptInterface
         fun executeSpotlightAction(kindCode: String, minutes: Int, extraText: String) {
             val app = applicationContext ?: this@FocusSanctuaryActivity
+            if (kindCode == SanctuaryCardKind.VERIFY_RESULT_CHECK.code) {
+                openVerifyScreen()
+                return
+            }
+            if (kindCode == SanctuaryCardKind.FOUR_BUCKET_RESULT.code) {
+                fireGeminiAudit()
+                return
+            }
+            if (kindCode == SanctuaryCardKind.GEMINI_HARVEST_EXEC.code) {
+                applyHarvestQuick()
+                return
+            }
             val cleanMin = minutes.coerceIn(5, 30)
             val anchor = YumaoPrefs.pinnedFocusAnchor12(app).ifBlank { "时之轮启动专注" }
             val now = System.currentTimeMillis()
             bgExec.execute {
-                val db = YumaoDb.get(app)
-                if (kindCode == SanctuaryCardKind.ONE_THOUGHT_HARVEST.code && extraText.trim().length >= 4) {
-                    db.saveMemory(
-                        kind = "fragment",
-                        title = "时之轮碎碎念 · 立刻转念",
-                        content = extraText.trim(),
-                    )
-                    YumaoPrefs.addBreakBankMinutes(app, 1)
-                    io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoApiAgent.triageFragmentToDepartmentAsync(app, extraText.trim())
-                }
-                YumaoPrefs.setMandatoryTakeoverPending(app, false)
-                YumaoPrefs.setUnansweredPopupStreak(app, 0)
-                YumaoPrefs.clearEscalationState(app, now)
-                RefreezeAlarmReceiver.cancelEscalationTick(app)
-                mandatoryTakeover = false
-                blockedPkg = ""
-                db.logDispatchEvent(
-                    channel = "sanctuary_wheel",
-                    target = "$kindCode ($cleanMin m)",
-                    outcome = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchOutcome.COMPLETED,
-                    durationSec = 10,
-                    bankDeltaMin = if (kindCode == SanctuaryCardKind.ONE_THOUGHT_HARVEST.code) 1 else 0,
-                    verdictText = "时之轮正向启动 $cleanMin 分钟：$anchor",
-                    nowWallMs = now,
-                )
-                mainHandler.post {
-                    MicroBlockService.startOrResume(this@FocusSanctuaryActivity, cleanMin, anchor)
-                    if (kindCode == SanctuaryCardKind.GEMINI_LIVE_BRIDGE.code) {
-                        YumaoPrefs.armConnectingProtectWindow(this@FocusSanctuaryActivity, 25)
-                        val (_, msg) = AnchorA11yService.triggerGuidedVisionShortcut(this@FocusSanctuaryActivity)
-                        Toast.makeText(this@FocusSanctuaryActivity, msg, Toast.LENGTH_SHORT).show()
-                    } else {
-                        Toast.makeText(this@FocusSanctuaryActivity, "时之轮已转起 ${cleanMin}m · 状态已核销", Toast.LENGTH_SHORT).show()
+                runCatching {
+                    val db = YumaoDb.get(app)
+                    if (kindCode == SanctuaryCardKind.ONE_THOUGHT_HARVEST.code && extraText.trim().length >= 4) {
+                        db.saveMemory(
+                            kind = "fragment",
+                            title = "时之轮碎碎念 · 立刻转念",
+                            content = extraText.trim(),
+                        )
+                        YumaoPrefs.addBreakBankMinutes(app, 1)
+                        YumaoApiAgent.triageFragmentToDepartmentAsync(app, extraText.trim())
                     }
-                    lastPushedHash = 0
-                    pushStateAsync(shuffle = false)
+                    YumaoPrefs.setMandatoryTakeoverPending(app, false)
+                    YumaoPrefs.setUnansweredPopupStreak(app, 0)
+                    YumaoPrefs.clearEscalationState(app, now)
+                    RefreezeAlarmReceiver.cancelEscalationTick(app)
+                    mandatoryTakeover = false
+                    blockedPkg = ""
+                    db.logDispatchEvent(
+                        channel = "sanctuary_wheel",
+                        target = "$kindCode ($cleanMin m)",
+                        outcome = DispatchOutcome.COMPLETED,
+                        durationSec = 10,
+                        bankDeltaMin = if (kindCode == SanctuaryCardKind.ONE_THOUGHT_HARVEST.code) 1 else 0,
+                        verdictText = "时之轮正向启动 $cleanMin 分钟：$anchor",
+                        nowWallMs = now,
+                    )
+                    mainHandler.post {
+                        MicroBlockService.startOrResume(this@FocusSanctuaryActivity, cleanMin, anchor)
+                        if (kindCode == SanctuaryCardKind.GEMINI_LIVE_BRIDGE.code) {
+                            YumaoPrefs.armConnectingProtectWindow(this@FocusSanctuaryActivity, 25)
+                            val (_, msg) = AnchorA11yService.triggerGuidedVisionShortcut(this@FocusSanctuaryActivity)
+                            Toast.makeText(this@FocusSanctuaryActivity, msg, Toast.LENGTH_SHORT).show()
+                        } else {
+                            Toast.makeText(this@FocusSanctuaryActivity, "时之轮已转起 ${cleanMin}m · 状态已核销", Toast.LENGTH_SHORT).show()
+                        }
+                        lastPushedHash = 0
+                        pushStateAsync(shuffle = false)
+                    }
                 }
             }
         }
@@ -432,13 +777,18 @@ class FocusSanctuaryActivity : Activity() {
 
         @JavascriptInterface
         fun pauseTrialFor15m() {
+            requestTrialPauseConfirmed()
+        }
+
+        @JavascriptInterface
+        fun requestTrialPauseConfirmed() {
             mainHandler.post {
                 if (mandatoryTakeover && YumaoPrefs.mandatoryTakeoverPending(this@FocusSanctuaryActivity)) {
                     Toast.makeText(this@FocusSanctuaryActivity, "强接管未核销不可直接跳过，先点 1 下时之轮", Toast.LENGTH_SHORT).show()
                     return@post
                 }
                 YumaoPrefs.setSanctuaryTrialPausedForMinutes(this@FocusSanctuaryActivity, 15)
-                Toast.makeText(this@FocusSanctuaryActivity, "试做圣殿已暂停 15 分钟（期满自动恢复）", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@FocusSanctuaryActivity, "已通过多击阻尼确认：暂停试做 15 分钟", Toast.LENGTH_SHORT).show()
                 finish()
             }
         }
@@ -466,6 +816,7 @@ class FocusSanctuaryActivity : Activity() {
         const val EXTRA_STAGE_LEVEL = "stage_level"
         const val EXTRA_REASON = "reason"
         const val EXTRA_BLOCKED_PKG = "blocked_pkg"
+        const val EXTRA_FORCE_CARD_CODE = "force_card_code"
 
         fun launchMandatoryTakeover(context: Context, stageLevel: Int, reason: String) {
             val app = context.applicationContext ?: context
@@ -474,6 +825,7 @@ class FocusSanctuaryActivity : Activity() {
                 putExtra(EXTRA_MANDATORY_TAKEOVER, true)
                 putExtra(EXTRA_STAGE_LEVEL, stageLevel)
                 putExtra(EXTRA_REASON, reason)
+                putExtra(EXTRA_FORCE_CARD_CODE, SanctuaryCardKind.LOW_RESISTANCE_RESET.code)
             }
             runCatching { app.startActivity(i) }
         }
@@ -485,6 +837,17 @@ class FocusSanctuaryActivity : Activity() {
                 putExtra(EXTRA_MANDATORY_TAKEOVER, false)
                 putExtra(EXTRA_BLOCKED_PKG, blockedPkg)
                 putExtra(EXTRA_REASON, reason)
+                putExtra(EXTRA_FORCE_CARD_CODE, SanctuaryCardKind.WHEEL_IGNITE.code)
+            }
+            runCatching { app.startActivity(i) }
+        }
+
+        fun launchDesktopReclaim(context: Context, reason: String) {
+            val app = context.applicationContext ?: context
+            val i = Intent(app, FocusSanctuaryActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                putExtra(EXTRA_MANDATORY_TAKEOVER, false)
+                putExtra(EXTRA_REASON, reason)
             }
             runCatching { app.startActivity(i) }
         }
@@ -494,7 +857,19 @@ class FocusSanctuaryActivity : Activity() {
             val i = Intent(app, FocusSanctuaryActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 putExtra(EXTRA_MANDATORY_TAKEOVER, false)
-                putExtra(EXTRA_REASON, "Live 已断线 ${offlineSec}s：$reason（点绿色伴航胶囊或开跑10m纸笔离线哨）")
+                putExtra(EXTRA_REASON, "Live 已断线 ${offlineSec}s：$reason")
+                putExtra(EXTRA_FORCE_CARD_CODE, SanctuaryCardKind.GEMINI_LIVE_BRIDGE.code)
+            }
+            runCatching { app.startActivity(i) }
+        }
+
+        fun launchWithCard(context: Context, cardCode: String, reason: String) {
+            val app = context.applicationContext ?: context
+            val i = Intent(app, FocusSanctuaryActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                putExtra(EXTRA_MANDATORY_TAKEOVER, false)
+                putExtra(EXTRA_FORCE_CARD_CODE, cardCode)
+                putExtra(EXTRA_REASON, reason)
             }
             runCatching { app.startActivity(i) }
         }

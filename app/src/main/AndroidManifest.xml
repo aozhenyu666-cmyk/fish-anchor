@@ -154,6 +154,19 @@
             android:showOnLockScreen="true"
             android:windowSoftInputMode="adjustResize" />
 
+        <activity-alias
+            android:name=".ui.SanctuaryHomeLauncherAlias"
+            android:enabled="false"
+            android:exported="true"
+            android:label="语锚·时之轮专注桌面"
+            android:targetActivity=".ui.FocusSanctuaryActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity-alias>
+
         <service
             android:name=".service.MicroBlockService"
             android:exported="false"
