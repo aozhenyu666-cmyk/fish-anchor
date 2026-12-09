@@ -94,6 +94,14 @@ import java.util.TimeZone
  */
 class MainActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
+    private val uiJsonExec = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "YumaoCockpitJson").apply { isDaemon = true }
+    }
+    @Volatile private var uiPushInFlight = false
+    @Volatile private var lastCockpitJsonHash = 0
+    @Volatile private var selectedHorizonMonth = ""
+    @Volatile private var selectedHorizonWeek = ""
+    @Volatile private var selectedHorizonDay = ""
     private lateinit var webView: WebView
     private var webReady = false
     private var nfcBindPending: Boolean = false
@@ -101,8 +109,8 @@ class MainActivity : Activity() {
 
     private val telemetryTicker = object : Runnable {
         override fun run() {
-            pushStateToWebView()
-            main.postDelayed(this, 1_500L)
+            pushStateToWebView(force = false)
+            main.postDelayed(this, 2_500L)
         }
     }
 
@@ -195,9 +203,9 @@ class MainActivity : Activity() {
             )
         }
 
-        pushStateToWebView()
+        pushStateToWebView(force = true)
         main.removeCallbacks(telemetryTicker)
-        main.postDelayed(telemetryTicker, 1_500L)
+        main.postDelayed(telemetryTicker, 2_500L)
     }
 
     override fun onPause() {
@@ -208,6 +216,12 @@ class MainActivity : Activity() {
             WindowOverlayGuard.showOrUpdateCapsule(this)
         }
         super.onPause()
+    }
+
+    override fun onDestroy() {
+        main.removeCallbacksAndMessages(null)
+        uiJsonExec.shutdownNow()
+        super.onDestroy()
     }
 
     @Deprecated("Deprecated in Java")
@@ -225,14 +239,30 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun pushStateToWebView() {
+    private fun pushStateToWebView(force: Boolean = false) {
         if (!this::webView.isInitialized || !webReady) return
-        val json = buildCockpitStateJson()
-        val safeArg = AnchorJson.encode(json)
-            .replace("\u2028", "\\u2028")
-            .replace("\u2029", "\\u2029")
-        val js = "window.renderState && window.renderState($safeArg);"
-        webView.evaluateJavascript(js, null)
+        if (!force && uiPushInFlight) return
+        uiPushInFlight = true
+        val app = applicationContext ?: this
+        uiJsonExec.execute {
+            try {
+                val json = buildCockpitStateJson()
+                val h = json.hashCode()
+                if (!force && h == lastCockpitJsonHash) return@execute
+                lastCockpitJsonHash = h
+                val safeArg = AnchorJson.encode(json)
+                    .replace("\u2028", "\\u2028")
+                    .replace("\u2029", "\\u2029")
+                val js = "window.renderState && window.renderState($safeArg);"
+                main.post {
+                    if (this::webView.isInitialized && webReady && !isDestroyed) {
+                        webView.evaluateJavascript(js, null)
+                    }
+                }
+            } finally {
+                uiPushInFlight = false
+            }
+        }
     }
 
     private fun buildCockpitStateJson(): String {
@@ -366,12 +396,48 @@ class MainActivity : Activity() {
             )
         }
         val primaryAnnualTarget = YumaoPrefs.yearVisionGoals(this).firstOrNull()?.annualTargetSlots ?: 1800
+        val slotsByDayMap = db.countVerifiedSlotsByDay(400)
         val calSummary = MultiHorizonDagEngine.buildMonthlyAndHeatmapSummary(
             yearStr = todayKeyStr.take(4),
             todayDateStr = todayKeyStr,
-            slotsByDay = db.countVerifiedSlotsByDay(365),
+            slotsByDay = slotsByDayMap,
             annualTargetSlots = primaryAnnualTarget,
         )
+        val todayLocal = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HierarchicalHorizonEngine.parseDayOrToday(todayKeyStr)
+        val curMonthKey = selectedHorizonMonth.ifBlank { todayKeyStr.take(7) }
+        val curWeekKey = selectedHorizonWeek.ifBlank {
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HierarchicalHorizonEngine.isoWeekKey(todayLocal)
+        }
+        val curDayKey = selectedHorizonDay.ifBlank { todayKeyStr }
+        val quarterGoalsList = YumaoPrefs.quarterGoals(this)
+        val allWeekPlansMap = YumaoPrefs.allWeekPlans(this)
+        val allDayJournalsMap = YumaoPrefs.allDayJournals(this)
+        val yearVm = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HierarchicalHorizonEngine.buildYearViewModel(
+            year = todayLocal.year,
+            yearVisionGoals = YumaoPrefs.yearVisionGoals(this).map { it.title },
+            quarterGoals = quarterGoalsList,
+            dailySlotCounts = slotsByDayMap,
+            dailyTargetSlots = dailyTargetSlots,
+            activeTracksCount = rawTracks.count { it.active },
+        )
+        val monthVm = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HierarchicalHorizonEngine.buildMonthViewModel(
+            monthKey = curMonthKey,
+            today = todayLocal,
+            dailySlotCounts = slotsByDayMap,
+            dailyTargetSlots = dailyTargetSlots,
+            weekPlans = allWeekPlansMap,
+            dayJournals = allDayJournalsMap,
+        )
+        val weekVm = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HierarchicalHorizonEngine.buildWeekViewModel(
+            weekKey = curWeekKey,
+            today = todayLocal,
+            dailySlotCounts = slotsByDayMap,
+            dailyTargetSlots = dailyTargetSlots,
+            record = allWeekPlansMap[curWeekKey],
+        )
+        val daySummary = db.summarizeDays(30).firstOrNull { it.day == curDayKey }
+        val dayJournal = allDayJournalsMap[curDayKey] ?: io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayJournalNote(curDayKey)
+        val sanctuaryModeNow = YumaoPrefs.sanctuaryMode(this)
         val calMap = linkedMapOf(
             "year" to calSummary.year,
             "yearDoneSlots" to calSummary.yearDoneSlots,
@@ -505,6 +571,84 @@ class MainActivity : Activity() {
             "pureFragments" to frags,
             "foldedHistoryToday" to serializeFolded(rowsToday),
             "foldedHistory7d" to serializeFolded(rows7d),
+            "sanctuaryMode" to sanctuaryModeNow.code,
+            "sanctuaryModeLabel" to sanctuaryModeNow.label,
+            "horizonYearModel" to linkedMapOf(
+                "year" to yearVm.year,
+                "totalVerifiedSlots" to yearVm.totalVerifiedSlots,
+                "activeDays" to yearVm.activeDays,
+                "months" to yearVm.months.map { mb ->
+                    linkedMapOf(
+                        "monthKey" to mb.monthKey,
+                        "monthNumber" to mb.monthNumber,
+                        "verifiedSlots" to mb.verifiedSlots,
+                        "activeDays" to mb.activeDays,
+                        "completionPct" to mb.completionPct,
+                    )
+                },
+                "quarterGoals" to yearVm.quarterGoals.map { qg ->
+                    linkedMapOf(
+                        "id" to qg.id,
+                        "quarter" to qg.quarter,
+                        "title" to qg.title,
+                        "metricNote" to qg.metricNote,
+                        "done" to qg.done,
+                    )
+                },
+            ),
+            "horizonMonthModel" to linkedMapOf(
+                "monthKey" to monthVm.monthKey,
+                "monthTotalSlots" to monthVm.monthTotalSlots,
+                "monthActiveDays" to monthVm.monthActiveDays,
+                "cells" to monthVm.cells.map { c ->
+                    linkedMapOf(
+                        "dayKey" to c.dayKey,
+                        "dayOfMonth" to c.dayOfMonth,
+                        "inCurrentMonth" to c.inCurrentMonth,
+                        "weekKey" to c.weekKey,
+                        "verifiedSlots" to c.verifiedSlots,
+                        "hasPlanOrJournal" to c.hasPlanOrJournal,
+                        "isToday" to c.isToday,
+                    )
+                },
+                "weekBands" to monthVm.weekBands.map { wb ->
+                    linkedMapOf(
+                        "weekKey" to wb.weekKey,
+                        "label" to wb.label,
+                        "verifiedSlots" to wb.verifiedSlots,
+                        "focusOneThing" to wb.focusOneThing,
+                    )
+                },
+            ),
+            "horizonWeekModel" to linkedMapOf(
+                "weekKey" to weekVm.weekKey,
+                "rangeLabel" to weekVm.rangeLabel,
+                "focusOneThing" to weekVm.focusOneThing,
+                "reviewWin" to weekVm.reviewWin,
+                "reviewBlocker" to weekVm.reviewBlocker,
+                "totalVerifiedSlots" to weekVm.totalVerifiedSlots,
+                "days" to weekVm.days.map { wd ->
+                    linkedMapOf(
+                        "dayKey" to wd.dayKey,
+                        "dayOfWeekShort" to wd.dayOfWeekShort,
+                        "dayOfMonth" to wd.dayOfMonth,
+                        "planNote" to wd.planNote,
+                        "verifiedSlots" to wd.verifiedSlots,
+                        "isToday" to wd.isToday,
+                    )
+                },
+            ),
+            "horizonDayModel" to linkedMapOf(
+                "dayKey" to curDayKey,
+                "verifiedSlots" to (slotsByDayMap[curDayKey] ?: 0),
+                "studyMin" to (daySummary?.studyMin ?: 0),
+                "aiMin" to (daySummary?.aiMin ?: 0),
+                "greyMin" to (daySummary?.effectiveGreyZoneMin ?: 0),
+                "entMin" to (daySummary?.entertainmentMin ?: 0),
+                "focusLine" to dayJournal.focusLine,
+                "energyScore" to dayJournal.energyScore,
+                "summaryLine" to dayJournal.summaryLine,
+            ),
         )
         return AnchorJson.encode(state)
     }
@@ -512,7 +656,133 @@ class MainActivity : Activity() {
     inner class YumaoJsBridge {
         @JavascriptInterface
         fun requestInitialState() {
-            main.post { pushStateToWebView() }
+            main.post { pushStateToWebView(force = true) }
+        }
+
+        @JavascriptInterface
+        fun openSanctuaryNow() {
+            main.post { FocusSanctuaryActivity.launchManual(this@MainActivity) }
+        }
+
+        @JavascriptInterface
+        fun setSanctuaryMode(modeCode: String) {
+            main.post {
+                val m = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryEnforcementMode.fromCode(modeCode)
+                YumaoPrefs.setSanctuaryMode(this@MainActivity, m)
+                if (m != io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryEnforcementMode.OFF) {
+                    YumaoPrefs.setSanctuaryTrialPausedForMinutes(this@MainActivity, 0)
+                }
+                Toast.makeText(this@MainActivity, "时之轮圣殿模式已切换：${m.label}", Toast.LENGTH_SHORT).show()
+                pushStateToWebView(force = true)
+            }
+        }
+
+        @JavascriptInterface
+        fun selectHorizonScope(jsonStr: String) {
+            main.post {
+                val m = AnchorJson.parse(jsonStr) as? Map<*, *> ?: return@post
+                val todayLocal = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HierarchicalHorizonEngine.parseDayOrToday(YumaoDb.todayKey())
+                val curM = selectedHorizonMonth.ifBlank { YumaoDb.todayKey().take(7) }
+                val curW = selectedHorizonWeek.ifBlank {
+                    io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HierarchicalHorizonEngine.isoWeekKey(todayLocal)
+                }
+                val curD = selectedHorizonDay.ifBlank { YumaoDb.todayKey() }
+                (m["monthKey"] as? String)?.trim()?.takeIf { it.isNotEmpty() }?.let { selectedHorizonMonth = it }
+                (m["weekKey"] as? String)?.trim()?.takeIf { it.isNotEmpty() }?.let { selectedHorizonWeek = it }
+                (m["dayKey"] as? String)?.trim()?.takeIf { it.isNotEmpty() }?.let { selectedHorizonDay = it }
+                val sm = (m["shiftMonth"] as? Number)?.toLong() ?: 0L
+                if (sm != 0L) {
+                    selectedHorizonMonth = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HierarchicalHorizonEngine.shiftMonthKey(curM, sm, todayLocal)
+                }
+                val sw = (m["shiftWeek"] as? Number)?.toLong() ?: 0L
+                if (sw != 0L) {
+                    selectedHorizonWeek = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HierarchicalHorizonEngine.shiftWeekKey(curW, sw, todayLocal)
+                }
+                val sd = (m["shiftDay"] as? Number)?.toLong() ?: 0L
+                if (sd != 0L) {
+                    selectedHorizonDay = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HierarchicalHorizonEngine.parseDayOrToday(curD, todayLocal).plusDays(sd).toString()
+                }
+                pushStateToWebView(force = true)
+            }
+        }
+
+        @JavascriptInterface
+        fun updateQuarterGoal(jsonStr: String) {
+            main.post {
+                val m = AnchorJson.parse(jsonStr) as? Map<*, *> ?: return@post
+                val op = (m["op"] as? String).orEmpty()
+                val cur = YumaoPrefs.quarterGoals(this@MainActivity).toMutableList()
+                if (op == "toggle") {
+                    val targetId = (m["id"] as? String).orEmpty()
+                    val next = cur.map { if (it.id == targetId) it.copy(done = !it.done) else it }
+                    YumaoPrefs.saveQuarterGoals(this@MainActivity, next)
+                } else if (op == "add") {
+                    val title = (m["title"] as? String).orEmpty().trim()
+                    if (title.isNotEmpty()) {
+                        cur.add(
+                            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.QuarterGoalItem(
+                                id = "qg_${System.currentTimeMillis()}",
+                                quarter = ((m["quarter"] as? Number)?.toInt() ?: 4).coerceIn(1, 4),
+                                title = title,
+                                metricNote = (m["metricNote"] as? String).orEmpty().trim(),
+                                done = false,
+                            ),
+                        )
+                        YumaoPrefs.saveQuarterGoals(this@MainActivity, cur)
+                    }
+                }
+                pushStateToWebView(force = true)
+            }
+        }
+
+        @JavascriptInterface
+        fun updateWeekPlan(jsonStr: String) {
+            main.post {
+                val m = AnchorJson.parse(jsonStr) as? Map<*, *> ?: return@post
+                val wk = (m["weekKey"] as? String).orEmpty().trim().ifBlank {
+                    selectedHorizonWeek.ifBlank {
+                        io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HierarchicalHorizonEngine.isoWeekKey(
+                            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HierarchicalHorizonEngine.parseDayOrToday(YumaoDb.todayKey()),
+                        )
+                    }
+                }
+                val cur = YumaoPrefs.weekPlanFor(this@MainActivity, wk)
+                    ?: io.github.ccch1mneyyy.dsh_app.fish.anchor.core.WeekPlanRecord(weekKey = wk)
+                val dayKey = (m["dayKey"] as? String).orEmpty().trim()
+                val updated = if (dayKey.isNotEmpty()) {
+                    val nextNotes = cur.dayNotes.toMutableMap()
+                    val txt = (m["dayNote"] as? String).orEmpty().trim()
+                    if (txt.isEmpty()) nextNotes.remove(dayKey) else nextNotes[dayKey] = txt
+                    cur.copy(dayNotes = nextNotes)
+                } else {
+                    cur.copy(
+                        focusOneThing = (m["focusOneThing"] as? String ?: cur.focusOneThing).trim(),
+                        reviewWin = (m["reviewWin"] as? String ?: cur.reviewWin).trim(),
+                        reviewBlocker = (m["reviewBlocker"] as? String ?: cur.reviewBlocker).trim(),
+                    )
+                }
+                YumaoPrefs.saveWeekPlan(this@MainActivity, updated)
+                pushStateToWebView(force = true)
+            }
+        }
+
+        @JavascriptInterface
+        fun saveDayJournal(jsonStr: String) {
+            main.post {
+                val m = AnchorJson.parse(jsonStr) as? Map<*, *> ?: return@post
+                val dk = (m["dayKey"] as? String).orEmpty().trim().ifBlank { selectedHorizonDay.ifBlank { YumaoDb.todayKey() } }
+                YumaoPrefs.saveDayJournal(
+                    this@MainActivity,
+                    io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayJournalNote(
+                        dayKey = dk,
+                        focusLine = (m["focusLine"] as? String).orEmpty().trim(),
+                        energyScore = ((m["energyScore"] as? Number)?.toInt() ?: 3).coerceIn(1, 5),
+                        summaryLine = (m["summaryLine"] as? String).orEmpty().trim(),
+                    ),
+                )
+                Toast.makeText(this@MainActivity, "✓ 已保存 $dk 日记复盘", Toast.LENGTH_SHORT).show()
+                pushStateToWebView(force = true)
+            }
         }
 
         @JavascriptInterface

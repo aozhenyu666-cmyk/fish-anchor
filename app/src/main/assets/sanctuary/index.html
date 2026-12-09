@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>时之轮 · 正向锁机圣殿</title>
+  <link rel="stylesheet" href="sanctuary.css" />
+</head>
+<body>
+  <div class="sanctuary-shell">
+    <!-- Top Telemetry & Live Pill -->
+    <header class="top-bar">
+      <button id="livePillBtn" class="live-pill" type="button" onclick="onTapLivePill()">
+        <span id="liveDot" class="live-dot"></span>
+        <span id="livePillText">Gemini Live 检测中</span>
+      </button>
+      <div class="top-actions">
+        <span id="modeBadge" class="mode-badge">柔和试做</span>
+        <button id="trialPauseBtn" class="ghost-mini-btn" type="button" onclick="onTapTrialPause()">试做暂停15m</button>
+      </div>
+    </header>
+
+    <!-- Mandatory Takeover Banner (shown when S1/S2/S3 not cleared) -->
+    <section id="takeoverBanner" class="takeover-banner hidden">
+      <div class="takeover-title">主动强接管未核销 · 不可划走绕过</div>
+      <div id="takeoverReason" class="takeover-reason">请拨动时之轮开跑 10 分钟，或完成下方 1 张低阻力破冰卡。</div>
+    </section>
+
+    <!-- Kinetic Wheel of Time Canvas -->
+    <section class="wheel-stage porcelain-card">
+      <div class="wheel-head">
+        <div>
+          <div class="eyebrow">WHEEL OF TIME · 时之轮正向入口</div>
+          <div id="focusAnchorLabel" class="focus-anchor">12字焦点加载中...</div>
+        </div>
+        <button class="chip-btn" type="button" onclick="onReturnCockpit()">进主台</button>
+      </div>
+
+      <div class="wheel-canvas-wrap">
+        <canvas id="wheelCanvas" width="560" height="560"></canvas>
+        <div class="wheel-center-overlay">
+          <div id="wheelModeTag" class="wheel-tag">拨转定槽</div>
+          <div id="wheelDigits" class="wheel-digits">10<span class="unit">m</span></div>
+          <div id="wheelSubHint" class="wheel-subhint">指尖顺时针拨环 · 低阻起手</div>
+        </div>
+      </div>
+
+      <div class="preset-row">
+        <button class="preset-chip" data-min="10" type="button" onclick="selectWheelMinutes(10)">10m 起手</button>
+        <button class="preset-chip" data-min="15" type="button" onclick="selectWheelMinutes(15)">15m 标准</button>
+        <button class="preset-chip" data-min="20" type="button" onclick="selectWheelMinutes(20)">20m 推进</button>
+        <button class="preset-chip" data-min="25" type="button" onclick="selectWheelMinutes(25)">25m 深度</button>
+      </div>
+    </section>
+
+    <!-- Random Anti-Repeat Spotlight Card -->
+    <section class="spotlight-card porcelain-card" id="spotlightCard">
+      <div class="spotlight-head">
+        <span id="cardBadge" class="card-badge">转动时之轮</span>
+        <button id="shuffleCardBtn" class="shuffle-btn" type="button" onclick="onShuffleSpotlight()">换一张随机焦点 ↻</button>
+      </div>
+      <div id="cardTitle" class="card-title">拨动时之轮 · 先转 10 分钟</div>
+      <div id="cardSubtitle" class="card-subtitle">先物理启动 10 分钟，绝不在静止期消耗意志力。</div>
+
+      <!-- Optional 1-tap Quiz Choices -->
+      <div id="quizBox" class="quiz-box hidden"></div>
+
+      <!-- Optional 1-sentence Micro Capture -->
+      <div id="thoughtBox" class="thought-box hidden">
+        <input id="thoughtInput" class="thought-input" type="text" maxlength="120" placeholder="写 4~20 字碎碎念（立刻 +1m 余额并放行）" />
+      </div>
+
+      <button id="primaryActionBtn" class="primary-cta" type="button" onclick="onPrimaryCardAction()">转动开跑 10m</button>
+    </section>
+
+    <!-- Allowed Safe Portal App Dock -->
+    <section class="dock-card porcelain-card">
+      <div class="dock-head">
+        <span class="eyebrow">ALLOWED PORTAL · 圣殿直通白名单入口</span>
+        <span id="bankStatText" class="bank-stat">放风 0m · 今日 0/25 槽</span>
+      </div>
+      <div id="safeAppGrid" class="app-grid"></div>
+    </section>
+  </div>
+
+  <div id="toastBar" class="toast-bar hidden"></div>
+  <script src="sanctuary.js"></script>
+</body>
+</html>

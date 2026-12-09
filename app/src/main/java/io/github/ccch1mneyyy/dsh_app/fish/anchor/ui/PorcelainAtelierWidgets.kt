@@ -38,6 +38,7 @@ import kotlin.math.sin
 class NoPasteEditText(context: Context) : EditText(context) {
     private var suppressWatcher = false
     private var lastClipboardWarnMs = 0L
+    private var lastClipboardCheckMs = 0L
 
     init {
         isLongClickable = true
@@ -57,12 +58,17 @@ class NoPasteEditText(context: Context) : EditText(context) {
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
 
             override fun afterTextChanged(s: Editable?) {
-                if (suppressWatcher || s == null || insertLen < 6) return
+                // V16.0.0 零卡顿防打断：正常拼音/豆包语音/短词组(<12字)绝对零 Binder 读取剪贴板，且 1.5s 节流
+                if (suppressWatcher || s == null || insertLen < 12) return
+                val now = System.currentTimeMillis()
+                if (now - lastClipboardCheckMs < 1_500L) return
+                lastClipboardCheckMs = now
+
                 val inserted = runCatching {
                     val end = (insertStart + insertLen).coerceAtMost(s.length)
                     if (insertStart in 0..end) s.substring(insertStart, end) else ""
                 }.getOrDefault("")
-                if (inserted.length < 6) return
+                if (inserted.length < 12) return
                 val clipText = runCatching {
                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                     cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()

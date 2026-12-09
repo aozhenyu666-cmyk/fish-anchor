@@ -146,6 +146,14 @@
             android:launchMode="singleTask"
             android:showOnLockScreen="true" />
 
+        <activity
+            android:name=".ui.FocusSanctuaryActivity"
+            android:excludeFromRecents="false"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:showOnLockScreen="true"
+            android:windowSoftInputMode="adjustResize" />
+
         <service
             android:name=".service.MicroBlockService"
             android:exported="false"

@@ -132,10 +132,16 @@ class AnchorA11yService : AccessibilityService() {
         val pkg = event?.packageName?.toString()?.trim().orEmpty()
         val evtType = event?.eventType ?: 0
 
-        // Fast-drop non-Gemini/SystemUI TYPE_WINDOW_CONTENT_CHANGED in 0ms to eliminate 95% Binder/CPU churn on OriginOS
+        // Fast-drop non-Gemini/SystemUI TYPE_WINDOW_CONTENT_CHANGED (and TYPE_WINDOWS_CHANGED during IME lock) to kill lag
         if (evtType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED &&
             pkg !in ProtectedAppPolicy.GEMINI_PACKAGES &&
             pkg != "com.android.systemui"
+        ) {
+            return
+        }
+        if (evtType == AccessibilityEvent.TYPE_WINDOWS_CHANGED &&
+            pkg !in ProtectedAppPolicy.GEMINI_PACKAGES &&
+            WindowOverlayGuard.isGuardLockShowing()
         ) {
             return
         }
@@ -145,7 +151,7 @@ class AnchorA11yService : AccessibilityService() {
         refreshDynamicImesIfNeeded(app, force = false)
 
         // Never let our own overlays overwrite latestFrontPackage when own Activity isn't resumed
-        if (pkg == app.packageName && !ownUiResumed) {
+        if (pkg == app.packageName && !ownUiResumed && !sanctuaryResumed) {
             return
         }
 
@@ -264,6 +270,77 @@ class AnchorA11yService : AccessibilityService() {
             }
         }
 
+        val anyOwnUiActive = ownUiResumed || sanctuaryResumed ||
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.isShowing
+        val sanctuaryMode = YumaoPrefs.sanctuaryMode(app)
+        val sanctuaryPaused = YumaoPrefs.isSanctuaryTrialPaused(app, nowWall)
+        val mandatoryPending = YumaoPrefs.mandatoryTakeoverPending(app)
+        val escStage = YumaoPrefs.escalationStage(app)
+        val isSystemCoreOrPhone = front in ProtectedAppPolicy.SYSTEM_CORE_PACKAGES ||
+            front in ProtectedAppPolicy.PHONE_AND_SMS_PACKAGES ||
+            front in ProtectedAppPolicy.MEDIA_AND_VERIFY_PACKAGES
+        val defensiveLockNow = EntertainmentFreezeController.evaluateCurrentDefensiveLock(app).shouldKeepLocked
+        val frontInBlacklist = front in YumaoPrefs.blacklistPackages(app)
+        val frontIsSafeOrStudy = front in YumaoPrefs.studyToolPackages(app) ||
+            front in YumaoPrefs.lifeUtilityPackages(app) ||
+            front in YumaoPrefs.extraSafePackages(app) ||
+            isSystemCoreOrPhone ||
+            front in detectedHomes ||
+            (YumaoPrefs.activeBreakPkg(app) == front && nowWall < YumaoPrefs.tempUnfreezeUntilWallMs(app))
+        val surfaceVerdict = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SurfaceArbitratorEngine.evaluate(
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SurfaceArbitrationInput(
+                frontPackage = front,
+                ownAppPackage = app.packageName,
+                ownUiResumed = ownUiResumed,
+                sanctuaryResumed = sanctuaryResumed || io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.isShowing,
+                proactivePopupShowing = false,
+                liveEnforcerShowing = LiveEnforcerGateActivity.isShowing,
+                overlayGuardShowing = WindowOverlayGuard.isGuardLockShowing(),
+                isImePackage = isDynamicImePackage(front),
+                isSystemEssential = isSystemCoreOrPhone,
+                isGeminiOrHelper = front in ProtectedAppPolicy.GEMINI_PACKAGES ||
+                    ProtectedAppPolicy.isGeminiOrHelperPackage(front, detectedGeminiHelperPackages),
+                isSafeOrWhitelisted = frontIsSafeOrStudy,
+                isBlacklistedOrOutsidePortal = (defensiveLockNow || wartime || dayPhase == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayPhase.BEDTIME_SHIELD) &&
+                    (frontInBlacklist || (sanctuaryMode == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryEnforcementMode.STRICT_PORTAL && !frontIsSafeOrStudy)),
+                sanctuaryMode = sanctuaryMode,
+                sanctuaryTrialPaused = sanctuaryPaused,
+                mandatoryTakeoverPending = mandatoryPending,
+                escalationStage = escStage,
+                liveRequiredMissing = !rawLiveOn && YumaoPrefs.companionEnforced(app),
+            ),
+        )
+        if (surfaceVerdict.surface == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ArbitratedSurfaceKind.SUPPRESS_OWN_UI) {
+            if (WindowOverlayGuard.isGuardLockShowing()) {
+                WindowOverlayGuard.dismissGuardLockOverlays()
+            }
+            return
+        }
+        if (surfaceVerdict.surface == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ArbitratedSurfaceKind.SANCTUARY_MANDATORY_TAKEOVER) {
+            if (nowWall - lastGateLaunchWallMs >= 1_400L) {
+                lastGateLaunchWallMs = nowWall
+                WindowOverlayGuard.dismissGuardLockOverlays()
+                io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.launchMandatoryTakeover(
+                    context = app,
+                    stageLevel = escStage.coerceAtLeast(1),
+                    reason = surfaceVerdict.reason,
+                )
+            }
+            return
+        }
+        if (surfaceVerdict.surface == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ArbitratedSurfaceKind.SANCTUARY_PORTAL_PULLBACK) {
+            if (nowWall - lastGateLaunchWallMs >= 1_400L) {
+                lastGateLaunchWallMs = nowWall
+                runCatching { performGlobalAction(GLOBAL_ACTION_HOME) }
+                io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.launchPortalPullback(
+                    context = app,
+                    blockedPkg = front,
+                    reason = surfaceVerdict.reason,
+                )
+            }
+            return
+        }
+
         // V14 Hard Full-Screen Live Presence Enforcer (runs before regular tier shortcuts so WeChat/Study/Home cannot leak!)
         val offlineSecNow = if (!rawLiveOn && firstOfflineWallMs > 0L && nowWall >= firstOfflineWallMs) {
             ((nowWall - firstOfflineWallMs) / 1000L).toInt()
@@ -278,7 +355,7 @@ class AnchorA11yService : AccessibilityService() {
             LiveGateContext(
                 frontPackage = front,
                 ownPackage = app.packageName,
-                ownUiResumed = ownUiResumed,
+                ownUiResumed = anyOwnUiActive,
                 gateActivityActive = LiveEnforcerGateActivity.isShowing,
                 config = enforcerCfg,
                 liveHardwareOnline = rawLiveOn,
@@ -1139,6 +1216,7 @@ class AnchorA11yService : AccessibilityService() {
     companion object {
         @Volatile var instance: AnchorA11yService? = null
         @Volatile var ownUiResumed: Boolean = false
+        @Volatile var sanctuaryResumed: Boolean = false
         @Volatile var latestFrontPackage: String? = null
         @Volatile var latestShareChipActive: Boolean = false
         @Volatile var latestGeminiFloatingLive: Boolean = false

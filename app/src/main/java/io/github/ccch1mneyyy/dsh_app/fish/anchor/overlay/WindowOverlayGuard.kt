@@ -686,10 +686,7 @@ object WindowOverlayGuard {
                 PixelFormat.TRANSLUCENT,
             ).apply {
                 softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
-                if (Build.VERSION.SDK_INT >= 31) {
-                    flags = flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
-                    runCatching { blurBehindRadius = 32 }
-                }
+                // V16.0.0 性能手术：已移除全屏窗口背景模糊渲染，彻底消除键盘弹出掉帧
             }
 
             val backdrop = object : FrameLayout(ctx) {
@@ -770,10 +767,7 @@ object WindowOverlayGuard {
                 PixelFormat.TRANSLUCENT,
             ).apply {
                 softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
-                if (Build.VERSION.SDK_INT >= 31) {
-                    flags = flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
-                    runCatching { blurBehindRadius = 24 }
-                }
+                // V16.0.0 性能手术：已移除全屏窗口背景模糊渲染，保障输入法零掉帧弹出
             }
 
             val backdrop = FrameLayout(ctx).apply {

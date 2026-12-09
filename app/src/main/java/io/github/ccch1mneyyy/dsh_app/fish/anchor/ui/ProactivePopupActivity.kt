@@ -526,6 +526,7 @@ class ProactivePopupActivity : Activity() {
         )
         YumaoPrefs.setUnansweredPopupStreak(this, 0)
         YumaoPrefs.setLastPopupDispatchedWallMs(this, 0L)
+        YumaoPrefs.setMandatoryTakeoverPending(this, false)
         YumaoPrefs.clearEscalationState(this, now)
         RefreezeAlarmReceiver.cancelEscalationTick(this)
         if (escalationStageLevel > 0 || YumaoPrefs.microBlockEndWallMs(this) <= now) {
@@ -1158,7 +1159,7 @@ class ProactivePopupActivity : Activity() {
                 EntertainmentFreezeController.freezeBlacklist(this, "popup_escape_streak_${outcome.nextStreak}")
             }
             YumaoDb.get(this).saveMemory(
-                kind = "fragment",
+                kind = "system_audit",
                 title = "⚠️ ${outcome.tier.label} (${card.title})",
                 content = outcome.bannerMessage,
             )
@@ -1171,6 +1172,22 @@ class ProactivePopupActivity : Activity() {
                 bankDeltaMin = -outcome.breakBankPenaltyMin,
                 verdictText = outcome.bannerMessage,
             )
+            if (escalationStageLevel >= 1) {
+                // V16.0.0 封堵 S1/S2/S3 划走绕过：强接管阶段未核销前划入后台，立刻标记待核销并在 360ms 后拉回时之轮圣殿
+                YumaoPrefs.setMandatoryTakeoverPending(this, true)
+                val appCtx = applicationContext ?: this
+                val stage = escalationStageLevel
+                val cardTitle = card.title
+                window?.decorView?.postDelayed({
+                    if (!YumaoPrefs.mandatoryTakeoverPending(appCtx)) return@postDelayed
+                    if (io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorA11yService.ownUiResumed || FocusSanctuaryActivity.isShowing) return@postDelayed
+                    FocusSanctuaryActivity.launchMandatoryTakeover(
+                        context = appCtx,
+                        stageLevel = stage,
+                        reason = "S$stage 主动接管未核销（$cardTitle）：不可直接划走，请点1次进入 10m 起手",
+                    )
+                }, 360L)
+            }
             RefreezeAlarmReceiver.scheduleNextProactivePopup(this, overrideDelayMin = outcome.retryDelayMin)
         }
     }

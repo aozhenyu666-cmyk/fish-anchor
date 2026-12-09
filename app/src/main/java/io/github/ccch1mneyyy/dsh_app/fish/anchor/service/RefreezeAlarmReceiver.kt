@@ -526,16 +526,26 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                     }
                 }, "YumaoEscAmStart").apply { isDaemon = true }.start()
             }
+            YumaoPrefs.setMandatoryTakeoverPending(app, true)
             Handler(Looper.getMainLooper()).post {
-                val idleModeLaunch = !io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.LiveEnforcerGateActivity.isShowing
-                if (idleModeLaunch) {
-                    io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.LiveEnforcerGateActivity.launchIdleIcebreaker(
+                val mode = YumaoPrefs.sanctuaryMode(app)
+                if (mode != io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryEnforcementMode.OFF) {
+                    io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.launchMandatoryTakeover(
                         context = app,
                         stageLevel = stageLevel,
                         reason = reason,
                     )
                 } else {
-                    runCatching { app.startActivity(popIntent) }
+                    val idleModeLaunch = !io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.LiveEnforcerGateActivity.isShowing
+                    if (idleModeLaunch) {
+                        io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.LiveEnforcerGateActivity.launchIdleIcebreaker(
+                            context = app,
+                            stageLevel = stageLevel,
+                            reason = reason,
+                        )
+                    } else {
+                        runCatching { app.startActivity(popIntent) }
+                    }
                 }
             }
         }

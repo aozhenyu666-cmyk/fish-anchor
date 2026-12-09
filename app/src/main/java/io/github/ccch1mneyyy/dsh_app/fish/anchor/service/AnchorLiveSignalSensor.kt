@@ -108,8 +108,42 @@ object AnchorLiveSignalSensor {
     @Volatile private var lastUrgentProbeMs: Long = 0L
     @Volatile private var lastMediaPlayingObserved: Boolean = false
     @Volatile private var mediaPausedAtWallMs: Long = 0L
+    @Volatile private var cachedSnapshot: HardwareLiveSignals? = null
+    @Volatile private var cachedSnapshotWallMs: Long = 0L
+    private val cacheRefreshInFlight = AtomicBoolean(false)
 
     fun mediaPausedAtMs(): Long = mediaPausedAtWallMs
+
+    /**
+     * V16.0.0 零主线程卡顿快速采集：
+     * 1.5s 内直接返回内存快照，过期则在后台线程异步刷新（AudioManager/CameraManager/DisplayManager IPC 绝不卡顿主线程/输入法）。
+     */
+    fun collectCachedFast(context: Context): HardwareLiveSignals {
+        val now = System.currentTimeMillis()
+        val snap = cachedSnapshot
+        if (snap != null && (now - cachedSnapshotWallMs) <= 1_500L) {
+            return snap
+        }
+        if (snap != null) {
+            if (cacheRefreshInFlight.compareAndSet(false, true)) {
+                val app = context.applicationContext ?: context
+                shizukuExec.execute {
+                    try {
+                        val fresh = collectSync(app)
+                        cachedSnapshot = fresh
+                        cachedSnapshotWallMs = System.currentTimeMillis()
+                    } finally {
+                        cacheRefreshInFlight.set(false)
+                    }
+                }
+            }
+            return snap
+        }
+        val first = collectSync(context)
+        cachedSnapshot = first
+        cachedSnapshotWallMs = System.currentTimeMillis()
+        return first
+    }
 
     fun triggerUrgentProbe(context: Context) {
         val now = System.currentTimeMillis()

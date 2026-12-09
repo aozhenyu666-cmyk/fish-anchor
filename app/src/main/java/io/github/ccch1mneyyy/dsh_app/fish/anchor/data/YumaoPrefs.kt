@@ -1476,4 +1476,122 @@ object YumaoPrefs {
     fun setLastCleanupDoneVersion(context: Context, ver: Int) {
         prefs(context).edit().putInt("v15_cleanup_version", ver).apply()
     }
+
+    // ==================== V16.0.0 时之轮圣殿 + 防划走强接管 + 四层逐级规划 ====================
+
+    fun sanctuaryMode(
+        context: Context,
+    ): io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryEnforcementMode {
+        val raw = prefs(context).getString("v16_sanctuary_mode", null)
+        return io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryEnforcementMode.fromCode(raw)
+    }
+
+    fun setSanctuaryMode(
+        context: Context,
+        mode: io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryEnforcementMode,
+    ) {
+        prefs(context).edit().putString("v16_sanctuary_mode", mode.code).apply()
+    }
+
+    fun sanctuaryTrialPausedUntilWallMs(context: Context): Long =
+        prefs(context).getLong("v16_sanctuary_trial_paused_until_ms", 0L)
+
+    fun setSanctuaryTrialPausedForMinutes(
+        context: Context,
+        minutes: Int,
+        nowMs: Long = System.currentTimeMillis(),
+    ) {
+        val until = if (minutes <= 0) 0L else nowMs + minutes * 60_000L
+        prefs(context).edit().putLong("v16_sanctuary_trial_paused_until_ms", until).apply()
+    }
+
+    fun isSanctuaryTrialPaused(context: Context, nowMs: Long = System.currentTimeMillis()): Boolean =
+        sanctuaryTrialPausedUntilWallMs(context) > nowMs
+
+    fun mandatoryTakeoverPending(context: Context): Boolean =
+        prefs(context).getBoolean("v16_mandatory_takeover_pending", false)
+
+    fun setMandatoryTakeoverPending(context: Context, pending: Boolean) {
+        prefs(context).edit().putBoolean("v16_mandatory_takeover_pending", pending).apply()
+    }
+
+    fun recentSanctuaryCardCodes(context: Context): List<String> {
+        val raw = prefs(context).getString("v16_recent_sanctuary_cards", "").orEmpty()
+        return raw.split(',').map { it.trim() }.filter { it.isNotEmpty() }.takeLast(4)
+    }
+
+    fun pushRecentSanctuaryCardCode(context: Context, code: String) {
+        val next = (recentSanctuaryCardCodes(context) + code.trim()).filter { it.isNotEmpty() }.takeLast(4)
+        prefs(context).edit().putString("v16_recent_sanctuary_cards", next.joinToString(",")).apply()
+    }
+
+    fun quarterGoals(
+        context: Context,
+    ): List<io.github.ccch1mneyyy.dsh_app.fish.anchor.core.QuarterGoalItem> {
+        val raw = prefs(context).getString("v16_quarter_goals_json", null)
+        return io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HierarchicalHorizonEngine.decodeQuarterGoals(raw)
+    }
+
+    fun saveQuarterGoals(
+        context: Context,
+        list: List<io.github.ccch1mneyyy.dsh_app.fish.anchor.core.QuarterGoalItem>,
+    ) {
+        val encoded = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HierarchicalHorizonEngine.encodeQuarterGoals(list)
+        prefs(context).edit().putString("v16_quarter_goals_json", encoded).apply()
+    }
+
+    fun allWeekPlans(
+        context: Context,
+    ): Map<String, io.github.ccch1mneyyy.dsh_app.fish.anchor.core.WeekPlanRecord> {
+        val raw = prefs(context).getString("v16_week_plans_json", null)
+        return io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HierarchicalHorizonEngine.decodeWeekPlans(raw)
+    }
+
+    fun weekPlanFor(
+        context: Context,
+        weekKey: String,
+    ): io.github.ccch1mneyyy.dsh_app.fish.anchor.core.WeekPlanRecord? = allWeekPlans(context)[weekKey]
+
+    fun saveWeekPlan(
+        context: Context,
+        record: io.github.ccch1mneyyy.dsh_app.fish.anchor.core.WeekPlanRecord,
+    ) {
+        val map = allWeekPlans(context).toMutableMap()
+        map[record.weekKey] = record
+        // 最多保留最近 40 周，避免 prefs 膨胀
+        val trimmed = if (map.size > 40) {
+            map.keys.sorted().takeLast(40).associateWith { map[it]!! }
+        } else {
+            map
+        }
+        val encoded = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HierarchicalHorizonEngine.encodeWeekPlans(trimmed)
+        prefs(context).edit().putString("v16_week_plans_json", encoded).apply()
+    }
+
+    fun allDayJournals(
+        context: Context,
+    ): Map<String, io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayJournalNote> {
+        val raw = prefs(context).getString("v16_day_journals_json", null)
+        return io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HierarchicalHorizonEngine.decodeDayJournals(raw)
+    }
+
+    fun dayJournalFor(
+        context: Context,
+        dayKey: String,
+    ): io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayJournalNote? = allDayJournals(context)[dayKey]
+
+    fun saveDayJournal(
+        context: Context,
+        note: io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayJournalNote,
+    ) {
+        val map = allDayJournals(context).toMutableMap()
+        map[note.dayKey] = note
+        val trimmed = if (map.size > 90) {
+            map.keys.sorted().takeLast(90).associateWith { map[it]!! }
+        } else {
+            map
+        }
+        val encoded = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HierarchicalHorizonEngine.encodeDayJournals(trimmed)
+        prefs(context).edit().putString("v16_day_journals_json", encoded).apply()
+    }
 }

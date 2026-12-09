@@ -921,3 +921,163 @@ details.fold-day summary::-webkit-details-marker {
   font-size: 11.5px;
   border-radius: 11px;
 }
+
+/* ==================== V16 4-Layer Progressive Convergence Horizon & Sanctuary Controls ==================== */
+.horizon-breadcrumb {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.crumb-pill {
+  border: 1px solid #DCE2EC;
+  background: var(--surface-soft);
+  color: var(--ink-2);
+  border-radius: 999px;
+  padding: 6px 12px;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.crumb-pill.active {
+  background: var(--ink);
+  color: #FFFFFF;
+  border-color: var(--ink);
+}
+
+.quarter-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.quarter-card {
+  background: var(--surface-soft);
+  border: 1px solid #E4E9F2;
+  border-radius: 14px;
+  padding: 10px 11px;
+}
+
+.quarter-badge {
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 800;
+  color: #2F5AF6;
+  background: rgba(47, 90, 246, 0.1);
+  border-radius: 999px;
+  padding: 2px 7px;
+}
+
+.cal-grid-7 {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 5px;
+  margin-top: 10px;
+}
+
+.cal-head-cell {
+  text-align: center;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--ink-muted);
+  padding: 3px 0;
+}
+
+.cal-cell {
+  border: 1px solid #E5EAF3;
+  background: var(--surface-soft);
+  border-radius: 10px;
+  padding: 6px 3px;
+  text-align: center;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.cal-cell.outside {
+  opacity: 0.36;
+}
+
+.cal-cell.today {
+  border-color: #2F5AF6;
+  background: rgba(47, 90, 246, 0.08);
+}
+
+.cal-cell.selected {
+  background: var(--ink);
+  color: #FFFFFF;
+  border-color: var(--ink);
+}
+
+.cal-num {
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.cal-dot {
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #0D8A6A;
+}
+
+.cal-cell.selected .cal-dot {
+  color: #8CF0D1;
+}
+
+.week-cols {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.week-col-card {
+  background: var(--surface-soft);
+  border: 1px solid #E2E7F0;
+  border-radius: 14px;
+  padding: 10px 11px;
+  cursor: pointer;
+}
+
+.week-col-card.today {
+  border-color: #2F5AF6;
+  background: #F4F7FF;
+}
+
+.svg-chart-wrap {
+  width: 100%;
+  margin-top: 10px;
+  background: var(--surface-soft);
+  border-radius: 14px;
+  padding: 8px 6px 4px;
+  border: 1px solid #E5EAF2;
+}
+
+.mood-pills {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.mood-pill {
+  flex: 1;
+  border: 1px solid #DCE2EC;
+  background: var(--surface-soft);
+  border-radius: 10px;
+  padding: 7px 4px;
+  font-size: 11.5px;
+  font-weight: 700;
+  text-align: center;
+  cursor: pointer;
+}
+
+.mood-pill.active {
+  background: var(--ink);
+  color: #FFFFFF;
+  border-color: var(--ink);
+}

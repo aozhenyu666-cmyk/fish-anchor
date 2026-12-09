@@ -1,11 +1,13 @@
 (function () {
   var currentTab = "now";
-  var activeSubpage = ""; // "" | "lego" | "horizon" | "departments" | "dispatcher" | "history"
+  var activeSubpage = ""; // "" | "lego" | "horizon" | "horizon_year" | "horizon_month" | "horizon_week" | "horizon_day" | "departments" | "dispatcher" | "history"
   var deckIndex = 0;
-  var horizonView = "tracks"; // "year" | "tracks" | "heatmap"
+  var horizonView = "week"; // "year" | "month" | "week" | "day" | "tracks" | "heatmap"
   var historyRange = "today"; // "today" | "7d"
   var historyCat = "all"; // "all" | "slice" | "gemini" | "audit"
   var brickCatFilter = "all";
+  var pendingRenderAfterInput = false;
+  var lastRenderedDigest = "";
 
   var lastState = {
     heroScore: 68,
@@ -127,6 +129,11 @@
   function closeSheet() {
     var el = document.getElementById("sheet-backdrop");
     if (el) el.classList.add("hidden");
+    if (pendingRenderAfterInput) {
+      pendingRenderAfterInput = false;
+      lastRenderedDigest = "";
+      render();
+    }
   }
 
   function openSheet(html) {
@@ -340,27 +347,27 @@
     html.push('<div class="tile-sub" style="color:#2457D6;font-weight:700;">拼积木 / 咨询调槽 →</div>');
     html.push("</article>");
 
-    // Tile 3: Year-Month-NextTodo Long Horizon Track (Subpage)
+    // Tile 3: 4-Layer Progressive Convergence Horizon (Year -> Month -> Week -> Day)
     var pName = primaryTrack ? primaryTrack.title : "行测+申论+求职总轨";
-    var pBadge = primaryTrack && primaryTrack.forecast ? primaryTrack.forecast.statusLabel : "实证追踪";
+    var hwModel = s.horizonWeekModel || {};
+    var hwLabel = hwModel.weekKey ? (hwModel.weekKey + " · " + (hwModel.totalVerifiedSlots || 0) + "槽") : "本周推进";
     var pPct = primaryTrack ? primaryTrack.progressPct : 0;
-    var readyTitle = primaryTrack && primaryTrack.readyMilestoneTitle ? primaryTrack.readyMilestoneTitle : "点进查看 NextTodo 节点";
     html.push('<article class="tile-card" data-act="goHorizon">');
-    html.push('<div class="row-between"><span class="tile-title">长期推进轨</span><span class="pill pill-sage">' + esc(pBadge) + "</span></div>");
-    html.push('<div><div class="tile-metric">' + pPct + '<small>%</small></div><div class="tile-sub">' + esc(pName) + " · " + esc(readyTitle) + "</div></div>");
-    html.push('<div class="tile-sub" style="color:#2457D6;font-weight:700;">年-月热力图与断点 →</div>');
+    html.push('<div class="row-between"><span class="tile-title">四层收敛规划</span><span class="pill pill-sage">' + esc(hwLabel) + "</span></div>");
+    html.push('<div><div class="tile-metric">' + pPct + '<small>%</small></div><div class="tile-sub">' + esc(hwModel.focusOneThing || pName) + "</div></div>");
+    html.push('<div class="tile-sub" style="color:#2457D6;font-weight:700;">年 › 月 › 周 › 日 逐级收敛 →</div>');
     html.push("</article>");
 
-    // Tile 4: Four Departments + 3s Smart Import
+    // Tile 4: Four Departments + 3s Smart Import + Sanctuary Wheel Entry
     var r72Count = (s.realTasks72h || []).length;
     var fragCount = (s.pureFragments || []).length;
     html.push('<article class="tile-card">');
-    html.push('<div class="row-between"><span class="tile-title">四部与导入</span><span class="pill pill-neutral">72h=' + r72Count + "</span></div>");
+    html.push('<div class="row-between"><span class="tile-title">四部与时之轮</span><span class="pill pill-neutral">72h=' + r72Count + "</span></div>");
     html.push('<div class="micro-grid">');
     html.push('<button type="button" class="micro-chip" data-act="goDepartments">四大部门</button>');
     html.push('<button type="button" class="micro-chip" data-act="openSmartImport">3秒导入</button>');
     html.push('<button type="button" class="micro-chip" data-act="openAddFragment">+碎碎念(' + fragCount + ")</button>");
-    html.push('<button type="button" class="micro-chip warn" data-act="drillIdleGate">破冰演练</button>');
+    html.push('<button type="button" class="micro-chip" style="color:#2F5AF6;" data-act="openSanctuaryNow">时之轮圣殿</button>');
     html.push("</div>");
     html.push("</article>");
 
@@ -426,6 +433,20 @@
 
   function renderShieldTab(s) {
     var html = [];
+
+    // Card 0: Wheel of Time Sanctuary Positive Entry Mode (V16)
+    var sMode = s.sanctuaryMode || "trial_soft";
+    html.push('<section class="porcelain-card">');
+    html.push('<div class="row-between"><span class="tile-title" style="font-size:16px;">时之轮 · 正向锁机入口圣殿</span><span class="pill pill-sapphire">' + esc(s.sanctuaryModeLabel || "柔和试做圣殿") + "</span></div>");
+    html.push('<p class="hero-sub" style="margin-top:6px;">以「只能进时之轮 + 白名单入口」取代传统硬弹窗，柔和试做版防死锁且支持 S1-S3 防划走兜底。</p>');
+    html.push('<div class="chip-group" style="margin-top:10px;">');
+    [["off", "传统守卫"], ["trial_soft", "柔和试做圣殿"], ["strict_portal", "严格正向入口"]].forEach(function (pair) {
+      var cls = sMode === pair[0] ? "btn-obsidian" : "btn-porcelain";
+      html.push('<button type="button" class="btn btn-sm ' + cls + '" data-act="setSanctuaryMode" data-val="' + pair[0] + '">' + pair[1] + "</button>");
+    });
+    html.push('<button type="button" class="btn btn-sapphire btn-sm" data-act="openSanctuaryNow">进入时之轮</button>');
+    html.push("</div>");
+    html.push("</section>");
 
     // Card 1: iQOO 12 Offline Self-Heal & UsageStats Fallback
     html.push('<section class="porcelain-card">');
@@ -576,103 +597,218 @@
     return html.join("");
   }
 
-  // ==================== V15 Subpage 2: Multi-Horizon Year -> Month -> NextTodo DAG -> Day ====================
-  function renderHorizonSubpage(s) {
+  // ==================== V16 Subpage 2: 4-Layer Progressive Convergence (Year -> Month -> Week -> Day) ====================
+  function renderHorizonSvgBars(values, labels, accentHex) {
+    if (!values || !values.length) return "";
+    var maxV = 1;
+    values.forEach(function (v) { if ((v || 0) > maxV) maxV = v; });
+    var w = 320;
+    var h = 92;
+    var barAreaH = 66;
+    var step = w / values.length;
+    var bw = Math.max(8, Math.floor(step * 0.56));
+    var out = ['<div class="svg-chart-wrap"><svg viewBox="0 0 ' + w + " " + h + '" width="100%" height="92" preserveAspectRatio="none">'];
+    for (var i = 0; i < values.length; i++) {
+      var v = values[i] || 0;
+      var bh = v > 0 ? Math.max(8, Math.round((v / maxV) * barAreaH)) : 4;
+      var x = Math.round(i * step + (step - bw) / 2);
+      var y = barAreaH - bh + 4;
+      var fill = v > 0 ? (accentHex || "#2F5AF6") : "#DCE4F0";
+      out.push('<rect x="' + x + '" y="' + y + '" width="' + bw + '" height="' + bh + '" rx="4" fill="' + fill + '"></rect>');
+      out.push('<text x="' + (x + bw / 2) + '" y="' + (h - 4) + '" text-anchor="middle" font-size="9.5" fill="#6B7487">' + esc(labels[i] || "") + "</text>");
+    }
+    out.push("</svg></div>");
+    return out.join("");
+  }
+
+  function renderHorizonSubpage(s, forcedLevel) {
     var html = [];
     var cal = s.horizonCalendar || {};
     var tracks = s.horizonTracks || [];
     var visions = s.yearVisions || [];
     var yrGoal = visions[0] || { id: "yr_2026_core", year: "2026", title: "2026 考公上岸 + 软工春招突围", annualTargetSlots: 1800 };
 
-    html.push(renderSubpageBar("年-月-日长期推进轨", "NextTodo 依赖链"));
+    var yearM = s.horizonYearModel || {};
+    var monthM = s.horizonMonthModel || {};
+    var weekM = s.horizonWeekModel || {};
+    var dayM = s.horizonDayModel || {};
 
-    // View Switcher Pills
-    html.push('<section class="porcelain-card" style="padding:12px 14px;">');
-    html.push('<div class="chip-group">');
-    [["tracks", "月度战役 & NextTodo链"], ["year", "年度总览 & 12月实干"], ["heatmap", "28天实证热力图"]].forEach(function (pair) {
-      var cls = horizonView === pair[0] ? "btn-obsidian" : "btn-porcelain";
-      html.push('<button type="button" class="btn btn-sm ' + cls + '" data-act="setHorizonView" data-val="' + pair[0] + '">' + pair[1] + "</button>");
+    var lvl = forcedLevel || horizonView || "week";
+    if (lvl === "tracks") lvl = "week";
+    if (lvl === "heatmap") lvl = "month";
+
+    var lvlLabelMap = { year: "年度宏观与季度", month: "月度日历与热力", week: "周度七天计划", day: "今日复盘与时间轴" };
+    html.push(renderSubpageBar("四层收敛规划 · " + (lvlLabelMap[lvl] || "周度"), "点哪层看哪层 · 屏蔽其余噪声"));
+
+    // Breadcrumb Progressive Convergence Bar
+    html.push('<section class="porcelain-card" style="padding:11px 13px;">');
+    html.push('<div class="horizon-breadcrumb">');
+    [
+      ["year", "年 " + (yearM.year || yrGoal.year || "2026")],
+      ["month", "月 " + (monthM.monthKey || "").slice(-2)],
+      ["week", "周 " + (weekM.weekKey || "")],
+      ["day", "日 " + (dayM.dayKey || "").slice(-5)],
+    ].forEach(function (pair, idx) {
+      if (idx > 0) html.push('<span style="color:#9BA5B8;font-size:12px;">›</span>');
+      var active = lvl === pair[0];
+      html.push('<button type="button" class="crumb-pill ' + (active ? "active" : "") + '" data-act="setHorizonLevel" data-val="' + pair[0] + '">' + esc(pair[1]) + "</button>");
     });
-    html.push('<button type="button" class="btn btn-sapphire btn-sm" data-act="openCreateTrackModal">+ 新建轨道</button>');
     html.push("</div>");
     html.push("</section>");
 
-    if (horizonView === "year") {
+    // LAYER 1: YEAR (Macro goals + Q1-Q4 + 12m SVG chart, hides day/week noise)
+    if (lvl === "year") {
+      var ySlots = yearM.totalVerifiedSlots != null ? yearM.totalVerifiedSlots : (cal.yearDoneSlots || 0);
+      var yTarget = yrGoal.annualTargetSlots || cal.annualTargetSlots || 1800;
+      var yPct = yTarget > 0 ? Math.min(100, Math.round((ySlots * 100) / yTarget)) : 0;
       html.push('<section class="porcelain-card">');
-      html.push('<div class="row-between"><span class="tile-title" style="font-size:16px;">' + esc(yrGoal.title) + '</span><button type="button" class="btn btn-porcelain btn-sm" data-act="editYearVisionModal">调整年度目标</button></div>');
-      html.push('<p class="hero-sub" style="margin-top:4px;">年度实证总槽：' + (cal.yearDoneSlots || 0) + " / " + (cal.annualTargetSlots || 1800) + " 槽（" + (cal.yearProgressPct || 0) + "%）· 可按月度起伏弹性回调</p>");
-      html.push('<div class="bar-track" style="margin-top:10px;"><div class="bar-fill-cobalt" style="width:' + Math.min(100, cal.yearProgressPct || 0) + '%"></div></div>');
-      var months = cal.monthlySlots || [];
-      var maxM = 1;
-      months.forEach(function (v) { if (v > maxM) maxM = v; });
-      html.push('<div class="month-bars">');
-      for (var m = 0; m < 12; m++) {
-        var mv = months[m] || 0;
-        var hPct = mv > 0 ? Math.max(14, Math.round((mv / maxM) * 100)) : 8;
-        html.push('<div class="month-col"><div class="month-bar ' + (mv > 0 ? "active" : "") + '" style="height:' + hPct + '%"></div><span class="month-lbl">' + (m + 1) + "</span></div>");
-      }
+      html.push('<div class="row-between"><span class="tile-title" style="font-size:16px;">' + esc(yrGoal.title) + '</span><button type="button" class="btn btn-porcelain btn-sm" data-act="editYearVisionModal">改年度目标</button></div>');
+      html.push('<p class="hero-sub" style="margin-top:4px;">年度实做：' + ySlots + " / " + yTarget + " 槽（" + yPct + "%）· 活跃 " + (yearM.activeDays || 0) + " 天（点击下方月份柱或进入月历收敛查看）</p>");
+      html.push('<div class="bar-track" style="margin-top:8px;"><div class="bar-fill-cobalt" style="width:' + yPct + '%"></div></div>');
+      var mList = yearM.months || [];
+      var mVals = mList.length ? mList.map(function (x) { return x.verifiedSlots || 0; }) : (cal.monthlySlots || []);
+      var mLbls = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"];
+      html.push(renderHorizonSvgBars(mVals, mLbls, "#2F5AF6"));
+      html.push('<div class="chip-group" style="margin-top:10px;">');
+      mList.forEach(function (x) {
+        if (x.verifiedSlots > 0 || (monthM.monthKey && x.monthKey === monthM.monthKey)) {
+          html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="drillMonth" data-val="' + esc(x.monthKey) + '">' + x.monthNumber + "月 (" + x.verifiedSlots + ")</button>");
+        }
+      });
       html.push("</div>");
       html.push("</section>");
-    }
 
-    if (horizonView === "heatmap") {
+      var qGoals = yearM.quarterGoals || [];
       html.push('<section class="porcelain-card">');
-      html.push('<div class="row-between"><span class="tile-title" style="font-size:16px;">近 28 天实证核销热力图</span><span class="pill pill-sage">实做才点亮</span></div>');
-      html.push('<p class="hero-sub" style="margin-top:4px;">浅灰=0槽 · 浅蓝=1-3槽 · 中蓝=4-8槽 · 深蓝=9-14槽 · 翠绿=15+槽</p>');
-      var cells = cal.recent28dCells || [];
-      var cnts = cal.recent28dSlots || [];
-      html.push('<div class="heatmap-7">');
-      for (var hi = 0; hi < cells.length; hi++) {
-        var cObj = cells[hi] || {};
-        var lvl = cObj.level != null ? cObj.level : 0;
-        var cNum = cnts[hi] != null ? cnts[hi] : 0;
-        var daySuffix = (cObj.day || "").slice(-2);
-        html.push('<div class="heat-cell lvl-' + lvl + '">' + (cNum > 0 ? cNum : daySuffix) + "</div>");
-      }
-      html.push("</div>");
-      html.push("</section>");
-    }
-
-    // Monthly Campaign Tracks + NextTodo Sequential DAG + 7d Empirical Forecast
-    tracks.forEach(function (t) {
-      var fc = t.forecast || {};
-      var badgeCls = fc.statusCode === "on_track" || fc.statusCode === "done"
-        ? "pill-sage"
-        : fc.statusCode === "slight_lag" ? "pill-amber" : "pill-vermilion";
-      html.push('<section class="porcelain-card" style="' + (t.active ? "" : "opacity:0.68;") + '">');
-      html.push('<div class="row-between"><span class="tile-title" style="font-size:15.5px;">' + (t.active ? "" : "[已暂挂] ") + esc(t.title) + '</span><span class="pill ' + badgeCls + '">' + esc(fc.statusLabel || "推进中") + "</span></div>");
-      html.push('<p class="hero-sub" style="margin-top:4px;">进度 ' + t.completedSlots + "/" + t.totalTargetSlots + " 槽 (" + t.progressPct + "%) · 死线 " + esc(t.deadlineDate) + " · " + esc(t.hillZoneLabel || "") + "</p>");
-      html.push('<p class="hero-sub" style="margin-top:3px;">' + esc(fc.summaryLine || "") + "</p>");
-      html.push('<div class="bar-track" style="margin-top:8px;"><div class="bar-fill-cobalt" style="width:' + Math.min(100, t.progressPct || 0) + '%"></div></div>');
-
-      // 10s Breakpoint Box
-      html.push('<div class="well-box" style="margin-top:10px;">');
-      html.push('<div class="well-text"><div class="well-title">10秒断点续接：' + esc(t.lastBreakpoint10s || "点右侧锚定页码/进度") + '</div><div class="well-sub">卡点：' + esc(t.bottleneckNote || "暂无") + '</div></div>');
-      html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="editTrackBreakpointModal" data-id="' + esc(t.id) + '">改断点</button>');
-      html.push("</div>");
-
-      // NextTodo Dependency DAG Milestones (only surfaces READY node cleanly)
-      if (t.milestones && t.milestones.length > 0) {
-        html.push('<div class="dag-rail">');
-        t.milestones.forEach(function (m) {
-          var stTag = m.status === "done" ? "✓ DONE" : m.status === "ready" ? "▶ READY 当前步" : "🔒 WAITING 待解锁";
-          html.push('<div class="dag-node ' + esc(m.status) + '"><div class="row-between"><span style="font-size:12.5px;font-weight:700;">' + esc(m.title) + '</span><span style="font-size:11px;font-weight:700;">' + m.completedSlots + "/" + m.targetSlots + "槽 · " + stTag + "</span></div></div>");
+      html.push('<div class="row-between"><span class="tile-title" style="font-size:15.5px;">Q1–Q4 季度锚点</span><button type="button" class="btn btn-obsidian btn-sm" data-act="openAddQuarterGoal">+ 季度目标</button></div>');
+      if (!qGoals.length) {
+        html.push('<p class="hero-sub" style="margin-top:8px;">当前零杂音视图：点击右上角添加本季度最核心 1-2 个硬结果。</p>');
+      } else {
+        html.push('<div class="quarter-grid">');
+        qGoals.forEach(function (qg) {
+          html.push('<div class="quarter-card" data-act="toggleQuarterGoal" data-id="' + esc(qg.id) + '">');
+          html.push('<div class="row-between"><span class="quarter-badge">Q' + qg.quarter + '</span><span style="font-size:11px;font-weight:700;color:' + (qg.done ? "#0D8A6A" : "#6B7487") + ';">' + (qg.done ? "✓ 已达" : "推进中") + "</span></div>");
+          html.push('<div style="margin-top:5px;font-size:13px;font-weight:700;' + (qg.done ? "text-decoration:line-through;opacity:0.65;" : "") + '">' + esc(qg.title) + "</div>");
+          if (qg.metricNote) html.push('<div class="hero-sub" style="margin-top:2px;">' + esc(qg.metricNote) + "</div>");
+          html.push("</div>");
         });
         html.push("</div>");
       }
+      html.push("</section>");
+      return html.join("");
+    }
 
-      // Flexible Adjustments + 3-Key Catch-up Controls
-      html.push('<div class="chip-group" style="margin-top:12px;">');
-      html.push('<button type="button" class="btn btn-obsidian btn-sm" data-act="advanceTrackSlot" data-id="' + esc(t.id) + '">+1 槽</button>');
-      html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="shiftTrackDeadline7" data-id="' + esc(t.id) + '">死线+7天</button>');
-      html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="trimTrackTarget10" data-id="' + esc(t.id) + '">总槽-10</button>');
-      html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="toggleTrackActive" data-id="' + esc(t.id) + '">' + (t.active ? "暂挂" : "恢复") + "</button>");
-      html.push('<button type="button" class="btn btn-sapphire btn-sm" data-act="catchUpGemini" data-id="' + esc(t.id) + '">咨询Gemini砍枝节</button>');
-      html.push('<button type="button" class="btn btn-sage btn-sm" data-act="catchUpSpread" data-id="' + esc(t.id) + '">均摊7天补积木</button>');
+    // LAYER 2: MONTH (Real 7-col Calendar Grid + Week jump bands, hides year & hourly details)
+    if (lvl === "month") {
+      html.push('<section class="porcelain-card">');
+      html.push('<div class="row-between"><button type="button" class="btn btn-porcelain btn-sm" data-act="shiftMonth" data-val="-1">‹ 上月</button><span class="tile-title" style="font-size:16px;">' + esc(monthM.monthKey || "本月日历") + '</span><button type="button" class="btn btn-porcelain btn-sm" data-act="shiftMonth" data-val="1">下月 ›</button></div>');
+      html.push('<p class="hero-sub" style="margin-top:6px;text-align:center;">本月实做 ' + (monthM.monthTotalSlots || 0) + " 槽 · 活跃 " + (monthM.monthActiveDays || 0) + " 天（点任意日期直达当天复盘）</p>");
+      html.push('<div class="cal-grid-7">');
+      ["一", "二", "三", "四", "五", "六", "日"].forEach(function (wd) {
+        html.push('<div class="cal-head-cell">' + wd + "</div>");
+      });
+      (monthM.cells || []).forEach(function (c) {
+        var cls = "cal-cell" + (c.inCurrentMonth ? "" : " outside") + (c.isToday ? " today" : "") + (dayM.dayKey === c.dayKey ? " selected" : "");
+        html.push('<div class="' + cls + '" data-act="drillDay" data-val="' + esc(c.dayKey) + '">');
+        html.push('<span class="cal-num">' + c.dayOfMonth + "</span>");
+        html.push('<span class="cal-dot">' + (c.verifiedSlots > 0 ? (c.verifiedSlots + "槽") : (c.hasPlanOrJournal ? "•" : "·")) + "</span>");
+        html.push("</div>");
+      });
       html.push("</div>");
       html.push("</section>");
-    });
 
+      html.push('<section class="porcelain-card">');
+      html.push('<div class="row-between"><span class="tile-title" style="font-size:15.5px;">本月周次切换</span><span class="pill pill-sapphire">点击进入周计划</span></div>');
+      html.push('<div class="list-col" style="margin-top:10px;">');
+      (monthM.weekBands || []).forEach(function (wb) {
+        html.push('<div class="list-item" data-act="drillWeek" data-val="' + esc(wb.weekKey) + '"><div class="list-item-main"><div class="list-item-title">' + esc(wb.label) + '</div><div class="list-item-sub">' + esc(wb.focusOneThing || "点进设定本周头等大事") + '</div></div><span class="pill pill-sage">' + wb.verifiedSlots + "槽</span></div>");
+      });
+      html.push("</div>");
+      html.push("</section>");
+      return html.join("");
+    }
+
+    // LAYER 3: WEEK (WeekToDo-style 7-day planner + One Thing + SVG 7-day bars + Active NextTodo Tracks)
+    if (lvl === "week") {
+      html.push('<section class="porcelain-card">');
+      html.push('<div class="row-between"><button type="button" class="btn btn-porcelain btn-sm" data-act="shiftWeek" data-val="-1">‹ 上周</button><span class="tile-title" style="font-size:15.5px;">' + esc(weekM.weekKey || "本周") + " · " + esc(weekM.rangeLabel || "") + '</span><button type="button" class="btn btn-porcelain btn-sm" data-act="shiftWeek" data-val="1">下周 ›</button></div>');
+      html.push('<div class="well-box" style="margin-top:10px;">');
+      html.push('<div class="well-text"><div class="well-title">本周唯一头等大事 (One Thing)</div><div class="well-sub">' + esc(weekM.focusOneThing || "尚未锚定：只定 1 件非做不可的赢面") + "</div></div>");
+      html.push('<button type="button" class="btn btn-obsidian btn-sm" data-act="openWeekMetaModal">设定/周复盘</button>');
+      html.push("</div>");
+      var wDays = weekM.days || [];
+      html.push(renderHorizonSvgBars(
+        wDays.map(function (d) { return d.verifiedSlots || 0; }),
+        wDays.map(function (d) { return d.dayOfWeekShort || ""; }),
+        "#0D8A6A"
+      ));
+      html.push('<div class="week-cols">');
+      wDays.forEach(function (d) {
+        html.push('<div class="week-col-card ' + (d.isToday ? "today" : "") + '" data-act="editWeekDayNote" data-val="' + esc(d.dayKey) + '">');
+        html.push('<div class="row-between"><strong style="font-size:12.5px;">' + esc(d.dayOfWeekShort) + " · " + d.dayOfMonth + '日</strong><span class="pill ' + (d.verifiedSlots > 0 ? "pill-sage" : "pill-neutral") + '">' + d.verifiedSlots + "槽</span></div>");
+        html.push('<div class="hero-sub" style="margin-top:5px;">' + esc(d.planNote || "点写今日 1 句微排期") + "</div>");
+        html.push('<div style="margin-top:6px;"><button type="button" class="btn btn-porcelain btn-sm" data-act="drillDay" data-val="' + esc(d.dayKey) + '">进当日轴 ›</button></div>');
+        html.push("</div>");
+      });
+      html.push("</div>");
+      if (weekM.reviewWin || weekM.reviewBlocker) {
+        html.push('<p class="hero-sub" style="margin-top:10px;">周赢面：' + esc(weekM.reviewWin || "-") + " ｜ 周堵点：" + esc(weekM.reviewBlocker || "-") + "</p>");
+      }
+      html.push("</section>");
+
+      html.push('<section class="porcelain-card" style="padding:12px 14px;"><div class="row-between"><span class="tile-title" style="font-size:14.5px;">月度战役 · NextTodo 依赖链</span><button type="button" class="btn btn-sapphire btn-sm" data-act="openCreateTrackModal">+ 新建轨道</button></div></section>');
+      tracks.forEach(function (t) {
+        var fc = t.forecast || {};
+        var badgeCls = fc.statusCode === "on_track" || fc.statusCode === "done"
+          ? "pill-sage"
+          : fc.statusCode === "slight_lag" ? "pill-amber" : "pill-vermilion";
+        html.push('<section class="porcelain-card" style="' + (t.active ? "" : "opacity:0.68;") + '">');
+        html.push('<div class="row-between"><span class="tile-title" style="font-size:15.5px;">' + (t.active ? "" : "[已暂挂] ") + esc(t.title) + '</span><span class="pill ' + badgeCls + '">' + esc(fc.statusLabel || "推进中") + "</span></div>");
+        html.push('<p class="hero-sub" style="margin-top:4px;">进度 ' + t.completedSlots + "/" + t.totalTargetSlots + " 槽 (" + t.progressPct + "%) · 死线 " + esc(t.deadlineDate) + "</p>");
+        html.push('<div class="bar-track" style="margin-top:8px;"><div class="bar-fill-cobalt" style="width:' + Math.min(100, t.progressPct || 0) + '%"></div></div>');
+        html.push('<div class="well-box" style="margin-top:10px;"><div class="well-text"><div class="well-title">10秒断点：' + esc(t.lastBreakpoint10s || "点右侧锚定进度") + '</div><div class="well-sub">卡点：' + esc(t.bottleneckNote || "暂无") + '</div></div><button type="button" class="btn btn-porcelain btn-sm" data-act="editTrackBreakpointModal" data-id="' + esc(t.id) + '">改断点</button></div>');
+        if (t.milestones && t.milestones.length > 0) {
+          html.push('<div class="dag-rail">');
+          t.milestones.forEach(function (m) {
+            var stTag = m.status === "done" ? "✓ DONE" : m.status === "ready" ? "▶ READY 当前步" : "🔒 WAITING 待解锁";
+            html.push('<div class="dag-node ' + esc(m.status) + '"><div class="row-between"><span style="font-size:12.5px;font-weight:700;">' + esc(m.title) + '</span><span style="font-size:11px;font-weight:700;">' + m.completedSlots + "/" + m.targetSlots + "槽 · " + stTag + "</span></div></div>");
+          });
+          html.push("</div>");
+        }
+        html.push('<div class="chip-group" style="margin-top:12px;">');
+        html.push('<button type="button" class="btn btn-obsidian btn-sm" data-act="advanceTrackSlot" data-id="' + esc(t.id) + '">+1 槽</button>');
+        html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="shiftTrackDeadline7" data-id="' + esc(t.id) + '">死线+7天</button>');
+        html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="trimTrackTarget10" data-id="' + esc(t.id) + '">总槽-10</button>');
+        html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="toggleTrackActive" data-id="' + esc(t.id) + '">' + (t.active ? "暂挂" : "恢复") + "</button>");
+        html.push('<button type="button" class="btn btn-sapphire btn-sm" data-act="catchUpGemini" data-id="' + esc(t.id) + '">咨询Gemini砍枝节</button>');
+        html.push('<button type="button" class="btn btn-sage btn-sm" data-act="catchUpSpread" data-id="' + esc(t.id) + '">均摊7天补积木</button>');
+        html.push("</div>");
+        html.push("</section>");
+      });
+      return html.join("");
+    }
+
+    // LAYER 4: DAY (ActivityWatch 24h bar + Today slots + Daily Journal & Energy 1-5)
+    html.push('<section class="porcelain-card">');
+    html.push('<div class="row-between"><button type="button" class="btn btn-porcelain btn-sm" data-act="shiftDay" data-val="-1">‹ 前一天</button><span class="tile-title" style="font-size:16px;">' + esc(dayM.dayKey || "今日") + '</span><button type="button" class="btn btn-porcelain btn-sm" data-act="shiftDay" data-val="1">后一天 ›</button></div>');
+    html.push('<div class="metric-4" style="margin-top:12px;">');
+    html.push('<div class="metric-cell"><strong>' + (dayM.verifiedSlots || 0) + '</strong><span>实做槽</span></div>');
+    html.push('<div class="metric-cell"><strong>' + (dayM.studyMin || 0) + 'm</strong><span>学习正事</span></div>');
+    html.push('<div class="metric-cell"><strong>' + (dayM.aiMin || 0) + 'm</strong><span>Gemini</span></div>');
+    html.push('<div class="metric-cell"><strong>' + (dayM.entMin || 0) + 'm</strong><span>娱乐红区</span></div>');
+    html.push("</div>");
+    html.push(renderHorizonSvgBars(
+      [dayM.studyMin || 0, dayM.aiMin || 0, dayM.greyMin || 0, dayM.entMin || 0],
+      ["学习", "Gemini", "灰区", "娱乐"],
+      "#2F5AF6"
+    ));
+    html.push("</section>");
+
+    html.push('<section class="porcelain-card">');
+    html.push('<div class="row-between"><span class="tile-title" style="font-size:15.5px;">当日聚焦与精力复盘日记</span><button type="button" class="btn btn-obsidian btn-sm" data-act="openDayJournalModal">写今日复盘</button></div>');
+    html.push('<p class="hero-sub" style="margin-top:6px;">专注焦点：' + esc(dayM.focusLine || "尚未填写") + "</p>");
+    html.push('<p class="hero-sub" style="margin-top:4px;">精力打分：' + (dayM.energyScore || 3) + "/5 ｜ 摘要：" + esc(dayM.summaryLine || "点击右上角 10 秒记完今日得失") + "</p>");
+    html.push("</section>");
     return html.join("");
   }
 
@@ -1076,11 +1212,185 @@
     }, 40);
   }
 
+  function openAddQuarterGoalModal() {
+    var html = [];
+    html.push('<h2 class="sheet-title">新增季度目标 (Q1-Q4)</h2>');
+    html.push('<select id="qg-q" class="field-select"><option value="1">Q1 第一季度</option><option value="2">Q2 第二季度</option><option value="3">Q3 第三季度</option><option value="4" selected>Q4 第四季度</option></select>');
+    html.push('<input id="qg-title" class="field-input" style="margin-top:8px;" placeholder="例：行测套卷稳定 72+ / 春招拿到 2 个面试" maxlength="40" />');
+    html.push('<input id="qg-metric" class="field-input" style="margin-top:8px;" placeholder="硬验收标准（可选）" maxlength="40" />');
+    html.push('<div style="margin-top:12px;"><button type="button" class="btn btn-obsidian btn-full" id="qg-submit">保存季度目标</button></div>');
+    openSheet(html.join(""));
+    setTimeout(function () {
+      var btn = document.getElementById("qg-submit");
+      if (btn) {
+        btn.addEventListener("click", function () {
+          var title = (document.getElementById("qg-title").value || "").trim();
+          if (!title) return;
+          callNative("updateQuarterGoal", JSON.stringify({
+            op: "add",
+            quarter: parseInt(document.getElementById("qg-q").value, 10) || 4,
+            title: title,
+            metricNote: (document.getElementById("qg-metric").value || "").trim()
+          }));
+          closeSheet();
+        });
+      }
+    }, 40);
+  }
+
+  function openWeekMetaModal() {
+    var wm = lastState.horizonWeekModel || {};
+    var html = [];
+    html.push('<h2 class="sheet-title">本周头等大事与复盘 (' + esc(wm.weekKey || "") + ")</h2>");
+    html.push('<label class="field-label">本周唯一头等大事 (One Thing)</label>');
+    html.push('<input id="wm-one" class="field-input" value="' + esc(wm.focusOneThing || "") + '" maxlength="50" />');
+    html.push('<label class="field-label">本周最高赢面</label>');
+    html.push('<input id="wm-win" class="field-input" value="' + esc(wm.reviewWin || "") + '" maxlength="60" />');
+    html.push('<label class="field-label">本周核心堵点/改法</label>');
+    html.push('<input id="wm-blk" class="field-input" value="' + esc(wm.reviewBlocker || "") + '" maxlength="60" />');
+    html.push('<div style="margin-top:12px;"><button type="button" class="btn btn-obsidian btn-full" id="wm-submit">保存本周设定</button></div>');
+    openSheet(html.join(""));
+    setTimeout(function () {
+      var btn = document.getElementById("wm-submit");
+      if (btn) {
+        btn.addEventListener("click", function () {
+          callNative("updateWeekPlan", JSON.stringify({
+            weekKey: wm.weekKey || "",
+            focusOneThing: (document.getElementById("wm-one").value || "").trim(),
+            reviewWin: (document.getElementById("wm-win").value || "").trim(),
+            reviewBlocker: (document.getElementById("wm-blk").value || "").trim()
+          }));
+          closeSheet();
+        });
+      }
+    }, 40);
+  }
+
+  function openWeekDayNoteModal(dayKey) {
+    var wm = lastState.horizonWeekModel || {};
+    var existing = "";
+    (wm.days || []).forEach(function (d) { if (d.dayKey === dayKey) existing = d.planNote || ""; });
+    var html = [];
+    html.push('<h2 class="sheet-title">设定 ' + esc(dayKey) + " 单句微排期</h2>");
+    html.push('<input id="wd-note" class="field-input" value="' + esc(existing) + '" placeholder="只写1句：今天最要紧做完哪一块" maxlength="50" />');
+    html.push('<div style="margin-top:12px;"><button type="button" class="btn btn-obsidian btn-full" id="wd-submit">保存到周计划</button></div>');
+    openSheet(html.join(""));
+    setTimeout(function () {
+      var btn = document.getElementById("wd-submit");
+      if (btn) {
+        btn.addEventListener("click", function () {
+          callNative("updateWeekPlan", JSON.stringify({
+            weekKey: wm.weekKey || "",
+            dayKey: dayKey,
+            dayNote: (document.getElementById("wd-note").value || "").trim()
+          }));
+          closeSheet();
+        });
+      }
+    }, 40);
+  }
+
+  function openDayJournalModal() {
+    var dm = lastState.horizonDayModel || {};
+    var selectedScore = dm.energyScore || 3;
+    var html = [];
+    html.push('<h2 class="sheet-title">当日复盘日记 (' + esc(dm.dayKey || "") + ")</h2>");
+    html.push('<label class="field-label">今日核心聚焦</label>');
+    html.push('<input id="dj-focus" class="field-input" value="' + esc(dm.focusLine || "") + '" maxlength="50" />');
+    html.push('<label class="field-label">精力状态 (1-5)</label>');
+    html.push('<div class="mood-pills" id="dj-mood-row">');
+    [1, 2, 3, 4, 5].forEach(function (sc) {
+      html.push('<button type="button" class="mood-pill ' + (sc === selectedScore ? "active" : "") + '" data-score="' + sc + '">' + sc + "分</button>");
+    });
+    html.push("</div>");
+    html.push('<label class="field-label">一句话复盘得失</label>');
+    html.push('<textarea id="dj-sum" class="field-textarea" rows="3" maxlength="140">' + esc(dm.summaryLine || "") + "</textarea>");
+    html.push('<div style="margin-top:12px;"><button type="button" class="btn btn-obsidian btn-full" id="dj-submit">保存今日日记</button></div>');
+    openSheet(html.join(""));
+    setTimeout(function () {
+      var row = document.getElementById("dj-mood-row");
+      if (row) {
+        row.querySelectorAll(".mood-pill").forEach(function (mp) {
+          mp.addEventListener("click", function () {
+            selectedScore = parseInt(mp.getAttribute("data-score"), 10) || 3;
+            row.querySelectorAll(".mood-pill").forEach(function (x) {
+              x.classList.toggle("active", x === mp);
+            });
+          });
+        });
+      }
+      var btn = document.getElementById("dj-submit");
+      if (btn) {
+        btn.addEventListener("click", function () {
+          callNative("saveDayJournal", JSON.stringify({
+            dayKey: dm.dayKey || "",
+            focusLine: (document.getElementById("dj-focus").value || "").trim(),
+            energyScore: selectedScore,
+            summaryLine: (document.getElementById("dj-sum").value || "").trim()
+          }));
+          closeSheet();
+        });
+      }
+    }, 40);
+  }
+
   function handleAction(el) {
     var act = el.getAttribute("data-act");
     var val = el.getAttribute("data-val") || "";
     var id = el.getAttribute("data-id") || "";
     switch (act) {
+      case "openSanctuaryNow":
+        callNative("openSanctuaryNow");
+        return;
+      case "setSanctuaryMode":
+        callNative("setSanctuaryMode", val);
+        return;
+      case "setHorizonLevel":
+        horizonView = val || "week";
+        render();
+        return;
+      case "shiftMonth":
+        callNative("selectHorizonScope", JSON.stringify({ shiftMonth: parseInt(val, 10) || 0 }));
+        return;
+      case "shiftWeek":
+        callNative("selectHorizonScope", JSON.stringify({ shiftWeek: parseInt(val, 10) || 0 }));
+        return;
+      case "shiftDay":
+        callNative("selectHorizonScope", JSON.stringify({ shiftDay: parseInt(val, 10) || 0 }));
+        return;
+      case "drillMonth":
+        callNative("selectHorizonScope", JSON.stringify({ monthKey: val }));
+        horizonView = "month";
+        activeSubpage = "horizon";
+        render();
+        return;
+      case "drillWeek":
+        callNative("selectHorizonScope", JSON.stringify({ weekKey: val }));
+        horizonView = "week";
+        activeSubpage = "horizon";
+        render();
+        return;
+      case "drillDay":
+        callNative("selectHorizonScope", JSON.stringify({ dayKey: val }));
+        horizonView = "day";
+        activeSubpage = "horizon";
+        render();
+        return;
+      case "openAddQuarterGoal":
+        openAddQuarterGoalModal();
+        return;
+      case "toggleQuarterGoal":
+        callNative("updateQuarterGoal", JSON.stringify({ op: "toggle", id: id }));
+        return;
+      case "openWeekMetaModal":
+        openWeekMetaModal();
+        return;
+      case "editWeekDayNote":
+        openWeekDayNoteModal(val);
+        return;
+      case "openDayJournalModal":
+        openDayJournalModal();
+        return;
       case "backFromSubpage":
         openSubpage("");
         return;
@@ -1276,6 +1586,14 @@
       syncDockVisibility();
       if (activeSubpage === "lego") {
         root.innerHTML = renderLegoSubpage(lastState);
+      } else if (activeSubpage === "horizon_year") {
+        root.innerHTML = renderHorizonSubpage(lastState, "year");
+      } else if (activeSubpage === "horizon_month") {
+        root.innerHTML = renderHorizonSubpage(lastState, "month");
+      } else if (activeSubpage === "horizon_week") {
+        root.innerHTML = renderHorizonSubpage(lastState, "week");
+      } else if (activeSubpage === "horizon_day") {
+        root.innerHTML = renderHorizonSubpage(lastState, "day");
       } else if (activeSubpage === "horizon") {
         root.innerHTML = renderHorizonSubpage(lastState);
       } else if (activeSubpage === "departments") {
@@ -1315,13 +1633,38 @@
     try {
       var parsed = typeof incoming === "string" ? JSON.parse(incoming) : incoming;
       if (parsed && typeof parsed === "object") {
+        var activeEl = document.activeElement;
+        var isTyping = activeEl && (activeEl.tagName === "INPUT" || activeEl.tagName === "TEXTAREA" || activeEl.tagName === "SELECT");
+        var rawDigest = typeof incoming === "string" ? incoming : JSON.stringify(parsed);
         lastState = parsed;
+        if (isTyping || isSheetOpen()) {
+          pendingRenderAfterInput = true;
+          return;
+        }
+        if (rawDigest === lastRenderedDigest) {
+          return;
+        }
+        lastRenderedDigest = rawDigest;
         render();
       }
     } catch (err) {
       // ignore malformed payload
     }
   };
+
+  document.addEventListener("focusout", function () {
+    if (pendingRenderAfterInput && !isSheetOpen()) {
+      setTimeout(function () {
+        var el = document.activeElement;
+        var stillTyping = el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT");
+        if (!stillTyping && !isSheetOpen() && pendingRenderAfterInput) {
+          pendingRenderAfterInput = false;
+          lastRenderedDigest = "";
+          render();
+        }
+      }, 120);
+    }
+  });
 
   window.handleAndroidBack = function () {
     if (isSheetOpen()) {
