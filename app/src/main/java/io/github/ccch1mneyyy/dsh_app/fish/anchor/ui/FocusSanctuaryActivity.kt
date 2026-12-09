@@ -295,6 +295,42 @@ class FocusSanctuaryActivity : Activity() {
 
     inner class SanctuaryBridge {
         @JavascriptInterface
+        fun hapticTick() {
+            mainHandler.post {
+                runCatching {
+                    window?.decorView?.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun negotiateIcebreaker(utterance: String) {
+            val app = applicationContext ?: this@FocusSanctuaryActivity
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoApiAgent.negotiateSanctuaryIcebreakerAsync(
+                context = app,
+                userUtterance = utterance,
+            ) { res ->
+                if (res.action != "reject" && res.anchor12.isNotBlank()) {
+                    YumaoPrefs.setPinnedFocusAnchor12(app, res.anchor12.take(12))
+                }
+                val json = AnchorJson.encode(
+                    linkedMapOf(
+                        "action" to res.action,
+                        "anchor12" to res.anchor12,
+                        "minutes" to res.minutes,
+                        "reason" to res.reason,
+                        "fromApi" to res.fromApi,
+                    ),
+                )
+                mainHandler.post {
+                    if (webReady && !isDestroyed) {
+                        webView.evaluateJavascript("window.onNegotiateResult($json)", null)
+                    }
+                }
+            }
+        }
+
+        @JavascriptInterface
         fun shuffleCard() {
             lastPushedHash = 0
             pushStateAsync(shuffle = true)
@@ -328,6 +364,7 @@ class FocusSanctuaryActivity : Activity() {
                         content = extraText.trim(),
                     )
                     YumaoPrefs.addBreakBankMinutes(app, 1)
+                    io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoApiAgent.triageFragmentToDepartmentAsync(app, extraText.trim())
                 }
                 YumaoPrefs.setMandatoryTakeoverPending(app, false)
                 YumaoPrefs.setUnansweredPopupStreak(app, 0)
@@ -445,6 +482,16 @@ class FocusSanctuaryActivity : Activity() {
                 putExtra(EXTRA_MANDATORY_TAKEOVER, false)
                 putExtra(EXTRA_BLOCKED_PKG, blockedPkg)
                 putExtra(EXTRA_REASON, reason)
+            }
+            runCatching { app.startActivity(i) }
+        }
+
+        fun launchLivePullback(context: Context, reason: String, offlineSec: Int) {
+            val app = context.applicationContext ?: context
+            val i = Intent(app, FocusSanctuaryActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                putExtra(EXTRA_MANDATORY_TAKEOVER, false)
+                putExtra(EXTRA_REASON, "Live 已断线 ${offlineSec}s：$reason（点绿色伴航胶囊或开跑10m纸笔离线哨）")
             }
             runCatching { app.startActivity(i) }
         }

@@ -58,8 +58,13 @@ class VerificationSubmitActivity : Activity() {
     private var selectedCategory: LedgerCategory = LedgerCategory.STUDY
     private var selectedStarId: String = ""
     private var promptSeed: Int = 0
+    private var deepSeekFollowUpDone: Boolean = false
+    private var submittingAsync: Boolean = false
     private val starViews = ArrayList<Pair<String, TextView>>()
 
+    private lateinit var latch1Tv: TextView
+    private lateinit var latch2Tv: TextView
+    private lateinit var latch3Tv: TextView
     private lateinit var bodyEt: NoPasteEditText
     private lateinit var auditCol: LinearLayout
     private lateinit var auditEt: NoPasteEditText
@@ -160,6 +165,34 @@ class VerificationSubmitActivity : Activity() {
             qBox,
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = dp(12)
+            },
+        )
+
+        // Mechanical Tri-Latch Verification Bar (Zero Abstract Decor)
+        val latchRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        fun mkLatch(label: String): TextView = TextView(this).apply {
+            text = label
+            gravity = Gravity.CENTER
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            typeface = ClaudeTheme.thickTitleTypeface()
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+        }
+        latch1Tv = mkLatch("9m 时间墙")
+        latch2Tv = mkLatch("20m 图戳+aHash")
+        latch3Tv = mkLatch("DS 多模态快审")
+        listOf(latch1Tv, latch2Tv, latch3Tv).forEachIndexed { idx, tv ->
+            latchRow.addView(
+                tv,
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (idx < 2) marginEnd = dp(6)
+                },
+            )
+        }
+        refreshTriLatches()
+        card.addView(
+            latchRow,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(10)
             },
         )
 
@@ -414,6 +447,26 @@ class VerificationSubmitActivity : Activity() {
         setContentView(scroll)
     }
 
+    private fun refreshTriLatches() {
+        val db = YumaoDb.get(this)
+        val now = System.currentTimeMillis()
+        val lastWall = db.lastVerificationWallMs()
+        val timeOk = lastWall <= 0L || (now - lastWall) >= 9 * 60_000L
+        val picOk = pickedSha256.isNotEmpty()
+        val dsOk = YumaoPrefs.apiKey(this).isNotBlank()
+        fun styleLatch(tv: TextView, ok: Boolean, title: String) {
+            tv.text = if (ok) "✓ $title" else "□ $title"
+            tv.setTextColor(Color.parseColor(if (ok) "#0D8A6A" else "#5A6478"))
+            tv.background = GradientDrawable().apply {
+                cornerRadius = ClaudeTheme.dp(this@VerificationSubmitActivity, 10).toFloat()
+                setColor(Color.parseColor(if (ok) "#ECF8F4" else "#F2F5FA"))
+            }
+        }
+        styleLatch(latch1Tv, timeOk, "9m 时间墙")
+        styleLatch(latch2Tv, picOk, "20m 图戳")
+        styleLatch(latch3Tv, dsOk, if (dsOk) "DS视觉就绪" else "离线核销")
+    }
+
     private fun refreshCats() {
         catViews.forEach { (cat, tv) ->
             val active = cat == selectedCategory
@@ -482,6 +535,7 @@ class VerificationSubmitActivity : Activity() {
             auditCol.visibility = View.GONE
             picInfoTv.text = "已挂载最新图 (${bytes.size / 1024}KB · ${aHash.take(8).ifBlank { sha.take(8) }})"
             picInfoTv.setTextColor(ClaudeTheme.signalAccent())
+            refreshTriLatches()
             feedbackTv.visibility = View.GONE
         }
     }
@@ -500,6 +554,7 @@ class VerificationSubmitActivity : Activity() {
     }
 
     private fun submitOneBox() {
+        if (submittingAsync) return
         val db = YumaoDb.get(this)
         val now = System.currentTimeMillis()
         val starNodes = db.listStarNodes().filter { it.ringLayer >= 1 }
@@ -538,9 +593,45 @@ class VerificationSubmitActivity : Activity() {
             return
         }
 
+        val bodyClean = bodyEt.text.toString().trim()
+        if (YumaoPrefs.apiKey(this).isNotBlank() && !deepSeekFollowUpDone) {
+            submittingAsync = true
+            feedbackTv.visibility = View.VISIBLE
+            feedbackTv.text = if (hasPic) "DeepSeek 多模态图审校验中 (≤6s)..." else "DeepSeek 反套话快审中 (≤6s)..."
+            YumaoApiAgent.verifyMultimodalSubmissionAsync(this, bodyClean, pickedUri) { outcome ->
+                bodyEt.post {
+                    submittingAsync = false
+                    if (!outcome.passed && outcome.fromApi) {
+                        deepSeekFollowUpDone = true
+                        feedbackTv.visibility = View.VISIBLE
+                        val q = outcome.followUpQuestion.ifBlank { "请补充 1 个刚才做题/实干的具体数字或公式细节" }
+                        feedbackTv.text = "DS 反套话打回 (${outcome.score}分)：${outcome.critique}\n追问：$q（补充后再点提交即可）"
+                        MotionKit.shakeError(feedbackTv)
+                    } else {
+                        val tag = buildString {
+                            if (outcome.fromApi) append(" · DS ${outcome.score}分")
+                            if (outcome.visionUsed) append("[视觉图审]")
+                            if (outcome.sparkQuiz != null) append(" · 已生成1道时之轮变式题")
+                        }
+                        commitVerifiedUnit(res, hasPic, bodyClean, now, tag)
+                    }
+                }
+            }
+            return
+        }
+        commitVerifiedUnit(res, hasPic, bodyClean, now, "")
+    }
+
+    private fun commitVerifiedUnit(
+        res: io.github.ccch1mneyyy.dsh_app.fish.anchor.core.OneBoxVerificationResult,
+        hasPic: Boolean,
+        bodyClean: String,
+        now: Long,
+        dsTag: String,
+    ) {
+        val db = YumaoDb.get(this)
         val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai")).apply { timeInMillis = now }
         val period = if (cal.get(Calendar.HOUR_OF_DAY) < 14) "am" else "pm"
-        val bodyClean = bodyEt.text.toString().trim()
         val auditClean = auditEt.text.toString().trim()
 
         db.recordVerificationUnit(
@@ -620,7 +711,7 @@ class VerificationSubmitActivity : Activity() {
 
         feedbackTv.visibility = View.GONE
         MotionKit.animateStampSlam(stampBadge)
-        Toast.makeText(this, "${res.reason}$challengeNote（存款余 ${newBal}m）", Toast.LENGTH_LONG).show()
+        Toast.makeText(this, "${res.reason}$challengeNote$dsTag（存款余 ${newBal}m）", Toast.LENGTH_LONG).show()
         setResult(RESULT_OK)
         bodyEt.postDelayed({ if (!isFinishing) finish() }, 550L)
     }

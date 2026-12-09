@@ -227,8 +227,12 @@ class AnchorA11yService : AccessibilityService() {
         val dayPhase = GeminiLiveProbe.resolveCurrentDayPhase(app, nowWall)
         val wartime = YumaoPrefs.isForceStudyOverrideActive(app, nowWall)
 
-        // Track hardware Live active -> offline transition to catch manual close strikes & clear cooldown on reconnect
+        // Track hardware Live active -> offline transition & real 90s heartbeat cycle
         if (rawLiveOn) {
+            val prevHb = YumaoPrefs.lastLiveHeartbeatWallMs(app)
+            if (prevHb <= 0L || (nowWall - prevHb) >= 90_000L) {
+                YumaoPrefs.setLastLiveHeartbeatWallMs(app, nowWall)
+            }
             prevHwLiveOnlineForStrikes = true
             firstOfflineWallMs = 0L
             if (YumaoPrefs.liveCooldownUntilWallMs(app) > 0L) {
@@ -377,7 +381,17 @@ class AnchorA11yService : AccessibilityService() {
             ),
         )
         if (liveGateDec.shouldShowGate) {
-            if (nowWall - lastGateLaunchWallMs >= 1_600L && !LiveEnforcerGateActivity.isShowing) {
+            if (sanctuaryMode != io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryEnforcementMode.OFF) {
+                if (nowWall - lastGateLaunchWallMs >= 1_600L && !io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.isShowing) {
+                    lastGateLaunchWallMs = nowWall
+                    WindowOverlayGuard.dismissGuardLockOverlays()
+                    io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.launchLivePullback(
+                        context = app,
+                        reason = liveGateDec.reason,
+                        offlineSec = liveGateDec.offlineSec,
+                    )
+                }
+            } else if (nowWall - lastGateLaunchWallMs >= 1_600L && !LiveEnforcerGateActivity.isShowing) {
                 lastGateLaunchWallMs = nowWall
                 LiveEnforcerGateActivity.launchLiveRequired(
                     context = app,

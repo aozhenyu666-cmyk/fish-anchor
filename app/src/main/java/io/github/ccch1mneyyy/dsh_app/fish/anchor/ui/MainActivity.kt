@@ -438,6 +438,34 @@ class MainActivity : Activity() {
         val daySummary = db.summarizeDays(30).firstOrNull { it.day == curDayKey }
         val dayJournal = allDayJournalsMap[curDayKey] ?: io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayJournalNote(curDayKey)
         val sanctuaryModeNow = YumaoPrefs.sanctuaryMode(this)
+        val dsKeySet = YumaoPrefs.apiKey(this).isNotBlank()
+        val lastVerWall = db.lastVerificationWallMs()
+        val freshRecentImg = ScreenshotHandoffHelper.queryLatestFreshImage(this) != null
+        val kineticsSnap = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.KineticTelemetryCalculator.compute(
+            liveOnline = liveActive,
+            lastHeartbeatWallMs = YumaoPrefs.lastLiveHeartbeatWallMs(this),
+            offlineSec = 0,
+            liveGraceSec = YumaoPrefs.liveGateGraceSec(this),
+            verifiedSlotsToday = vTotal,
+            dailyTargetSlots = dailyTargetSlots,
+            breakBankMin = bankBal,
+            latchTimeWallOk = lastVerWall <= 0L || (now - lastVerWall) >= 9 * 60_000L,
+            latchFreshPicOk = freshRecentImg,
+            latchDeepSeekReady = dsKeySet,
+            studyMin = studyMin,
+            aiMin = usage?.aiMin ?: 0,
+            greyMin = usage?.effectiveGreyZoneMin ?: 0,
+            entMin = usage?.entertainmentMin ?: 0,
+            nowMs = now,
+        )
+        val compiledBundle = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DeepSeekCounselEngine.decodeCompiledHarvest(
+            YumaoPrefs.lastCompiledHarvestJson(this),
+        )
+        val circuitOpenUntil = YumaoPrefs.apiCircuitOpenUntilWallMs(this)
+        val circuitRem = if (circuitOpenUntil > now && YumaoPrefs.apiConsecutiveFailCount(this) >= io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DeepSeekBudgetGuard.CIRCUIT_BREAKER_FAILS) {
+            ((circuitOpenUntil - now + 999L) / 1000L).toInt()
+        } else 0
+        val milliCostToday = YumaoPrefs.apiDailyEstMilliCny(this, todayKeyStr)
         val calMap = linkedMapOf(
             "year" to calSummary.year,
             "yearDoneSlots" to calSummary.yearDoneSlots,
@@ -649,11 +677,157 @@ class MainActivity : Activity() {
                 "energyScore" to dayJournal.energyScore,
                 "summaryLine" to dayJournal.summaryLine,
             ),
+            "kinetics" to linkedMapOf(
+                "liveKeepaliveRemSec" to kineticsSnap.liveKeepaliveRemSec,
+                "liveKeepaliveWarn" to kineticsSnap.liveKeepaliveWarn,
+                "liveOfflineSec" to kineticsSnap.liveOfflineSec,
+                "liveGraceSec" to kineticsSnap.liveGraceSec,
+                "quotaFluidPct" to kineticsSnap.quotaFluidPct,
+                "latchTimeWallOk" to kineticsSnap.latchTimeWallOk,
+                "latchFreshPicOk" to kineticsSnap.latchFreshPicOk,
+                "latchDeepSeekReady" to kineticsSnap.latchDeepSeekReady,
+                "ribbonStudyPct" to kineticsSnap.ribbonStudyPct,
+                "ribbonAiPct" to kineticsSnap.ribbonAiPct,
+                "ribbonGreyPct" to kineticsSnap.ribbonGreyPct,
+                "ribbonEntPct" to kineticsSnap.ribbonEntPct,
+            ),
+            "deepSeek" to linkedMapOf(
+                "configured" to dsKeySet,
+                "baseUrl" to YumaoPrefs.apiBaseUrl(this),
+                "model" to YumaoPrefs.apiModel(this),
+                "visionEnabled" to YumaoPrefs.apiVisionEnabled(this),
+                "callsToday" to YumaoPrefs.apiDailyCallCount(this, todayKeyStr),
+                "dailyCap" to io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DeepSeekBudgetGuard.DEFAULT_DAILY_CAP,
+                "estCostText" to "¥%.3f".format(milliCostToday / 1000.0),
+                "lastLatencyMs" to YumaoPrefs.apiLastLatencyMs(this),
+                "circuitOpenRemSec" to circuitRem,
+                "lastProbeNote" to YumaoApiAgent.lastApiProbeNote,
+                "lastDayDigest" to YumaoPrefs.lastDayDigestSummary(this),
+                "lastTomorrow10s" to YumaoPrefs.lastTomorrowFirst10s(this),
+            ),
+            "compiledHarvest" to compiledBundle?.let { cb ->
+                linkedMapOf(
+                    "summary" to cb.summary,
+                    "weekOneThing" to cb.weekOneThing,
+                    "deadline72h" to cb.deadline72h,
+                    "breakpoint10s" to cb.breakpoint10s,
+                    "fromApi" to cb.fromApi,
+                    "slices" to cb.slices.map { sl ->
+                        linkedMapOf("title" to sl.title, "durationMin" to sl.durationMin, "proofSpec" to sl.proofSpec)
+                    },
+                )
+            },
         )
         return AnchorJson.encode(state)
     }
 
     inner class YumaoJsBridge {
+        @JavascriptInterface
+        fun saveDeepSeekConfig(jsonStr: String) {
+            main.post {
+                val m = AnchorJson.parse(jsonStr) as? Map<*, *> ?: return@post
+                val url = (m["baseUrl"] as? String).orEmpty().trim().ifBlank { "https://api.deepseek.com/v1" }
+                val rawKey = (m["apiKey"] as? String).orEmpty().trim()
+                val model = (m["model"] as? String).orEmpty().trim().ifBlank { "deepseek-chat" }
+                val vision = (m["visionEnabled"] as? Boolean) ?: true
+                val finalKey = if (rawKey.isNotEmpty() && !rawKey.startsWith("***")) rawKey else YumaoPrefs.apiKey(this@MainActivity)
+                YumaoPrefs.saveApiConfig(this@MainActivity, url, finalKey, model)
+                YumaoPrefs.setApiVisionEnabled(this@MainActivity, vision)
+                YumaoPrefs.resetApiCircuit(this@MainActivity)
+                Toast.makeText(this@MainActivity, "✓ DeepSeek 参谋配置已保存 ($model)", Toast.LENGTH_SHORT).show()
+                pushStateToWebView(force = true)
+            }
+        }
+
+        @JavascriptInterface
+        fun testDeepSeekNow() {
+            YumaoApiAgent.testApiConnectionAsync(this@MainActivity) { _, _, detail ->
+                main.post {
+                    Toast.makeText(this@MainActivity, detail, Toast.LENGTH_LONG).show()
+                    pushStateToWebView(force = true)
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun compileHarvestWithDeepSeek(rawText: String) {
+            val src = rawText.trim().ifBlank { YumaoPrefs.lastHarvestedRawText(this@MainActivity) }
+            if (src.isBlank()) {
+                main.post { Toast.makeText(this@MainActivity, "暂无待编译外脑文本", Toast.LENGTH_SHORT).show() }
+                return
+            }
+            YumaoApiAgent.compileGeminiHarvestAsync(this@MainActivity, src) { bundle, note ->
+                main.post {
+                    Toast.makeText(this@MainActivity, note, Toast.LENGTH_SHORT).show()
+                    if (bundle != null) {
+                        YumaoPrefs.clearLastHarvestedSnapshot(this@MainActivity)
+                    }
+                    pushStateToWebView(force = true)
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun applyCompiledHarvest() {
+            main.post {
+                val bundle = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DeepSeekCounselEngine.decodeCompiledHarvest(
+                    YumaoPrefs.lastCompiledHarvestJson(this@MainActivity),
+                ) ?: return@post
+                val db = YumaoDb.get(this@MainActivity)
+                val today = YumaoDb.todayKey()
+                var queue = db.listPlanSlices(today)
+                for (sl in bundle.slices) {
+                    val brick = ActionBrickTemplate(
+                        id = "ds_${System.currentTimeMillis().toString(36)}_${sl.title.hashCode()}",
+                        categoryCode = "study",
+                        categoryLabel = "DS编译",
+                        title = sl.title,
+                        slotsCount = 1,
+                        profileCode = WorkProfile.GENERAL_STUDY.code,
+                        proofHint = sl.proofSpec,
+                    )
+                    queue = LegoBlockSchedulerEngine.appendBrickToQueue(queue, brick, today)
+                }
+                if (bundle.slices.isNotEmpty()) {
+                    db.replaceTodaySlices(queue, today)
+                }
+                if (bundle.weekOneThing.isNotBlank()) {
+                    val todayLocal = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HierarchicalHorizonEngine.parseDayOrToday(today)
+                    val wk = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HierarchicalHorizonEngine.isoWeekKey(todayLocal)
+                    val curWp = YumaoPrefs.weekPlanFor(this@MainActivity, wk)
+                        ?: io.github.ccch1mneyyy.dsh_app.fish.anchor.core.WeekPlanRecord(weekKey = wk)
+                    YumaoPrefs.saveWeekPlan(this@MainActivity, curWp.copy(focusOneThing = bundle.weekOneThing))
+                }
+                if (bundle.deadline72h.isNotBlank()) {
+                    db.addRealWorldTask(rawInput = bundle.deadline72h)
+                }
+                val firstAnchor = bundle.breakpoint10s.ifBlank { bundle.slices.firstOrNull()?.title.orEmpty() }
+                if (firstAnchor.isNotBlank()) {
+                    YumaoPrefs.setPinnedFocusAnchor12(this@MainActivity, firstAnchor.take(12))
+                }
+                YumaoPrefs.setLastCompiledHarvestJson(this@MainActivity, "")
+                Toast.makeText(this@MainActivity, "✓ 已写入 ${bundle.slices.size} 块积木与周/死线提案", Toast.LENGTH_SHORT).show()
+                pushStateToWebView(force = true)
+            }
+        }
+
+        @JavascriptInterface
+        fun dismissCompiledHarvest() {
+            main.post {
+                YumaoPrefs.setLastCompiledHarvestJson(this@MainActivity, "")
+                pushStateToWebView(force = true)
+            }
+        }
+
+        @JavascriptInterface
+        fun runDeepSeekHorizonDigest(mode: String) {
+            YumaoApiAgent.generateHorizonDigestAndWeekPlanAsync(this@MainActivity, mode) { _, note ->
+                main.post {
+                    Toast.makeText(this@MainActivity, note, Toast.LENGTH_LONG).show()
+                    pushStateToWebView(force = true)
+                }
+            }
+        }
         @JavascriptInterface
         fun requestInitialState() {
             main.post { pushStateToWebView(force = true) }
@@ -804,6 +978,7 @@ class MainActivity : Activity() {
                 if (clean.isEmpty()) return@post
                 YumaoDb.get(this@MainActivity).saveMemory("fragment", clean.take(16), clean)
                 YumaoPrefs.addBreakBankMinutes(this@MainActivity, 1)
+                YumaoApiAgent.triageFragmentToDepartmentAsync(applicationContext, clean)
                 LifeLedgerExporter.autoExportTodayAsync(this@MainActivity)
                 Toast.makeText(this@MainActivity, "✓ 已存入碎碎念仓 (+1m 放风存款)", Toast.LENGTH_SHORT).show()
                 pushStateToWebView()

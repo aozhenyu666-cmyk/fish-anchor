@@ -4,6 +4,10 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.util.Base64
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AgentDecision
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AgentProtocol
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AgentToolCall
@@ -11,14 +15,24 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AgentToolType
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorJson
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ApiProviderPresets
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.BreakBankPolicy
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.CompiledHarvestBundle
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayJournalNote
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DeepSeekBudgetGuard
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DeepSeekCounselEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EnergyMode
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.FragmentTriageOutcome
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GovernanceRules
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HierarchicalHorizonEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MultimodalVerifyOutcome
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryNegotiationOutcome
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.WeekPlanRecord
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.YumaoDirective
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.CampaignRow
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
 import java.io.BufferedReader
+import java.io.ByteArrayOutputStream
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
@@ -28,11 +42,17 @@ import java.util.TimeZone
 import java.util.concurrent.Executors
 
 /**
- * V7 High-Authority OpenAI-compatible API Agent + External Gemini Handoff & Directive Executor.
+ * V7 + V17 DeepSeek Multimodal Dual-Lane Counsel & Constitutional Guard Executor.
  */
 object YumaoApiAgent {
     private val exec = Executors.newSingleThreadExecutor { r ->
         Thread(r, "YumaoApiAgentWorker").apply { isDaemon = true }
+    }
+    private val fastExec = Executors.newFixedThreadPool(2) { r ->
+        Thread(r, "YumaoDsFastLane").apply { isDaemon = true }
+    }
+    private val bgExec = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "YumaoDsBgLane").apply { isDaemon = true }
     }
 
     @Volatile var lastApiProbeOk: Boolean? = null
@@ -276,6 +296,11 @@ object YumaoApiAgent {
         val ordered = calls.sortedBy { if (it.tool == AgentToolType.UPDATE_GOVERNANCE_RULE) 0 else 1 }
 
         for (call in ordered) {
+            val constBlock = DeepSeekCounselEngine.isToolBlockedByConstitution(call)
+            if (constBlock != null) {
+                badges.add(constBlock)
+                continue
+            }
             val rules = db.rulesMap()
             when (call.tool) {
                 AgentToolType.APPROVE_BREAK_PASS -> {
@@ -892,6 +917,367 @@ object YumaoApiAgent {
             )
             val parsed = if (ok) io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RelayQueueAndNegotiator.parseWeakApiVariantCloze(raw) else null
             onResult(parsed ?: offlineFallback)
+        }
+    }
+
+    // ==================== V17 DeepSeek Official Multimodal + KV-Cached Dual-Lane Workflows ====================
+
+    fun encodeUriToJpegBase64(context: Context, uri: Uri?): String? {
+        if (uri == null) return null
+        return runCatching {
+            val app = context.applicationContext ?: context
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            app.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+            val maxDim = maxOf(bounds.outWidth, bounds.outHeight).coerceAtLeast(1)
+            var sample = 1
+            while (maxDim / sample > 960) sample *= 2
+            val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+            val bmp = app.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+                ?: return@runCatching null
+            val baos = ByteArrayOutputStream()
+            val scale = if (maxOf(bmp.width, bmp.height) > 768) 768f / maxOf(bmp.width, bmp.height) else 1f
+            val finalBmp = if (scale < 0.99f) {
+                Bitmap.createScaledBitmap(bmp, (bmp.width * scale).toInt().coerceAtLeast(1), (bmp.height * scale).toInt().coerceAtLeast(1), true)
+            } else {
+                bmp
+            }
+            finalBmp.compress(Bitmap.CompressFormat.JPEG, 70, baos)
+            Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+        }.getOrNull()
+    }
+
+    fun callDeepSeekJson(
+        app: Context,
+        systemStaticPrompt: String,
+        userText: String,
+        imageBase64Jpeg: String? = null,
+        maxTokens: Int = 360,
+        readTimeoutMs: Int = 6_500,
+        useReasoner: Boolean = false,
+    ): Triple<Boolean, String, String> {
+        val key = YumaoPrefs.apiKey(app).trim()
+        if (key.isEmpty()) return Triple(false, "", "未填写 API Key")
+
+        val now = System.currentTimeMillis()
+        val today = YumaoDb.todayKey()
+        val (allowed, guardReason) = DeepSeekBudgetGuard.canDispatch(
+            callsToday = YumaoPrefs.apiDailyCallCount(app, today),
+            dailyCap = DeepSeekBudgetGuard.DEFAULT_DAILY_CAP,
+            consecutiveFails = YumaoPrefs.apiConsecutiveFailCount(app),
+            circuitOpenUntilMs = YumaoPrefs.apiCircuitOpenUntilWallMs(app),
+            nowMs = now,
+        )
+        if (!allowed) return Triple(false, "", guardReason)
+
+        var cleanBase = YumaoPrefs.apiBaseUrl(app).trim().trimEnd('/')
+        if (cleanBase.isEmpty()) cleanBase = "https://api.deepseek.com/v1"
+        val endpoint = if (cleanBase.endsWith("/chat/completions")) cleanBase else "$cleanBase/chat/completions"
+        val modelName = if (useReasoner) "deepseek-reasoner" else YumaoPrefs.apiModel(app).trim().ifBlank { "deepseek-chat" }
+
+        fun doHttp(withImage: Boolean): Pair<Int, String> {
+            val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 5_000
+                readTimeout = readTimeoutMs
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                setRequestProperty("Authorization", "Bearer $key")
+            }
+            val userContent: Any = if (withImage && imageBase64Jpeg != null) {
+                listOf(
+                    mapOf("type" to "text", "text" to userText),
+                    mapOf("type" to "image_url", "image_url" to mapOf("url" to "data:image/jpeg;base64,$imageBase64Jpeg")),
+                )
+            } else {
+                userText
+            }
+            val body = linkedMapOf<String, Any?>(
+                "model" to modelName,
+                "messages" to listOf(
+                    mapOf("role" to "system", "content" to systemStaticPrompt),
+                    mapOf("role" to "user", "content" to userContent),
+                ),
+            )
+            if (!useReasoner && !modelName.contains("reasoner", ignoreCase = true)) {
+                body["response_format"] = mapOf("type" to "json_object")
+                body["temperature"] = 0.25
+                body["max_tokens"] = maxTokens
+            }
+            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(AnchorJson.encode(body)) }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val raw = stream?.let { BufferedReader(InputStreamReader(it, Charsets.UTF_8)).readText() }.orEmpty()
+            return code to raw
+        }
+
+        val t0 = System.currentTimeMillis()
+        val attempt = runCatching {
+            val tryImg = imageBase64Jpeg != null && YumaoPrefs.apiVisionEnabled(app)
+            var (code, raw) = doHttp(tryImg)
+            // 若当前端模型暂不接受 image_url，优雅自动回退纯文本一次
+            if (tryImg && (code == 400 || code == 422)) {
+                val retry = doHttp(false)
+                code = retry.first
+                raw = retry.second
+            }
+            Triple(code, raw, "")
+        }.getOrElse { t ->
+            YumaoPrefs.recordApiFailure(app, System.currentTimeMillis())
+            return Triple(false, "", "${t.javaClass.simpleName}: ${t.message}")
+        }
+
+        val rtt = (System.currentTimeMillis() - t0).toInt().coerceAtLeast(1)
+        val (code, raw, _) = attempt
+        if (code !in 200..299) {
+            YumaoPrefs.recordApiFailure(app, System.currentTimeMillis())
+            return Triple(false, "", "HTTP $code: ${raw.take(140)}")
+        }
+        val parsed = AnchorJson.parse(raw) as? Map<*, *>
+        val msgMap = ((parsed?.get("choices") as? List<*>)?.firstOrNull() as? Map<*, *>)?.get("message") as? Map<*, *>
+        val content = (msgMap?.get("content") as? String)?.trim().orEmpty()
+        if (content.isEmpty()) {
+            YumaoPrefs.recordApiFailure(app, System.currentTimeMillis())
+            return Triple(false, "", "模型返回为空")
+        }
+        YumaoPrefs.resetApiCircuit(app)
+        val estCost = DeepSeekBudgetGuard.estimateMilliCny(systemStaticPrompt.length + userText.length, content.length)
+        YumaoPrefs.recordApiCallUsage(app, today, rtt, estCost)
+        lastApiProbeOk = true
+        lastApiProbeLatencyMs = rtt
+        lastApiProbeNote = "DS在岗 · ${rtt}ms ($modelName)"
+        return Triple(true, content, "")
+    }
+
+    fun negotiateSanctuaryIcebreakerAsync(
+        context: Context,
+        userUtterance: String,
+        onResult: (SanctuaryNegotiationOutcome) -> Unit,
+    ) {
+        val app = context.applicationContext ?: context
+        val fallbackAnchor = YumaoPrefs.pinnedFocusAnchor12(app).ifBlank { "翻开手头第1页做10分钟" }
+        val clean = userUtterance.trim()
+        if (clean.isEmpty()) {
+            onResult(SanctuaryNegotiationOutcome("downscale", fallbackAnchor, 10, "直接转起 10 分钟物理起手", false))
+            return
+        }
+        if (YumaoPrefs.apiKey(app).isBlank()) {
+            onResult(SanctuaryNegotiationOutcome("downscale", fallbackAnchor, 10, "离线引擎已切 10 分钟最小哨（配Key可语义降阶）", false))
+            return
+        }
+        fastExec.execute {
+            val db = YumaoDb.get(app)
+            val openTitles = db.listTodaySlices().filter { it.status != "done" }.take(3).joinToString(" / ") { it.title }
+            val userPrompt = "此刻焦点=$fallbackAnchor\n待跑切片=${openTitles.ifBlank { "无" }}\n用户现况=$clean"
+            val (ok, raw, err) = callDeepSeekJson(
+                app = app,
+                systemStaticPrompt = DeepSeekCounselEngine.SYS_SANCTUARY_NEGOTIATE,
+                userText = userPrompt,
+                maxTokens = 240,
+                readTimeoutMs = 6_500,
+            )
+            if (!ok) {
+                onResult(SanctuaryNegotiationOutcome("downscale", fallbackAnchor, 10, "离线兜底（${err.take(22)}）：先转 10 分钟", false))
+                return@execute
+            }
+            onResult(DeepSeekCounselEngine.parseNegotiationOutcome(raw, fallbackAnchor))
+        }
+    }
+
+    fun compileGeminiHarvestAsync(
+        context: Context,
+        rawText: String,
+        onResult: (CompiledHarvestBundle?, String) -> Unit,
+    ) {
+        val app = context.applicationContext ?: context
+        val clean = rawText.trim()
+        if (clean.length < 6) {
+            onResult(null, "捕获文本过短")
+            return
+        }
+        if (YumaoPrefs.apiKey(app).isBlank()) {
+            parseGeminiReplyToRelaySlicesAsync(app, clean) { slices, note ->
+                val bundle = if (slices.isNotEmpty()) {
+                    CompiledHarvestBundle(
+                        summary = note,
+                        slices = slices.map {
+                            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.CompiledHarvestSlice(it.title, it.durationMin, it.proofSpec)
+                        },
+                        weekOneThing = "",
+                        deadline72h = "",
+                        breakpoint10s = "",
+                        fromApi = false,
+                    )
+                } else null
+                if (bundle != null) {
+                    YumaoPrefs.setLastCompiledHarvestJson(app, DeepSeekCounselEngine.encodeCompiledHarvest(bundle))
+                }
+                onResult(bundle, note)
+            }
+            return
+        }
+        fastExec.execute {
+            val (ok, raw, err) = callDeepSeekJson(
+                app = app,
+                systemStaticPrompt = DeepSeekCounselEngine.SYS_HARVEST_COMPILER,
+                userText = "请从以下外脑回复提炼可执行入库结构：\n${clean.take(2400)}",
+                maxTokens = 520,
+                readTimeoutMs = 8_000,
+            )
+            val bundle = if (ok) DeepSeekCounselEngine.parseCompiledHarvest(raw) else null
+            if (bundle != null) {
+                YumaoPrefs.setLastCompiledHarvestJson(app, DeepSeekCounselEngine.encodeCompiledHarvest(bundle))
+                onResult(bundle, "DeepSeek 已提炼 ${bundle.slices.size} 块积木${if (bundle.weekOneThing.isNotEmpty()) " + 周聚焦" else ""}")
+            } else {
+                onResult(null, "未能提炼有效结构：${err.ifBlank { "格式不匹配" }}")
+            }
+        }
+    }
+
+    fun verifyMultimodalSubmissionAsync(
+        context: Context,
+        noteText: String,
+        imageUri: Uri?,
+        onResult: (MultimodalVerifyOutcome) -> Unit,
+    ) {
+        val app = context.applicationContext ?: context
+        val clean = noteText.trim()
+        if (YumaoPrefs.apiKey(app).isBlank()) {
+            onResult(MultimodalVerifyOutcome(true, 80, "离线通道已记录硬核验", "", null, false, false))
+            return
+        }
+        fastExec.execute {
+            val imgB64 = encodeUriToJpegBase64(app, imageUri)
+            val visionAttempted = imgB64 != null && YumaoPrefs.apiVisionEnabled(app)
+            val userPrompt = "此刻任务=${YumaoPrefs.pinnedFocusAnchor12(app)}\n用户口述/总结=$clean\n附图状态=${if (imgB64 != null) "已附最新近照/截图" else "纯文字口述"}"
+            val (ok, raw, err) = callDeepSeekJson(
+                app = app,
+                systemStaticPrompt = DeepSeekCounselEngine.SYS_MULTIMODAL_VERIFY,
+                userText = userPrompt,
+                imageBase64Jpeg = imgB64,
+                maxTokens = 440,
+                readTimeoutMs = 8_000,
+            )
+            if (!ok) {
+                onResult(MultimodalVerifyOutcome(true, 78, "本地放行（DS暂不可用：${err.take(20)}）", "", null, false, false))
+                return@execute
+            }
+            val parsed = DeepSeekCounselEngine.parseMultimodalVerifyOutcome(raw, visionAttempted, System.currentTimeMillis())
+            if (parsed == null) {
+                onResult(MultimodalVerifyOutcome(true, 80, "本地通道放行", "", null, false, false))
+                return@execute
+            }
+            val spark = parsed.sparkQuiz
+            if (parsed.passed && spark != null) {
+                bgExec.execute {
+                    runCatching {
+                        YumaoDb.get(app).upsertQuizQuestions("DeepSeek 实时变式题库", listOf(spark))
+                    }
+                }
+            }
+            onResult(parsed)
+        }
+    }
+
+    fun triageFragmentToDepartmentAsync(
+        context: Context,
+        rawText: String,
+        onDone: ((FragmentTriageOutcome?) -> Unit)? = null,
+    ) {
+        val app = context.applicationContext ?: context
+        val clean = rawText.trim()
+        if (clean.length < 4 || YumaoPrefs.apiKey(app).isBlank()) {
+            onDone?.invoke(null)
+            return
+        }
+        bgExec.execute {
+            val (ok, raw, _) = callDeepSeekJson(
+                app = app,
+                systemStaticPrompt = DeepSeekCounselEngine.SYS_FRAGMENT_TRIAGE,
+                userText = clean.take(360),
+                maxTokens = 220,
+                readTimeoutMs = 9_000,
+            )
+            val outcome = if (ok) DeepSeekCounselEngine.parseFragmentTriage(raw) else null
+            if (outcome != null && outcome.isRisk72h) {
+                runCatching {
+                    YumaoDb.get(app).addRealWorldTask(
+                        rawInput = outcome.cleanSummary.ifBlank { clean.take(60) },
+                        firstStepOverride = outcome.firstStep,
+                    )
+                }
+            }
+            onDone?.invoke(outcome)
+        }
+    }
+
+    fun generateHorizonDigestAndWeekPlanAsync(
+        context: Context,
+        mode: String, // "day_digest" | "week_autofill"
+        onDone: (Boolean, String) -> Unit,
+    ) {
+        val app = context.applicationContext ?: context
+        if (YumaoPrefs.apiKey(app).isBlank()) {
+            onDone(false, "请先在 ⌘ 调度台填入 DeepSeek API Key")
+            return
+        }
+        bgExec.execute {
+            val db = YumaoDb.get(app)
+            val todayStr = YumaoDb.todayKey()
+            val todayLocal = HierarchicalHorizonEngine.parseDayOrToday(todayStr)
+            val weekKey = HierarchicalHorizonEngine.isoWeekKey(todayLocal)
+            val weekStart = HierarchicalHorizonEngine.weekStartMonday(weekKey, todayLocal)
+            val counts = db.countVerifiedSlotsByDay(14)
+            val recentValues = counts.values.toList()
+            val avg7d = if (recentValues.isNotEmpty()) (recentValues.sum().toDouble() / 7.0).coerceAtLeast(1.0) else 4.0
+            val todayUsage = db.summarizeDays(1).firstOrNull()?.toBriefLine().orEmpty()
+            val weekPlan = YumaoPrefs.weekPlanFor(app, weekKey)
+            val slicesDone = db.listTodaySlices(todayStr).filter { it.status == "done" }.joinToString("；") { it.title }
+            val frags = db.listMemories(kindFilter = "fragment", limit = 6).joinToString("；") { it.content.take(40) }
+            val weekDates = (0..6).joinToString(", ") { weekStart.plusDays(it.toLong()).toString() }
+
+            val prompt = buildString {
+                append("模式=$mode\n今日日期=$todayStr ｜ 本周=$weekKey ($weekDates)\n")
+                append("近7天日均实做槽=${"%.1f".format(avg7d)}槽/天（硬上限不可超120%）\n")
+                append("今日槽数=${counts[todayStr] ?: 0} ｜ 客观用时=$todayUsage\n")
+                append("本周头等大事=${weekPlan?.focusOneThing.orEmpty()}\n")
+                append("今日已完结切片=${slicesDone.ifBlank { "无" }}\n近期碎碎念=${frags.ifBlank { "无" }}")
+            }
+            val (ok, raw, err) = callDeepSeekJson(
+                app = app,
+                systemStaticPrompt = DeepSeekCounselEngine.SYS_HORIZON_DIGEST,
+                userText = prompt,
+                maxTokens = 620,
+                readTimeoutMs = 15_000,
+            )
+            if (!ok) {
+                onDone(false, "DS 归纳失败：$err")
+                return@execute
+            }
+            val digest = DeepSeekCounselEngine.parseHorizonDigest(raw)
+            if (digest == null) {
+                onDone(false, "DS 返回格式无效")
+                return@execute
+            }
+            if (digest.daySummary60.isNotEmpty()) {
+                YumaoPrefs.setLastDayDigestSummary(app, digest.daySummary60)
+                val existingJ = YumaoPrefs.dayJournalFor(app, todayStr) ?: DayJournalNote(todayStr)
+                YumaoPrefs.saveDayJournal(app, existingJ.copy(summaryLine = digest.daySummary60, focusLine = existingJ.focusLine.ifBlank { digest.tomorrowFirst10s }))
+            }
+            if (digest.tomorrowFirst10s.isNotEmpty()) {
+                YumaoPrefs.setLastTomorrowFirst10s(app, digest.tomorrowFirst10s)
+            }
+            val curWp = weekPlan ?: WeekPlanRecord(weekKey = weekKey)
+            val mergedDays = curWp.dayNotes.toMutableMap()
+            digest.weekPlanByDay.forEach { (k, v) -> if (v.isNotBlank()) mergedDays[k] = v }
+            YumaoPrefs.saveWeekPlan(
+                app,
+                curWp.copy(
+                    reviewWin = digest.weekWin.ifBlank { curWp.reviewWin },
+                    reviewBlocker = digest.weekBlocker.ifBlank { curWp.reviewBlocker },
+                    dayNotes = mergedDays,
+                ),
+            )
+            onDone(true, if (mode == "week_autofill") "✓ DS 已按实干基准率铺排本周 ${digest.weekPlanByDay.size} 天" else "✓ 已生成今日小结与明早 10s 第 1 步")
         }
     }
 }

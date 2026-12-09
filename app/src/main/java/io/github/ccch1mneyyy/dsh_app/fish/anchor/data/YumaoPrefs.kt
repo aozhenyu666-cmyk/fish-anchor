@@ -1594,4 +1594,85 @@ object YumaoPrefs {
         val encoded = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HierarchicalHorizonEngine.encodeDayJournals(trimmed)
         prefs(context).edit().putString("v16_day_journals_json", encoded).apply()
     }
+
+    // ==================== V17.0.0 DeepSeek 多模态参谋预算/熔断 + 物理动效心跳 ====================
+
+    fun apiVisionEnabled(context: Context): Boolean =
+        prefs(context).getBoolean("v17_api_vision_enabled", true)
+
+    fun setApiVisionEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean("v17_api_vision_enabled", enabled).apply()
+    }
+
+    fun apiDailyCallCount(context: Context, dayKey: String): Int =
+        prefs(context).getInt("v17_api_calls_$dayKey", 0)
+
+    fun apiDailyEstMilliCny(context: Context, dayKey: String): Int =
+        prefs(context).getInt("v17_api_milli_cny_$dayKey", 0)
+
+    fun apiLastLatencyMs(context: Context): Int =
+        prefs(context).getInt("v17_api_last_latency_ms", 0)
+
+    fun recordApiCallUsage(context: Context, dayKey: String, latencyMs: Int, estMilliCny: Int) {
+        val nextCalls = apiDailyCallCount(context, dayKey) + 1
+        val nextCost = apiDailyEstMilliCny(context, dayKey) + estMilliCny.coerceAtLeast(1)
+        prefs(context).edit()
+            .putInt("v17_api_calls_$dayKey", nextCalls)
+            .putInt("v17_api_milli_cny_$dayKey", nextCost)
+            .putInt("v17_api_last_latency_ms", latencyMs.coerceAtLeast(1))
+            .apply()
+    }
+
+    fun apiConsecutiveFailCount(context: Context): Int =
+        prefs(context).getInt("v17_api_consec_fails", 0)
+
+    fun apiCircuitOpenUntilWallMs(context: Context): Long =
+        prefs(context).getLong("v17_api_circuit_open_until_ms", 0L)
+
+    fun recordApiFailure(context: Context, nowMs: Long = System.currentTimeMillis()) {
+        val nextFails = apiConsecutiveFailCount(context) + 1
+        val ed = prefs(context).edit().putInt("v17_api_consec_fails", nextFails)
+        if (nextFails >= io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DeepSeekBudgetGuard.CIRCUIT_BREAKER_FAILS) {
+            ed.putLong(
+                "v17_api_circuit_open_until_ms",
+                nowMs + io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DeepSeekBudgetGuard.CIRCUIT_COOLDOWN_MS,
+            )
+        }
+        ed.apply()
+    }
+
+    fun resetApiCircuit(context: Context) {
+        prefs(context).edit()
+            .putInt("v17_api_consec_fails", 0)
+            .putLong("v17_api_circuit_open_until_ms", 0L)
+            .apply()
+    }
+
+    fun lastCompiledHarvestJson(context: Context): String =
+        prefs(context).getString("v17_last_compiled_harvest_json", "").orEmpty()
+
+    fun setLastCompiledHarvestJson(context: Context, json: String) {
+        prefs(context).edit().putString("v17_last_compiled_harvest_json", json).apply()
+    }
+
+    fun lastDayDigestSummary(context: Context): String =
+        prefs(context).getString("v17_last_day_digest_summary", "").orEmpty()
+
+    fun setLastDayDigestSummary(context: Context, summary: String) {
+        prefs(context).edit().putString("v17_last_day_digest_summary", summary.take(200)).apply()
+    }
+
+    fun lastTomorrowFirst10s(context: Context): String =
+        prefs(context).getString("v17_last_tomorrow_first10s", "").orEmpty()
+
+    fun setLastTomorrowFirst10s(context: Context, actionText: String) {
+        prefs(context).edit().putString("v17_last_tomorrow_first10s", actionText.take(120)).apply()
+    }
+
+    fun lastLiveHeartbeatWallMs(context: Context): Long =
+        prefs(context).getLong("v17_last_live_heartbeat_ms", 0L)
+
+    fun setLastLiveHeartbeatWallMs(context: Context, nowMs: Long = System.currentTimeMillis()) {
+        prefs(context).edit().putLong("v17_last_live_heartbeat_ms", nowMs).apply()
+    }
 }

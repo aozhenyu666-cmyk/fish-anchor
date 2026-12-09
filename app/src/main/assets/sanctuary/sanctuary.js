@@ -29,6 +29,9 @@
   };
 
   var wheelPhase = 0;
+  var displayMinutes = 10;
+  var lastSnappedMin = 10;
+  var negotiatingStartMs = 0;
   var wheelRaf = 0;
   var draggingWheel = false;
   var quizSolved = false;
@@ -120,10 +123,25 @@
     ctx.lineWidth = 14;
     ctx.stroke();
 
-    // Active sweep arc (running countdown or user-selected minutes)
+    // Damped angular interpolation toward real selectedMinutes or countdown
+    displayMinutes += (state.selectedMinutes - displayMinutes) * 0.26;
+    if (Math.abs(state.selectedMinutes - displayMinutes) < 0.05) displayMinutes = state.selectedMinutes;
+
+    // 6.0s DeepSeek Counsel Pressure Ring (strictly real elapsed timeout meter, zero decorative stars)
+    if (negotiatingStartMs > 0) {
+      var elMs = Math.max(0, Date.now() - negotiatingStartMs);
+      var remRatio = Math.max(0, 1 - elMs / 6500);
+      ctx.beginPath();
+      ctx.arc(cx, cy, r + 15, -Math.PI / 2, -Math.PI / 2 + remRatio * Math.PI * 2);
+      ctx.strokeStyle = '#2F5AF6';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+    }
+
+    // Active sweep arc (running countdown or damped ratchet crown minutes)
     var frac = state.microBlockRemainingSec > 0
       ? Math.min(1, Math.max(0.05, state.microBlockRemainingSec / (Math.max(10, state.selectedMinutes) * 60)))
-      : Math.min(1, Math.max(0.12, state.selectedMinutes / 30));
+      : Math.min(1, Math.max(0.12, displayMinutes / 30));
     var startA = -Math.PI / 2;
     var endA = startA + frac * Math.PI * 2;
     ctx.beginPath();
@@ -158,7 +176,7 @@
 
   function renderDom() {
     var activeInput = document.activeElement;
-    var typingInThought = activeInput && activeInput.id === 'thoughtInput';
+    var typingInThought = activeInput && (activeInput.id === 'thoughtInput' || activeInput.id === 'negotiateInput');
 
     var liveDot = document.getElementById('liveDot');
     var liveTxt = document.getElementById('livePillText');
@@ -294,8 +312,56 @@
   }
 
   window.selectWheelMinutes = function (mins) {
-    state.selectedMinutes = Math.max(5, Math.min(30, parseInt(mins, 10) || 10));
+    var next = Math.max(5, Math.min(30, parseInt(mins, 10) || 10));
+    if (next !== lastSnappedMin) {
+      lastSnappedMin = next;
+      if (bridge() && bridge().hapticTick) bridge().hapticTick();
+    }
+    state.selectedMinutes = next;
     renderDom();
+  };
+
+  window.onNegotiateIcebreaker = function () {
+    var inp = document.getElementById('negotiateInput');
+    var txt = inp ? String(inp.value || '').trim() : '';
+    if (txt.length < 2) {
+      showToast('先说一句现在哪里卡住了（如：太累不想翻书）');
+      return;
+    }
+    negotiatingStartMs = Date.now();
+    var bar = document.getElementById('compilerPulseBar');
+    if (bar) bar.classList.remove('hidden');
+    if (bridge() && bridge().negotiateIcebreaker) {
+      bridge().negotiateIcebreaker(txt);
+    }
+  };
+
+  window.onNegotiateResult = function (res) {
+    negotiatingStartMs = 0;
+    var bar = document.getElementById('compilerPulseBar');
+    if (bar) bar.classList.add('hidden');
+    var inp = document.getElementById('negotiateInput');
+    if (inp) inp.value = '';
+    if (!res || typeof res !== 'object') return;
+    var nextMin = Math.max(10, Math.min(25, parseInt(res.minutes || '10', 10)));
+    state.focusAnchor12 = res.anchor12 || state.focusAnchor12;
+    state.selectedMinutes = nextMin;
+    state.card = {
+      kind: 'wheel_ignite',
+      badge: res.action === 'reject' ? '宪法驳回重申' : 'DS 降阶方案',
+      colorHex: res.action === 'reject' ? '#C83E37' : '#0D8A6A',
+      title: res.anchor12 || '先转 10 分钟物理起手',
+      subtitle: res.reason || '已切到最低阻力微步',
+      primaryActionLabel: '按降阶开转 ' + nextMin + 'm',
+      suggestedMinutes: nextMin,
+    };
+    var sc = document.getElementById('spotlightCard');
+    if (sc && sc.classList) {
+      sc.classList.remove('spring-unfold');
+      sc.classList.add('spring-unfold');
+    }
+    renderDom();
+    showToast(res.reason || '已生成降阶方案');
   };
 
   window.onShuffleSpotlight = function () {
@@ -352,13 +418,11 @@
     if (!canvas) return;
     canvas.addEventListener('pointerdown', function (e) {
       draggingWheel = true;
-      state.selectedMinutes = minutesFromPointer(e.clientX, e.clientY);
-      renderDom();
+      window.selectWheelMinutes(minutesFromPointer(e.clientX, e.clientY));
     });
     window.addEventListener('pointermove', function (e) {
       if (!draggingWheel) return;
-      state.selectedMinutes = minutesFromPointer(e.clientX, e.clientY);
-      renderDom();
+      window.selectWheelMinutes(minutesFromPointer(e.clientX, e.clientY));
     });
     window.addEventListener('pointerup', function () {
       draggingWheel = false;
@@ -390,6 +454,12 @@
           { pkg: 'fish.anchor', label: '主控制台', tag: '驾驶舱' },
         ],
       });
+    });
+    window.onNegotiateResult({
+      action: 'downscale',
+      anchor12: '翻开P14做1题',
+      minutes: 10,
+      reason: 'DS测试降阶通过',
     });
     return {
       ok: true,

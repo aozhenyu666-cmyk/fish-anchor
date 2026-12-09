@@ -53,8 +53,9 @@
       </div>
     </section>
 
-    <!-- Random Anti-Repeat Spotlight Card -->
+    <!-- Random Anti-Repeat Spotlight Card with V17 2px Compiler Telemetry Scanline -->
     <section class="spotlight-card porcelain-card" id="spotlightCard">
+      <div id="compilerPulseBar" class="compiler-pulse hidden"></div>
       <div class="spotlight-head">
         <span id="cardBadge" class="card-badge">转动时之轮</span>
         <button id="shuffleCardBtn" class="shuffle-btn" type="button" onclick="onShuffleSpotlight()">换一张随机焦点 ↻</button>
@@ -71,6 +72,12 @@
       </div>
 
       <button id="primaryActionBtn" class="primary-cta" type="button" onclick="onPrimaryCardAction()">转动开跑 10m</button>
+
+      <!-- V17 DeepSeek 1-Sentence Bounded Icebreaker Counsel -->
+      <div class="negotiate-bar">
+        <input id="negotiateInput" class="negotiate-input" type="text" maxlength="60" placeholder="脑子太木动不了？语音说 1 句真实卡因，让 DS 帮你降阶" />
+        <button id="negotiateBtn" class="negotiate-btn" type="button" onclick="onNegotiateIcebreaker()">参谋降阶</button>
+      </div>
     </section>
 
     <!-- Allowed Safe Portal App Dock -->

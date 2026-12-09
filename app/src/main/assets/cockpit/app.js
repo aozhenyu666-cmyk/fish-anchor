@@ -8,6 +8,7 @@
   var brickCatFilter = "all";
   var pendingRenderAfterInput = false;
   var lastRenderedDigest = "";
+  var isCompilingDs = false;
 
   var lastState = {
     heroScore: 68,
@@ -218,8 +219,76 @@
     );
   }
 
+  function renderChronoCaliperHtml(s) {
+    var k = s.kinetics || {};
+    if (s.liveOnline) {
+      var rem = k.liveKeepaliveRemSec != null ? k.liveKeepaliveRemSec : 90;
+      var pct = Math.max(4, Math.min(100, Math.round((rem / 90) * 100)));
+      var warnCls = (k.liveKeepaliveWarn || rem <= 15) ? "warn" : "";
+      var txt = rem <= 15 ? ("静音倒数 " + rem + "s · 即将触发心跳提醒") : ("90s 静音保活刻度 · 剩 " + rem + "s");
+      return '<div class="chrono-caliper"><div class="row-between"><span style="font-size:10.5px;font-weight:700;color:' + (warnCls ? "#D98218" : "#0D8A6A") + ';">' + esc(txt) + '</span><span style="font-size:10.5px;font-weight:700;color:#5A6478;">' + rem + 's/90s</span></div><div class="chrono-track"><div class="chrono-fill ' + warnCls + '" style="width:' + pct + '%"></div></div></div>';
+    }
+    var grace = k.liveGraceSec || s.liveGraceSec || 8;
+    var off = k.liveOfflineSec || 0;
+    var pullPct = Math.max(8, Math.min(100, Math.round(((grace - off) / Math.max(1, grace)) * 100)));
+    return '<div class="chrono-caliper"><div class="row-between"><span style="font-size:10.5px;font-weight:700;color:#D65A38;">离线抓回警戒 · 宽限 ' + grace + 's</span><span style="font-size:10.5px;font-weight:700;color:#5A6478;">' + (s.strictLiveGuard ? "门禁武装" : "自由") + '</span></div><div class="chrono-track"><div class="chrono-fill pullback" style="width:' + pullPct + '%"></div></div></div>';
+  }
+
+  function renderTriLatchHtml(s) {
+    var k = s.kinetics || {};
+    var items = [
+      { ok: !!k.latchTimeWallOk, txt: k.latchTimeWallOk ? "✓ 9m时间墙" : "□ 9m时间墙" },
+      { ok: !!k.latchFreshPicOk, txt: k.latchFreshPicOk ? "✓ 20m图戳" : "□ 待近20m图" },
+      { ok: !!k.latchDeepSeekReady, txt: k.latchDeepSeekReady ? "✓ DS多模态" : "□ DS离线兜底" }
+    ];
+    return '<div class="tri-latch">' + items.map(function (it) {
+      return '<div class="latch-unit ' + (it.ok ? "cleared" : "") + '">' + esc(it.txt) + "</div>";
+    }).join("") + "</div>";
+  }
+
+  function renderFluidTankHtml(s, vDone, vTarget) {
+    var k = s.kinetics || {};
+    var pct = k.quotaFluidPct != null ? k.quotaFluidPct : Math.min(100, Math.round(((vDone || 0) * 100) / Math.max(1, vTarget || 16)));
+    return '<div class="fluid-tank"><div class="fluid-fill" style="width:' + pct + '%"></div><div class="fluid-label"><span>蓄能液面 ' + pct + '%</span><span>' + (s.breakBankMin || 0) + 'm</span></div></div>';
+  }
+
+  function renderRibbon24hHtml(s) {
+    var k = s.kinetics || {};
+    var pS = k.ribbonStudyPct || 0;
+    var pA = k.ribbonAiPct || 0;
+    var pG = k.ribbonGreyPct || 0;
+    var pE = k.ribbonEntPct || 0;
+    var hasAny = (pS + pA + pG + pE) > 0;
+    var bar = hasAny
+      ? '<div class="ribbon-24h"><div class="ribbon-seg-study" style="width:' + pS + '%"></div><div class="ribbon-seg-ai" style="width:' + pA + '%"></div><div class="ribbon-seg-grey" style="width:' + pG + '%"></div><div class="ribbon-seg-ent" style="width:' + pE + '%"></div></div>'
+      : '<div class="ribbon-24h"><div class="ribbon-seg-study" style="width:0%"></div></div>';
+    return '<section class="porcelain-card" style="padding:11px 14px;"><div class="row-between"><span class="tile-title" style="font-size:13px;">今日 24h 真实像素时间色带</span><span style="font-size:10.5px;color:#5A6478;">学 ' + (s.studyMin || 0) + 'm · AI ' + (s.aiMin || 0) + 'm · 娱 ' + (s.entMin || 0) + 'm</span></div>' + bar + '<div class="ribbon-legend"><span>蓝=专注 ' + pS + '%</span><span>绿=伴航 ' + pA + '%</span><span>金=灰区 ' + pG + '%</span><span>红=红区 ' + pE + '%</span></div></section>';
+  }
+
   function renderNowTab(s) {
     var html = [];
+    if (isCompilingDs) {
+      html.push('<div class="compiler-pulse"><div class="compiler-pulse-bar"></div></div>');
+    }
+
+    // 0. V17 DeepSeek Spring-Unfold Compiled Harvest Card
+    if (s.compiledHarvest) {
+      var ch = s.compiledHarvest;
+      html.push('<section class="porcelain-card spring-unfold" style="border:1px solid rgba(47,90,246,0.32);">');
+      html.push('<div class="row-between"><span class="pill pill-sapphire">DS 参谋编译草案</span><span class="pill pill-neutral">' + (ch.slices ? ch.slices.length : 0) + " 块积木</span></div>");
+      html.push('<div class="hero-title" style="font-size:15.5px;margin-top:7px;">' + esc(ch.summary || "外脑对话已结构化就绪") + "</div>");
+      if (ch.weekOneThing) html.push('<p class="hero-sub">周头等大事：' + esc(ch.weekOneThing) + "</p>");
+      if (ch.deadline72h) html.push('<p class="hero-sub" style="color:#D65A38;">72h硬死线：' + esc(ch.deadline72h) + "</p>");
+      if (ch.slices && ch.slices.length) {
+        html.push('<div class="list-col" style="margin-top:8px;">');
+        ch.slices.forEach(function (sl) {
+          html.push('<div class="list-item"><div class="list-item-main"><div class="list-item-title">' + esc(sl.title) + '</div><div class="list-item-sub">' + sl.durationMin + "m · " + esc(sl.proofSpec) + "</div></div></div>");
+        });
+        html.push("</div>");
+      }
+      html.push('<div class="chip-group" style="margin-top:10px;"><button type="button" class="btn btn-obsidian btn-sm" data-act="applyCompiledHarvest">一键全部生效入库</button><button type="button" class="btn btn-porcelain btn-sm" data-act="dismissCompiledHarvest">忽略</button></div>');
+      html.push("</section>");
+    }
 
     // 1. Gemini Harvest Preview Card
     if (s.harvest && s.harvest.hasContent) {
@@ -234,6 +303,7 @@
       if (s.harvest.hasOrder) {
         html.push('<button type="button" class="btn btn-obsidian btn-sm" data-act="applyHarvestOrder">一键采纳生效</button>');
       }
+      html.push('<button type="button" class="btn btn-obsidian btn-sm" data-act="compileHarvestDs">DS 免口令编译</button>');
       html.push('<button type="button" class="btn btn-sapphire btn-sm" data-act="openSmartImport">3秒编辑导入</button>');
       html.push('<button type="button" class="btn btn-sage btn-sm" data-act="saveHarvestObsidian">存 Obsidian</button>');
       html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="dismissHarvest">忽略</button>');
@@ -310,34 +380,24 @@
     html.push("</div>");
     html.push("</div>");
 
-    html.push('<div class="caliper" aria-hidden="true">');
-    for (var i = 0; i < 19; i++) {
-      var cls = i === 4 ? "needle" : i % 3 === 0 ? "major" : "";
-      html.push('<span class="' + cls + '"></span>');
-    }
-    html.push("</div>");
+    html.push(renderTriLatchHtml(s));
+    html.push(renderChronoCaliperHtml(s));
     html.push("</section>");
 
     // 3. Strictly Spaced 2x2 White Porcelain Bento Matrix (gap: 14px)
     var vg = s.vaultGate || {};
     var vDone = vg.verifiedSlotsToday || 0;
     var vTarget = vg.dailyTargetSlots || s.dailyTargetSlots || 16;
-    var matrixPreview = (vg.matrixCells || []).slice(0, 15);
     var activeTracks = (s.horizonTracks || []).filter(function (t) { return t.active; });
     var primaryTrack = activeTracks[0] || (s.horizonTracks || [])[0] || null;
 
     html.push('<section class="bento">');
 
-    // Tile 1: Flexible 15-25 Slot Vault Lock
+    // Tile 1: Flexible 15-25 Slot Vault Lock + Fluid Quota Tank
     html.push('<article class="tile-card tile-sky" data-act="openBreakWithdraw">');
     html.push('<div class="row-between"><span class="tile-title">验收金库</span><span class="pill ' + (vg.canWithdraw ? "pill-sage" : "pill-sapphire") + '">' + esc(vg.statusBadge || "验收锁") + "</span></div>");
-    html.push('<div><div class="tile-metric">' + vDone + "<small>/" + vTarget + " 槽</small></div><div class=\"tile-sub\">存款 " + (s.breakBankMin || 0) + "m · 每" + (vg.slotsPerPass || 3) + "槽解1券</div></div>");
-    html.push('<div class="slot-matrix-mini">');
-    for (var mi = 0; mi < 15; mi++) {
-      var filled = mi < matrixPreview.length ? matrixPreview[mi] : (mi < vDone);
-      html.push('<span class="' + (filled ? "done" : "") + '"></span>');
-    }
-    html.push("</div>");
+    html.push('<div><div class="tile-metric">' + vDone + "<small>/" + vTarget + " 槽</small></div><div class=\"tile-sub\">每" + (vg.slotsPerPass || 3) + "槽解1券 · 余额可兑</div></div>");
+    html.push(renderFluidTankHtml(s, vDone, vTarget));
     html.push("</article>");
 
     // Tile 2: Lego Block Scheduler Workshop (Subpage)
@@ -372,6 +432,7 @@
     html.push("</article>");
 
     html.push("</section>");
+    html.push(renderRibbon24hHtml(s));
     return html.join("");
   }
 
@@ -751,6 +812,7 @@
         html.push("</div>");
       });
       html.push("</div>");
+      html.push('<div class="chip-group" style="margin-top:8px;"><button type="button" class="btn btn-obsidian btn-sm" data-act="openWeekMetaModal">设定/周复盘</button><button type="button" class="btn btn-sapphire btn-sm" data-act="runDsWeekPlan">DS 按7天实干铺排本周</button></div>');
       if (weekM.reviewWin || weekM.reviewBlocker) {
         html.push('<p class="hero-sub" style="margin-top:10px;">周赢面：' + esc(weekM.reviewWin || "-") + " ｜ 周堵点：" + esc(weekM.reviewBlocker || "-") + "</p>");
       }
@@ -804,11 +866,13 @@
     ));
     html.push("</section>");
 
+    var dsInfo = s.deepSeek || {};
     html.push('<section class="porcelain-card">');
-    html.push('<div class="row-between"><span class="tile-title" style="font-size:15.5px;">当日聚焦与精力复盘日记</span><button type="button" class="btn btn-obsidian btn-sm" data-act="openDayJournalModal">写今日复盘</button></div>');
-    html.push('<p class="hero-sub" style="margin-top:6px;">专注焦点：' + esc(dayM.focusLine || "尚未填写") + "</p>");
-    html.push('<p class="hero-sub" style="margin-top:4px;">精力打分：' + (dayM.energyScore || 3) + "/5 ｜ 摘要：" + esc(dayM.summaryLine || "点击右上角 10 秒记完今日得失") + "</p>");
+    html.push('<div class="row-between"><span class="tile-title" style="font-size:15.5px;">当日聚焦与精力复盘日记</span><div class="chip-group"><button type="button" class="btn btn-sapphire btn-sm" data-act="runDsDayDigest">DS 归纳今日&amp;明早</button><button type="button" class="btn btn-obsidian btn-sm" data-act="openDayJournalModal">写复盘</button></div></div>');
+    html.push('<p class="hero-sub" style="margin-top:6px;">专注焦点：' + esc(dayM.focusLine || dsInfo.lastTomorrow10s || "尚未填写") + "</p>");
+    html.push('<p class="hero-sub" style="margin-top:4px;">精力打分：' + (dayM.energyScore || 3) + "/5 ｜ 摘要：" + esc(dayM.summaryLine || dsInfo.lastDayDigest || "点击右上角 10 秒记完今日得失") + "</p>");
     html.push("</section>");
+    html.push(renderRibbon24hHtml(s));
     return html.join("");
   }
 
@@ -865,7 +929,19 @@
   // ==================== V15 Subpage 4: Super Dispatcher & Gemini 5 Routers ====================
   function renderDispatcherSubpage(s) {
     var html = [];
-    html.push(renderSubpageBar("⌘ 超级调度台 & Gemini 触发器", "零API直联"));
+    html.push(renderSubpageBar("⌘ 超级调度台 & DeepSeek 引擎", "多模态参谋 + 本地纪委"));
+
+    // DeepSeek Official API Engine Status & Zero-Friction Setup Card
+    var ds = s.deepSeek || {};
+    var dsPillCls = ds.circuitOpenRemSec > 0 ? "pill-vermilion" : (ds.configured ? "pill-sage" : "pill-amber");
+    var dsPillTxt = ds.circuitOpenRemSec > 0
+      ? ("熔断余" + ds.circuitOpenRemSec + "s")
+      : (ds.configured ? (ds.model || "deepseek-chat") : "未填 Key (离线中)");
+    html.push('<section class="porcelain-card">');
+    html.push('<div class="row-between"><span class="tile-title" style="font-size:15.5px;">DeepSeek 官方参谋引擎</span><span class="pill ' + dsPillCls + '">' + esc(dsPillTxt) + "</span></div>");
+    html.push('<p class="hero-sub" style="margin-top:5px;">' + (ds.configured ? ("今日 " + (ds.callsToday || 0) + "/" + (ds.dailyCap || 80) + " 次 · 约 " + esc(ds.estCostText || "¥0.000") + " · 上次 " + (ds.lastLatencyMs || 0) + "ms · 图像理解=" + (ds.visionEnabled ? "开" : "关")) : "填入 DeepSeek 官方 Key 即可开启 1 句话破冰降阶、免口令编译、多模态图审与周基准率铺排（无放水权）") + "</p>");
+    html.push('<div class="chip-group" style="margin-top:10px;"><button type="button" class="btn btn-obsidian btn-sm" data-act="openDeepSeekConfigModal">' + (ds.configured ? "修改 DS 配置" : "填入 DeepSeek Key") + '</button><button type="button" class="btn btn-sapphire btn-sm" data-act="testDeepSeekNow">测活延迟</button></div>');
+    html.push("</section>");
 
     // Quick Timer & Pass Revocation
     html.push('<section class="porcelain-card">');
@@ -1334,11 +1410,65 @@
     }, 40);
   }
 
+  function openDeepSeekConfigModal() {
+    var ds = lastState.deepSeek || {};
+    var vis = ds.visionEnabled !== false;
+    var html = [];
+    html.push('<h2 class="sheet-title">配置 DeepSeek 官方参谋引擎</h2>');
+    html.push('<p class="sheet-sub">宪法红线锁定：API 仅做降阶/编译/多模态审查，永无删黑名单与批放风权</p>');
+    html.push('<label class="field-label">API Base URL</label>');
+    html.push('<input id="ds-url" class="field-input" value="' + esc(ds.baseUrl || "https://api.deepseek.com/v1") + '" />');
+    html.push('<label class="field-label">DeepSeek API Key（sk-... 留空不改动现有Key）</label>');
+    html.push('<input id="ds-key" type="password" class="field-input" placeholder="' + (ds.configured ? "已保存密钥（如需更换请粘贴新 sk-...）" : "粘贴你的 sk-... Key") + '" />');
+    html.push('<label class="field-label">前台主力模型</label>');
+    html.push('<input id="ds-model" class="field-input" value="' + esc(ds.model || "deepseek-chat") + '" />');
+    html.push('<div style="margin-top:10px;"><label style="font-size:12.5px;font-weight:700;display:flex;align-items:center;gap:6px;"><input id="ds-vision" type="checkbox" ' + (vis ? "checked" : "") + ' /> 开启 15m 截图图像理解 (image_url，失败自动退纯文本)</label></div>');
+    html.push('<div style="margin-top:14px;"><button type="button" class="btn btn-obsidian btn-full" id="ds-save-btn">保存并重置熔断</button></div>');
+    openSheet(html.join(""));
+    setTimeout(function () {
+      var btn = document.getElementById("ds-save-btn");
+      if (btn) {
+        btn.addEventListener("click", function () {
+          callNative("saveDeepSeekConfig", JSON.stringify({
+            baseUrl: (document.getElementById("ds-url").value || "").trim(),
+            apiKey: (document.getElementById("ds-key").value || "").trim(),
+            model: (document.getElementById("ds-model").value || "").trim(),
+            visionEnabled: !!(document.getElementById("ds-vision").checked)
+          }));
+          closeSheet();
+        });
+      }
+    }, 40);
+  }
+
   function handleAction(el) {
     var act = el.getAttribute("data-act");
     var val = el.getAttribute("data-val") || "";
     var id = el.getAttribute("data-id") || "";
     switch (act) {
+      case "openDeepSeekConfigModal":
+        openDeepSeekConfigModal();
+        return;
+      case "testDeepSeekNow":
+        callNative("testDeepSeekNow");
+        return;
+      case "compileHarvestDs":
+        isCompilingDs = true;
+        render();
+        callNative("compileHarvestWithDeepSeek", (lastState.harvest && lastState.harvest.preview) || "");
+        return;
+      case "applyCompiledHarvest":
+        callNative("applyCompiledHarvest");
+        return;
+      case "dismissCompiledHarvest":
+        callNative("dismissCompiledHarvest");
+        return;
+      case "runDsWeekPlan":
+        callNative("runDeepSeekHorizonDigest", "week_autofill");
+        return;
+      case "runDsDayDigest":
+        callNative("runDeepSeekHorizonDigest", "day_digest");
+        return;
       case "openSanctuaryNow":
         callNative("openSanctuaryNow");
         return;
@@ -1633,6 +1763,7 @@
     try {
       var parsed = typeof incoming === "string" ? JSON.parse(incoming) : incoming;
       if (parsed && typeof parsed === "object") {
+        isCompilingDs = false;
         var activeEl = document.activeElement;
         var isTyping = activeEl && (activeEl.tagName === "INPUT" || activeEl.tagName === "TEXTAREA" || activeEl.tagName === "SELECT");
         var rawDigest = typeof incoming === "string" ? incoming : JSON.stringify(parsed);
