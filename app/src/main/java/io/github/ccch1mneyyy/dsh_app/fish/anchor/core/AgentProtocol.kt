@@ -173,8 +173,10 @@ object AgentProtocol {
 
     fun parseYumaoDirective(rawText: String): YumaoDirective? {
         val text = rawText.trim()
-        val lineMatch = DIRECTIVE_KEY_RE.find(text)
-        val payload = lineMatch?.groupValues?.get(1)?.trim() ?: return null
+        val payload = DIRECTIVE_KEY_RE.findAll(text)
+            .map { it.groupValues[1].trim() }
+            .filter { it.isNotEmpty() && !GeminiBridgeParser.isTemplatePlaceholderLine(it) }
+            .lastOrNull() ?: return null
         val normalized = payload.replace('｜', '|').replace('＝', '=').replace('：', '=')
         val pairs = normalized.split('|')
             .map { it.trim() }

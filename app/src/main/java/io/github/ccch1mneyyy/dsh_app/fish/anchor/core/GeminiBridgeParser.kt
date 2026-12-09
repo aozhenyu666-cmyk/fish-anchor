@@ -52,6 +52,19 @@ data class GeminiDispatchOrder(
     fun hashSignature(): String = "${mode}|${allowAppQuery}|${allowMinutes}|${focusAnchor12}|${tomorrowFirstStep}|$challengeCode"
 }
 
+data class SmartImportDraft(
+    val mode: String,
+    val focusAnchor12: String,
+    val pullbackMin: Int,
+    val allowAppQuery: String,
+    val allowMinutes: Int,
+    val verifyQuestion: String,
+    val tomorrowFirstStep: String,
+    val challengeCode: String,
+    val sourceKind: String, // "structured" | "natural_reply" | "empty"
+    val rawPreview: String,
+)
+
 data class SharedIngestResult(
     val directive: YumaoDirective?,
     val queuedPushes: List<QueuedAiPush>,
@@ -103,7 +116,33 @@ object GeminiBridgeParser {
     private val TEMPLATE_PLACEHOLDER_MARKERS = listOf(
         "(或", "（或", "12字以内", "应用名:", "应用名：", "时长m", "可选明早",
         "结束后1句", "结束后验证", "下一15m微步", "一句具体追问", "K-XXXX", "12字以内首步",
+        "核心避坑结论或新动作", "一行避坑结论", "72h关键节点", "精确到页码或物理动作", "+数量",
+        "精确到页码的12字动作", "做完后1句具体核查问题", "做完这15m交哪句话或哪张图",
     )
+
+    private val DISPATCH_FIELD_KEY_RE = Regex(
+        "(?:^|[\\s|｜,，;；]+)(模式|mode|放行|allow|焦点|锚点|focus|拉回|pullback|验收|verify|明日|明日起点|tomorrow|码|挑战码|code)\\s*[=＝:：]\\s*",
+        RegexOption.IGNORE_CASE,
+    )
+
+    fun tokenizeDispatchFields(payload: String): List<Pair<String, String>> {
+        val matches = DISPATCH_FIELD_KEY_RE.findAll(payload).toList()
+        if (matches.isEmpty()) return emptyList()
+        val pairs = ArrayList<Pair<String, String>>(matches.size)
+        for (idx in matches.indices) {
+            val key = matches[idx].groupValues[1].trim()
+            val valStart = matches[idx].range.last + 1
+            val valEnd = if (idx + 1 < matches.size) matches[idx + 1].range.first else payload.length
+            if (valStart <= valEnd && valStart <= payload.length) {
+                val rawVal = payload.substring(valStart, valEnd.coerceAtMost(payload.length))
+                    .trim()
+                    .trimEnd('|', '｜', ',', '，', ';', '；')
+                    .trim()
+                pairs.add(key to rawVal)
+            }
+        }
+        return pairs
+    }
 
     fun isTemplatePlaceholderLine(rawPayload: String?): Boolean {
         val text = rawPayload?.trim().orEmpty()
@@ -169,6 +208,17 @@ object GeminiBridgeParser {
             }
             i++
         }
+        for (line in cleanedLines) {
+            if (line.isEmpty() || isTemplatePlaceholderLine(line)) continue
+            if (DISPATCH_LINE_RE.containsMatchIn(line)) continue
+            val bareFields = tokenizeDispatchFields(line)
+            val hasCoreKey = bareFields.any { (k, _) ->
+                k == "焦点" || k == "锚点" || k.equals("focus", true) || k == "验收" || k.equals("verify", true)
+            }
+            if (bareFields.size >= 2 && hasCoreKey) {
+                results.add(line)
+            }
+        }
         return results
     }
 
@@ -225,17 +275,18 @@ object GeminiBridgeParser {
         var nextStep = ""
         var chCode = ""
 
-        val normalized = payload.replace('｜', '|').replace('＝', '=')
-        for (part in normalized.split('|')) {
-            val p = part.trim()
-            val eqIdx = p.indexOf('=').takeIf { it >= 0 } ?: p.indexOf('：')
-            if (eqIdx <= 0) continue
-            val k = p.substring(0, eqIdx).trim()
-            val v = p.substring(eqIdx + 1).trim()
+        val fieldPairs = tokenizeDispatchFields(payload)
+        for ((k, v) in fieldPairs) {
             when {
                 k == "模式" || k.equals("mode", ignoreCase = true) -> mode = v.take(16)
                 k == "放行" || k.equals("allow", ignoreCase = true) -> {
-                    if (v != "无" && !v.equals("none", ignoreCase = true)) {
+                    val isNoneAllow = v.isEmpty() ||
+                        v == "无" ||
+                        v.startsWith("无(") ||
+                        v.startsWith("无（") ||
+                        v.contains("纯纸笔") ||
+                        v.equals("none", ignoreCase = true)
+                    if (!isNoneAllow) {
                         val minMatch = Regex("(\\d{1,3})\\s*(?:m|分|分钟)?", RegexOption.IGNORE_CASE).find(v)
                         val mins = minMatch?.groupValues?.get(1)?.toIntOrNull() ?: 15
                         allowMin = mins.coerceIn(1, 45)
@@ -552,6 +603,57 @@ object GeminiBridgeParser {
             val expires = (m["expiresWallMs"] as? Number)?.toLong() ?: 0L
             QueuedAiPush(id, shell, title, body, created, expires)
         }
+    }
+
+    fun draftSmartImport(rawText: String, nowWallMs: Long = System.currentTimeMillis()): SmartImportDraft {
+        val clean = rawText.trim()
+        if (clean.isEmpty()) {
+            return SmartImportDraft(
+                mode = "专注",
+                focusAnchor12 = "",
+                pullbackMin = 15,
+                allowAppQuery = "",
+                allowMinutes = 0,
+                verifyQuestion = "",
+                tomorrowFirstStep = "",
+                challengeCode = "",
+                sourceKind = "empty",
+                rawPreview = "",
+            )
+        }
+        val order = parseDispatchOrder(clean, nowWallMs)
+        if (order != null) {
+            return SmartImportDraft(
+                mode = order.mode,
+                focusAnchor12 = order.focusAnchor12,
+                pullbackMin = if (order.pullbackAfterMin > 0) order.pullbackAfterMin else 15,
+                allowAppQuery = order.allowAppQuery,
+                allowMinutes = order.allowMinutes,
+                verifyQuestion = order.verifyQuestion,
+                tomorrowFirstStep = order.tomorrowFirstStep,
+                challengeCode = order.challengeCode,
+                sourceKind = "structured",
+                rawPreview = order.rawLine.take(220),
+            )
+        }
+        val natural = extractLatestGeminiNaturalReply(clean).ifBlank { clean.lines().lastOrNull { it.isNotBlank() }.orEmpty() }
+        val firstClause = natural.lines().lastOrNull { it.length >= 4 }.orEmpty()
+            .replace(Regex("^[好的明白收到，。！!\\s]+"), "")
+        val guessedMin = Regex("(\\d{1,2})\\s*(?:分钟|分|min|m)", RegexOption.IGNORE_CASE)
+            .find(natural)?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(5, 45) ?: 15
+        val guessedCode = Regex("K-[A-Z0-9]{4}", RegexOption.IGNORE_CASE).find(natural)?.value?.uppercase().orEmpty()
+        return SmartImportDraft(
+            mode = "专注",
+            focusAnchor12 = sanitizeCorruptedAnchor(firstClause.take(12)),
+            pullbackMin = guessedMin,
+            allowAppQuery = "",
+            allowMinutes = 0,
+            verifyQuestion = natural.lines().lastOrNull { it.contains("？") || it.contains("?") }?.take(100).orEmpty(),
+            tomorrowFirstStep = "",
+            challengeCode = guessedCode,
+            sourceKind = "natural_reply",
+            rawPreview = natural.take(220),
+        )
     }
 
     fun buildGeminiGemBlueprint(): String = """

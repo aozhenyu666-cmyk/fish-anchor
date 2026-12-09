@@ -62,7 +62,7 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                     YumaoPrefs.markActiveBreakPenaltyApplied(app)
                     val newBal = YumaoPrefs.addBreakBankMinutes(app, -audit.penaltyMin)
                     YumaoDb.get(app).saveMemory(
-                        kind = "fragment",
+                        kind = "system_audit",
                         title = "⚠️ 放风结束审计扣款 -${audit.penaltyMin}m",
                         content = "${audit.reason} 余额剩余 ${newBal}m。",
                     )
@@ -400,9 +400,12 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
             val prev = YumaoPrefs.lastLogicalRolloverDay(app)
             if (prev == logicalDay) return
             YumaoPrefs.setLastLogicalRolloverDay(app, logicalDay)
+            val db = YumaoDb.get(app)
+            db.cleanupLegacyPollutedFragmentsAndColdLogs(keepDays = 30)
+            db.archiveExpiredOpenSlices(logicalDay)
             // Preserve yesterday's tomorrowFirstStep as today's pinned 12-char focus anchor seed if none pinned
             if (YumaoPrefs.pinnedFocusAnchor12(app).isBlank()) {
-                val camp = YumaoDb.get(app).activeCampaign()
+                val camp = db.activeCampaign()
                 if (camp.tomorrowFirstStep.isNotBlank()) {
                     YumaoPrefs.setPinnedFocusAnchor12(
                         app,
@@ -524,7 +527,16 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                 }, "YumaoEscAmStart").apply { isDaemon = true }.start()
             }
             Handler(Looper.getMainLooper()).post {
-                runCatching { app.startActivity(popIntent) }
+                val idleModeLaunch = !io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.LiveEnforcerGateActivity.isShowing
+                if (idleModeLaunch) {
+                    io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.LiveEnforcerGateActivity.launchIdleIcebreaker(
+                        context = app,
+                        stageLevel = stageLevel,
+                        reason = reason,
+                    )
+                } else {
+                    runCatching { app.startActivity(popIntent) }
+                }
             }
         }
 

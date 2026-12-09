@@ -565,12 +565,23 @@ class VerificationSubmitActivity : Activity() {
             nowWallMs = now,
         )
         db.incrementStarNodeOnVerification(nodeId = selectedStarId, addLiveMin = 10)
+        YumaoPrefs.advanceActiveHorizonSlots(this, deltaSlots = 1, newBreakpoint10s = bodyClean.take(48))
         val activeSliceId = YumaoPrefs.activeFocusSliceId(this)
         if (activeSliceId.isNotBlank()) {
             db.markPlanSliceDone(activeSliceId, true)
             YumaoPrefs.setActiveFocusSliceId(this, "")
             YumaoPrefs.setActiveFocusSliceStarNodeId(this, "")
+        } else {
+            val firstOpen = db.listTodaySlices().firstOrNull { it.status == "open" }
+            if (firstOpen != null) {
+                db.markPlanSliceDone(firstOpen.id, true)
+            }
         }
+        val nextOpen = db.listTodaySlices().firstOrNull { it.status == "open" }
+        if (nextOpen != null) {
+            YumaoPrefs.setPinnedFocusAnchor12(this, nextOpen.title.take(12))
+        }
+        io.github.ccch1mneyyy.dsh_app.fish.anchor.service.ArbiterRuntimeCache.invalidateAndRefreshAsync(this)
         YumaoPrefs.recordVerificationVisualType(this, hasScreenshot = hasPic)
         YumaoPrefs.resetConsecutiveLockHits(this)
         YumaoPrefs.setSilentFlipUntilWallMs(this, 0L)

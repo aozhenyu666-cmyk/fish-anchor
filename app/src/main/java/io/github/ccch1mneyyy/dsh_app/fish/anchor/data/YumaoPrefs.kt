@@ -1344,4 +1344,136 @@ object YumaoPrefs {
 
     fun pendingTierCooldownSummary(context: Context): String =
         prefs(context).getString("v14_pending_tier_summary", "").orEmpty()
+
+    // ==================== V15 Flexible 15-25 Slots, NextTodo Multi-Horizon & Self-Heal ====================
+
+    fun dailyTargetSlots(context: Context): Int =
+        prefs(context).getInt(
+            "v15_daily_target_slots",
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LegoBlockSchedulerEngine.DEFAULT_DAILY_TARGET_SLOTS,
+        ).coerceIn(8, 28)
+
+    fun setDailyTargetSlots(context: Context, slots: Int) {
+        prefs(context).edit().putInt("v15_daily_target_slots", slots.coerceIn(8, 28)).apply()
+    }
+
+    fun slotsPerWithdrawPass(context: Context): Int =
+        prefs(context).getInt(
+            "v15_slots_per_withdraw_pass",
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LegoBlockSchedulerEngine.DEFAULT_SLOTS_PER_WITHDRAW_PASS,
+        ).coerceIn(1, 6)
+
+    fun setSlotsPerWithdrawPass(context: Context, slots: Int) {
+        prefs(context).edit().putInt("v15_slots_per_withdraw_pass", slots.coerceIn(1, 6)).apply()
+    }
+
+    fun todayWithdrawPassesUsed(context: Context, day: String = YumaoDb.todayKey()): Int {
+        val p = prefs(context)
+        return if (p.getString("v15_withdraw_pass_day", "") == day) {
+            p.getInt("v15_withdraw_pass_cnt", 0).coerceAtLeast(0)
+        } else 0
+    }
+
+    fun incrementTodayWithdrawPassesUsed(context: Context, day: String = YumaoDb.todayKey()): Int {
+        val next = todayWithdrawPassesUsed(context, day) + 1
+        prefs(context).edit()
+            .putString("v15_withdraw_pass_day", day)
+            .putInt("v15_withdraw_pass_cnt", next)
+            .apply()
+        return next
+    }
+
+    fun customActionBricks(
+        context: Context,
+    ): List<io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ActionBrickTemplate> =
+        io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LegoBlockSchedulerEngine.decodeCustomBricks(
+            prefs(context).getString("v15_custom_bricks_json", null),
+        )
+
+    fun saveCustomActionBricks(
+        context: Context,
+        bricks: List<io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ActionBrickTemplate>,
+    ) {
+        val raw = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LegoBlockSchedulerEngine.encodeCustomBricks(bricks)
+        prefs(context).edit().putString("v15_custom_bricks_json", raw).apply()
+    }
+
+    fun yearVisionGoals(
+        context: Context,
+    ): List<io.github.ccch1mneyyy.dsh_app.fish.anchor.core.YearVisionGoal> =
+        io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MultiHorizonDagEngine.decodeYearVisions(
+            prefs(context).getString("v15_year_visions_json", null),
+            YumaoDb.todayKey().take(4),
+        )
+
+    fun saveYearVisionGoals(
+        context: Context,
+        goals: List<io.github.ccch1mneyyy.dsh_app.fish.anchor.core.YearVisionGoal>,
+    ) {
+        val raw = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MultiHorizonDagEngine.encodeYearVisions(goals)
+        prefs(context).edit().putString("v15_year_visions_json", raw).apply()
+    }
+
+    fun longHorizonTracks(
+        context: Context,
+    ): List<io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HorizonTrackItem> =
+        io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MultiHorizonDagEngine.decodeTracks(
+            prefs(context).getString("v15_horizon_tracks_json", null),
+            YumaoDb.todayKey(),
+        )
+
+    fun saveLongHorizonTracks(
+        context: Context,
+        tracks: List<io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HorizonTrackItem>,
+    ) {
+        val raw = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MultiHorizonDagEngine.encodeTracks(tracks)
+        prefs(context).edit().putString("v15_horizon_tracks_json", raw).apply()
+    }
+
+    fun activeHorizonTrackId(context: Context): String {
+        val saved = prefs(context).getString("v15_active_horizon_id", "").orEmpty().trim()
+        val tracks = longHorizonTracks(context)
+        if (saved.isNotEmpty() && tracks.any { it.id == saved }) return saved
+        return tracks.firstOrNull { it.active }?.id ?: tracks.firstOrNull()?.id.orEmpty()
+    }
+
+    fun setActiveHorizonTrackId(context: Context, trackId: String) {
+        prefs(context).edit().putString("v15_active_horizon_id", trackId.trim()).apply()
+    }
+
+    fun advanceActiveHorizonSlots(
+        context: Context,
+        deltaSlots: Int = 1,
+        newBreakpoint10s: String = "",
+    ) {
+        val cur = longHorizonTracks(context)
+        val activeId = activeHorizonTrackId(context)
+        val updated = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MultiHorizonDagEngine.advanceTrackAndDagSlot(
+            tracks = cur,
+            activeTrackId = activeId,
+            deltaSlots = deltaSlots,
+            newBreakpoint10s = newBreakpoint10s,
+        )
+        saveLongHorizonTracks(context, updated)
+    }
+
+    fun lastA11ySelfHealStatus(context: Context): String =
+        prefs(context).getString("v15_a11y_heal_status", "待授权离线自愈（连 Shizuku 点 1 次固化永久离线权限）").orEmpty()
+
+    fun setLastA11ySelfHealStatus(context: Context, msg: String, nowMs: Long = System.currentTimeMillis()) {
+        prefs(context).edit()
+            .putString("v15_a11y_heal_status", msg.take(180))
+            .putLong("v15_a11y_heal_ms", nowMs)
+            .apply()
+    }
+
+    fun lastA11ySelfHealWallMs(context: Context): Long =
+        prefs(context).getLong("v15_a11y_heal_ms", 0L)
+
+    fun lastCleanupDoneVersion(context: Context): Int =
+        prefs(context).getInt("v15_cleanup_version", 0)
+
+    fun setLastCleanupDoneVersion(context: Context, ver: Int) {
+        prefs(context).edit().putInt("v15_cleanup_version", ver).apply()
+    }
 }

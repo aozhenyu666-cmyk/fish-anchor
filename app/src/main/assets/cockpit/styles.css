@@ -714,3 +714,210 @@ body {
 .timeline-24 span.live { background: var(--sapphire); }
 .timeline-24 span.grey { background: #D99B26; }
 .timeline-24 span.ent { background: var(--vermilion); }
+
+/* V15 Subpages, 15-25 Slot Matrix, NextTodo DAG & Calendar Heatmap */
+.subpage-bar {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(255, 255, 255, 0.95);
+  box-shadow: 0 8px 20px -8px rgba(15, 23, 42, 0.12);
+}
+
+.subpage-title {
+  font-size: 15.5px;
+  font-weight: 800;
+  color: var(--ink);
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.slot-matrix-5 {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.slot-cell {
+  height: 22px;
+  border-radius: 7px;
+  background: #E8EDF5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--ink-muted);
+}
+
+.slot-cell.done {
+  background: var(--sage);
+  color: #FFFFFF;
+}
+
+.slot-matrix-mini {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 3px;
+}
+
+.slot-matrix-mini span {
+  height: 6px;
+  border-radius: 3px;
+  background: #DCE4F0;
+}
+
+.slot-matrix-mini span.done {
+  background: var(--sapphire);
+}
+
+.dag-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-left: 2px solid #DCE4F0;
+  padding-left: 12px;
+  margin-top: 10px;
+}
+
+.dag-node {
+  position: relative;
+  border-radius: 12px;
+  padding: 9px 11px;
+  background: var(--surface-soft);
+}
+
+.dag-node.ready {
+  background: var(--sapphire-bg);
+  border: 1px solid rgba(36, 87, 214, 0.22);
+}
+
+.dag-node.done {
+  background: var(--sage-bg);
+  opacity: 0.85;
+}
+
+.dag-node.waiting {
+  opacity: 0.62;
+}
+
+.month-bars {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 5px;
+  align-items: end;
+  height: 62px;
+  margin-top: 12px;
+}
+
+.month-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 3px;
+  height: 100%;
+}
+
+.month-bar {
+  width: 100%;
+  border-radius: 4px;
+  background: #DCE4F0;
+  min-height: 4px;
+}
+
+.month-bar.active {
+  background: linear-gradient(180deg, #3563E9 0%, #5C88F8 100%);
+}
+
+.month-lbl {
+  font-size: 9.5px;
+  color: var(--ink-muted);
+}
+
+.heatmap-7 {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 5px;
+  margin-top: 10px;
+}
+
+.heat-cell {
+  height: 22px;
+  border-radius: 6px;
+  background: #E8EDF5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9.5px;
+  font-weight: 700;
+  color: var(--ink-2);
+}
+
+.heat-cell.lvl-1 { background: #D7E8F8; }
+.heat-cell.lvl-2 { background: #9BC5F2; color: var(--ink); }
+.heat-cell.lvl-3 { background: #4B89E8; color: #FFFFFF; }
+.heat-cell.lvl-4 { background: #18794E; color: #FFFFFF; }
+
+details.fold-day {
+  background: var(--surface);
+  border-radius: 20px;
+  padding: 14px 16px;
+  border: 1px solid rgba(255, 255, 255, 0.94);
+  box-shadow: var(--shadow-card);
+}
+
+details.fold-day summary {
+  list-style: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-weight: 800;
+  font-size: 14px;
+  color: var(--ink);
+}
+
+details.fold-day summary::-webkit-details-marker {
+  display: none;
+}
+
+.field-label {
+  display: block;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--ink-2);
+  margin: 8px 0 4px 0;
+}
+
+.field-select,
+.field-textarea {
+  width: 100%;
+  border: 1px solid #DCE2EC;
+  background: var(--surface-soft);
+  border-radius: 14px;
+  padding: 10px 12px;
+  font-size: 13px;
+  color: var(--ink);
+  font-family: inherit;
+  outline: none;
+}
+
+.btn-sm {
+  padding: 7px 10px;
+  font-size: 11.5px;
+  border-radius: 11px;
+}

@@ -1351,6 +1351,82 @@ class YumaoDb private constructor(context: Context) : SQLiteOpenHelper(context, 
         return runCatching { writableDatabase.insert("verification_units", null, cv) }.getOrDefault(-1L)
     }
 
+    fun countRecentVerifiedSlots(days: Int = 7): Int {
+        val since = System.currentTimeMillis() - days.coerceIn(1, 30) * 86_400_000L
+        readableDatabase.rawQuery(
+            "SELECT COUNT(*) FROM verification_units WHERE created_at >= ?",
+            arrayOf(since.toString()),
+        ).use { c ->
+            return if (c.moveToFirst()) c.getInt(0) else 0
+        }
+    }
+
+    fun countVerifiedSlotsByDay(days: Int = 365): Map<String, Int> {
+        val since = System.currentTimeMillis() - days.coerceIn(7, 730) * 86_400_000L
+        val out = LinkedHashMap<String, Int>()
+        readableDatabase.rawQuery(
+            "SELECT day, COUNT(*) FROM verification_units WHERE created_at >= ? GROUP BY day",
+            arrayOf(since.toString()),
+        ).use { c ->
+            while (c.moveToNext()) {
+                val d = c.getString(0).orEmpty()
+                val cnt = c.getInt(1)
+                if (d.isNotEmpty()) out[d] = cnt
+            }
+        }
+        return out
+    }
+
+    fun cleanupLegacyPollutedFragmentsAndColdLogs(keepDays: Int = 30): Triple<Int, Int, Int> {
+        val db = writableDatabase
+        val cutoff = System.currentTimeMillis() - keepDays.coerceIn(7, 365) * 86_400_000L
+        var movedFragments = 0
+        var prunedDispatch = 0
+        var prunedAudits = 0
+        db.beginTransaction()
+        try {
+            val idsToMove = ArrayList<String>()
+            db.rawQuery(
+                "SELECT id, title FROM memory_and_fragments WHERE kind = 'fragment'",
+                null,
+            ).use { c ->
+                while (c.moveToNext()) {
+                    val id = c.getString(0)
+                    val title = c.getString(1).orEmpty()
+                    if (!io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ArchiveLogFormatter.isPureUserFragment(title, "fragment")) {
+                        idsToMove.add(id)
+                    }
+                }
+            }
+            for (id in idsToMove) {
+                db.execSQL("UPDATE memory_and_fragments SET kind = 'system_audit', resolved = 1 WHERE id = ?", arrayOf<Any>(id))
+                movedFragments++
+            }
+            prunedDispatch = db.delete("dispatch_schedule_logs", "created_at < ?", arrayOf(cutoff.toString()))
+            prunedAudits = db.delete(
+                "memory_and_fragments",
+                "kind = 'system_audit' AND created_at < ?",
+                arrayOf(cutoff.toString()),
+            )
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        return Triple(movedFragments, prunedDispatch, prunedAudits)
+    }
+
+    fun archiveExpiredOpenSlices(todayDay: String = todayKey()): Int {
+        return runCatching {
+            val cv = ContentValues().apply { put("status", "archived") }
+            writableDatabase.update(
+                "plan_slices",
+                cv,
+                "status = 'open' AND day < ?",
+                arrayOf(todayDay),
+            )
+        }.getOrDefault(0)
+    }
+
     /** Returns Triple(totalToday, amToday, pmToday). */
     fun countTodayVerificationUnits(day: String = todayKey()): Triple<Int, Int, Int> {
         var total = 0

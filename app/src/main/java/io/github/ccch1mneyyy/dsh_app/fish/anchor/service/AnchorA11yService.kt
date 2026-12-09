@@ -129,12 +129,20 @@ class AnchorA11yService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val app = applicationContext ?: this
+        val pkg = event?.packageName?.toString()?.trim().orEmpty()
+        val evtType = event?.eventType ?: 0
+
+        // Fast-drop non-Gemini/SystemUI TYPE_WINDOW_CONTENT_CHANGED in 0ms to eliminate 95% Binder/CPU churn on OriginOS
+        if (evtType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED &&
+            pkg !in ProtectedAppPolicy.GEMINI_PACKAGES &&
+            pkg != "com.android.systemui"
+        ) {
+            return
+        }
+
         val nowWall = System.currentTimeMillis()
         EntertainmentFreezeController.checkAndEnforceOverdueRefreeze(app)
         refreshDynamicImesIfNeeded(app, force = false)
-
-        val pkg = event?.packageName?.toString()?.trim().orEmpty()
-        val evtType = event?.eventType ?: 0
 
         // Never let our own overlays overwrite latestFrontPackage when own Activity isn't resumed
         if (pkg == app.packageName && !ownUiResumed) {
@@ -248,7 +256,7 @@ class AnchorA11yService : AccessibilityService() {
                 if (strike.geminiAuditLine.isNotBlank()) {
                     YumaoPrefs.setLastLiveAuditBriefNote(app, strike.geminiAuditLine)
                     YumaoDb.get(app).saveMemory(
-                        kind = "fragment",
+                        kind = "system_audit",
                         title = "⚠️ 手动关断 Gemini Live（10m 内第 ${strike.recentManualKills} 次）",
                         content = strike.geminiAuditLine,
                     )
@@ -439,7 +447,7 @@ class AnchorA11yService : AccessibilityService() {
                 val isKnownEntertainment = decision.tier == AppTier.ENTERTAINMENT_STRICT
                 if (!isKnownEntertainment && decision.triggerCircuitBreakerCheck && circuitBreaker.recordInterceptHit(front, nowWall)) {
                     YumaoDb.get(app).saveMemory(
-                        kind = "fragment",
+                        kind = "system_audit",
                         title = "防误锁熔断已触发（暂停 60s）",
                         content = "3 秒内连续触发 5 次系统循环拦截（包名：$front），已自动退避 60 秒。",
                     )
@@ -745,11 +753,11 @@ class AnchorA11yService : AccessibilityService() {
             }
             val startWall = YumaoPrefs.continuousGeminiChatStartWallMs(app)
             val contMin = if (startWall > 0L && nowWall > startWall) ((nowWall - startWall) / 60_000L).toInt() else 0
-            val db = YumaoDb.get(app)
-            val usageToday = db.summarizeDays(1).firstOrNull()
-            val workMin = (usageToday?.studyMin ?: 0) + (db.countTodayVerificationUnits().first * 10)
+            val (studyMinCached, aiMinCached) = ArbiterRuntimeCache.getTodayStudyAndAiMin(app)
+            val verifiedUnitsCached = ArbiterRuntimeCache.getTodayVerificationTriple(app).first
+            val workMin = studyMinCached + (verifiedUnitsCached * 10)
             val aiAudit = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ChallengeTaintEngine.auditEmptyAiChat(
-                aiChatMin = usageToday?.aiMin ?: 0,
+                aiChatMin = aiMinCached,
                 completedWorkMin = workMin,
                 continuousGeminiChatMin = contMin,
             )
@@ -1068,7 +1076,8 @@ class AnchorA11yService : AccessibilityService() {
     private fun collectScreenTextForHarvest(node: AccessibilityNodeInfo?, depth: Int = 0): String {
         val lines = ArrayList<String>()
         val charBudget = intArrayOf(28_000)
-        collectBottomUpLines(node, depth, lines, charBudget)
+        val nodeBudget = intArrayOf(420)
+        collectBottomUpLines(node, depth, lines, charBudget, nodeBudget)
         return lines.asReversed().joinToString("\n")
     }
 
@@ -1077,8 +1086,10 @@ class AnchorA11yService : AccessibilityService() {
         depth: Int,
         outReverse: ArrayList<String>,
         remainingChars: IntArray,
+        remainingNodes: IntArray,
     ) {
-        if (node == null || depth > 32 || remainingChars[0] <= 0) return
+        if (node == null || depth > 32 || remainingChars[0] <= 0 || remainingNodes[0] <= 0) return
+        remainingNodes[0] -= 1
         if (node.isEditable) return
         val t = node.text?.toString()?.trim().orEmpty()
         val desc = node.contentDescription?.toString()?.trim().orEmpty()
@@ -1091,10 +1102,10 @@ class AnchorA11yService : AccessibilityService() {
         // Visit bottom-most children first (so newest reply fits inside charBudget); reversed at root for chronological reading order.
         for (i in (count - 1) downTo 0) {
             val ch = node.getChild(i) ?: continue
-            collectBottomUpLines(ch, depth + 1, outReverse, remainingChars)
+            collectBottomUpLines(ch, depth + 1, outReverse, remainingChars, remainingNodes)
             @Suppress("DEPRECATION")
             if (Build.VERSION.SDK_INT < 33) runCatching { ch.recycle() }
-            if (remainingChars[0] <= 0) break
+            if (remainingChars[0] <= 0 || remainingNodes[0] <= 0) break
         }
         if (combined.isNotBlank() && remainingChars[0] > 0) {
             outReverse.add(combined)

@@ -292,7 +292,7 @@ object EntertainmentFreezeController {
         val wartime = YumaoPrefs.isForceStudyOverrideActive(app, now)
         val effectiveTrack = if (wartime) io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TimeSlotTrack.CAMPAIGN_SPRINT else slot.track
         val defPolicy = YumaoPrefs.defensiveLockPolicy(app)
-        val (total, am, pm) = YumaoDb.get(app).countTodayVerificationUnits()
+        val (total, am, pm) = ArbiterRuntimeCache.getTodayVerificationTriple(app)
         val tempBreakActive = YumaoPrefs.tempUnfreezeUntilWallMs(app) > now
         val exemptActive = YumaoPrefs.emergencyExemptUntilWallMs(app) > now
         return DefensiveVerificationEngine.evaluateLockState(

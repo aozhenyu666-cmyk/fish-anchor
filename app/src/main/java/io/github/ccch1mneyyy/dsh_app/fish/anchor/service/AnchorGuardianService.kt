@@ -29,6 +29,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.overlay.WindowOverlayGuard
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.LiveEnforcerGateActivity
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.MainActivity
 import java.util.Calendar
 import java.util.TimeZone
@@ -98,6 +99,31 @@ class AnchorGuardianService : Service() {
     }
 
     private fun runLiveHeartbeatTickInner(now: Long) {
+        ArbiterRuntimeCache.refreshIfStaleSync(this, now)
+        if (YumaoPrefs.a11yGuardEnabled(this) && AnchorA11yService.instance == null) {
+            A11ySelfHealer.attemptAutoHealIfCooledDown(this, now)
+            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+            if ((pm?.isInteractive != false) &&
+                !AnchorA11yService.ownUiResumed &&
+                !LiveEnforcerGateActivity.isShowing &&
+                UsageStatsCollector.hasUsageStatsAccess(this)
+            ) {
+                val fg = UsageStatsCollector.queryLatestResumedPackageSync(this, 6_000L).orEmpty()
+                val isBlacklisted = fg in YumaoPrefs.blacklistPackages(this)
+                val activeSinglePass = YumaoPrefs.activeBreakPkg(this) == fg && YumaoPrefs.tempUnfreezeUntilWallMs(this) > now
+                val defLock = EntertainmentFreezeController.evaluateCurrentDefensiveLock(this).shouldKeepLocked
+                if (isBlacklisted && defLock && !activeSinglePass) {
+                    main.post {
+                        if (AnchorA11yService.instance == null && !LiveEnforcerGateActivity.isShowing) {
+                            LiveEnforcerGateActivity.launchA11yRepairRequired(
+                                context = this@AnchorGuardianService,
+                                blockedAppLabel = fg.substringAfterLast('.'),
+                            )
+                        }
+                    }
+                }
+            }
+        }
         val (hw, eval) = GeminiLiveProbe.resolveLiveEvaluationSync(this, AnchorA11yService.latestFrontPackage, now)
         val liveOn = hw.effectiveMicOrVoice || hw.effectiveScreenShare || hw.effectiveCamera || AnchorA11yService.latestGuidedVisionOverlay
         val inGeminiText = eval.state == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LiveFrameworkState.TEXT_BRAIN_ACTIVE
@@ -319,7 +345,7 @@ class AnchorGuardianService : Service() {
                 YumaoPrefs.markActiveBreakPenaltyApplied(this)
                 val rem = YumaoPrefs.addBreakBankMinutes(this, -audit.penaltyMin)
                 YumaoDb.get(this).saveMemory(
-                    kind = "fragment",
+                    kind = "system_audit",
                     title = "⚠️ 放风切屏违约罚扣 -${audit.penaltyMin}m",
                     content = "${audit.reason} 当前放风存款余额 ${rem}m。",
                 )
@@ -360,7 +386,7 @@ class AnchorGuardianService : Service() {
                 EntertainmentFreezeController.freezeBlacklist(this, "ignored_popup_escalation")
             }
             YumaoDb.get(this).saveMemory(
-                kind = "fragment",
+                kind = "system_audit",
                 title = "⚠️ ${outcome.tier.label}",
                 content = outcome.bannerMessage,
             )

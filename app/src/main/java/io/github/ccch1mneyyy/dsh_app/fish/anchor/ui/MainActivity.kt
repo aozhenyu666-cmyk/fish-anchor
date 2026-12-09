@@ -35,31 +35,48 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ActionBrickTemplate
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorJson
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AppTierGuardEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ArchiveLogFormatter
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.BreakBankPolicy
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.CatchUpStrategyKind
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ChallengeCodeStatus
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.CheckSeverity
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ContextRouterKind
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DeskAnchorConfig
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchOutcome
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.FeaturePushStage
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiBridgeParser
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiDispatchOrder
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HardVerificationEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HorizonMilestoneNode
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HorizonTrackItem
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LedgerCategory
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LedgerEntryType
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LegalNegotiationOp
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LegoBlockSchedulerEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LifeLedgerModels
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MultiHorizonDagEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NegotiationRequest
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveEscalatorEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SelfCheckReport
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.WorkProfile
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.overlay.WindowOverlayGuard
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.A11ySelfHealer
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorA11yService
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorGuardianService
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorLiveNotifListener
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.ArbiterRuntimeCache
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.EntertainmentFreezeController
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.GeminiLiveProbe
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.LifeLedgerExporter
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.MicroBlockService
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.RefreezeAlarmReceiver
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.RuntimeSelfCheckRunner
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.ScreenshotHandoffHelper
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.ShizukuProbeClient
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.UsageStatsCollector
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoApiAgent
@@ -98,6 +115,17 @@ class MainActivity : Activity() {
 
         if (YumaoPrefs.guardianEnabled(this)) {
             AnchorGuardianService.startIfEnabled(this)
+        }
+
+        if (YumaoPrefs.lastCleanupDoneVersion(this) < 1500) {
+            Thread({
+                runCatching {
+                    val db = YumaoDb.get(applicationContext)
+                    db.cleanupLegacyPollutedFragmentsAndColdLogs(keepDays = 30)
+                    db.archiveExpiredOpenSlices(YumaoDb.todayKey())
+                    YumaoPrefs.setLastCleanupDoneVersion(applicationContext, 1500)
+                }
+            }, "YumaoV15InitCleanup").apply { isDaemon = true }.start()
         }
 
         webView = WebView(this).apply {
@@ -184,8 +212,14 @@ class MainActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        if (this::webView.isInitialized && webView.canGoBack()) {
-            webView.goBack()
+        if (this::webView.isInitialized && webReady) {
+            webView.evaluateJavascript("window.handleAndroidBack && window.handleAndroidBack()") { res ->
+                if (res == null || !res.contains("handled")) {
+                    main.post {
+                        if (webView.canGoBack()) webView.goBack() else finish()
+                    }
+                }
+            }
         } else {
             super.onBackPressed()
         }
@@ -248,17 +282,148 @@ class MainActivity : Activity() {
             }
         } else ""
 
-        val frags = db.listMemories(kindFilter = "fragment", limit = 10)
-            .filterNot { it.resolved }
-            .map { linkedMapOf("title" to it.title, "content" to it.content) }
+        val frags = db.listMemories(kindFilter = "fragment", limit = 16)
+            .filter { !it.resolved && ArchiveLogFormatter.isPureUserFragment(it.title, it.kind) }
+            .map { linkedMapOf("id" to it.id, "title" to it.title, "content" to it.content) }
 
-        val logs = db.listDispatchLogs(limit = 12, days = 1).map { row ->
-            val ts = timeFmt.format(Date(row.createdAt))
+        val todayKeyStr = YumaoDb.todayKey(now)
+        val dailyTargetSlots = YumaoPrefs.dailyTargetSlots(this)
+        val slotsPerPass = YumaoPrefs.slotsPerWithdrawPass(this)
+        val bankBal = YumaoPrefs.breakBankBalanceMin(this)
+        val vaultVerdict = LegoBlockSchedulerEngine.evaluateFlexibleSlotVaultGate(
+            verifiedSlotsToday = vTotal,
+            dailyTargetSlots = dailyTargetSlots,
+            slotsPerPass = slotsPerPass,
+            withdrawsUsedToday = YumaoPrefs.todayWithdrawPassesUsed(this, todayKeyStr),
+            bankBalanceMin = bankBal,
+        )
+
+        val todaySlices = db.listPlanSlices(todayKeyStr).map { sl ->
             linkedMapOf(
-                "title" to "${row.channel} · ${row.target}",
-                "sub" to "$ts · ${row.outcome.name} · ${row.verdictText.take(80)}",
+                "id" to sl.id,
+                "title" to sl.title,
+                "durationMin" to sl.durationMin,
+                "status" to sl.status,
+                "workProfileCode" to sl.workProfileCode,
             )
         }
+
+        val allBricks = (LegoBlockSchedulerEngine.DEFAULT_BRICKS + YumaoPrefs.customActionBricks(this)).map { b ->
+            linkedMapOf(
+                "id" to b.id,
+                "categoryCode" to b.categoryCode,
+                "categoryLabel" to b.categoryLabel,
+                "title" to b.title,
+                "slotsCount" to b.slotsCount,
+                "totalMinutes" to b.totalMinutes,
+                "proofHint" to b.proofHint,
+            )
+        }
+
+        val recent7dSlots = db.countRecentVerifiedSlots(days = 7)
+        val rawTracks = YumaoPrefs.longHorizonTracks(this)
+        val serializedTracks = rawTracks.map { t ->
+            val fc = MultiHorizonDagEngine.forecastTrack(t, recent7dSlots, todayKeyStr)
+            linkedMapOf(
+                "id" to t.id,
+                "title" to t.title,
+                "kind" to t.kind,
+                "totalTargetSlots" to t.totalTargetSlots,
+                "completedSlots" to t.completedSlots,
+                "progressPct" to t.progressPct,
+                "deadlineDate" to t.deadlineDate,
+                "hillPos" to t.hillPos,
+                "hillZoneLabel" to t.hillZoneLabel,
+                "lastBreakpoint10s" to t.lastBreakpoint10s,
+                "bottleneckNote" to t.bottleneckNote,
+                "active" to t.active,
+                "readyMilestoneTitle" to (t.currentReadyMilestone()?.title ?: ""),
+                "milestones" to t.milestones.map { m ->
+                    linkedMapOf(
+                        "id" to m.id,
+                        "title" to m.title,
+                        "targetSlots" to m.targetSlots,
+                        "completedSlots" to m.completedSlots,
+                        "status" to m.status,
+                    )
+                },
+                "forecast" to linkedMapOf(
+                    "statusCode" to fc.statusCode,
+                    "statusLabel" to fc.statusLabel,
+                    "summaryLine" to fc.summaryLine,
+                    "predictedFinishDate" to fc.predictedFinishDate,
+                ),
+            )
+        }
+
+        val yearVisions = YumaoPrefs.yearVisionGoals(this).map { g ->
+            linkedMapOf(
+                "id" to g.id,
+                "year" to g.year,
+                "title" to g.title,
+                "annualTargetSlots" to g.annualTargetSlots,
+                "note" to g.note,
+            )
+        }
+        val primaryAnnualTarget = YumaoPrefs.yearVisionGoals(this).firstOrNull()?.annualTargetSlots ?: 1800
+        val calSummary = MultiHorizonDagEngine.buildMonthlyAndHeatmapSummary(
+            yearStr = todayKeyStr.take(4),
+            todayDateStr = todayKeyStr,
+            slotsByDay = db.countVerifiedSlotsByDay(365),
+            annualTargetSlots = primaryAnnualTarget,
+        )
+        val calMap = linkedMapOf(
+            "year" to calSummary.year,
+            "yearDoneSlots" to calSummary.yearDoneSlots,
+            "annualTargetSlots" to calSummary.annualTargetSlots,
+            "yearProgressPct" to calSummary.yearProgressPct,
+            "monthlySlots" to calSummary.monthlySlots,
+            "recent28dCells" to calSummary.recent28dCells.map { (d, lvl) -> linkedMapOf("day" to d, "level" to lvl) },
+            "recent28dSlots" to calSummary.recent28dSlots,
+        )
+
+        val real72h = db.listOpenRealTasks(10).map { rt ->
+            linkedMapOf(
+                "id" to rt.id,
+                "title" to rt.title,
+                "firstStep" to rt.firstStep,
+                "dueLabel" to rt.dueLabel,
+            )
+        }
+
+        val rows7d = db.listDispatchLogs(limit = 160, days = 7)
+        val rowsToday = rows7d.filter { it.day == todayKeyStr }
+        fun serializeFolded(list: List<io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchLogRow>) =
+            ArchiveLogFormatter.groupAndFoldByDay(list).map { grp ->
+                linkedMapOf(
+                    "day" to grp.day,
+                    "summaryHeader" to grp.summaryHeader,
+                    "items" to grp.items.map { itRow ->
+                        linkedMapOf(
+                            "timeHhmm" to itRow.timeHhmm,
+                            "categoryCode" to itRow.categoryCode,
+                            "badgeLabel" to itRow.badgeLabel,
+                            "badgeTone" to itRow.badgeTone,
+                            "title" to itRow.title,
+                            "detail" to itRow.detail,
+                        )
+                    },
+                )
+            }
+
+        val activeCh = YumaoPrefs.activeChallengeState(this)
+        val chMap = if (activeCh != null) {
+            linkedMapOf(
+                "code" to activeCh.code,
+                "tainted" to (activeCh.status == ChallengeCodeStatus.TAINTED),
+            )
+        } else null
+
+        val activePassUntil = YumaoPrefs.tempUnfreezeUntilWallMs(this)
+        val activePassInfo = if (activePassUntil > now) {
+            val remM = ((activePassUntil - now + 59_999L) / 60_000L).toInt()
+            "${YumaoPrefs.activeBreakLabel(this).ifBlank { "放风通行证" }} (余 ${remM}m)"
+        } else ""
 
         val pendingTierUntil = YumaoPrefs.pendingTierCooldownUntilWallMs(this)
         val pendingTierRem = if (pendingTierUntil > now) ((pendingTierUntil - now + 999L) / 1000L).toInt() else 0
@@ -275,9 +440,11 @@ class MainActivity : Activity() {
             "activeSliceTitle" to YumaoPrefs.microBlockLabel(this),
             "activeSliceMin" to YumaoPrefs.microBlockDurationMin(this),
             "focusRemainingSec" to focusRemSec,
-            "breakBankMin" to YumaoPrefs.breakBankBalanceMin(this),
+            "breakBankMin" to bankBal,
+            "dailyTargetSlots" to dailyTargetSlots,
+            "slotsPerPass" to slotsPerPass,
             "verificationsDone" to vTotal,
-            "verificationsTarget" to 3,
+            "verificationsTarget" to dailyTargetSlots,
             "strikesIn10m" to strikes,
             "cooldownRemSec" to cdRem,
             "wartimeActive" to YumaoPrefs.isForceStudyOverrideActive(this, now),
@@ -287,6 +454,10 @@ class MainActivity : Activity() {
             "enforceOverStudy" to YumaoPrefs.liveGuardEnforceStudy(this),
             "fastTestEnabled" to YumaoPrefs.fastTestEscalationEnabled(this),
             "a11yReady" to AnchorA11yService.isEnabledInSettings(this),
+            "a11yServiceAlive" to (AnchorA11yService.instance != null),
+            "a11yOfflinePermReady" to A11ySelfHealer.hasOfflineSecureWritePermission(this),
+            "a11yHealStatus" to YumaoPrefs.lastA11ySelfHealStatus(this),
+            "usageAccessReady" to UsageStatsCollector.hasUsageStatsAccess(this),
             "shizukuReady" to EntertainmentFreezeController.isShizukuReady().first,
             "overlayReady" to WindowOverlayGuard.canRenderOverlay(this),
             "notifReady" to AnchorLiveNotifListener.isPermissionGranted(this),
@@ -302,6 +473,21 @@ class MainActivity : Activity() {
             "greyMin" to (usage?.effectiveGreyZoneMin ?: 0),
             "entMin" to (usage?.entertainmentMin ?: 0),
             "obsidianStatus" to YumaoPrefs.lastObsidianAutoWriteStatus(this),
+            "activePassInfo" to activePassInfo,
+            "activeChallenge" to chMap,
+            "vaultGate" to linkedMapOf(
+                "verifiedSlotsToday" to vaultVerdict.verifiedSlotsToday,
+                "dailyTargetSlots" to vaultVerdict.dailyTargetSlots,
+                "slotsPerPass" to vaultVerdict.slotsPerPass,
+                "withdrawsUsedToday" to vaultVerdict.withdrawsUsedToday,
+                "remainingPasses" to vaultVerdict.remainingPasses,
+                "slotsUntilNextPass" to vaultVerdict.slotsUntilNextPass,
+                "fullDayMet" to vaultVerdict.fullDayMet,
+                "canWithdraw" to vaultVerdict.canWithdraw,
+                "statusBadge" to vaultVerdict.statusBadge,
+                "reason" to vaultVerdict.reason,
+                "matrixCells" to vaultVerdict.matrixCells,
+            ),
             "harvest" to linkedMapOf(
                 "hasContent" to hasHarvest,
                 "hasOrder" to (harvestOrder != null),
@@ -310,8 +496,15 @@ class MainActivity : Activity() {
                 "orderSummary" to harvestOrderSummary,
                 "capturedAtText" to if (harvestAt > 0L) timeFmt.format(Date(harvestAt)) else "就绪",
             ),
-            "fragments" to frags,
-            "auditLogs" to logs,
+            "todaySlices" to todaySlices,
+            "bricks" to allBricks,
+            "yearVisions" to yearVisions,
+            "horizonTracks" to serializedTracks,
+            "horizonCalendar" to calMap,
+            "realTasks72h" to real72h,
+            "pureFragments" to frags,
+            "foldedHistoryToday" to serializeFolded(rowsToday),
+            "foldedHistory7d" to serializeFolded(rows7d),
         )
         return AnchorJson.encode(state)
     }
@@ -372,6 +565,365 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun performAction(act: String) {
             main.post { handleNativeAction(act) }
+        }
+
+        @JavascriptInterface
+        fun setDailyTargetSlots(slotsStr: String) {
+            main.post {
+                val n = (slotsStr.toIntOrNull() ?: 16).coerceIn(8, 28)
+                YumaoPrefs.setDailyTargetSlots(this@MainActivity, n)
+                Toast.makeText(this@MainActivity, "✓ 今日弹性目标设为 $n 槽（${n * 15}m）", Toast.LENGTH_SHORT).show()
+                pushStateToWebView()
+            }
+        }
+
+        @JavascriptInterface
+        fun setSlotsPerPass(stepStr: String) {
+            main.post {
+                val step = (stepStr.toIntOrNull() ?: 3).coerceIn(1, 6)
+                YumaoPrefs.setSlotsPerWithdrawPass(this@MainActivity, step)
+                Toast.makeText(this@MainActivity, "✓ 验收金库解锁步长改为每 $step 槽", Toast.LENGTH_SHORT).show()
+                pushStateToWebView()
+            }
+        }
+
+        @JavascriptInterface
+        fun addBrickToQueue(brickId: String) {
+            main.post {
+                val db = YumaoDb.get(this@MainActivity)
+                val day = YumaoDb.todayKey()
+                val all = LegoBlockSchedulerEngine.DEFAULT_BRICKS + YumaoPrefs.customActionBricks(this@MainActivity)
+                val brick = all.firstOrNull { it.id == brickId } ?: return@post
+                val next = LegoBlockSchedulerEngine.appendBrickToQueue(db.listPlanSlices(day), brick, day)
+                db.replaceTodaySlices(next, day)
+                Toast.makeText(this@MainActivity, "+ 已拼入「${brick.title}」(${brick.slotsCount}槽)", Toast.LENGTH_SHORT).show()
+                pushStateToWebView()
+            }
+        }
+
+        @JavascriptInterface
+        fun createCustomBrick(jsonStr: String) {
+            main.post {
+                val m = runCatching { AnchorJson.parse(jsonStr) as? Map<*, *> }.getOrNull() ?: return@post
+                val title = m["title"]?.toString()?.trim().orEmpty()
+                if (title.isEmpty()) return@post
+                val slots = ((m["slotsCount"] as? Number)?.toInt() ?: 1).coerceIn(1, 4)
+                val proof = m["proofHint"]?.toString()?.trim().orEmpty().ifBlank { "交1张实拍或1句结论" }
+                val brick = ActionBrickTemplate(
+                    id = "custom_${System.currentTimeMillis().toString(36)}",
+                    categoryCode = "custom",
+                    categoryLabel = "自定积木",
+                    title = title.take(36),
+                    slotsCount = slots,
+                    profileCode = WorkProfile.GENERAL_STUDY.code,
+                    proofHint = proof.take(40),
+                    isCustom = true,
+                )
+                val updated = listOf(brick) + YumaoPrefs.customActionBricks(this@MainActivity)
+                YumaoPrefs.saveCustomActionBricks(this@MainActivity, updated)
+                Toast.makeText(this@MainActivity, "✓ 已保存自定积木：${brick.title}", Toast.LENGTH_SHORT).show()
+                pushStateToWebView()
+            }
+        }
+
+        @JavascriptInterface
+        fun startQueueSlice(sliceId: String) {
+            main.post {
+                val db = YumaoDb.get(this@MainActivity)
+                val slice = db.listTodaySlices().firstOrNull { it.id == sliceId } ?: return@post
+                val anchor = slice.title.take(12)
+                YumaoPrefs.setPinnedFocusAnchor12(this@MainActivity, anchor)
+                YumaoPrefs.setActiveFocusSliceId(this@MainActivity, slice.id)
+                MicroBlockService.startOrResume(this@MainActivity, slice.durationMin, slice.title)
+                EntertainmentFreezeController.freezeBlacklist(this@MainActivity, "queue_slice_${slice.id}")
+                Toast.makeText(this@MainActivity, "🚀 已开跑 ${slice.durationMin}m：${slice.title}", Toast.LENGTH_SHORT).show()
+                pushStateToWebView()
+            }
+        }
+
+        @JavascriptInterface
+        fun completeQueueSlice(sliceId: String) {
+            main.post {
+                val db = YumaoDb.get(this@MainActivity)
+                val slice = db.listTodaySlices().firstOrNull { it.id == sliceId } ?: return@post
+                db.markPlanSliceDone(sliceId, true)
+                db.logDispatchEvent("slice", slice.title, DispatchOutcome.COMPLETED, durationSec = slice.durationMin * 60, verdictText = "在队列手动销账完工")
+                pushStateToWebView()
+            }
+        }
+
+        @JavascriptInterface
+        fun deleteQueueSlice(sliceId: String) {
+            main.post {
+                YumaoDb.get(this@MainActivity).deletePlanSlice(sliceId)
+                pushStateToWebView()
+            }
+        }
+
+        @JavascriptInterface
+        fun negotiateQueue(jsonStr: String) {
+            main.post {
+                val m = runCatching { AnchorJson.parse(jsonStr) as? Map<*, *> }.getOrNull() ?: return@post
+                val opStr = m["op"]?.toString().orEmpty()
+                val targetId = m["targetSliceId"]?.toString().orEmpty()
+                val db = YumaoDb.get(this@MainActivity)
+                val day = YumaoDb.todayKey()
+                val list = db.listPlanSlices(day)
+                val verdict = when (opStr) {
+                    "swap_up" -> {
+                        val idx = list.indexOfFirst { it.id == targetId && it.status == "open" }
+                        val prevOpen = list.take(idx.coerceAtLeast(0)).lastOrNull { it.status == "open" }
+                        if (prevOpen == null) {
+                            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NegotiationVerdict(false, "已在队列最前", list)
+                        } else {
+                            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RelayQueueAndNegotiator.negotiatePlan(
+                                list,
+                                NegotiationRequest(LegalNegotiationOp.SWAP_ORDER, prevOpen.id, swapWithSliceId = targetId),
+                            )
+                        }
+                    }
+                    "downscale" -> io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RelayQueueAndNegotiator.negotiatePlan(
+                        list,
+                        NegotiationRequest(LegalNegotiationOp.DOWNSCALE_MICRO, targetId, downscaledMin = 10),
+                    )
+                    "substitute" -> io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RelayQueueAndNegotiator.negotiatePlan(
+                        list,
+                        NegotiationRequest(
+                            LegalNegotiationOp.SUBSTITUTE_URGENT,
+                            targetId,
+                            urgentTitle = m["urgentTitle"]?.toString().orEmpty(),
+                            urgentDeadline = m["urgentDeadline"]?.toString().orEmpty(),
+                        ),
+                    )
+                    else -> return@post
+                }
+                if (verdict.allowed) {
+                    db.replaceTodaySlices(verdict.updatedSlices, day)
+                }
+                Toast.makeText(this@MainActivity, verdict.reason, Toast.LENGTH_LONG).show()
+                pushStateToWebView()
+            }
+        }
+
+        @JavascriptInterface
+        fun migrateSlices(action: String) {
+            main.post {
+                val db = YumaoDb.get(this@MainActivity)
+                val day = YumaoDb.todayKey()
+                val next = LegoBlockSchedulerEngine.migrateUnfinishedSlices(db.listPlanSlices(day), action, day)
+                db.replaceTodaySlices(next, day)
+                Toast.makeText(this@MainActivity, "✓ 已完成队列整理（${next.size} 块）", Toast.LENGTH_SHORT).show()
+                pushStateToWebView()
+            }
+        }
+
+        @JavascriptInterface
+        fun updateHorizonTrack(jsonStr: String) {
+            main.post {
+                val m = runCatching { AnchorJson.parse(jsonStr) as? Map<*, *> }.getOrNull() ?: return@post
+                val id = m["trackId"]?.toString().orEmpty()
+                val deltaDone = (m["deltaDoneSlots"] as? Number)?.toInt() ?: 0
+                var list = YumaoPrefs.longHorizonTracks(this@MainActivity)
+                if (deltaDone > 0) {
+                    list = MultiHorizonDagEngine.advanceTrackAndDagSlot(list, id, deltaDone)
+                }
+                list = MultiHorizonDagEngine.adjustTrackFlexibly(
+                    tracks = list,
+                    trackId = id,
+                    deltaTargetSlots = (m["deltaTargetSlots"] as? Number)?.toInt() ?: 0,
+                    shiftDeadlineDays = (m["shiftDeadlineDays"] as? Number)?.toInt() ?: 0,
+                    newBreakpoint10s = m["lastBreakpoint10s"] as? String,
+                    newBottleneck = m["bottleneckNote"] as? String,
+                    toggleActive = (m["toggleActive"] as? Boolean) ?: false,
+                )
+                YumaoPrefs.saveLongHorizonTracks(this@MainActivity, list)
+                YumaoPrefs.setActiveHorizonTrackId(this@MainActivity, id)
+                pushStateToWebView()
+            }
+        }
+
+        @JavascriptInterface
+        fun createHorizonTrack(jsonStr: String) {
+            main.post {
+                val m = runCatching { AnchorJson.parse(jsonStr) as? Map<*, *> }.getOrNull() ?: return@post
+                val title = m["title"]?.toString()?.trim().orEmpty()
+                if (title.isEmpty()) return@post
+                val total = ((m["totalTargetSlots"] as? Number)?.toInt() ?: 30).coerceIn(4, 500)
+                val dl = m["deadlineDate"]?.toString()?.trim().orEmpty().ifBlank { "2026-12-31" }
+                val bp = m["lastBreakpoint10s"]?.toString()?.trim().orEmpty()
+                val id = "hz_${System.currentTimeMillis().toString(36)}"
+                val node = HorizonMilestoneNode("${id}_m1", "① $title 起步段", total, 0, "ready")
+                val item = HorizonTrackItem(
+                    id = id,
+                    monthKey = dl.take(7).ifBlank { YumaoDb.todayKey().take(7) },
+                    title = title.take(40),
+                    kind = "primary",
+                    totalTargetSlots = total,
+                    completedSlots = 0,
+                    deadlineDate = dl,
+                    hillPos = 25,
+                    lastBreakpoint10s = bp,
+                    milestones = listOf(node),
+                )
+                val updated = listOf(item) + YumaoPrefs.longHorizonTracks(this@MainActivity)
+                YumaoPrefs.saveLongHorizonTracks(this@MainActivity, updated)
+                YumaoPrefs.setActiveHorizonTrackId(this@MainActivity, id)
+                Toast.makeText(this@MainActivity, "✓ 已创建长期轨道：${item.title}", Toast.LENGTH_SHORT).show()
+                pushStateToWebView()
+            }
+        }
+
+        @JavascriptInterface
+        fun updateYearVision(jsonStr: String) {
+            main.post {
+                val m = runCatching { AnchorJson.parse(jsonStr) as? Map<*, *> }.getOrNull() ?: return@post
+                val id = m["id"]?.toString().orEmpty()
+                val title = m["title"]?.toString()?.trim().orEmpty()
+                val slots = ((m["annualTargetSlots"] as? Number)?.toInt() ?: 1800).coerceIn(100, 6000)
+                val cur = YumaoPrefs.yearVisionGoals(this@MainActivity).map { g ->
+                    if (g.id == id || id.isBlank()) g.copy(title = title.ifBlank { g.title }, annualTargetSlots = slots) else g
+                }
+                YumaoPrefs.saveYearVisionGoals(this@MainActivity, cur)
+                Toast.makeText(this@MainActivity, "✓ 年度目标已调整为 ${slots} 槽", Toast.LENGTH_SHORT).show()
+                pushStateToWebView()
+            }
+        }
+
+        @JavascriptInterface
+        fun applyHorizonCatchUp(jsonStr: String) {
+            main.post {
+                val m = runCatching { AnchorJson.parse(jsonStr) as? Map<*, *> }.getOrNull() ?: return@post
+                val trackId = m["trackId"]?.toString().orEmpty()
+                val strategy = CatchUpStrategyKind.fromCode(m["strategy"]?.toString())
+                val db = YumaoDb.get(this@MainActivity)
+                val today = YumaoDb.todayKey()
+                val res = MultiHorizonDagEngine.applyCatchUpStrategy(
+                    tracks = YumaoPrefs.longHorizonTracks(this@MainActivity),
+                    targetTrackId = trackId,
+                    strategy = strategy,
+                    recent7dVerifiedSlots = db.countRecentVerifiedSlots(7),
+                    todayDateStr = today,
+                )
+                YumaoPrefs.saveLongHorizonTracks(this@MainActivity, res.updatedTracks)
+                if (strategy == CatchUpStrategyKind.SPREAD_7D && res.suggestedExtraSlotsToday > 0) {
+                    val tr = res.updatedTracks.firstOrNull { it.id == trackId }
+                    val brick = ActionBrickTemplate(
+                        id = "catchup_${System.currentTimeMillis().toString(36)}",
+                        categoryCode = "drill",
+                        categoryLabel = "追赶补槽",
+                        title = "追赶：${tr?.title?.take(14) ?: "主线专项"}",
+                        slotsCount = res.suggestedExtraSlotsToday.coerceIn(1, 3),
+                        profileCode = WorkProfile.GENERAL_STUDY.code,
+                        proofHint = "完成并交 15m 硬验收",
+                    )
+                    db.replaceTodaySlices(LegoBlockSchedulerEngine.appendBrickToQueue(db.listPlanSlices(today), brick, today), today)
+                }
+                if (res.geminiBrief.isNotBlank()) {
+                    YumaoPrefs.armTextBriefGraceWindow(this@MainActivity, 90)
+                    ScreenshotHandoffHelper.sendToGeminiMultimodal(this@MainActivity, res.geminiBrief, null)
+                }
+                Toast.makeText(this@MainActivity, res.message, Toast.LENGTH_LONG).show()
+                pushStateToWebView()
+            }
+        }
+
+        @JavascriptInterface
+        fun fireGeminiRouter(routerCode: String) {
+            main.post {
+                YumaoPrefs.armTextBriefGraceWindow(this@MainActivity, 90)
+                val kind = ContextRouterKind.fromCode(routerCode)
+                val attachImg = kind == ContextRouterKind.VERIFY_15M
+                val (_, msg) = GeminiLiveProbe.dispatchToGeminiViaRouter(this@MainActivity, kind, attachLatestScreenshot = attachImg)
+                Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+            }
+        }
+
+        @JavascriptInterface
+        fun getSmartImportDraftJson(): String {
+            val clip = (getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
+                ?.primaryClip?.getItemAt(0)?.coerceToText(this@MainActivity)?.toString().orEmpty()
+            val harvested = YumaoPrefs.lastHarvestedRawText(this@MainActivity)
+            val source = clip.ifBlank { harvested }
+            val draft = GeminiBridgeParser.draftSmartImport(source)
+            return AnchorJson.encode(
+                linkedMapOf(
+                    "mode" to draft.mode,
+                    "focusAnchor12" to draft.focusAnchor12,
+                    "pullbackMin" to draft.pullbackMin,
+                    "allowAppQuery" to draft.allowAppQuery,
+                    "allowMinutes" to draft.allowMinutes,
+                    "verifyQuestion" to draft.verifyQuestion,
+                    "tomorrowFirstStep" to draft.tomorrowFirstStep,
+                    "challengeCode" to draft.challengeCode,
+                    "sourceKind" to draft.sourceKind,
+                    "rawPreview" to draft.rawPreview,
+                ),
+            )
+        }
+
+        @JavascriptInterface
+        fun applySmartImportJson(jsonStr: String) {
+            main.post {
+                val m = runCatching { AnchorJson.parse(jsonStr) as? Map<*, *> }.getOrNull() ?: return@post
+                val focus = m["focusAnchor12"]?.toString()?.trim().orEmpty().take(12)
+                val mode = m["mode"]?.toString()?.trim().orEmpty().ifBlank { "专注" }
+                val mins = ((m["pullbackMin"] as? Number)?.toInt() ?: 15).coerceIn(5, 60)
+                val allowApp = m["allowAppQuery"]?.toString()?.trim().orEmpty()
+                val verifyQ = m["verifyQuestion"]?.toString()?.trim().orEmpty()
+                val code = m["challengeCode"]?.toString()?.trim().orEmpty()
+                val startNow = (m["startNow"] as? Boolean) ?: false
+
+                val order = GeminiDispatchOrder(
+                    mode = mode,
+                    allowAppQuery = allowApp,
+                    allowMinutes = if (allowApp.isBlank()) 0 else mins.coerceAtMost(45),
+                    focusAnchor12 = focus,
+                    pullbackAfterMin = mins,
+                    verifyQuestion = verifyQ,
+                    tomorrowFirstStep = "",
+                    rawLine = "智能导入：$mode | 焦点=$focus | 拉回=$mins",
+                    harvestedAtMs = System.currentTimeMillis(),
+                    challengeCode = code,
+                )
+                WindowOverlayGuard.applyHarvestedOrder(this@MainActivity, order)
+                YumaoPrefs.clearLastHarvestedSnapshot(this@MainActivity)
+                YumaoDb.get(this@MainActivity).logDispatchEvent(
+                    channel = "gemini_smart_import",
+                    target = focus.ifBlank { mode },
+                    outcome = DispatchOutcome.COMPLETED,
+                    verdictText = "智能导入生效 ($mode · ${mins}m)",
+                )
+                if (startNow) {
+                    val label = focus.ifBlank { "智能导入切片" }
+                    MicroBlockService.startOrResume(this@MainActivity, mins, label)
+                    EntertainmentFreezeController.freezeBlacklist(this@MainActivity, "smart_import_start")
+                }
+                Toast.makeText(this@MainActivity, if (startNow) "✓ 已导入并立刻开跑 ${mins}m" else "✓ 智能导入已保存生效", Toast.LENGTH_SHORT).show()
+                pushStateToWebView()
+            }
+        }
+
+        @JavascriptInterface
+        fun addRealTask72h(jsonStr: String) {
+            main.post {
+                val m = runCatching { AnchorJson.parse(jsonStr) as? Map<*, *> }.getOrNull() ?: return@post
+                val raw = m["rawInput"]?.toString()?.trim().orEmpty()
+                if (raw.isEmpty()) return@post
+                val step = m["firstStep"]?.toString()?.trim().orEmpty()
+                val row = YumaoDb.get(this@MainActivity).addRealWorldTask(raw, firstStepOverride = step)
+                Toast.makeText(this@MainActivity, "✓ 已挂入 72h 雷达：${row.title}", Toast.LENGTH_SHORT).show()
+                pushStateToWebView()
+            }
+        }
+
+        @JavascriptInterface
+        fun completeRealTask72h(taskId: String) {
+            main.post {
+                if (YumaoDb.get(this@MainActivity).completeRealWorldTask(taskId, "在四大部门工作舱销账完成")) {
+                    Toast.makeText(this@MainActivity, "✓ 已销账 1 项 72h 现实事项", Toast.LENGTH_SHORT).show()
+                    pushStateToWebView()
+                }
+            }
         }
     }
 
@@ -481,6 +1033,56 @@ class MainActivity : Activity() {
             }
             "openSelfCheck" -> showSelfCheckDiagnosticSheet(pingApi = false)
             "openToolHub" -> startActivity(Intent(this, ToolHubActivity::class.java))
+            "runCleanupNow" -> {
+                val db = YumaoDb.get(this)
+                val (moved, prunedLogs, prunedAudits) = db.cleanupLegacyPollutedFragmentsAndColdLogs(keepDays = 30)
+                val archived = db.archiveExpiredOpenSlices(YumaoDb.todayKey())
+                Toast.makeText(this, "✓ 清淤完成：迁出系统杂音 $moved 条 · 清理冷日志 ${prunedLogs + prunedAudits} 条 · 归档过期切片 $archived 块", Toast.LENGTH_LONG).show()
+                pushStateToWebView()
+            }
+            "consultSlotsGemini" -> {
+                val db = YumaoDb.get(this)
+                val day = YumaoDb.todayKey()
+                val avg7d = db.countRecentVerifiedSlots(7).toDouble() / 7.0
+                val brief = LegoBlockSchedulerEngine.buildConsultDailySlotsBrief(
+                    verifiedSlots = db.countTodayVerificationUnits(day).first,
+                    dailyTargetSlots = YumaoPrefs.dailyTargetSlots(this),
+                    slotsPerPass = YumaoPrefs.slotsPerWithdrawPass(this),
+                    openSlices = db.listPlanSlices(day).filter { it.status == "open" },
+                    recent7dAvgSlots = avg7d,
+                    todayDay = day,
+                )
+                YumaoPrefs.armTextBriefGraceWindow(this, 90)
+                val (_, msg) = ScreenshotHandoffHelper.sendToGeminiMultimodal(this, brief, null)
+                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+            }
+            "grantA11ySelfHeal" -> {
+                A11ySelfHealer.grantPermanentSelfHealViaShizuku(this) { _, msg ->
+                    Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+                    pushStateToWebView()
+                }
+            }
+            "restartA11yNow" -> {
+                A11ySelfHealer.attemptSoftRestartA11y(this, "shield_manual") { _, msg ->
+                    Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+                    pushStateToWebView()
+                }
+            }
+            "revokeActivePassNow" -> {
+                YumaoPrefs.setTempUnfreezeUntilWallMs(this, 0L)
+                YumaoPrefs.clearActiveBreakDeclaration(this)
+                RefreezeAlarmReceiver.cancelRefreezeAlarm(this)
+                EntertainmentFreezeController.freezeBlacklist(this, "manual_revoke_pass") { _, msg ->
+                    main.post { Toast.makeText(this@MainActivity, "已吊销放风并复冻：$msg", Toast.LENGTH_SHORT).show(); pushStateToWebView() }
+                }
+            }
+            "drillIdleGate" -> {
+                LiveEnforcerGateActivity.launchIdleIcebreaker(
+                    this,
+                    stageLevel = 1,
+                    reason = "15m 学习窗空转破冰门禁演练：接住 10 秒断点立刻开跑 10 分钟",
+                )
+            }
             "toggleStrictLive" -> {
                 val next = !YumaoPrefs.strictLiveGuardEnabled(this)
                 YumaoPrefs.setStrictLiveGuardEnabled(this, next)
@@ -629,11 +1231,35 @@ class MainActivity : Activity() {
     }
 
     private fun showQuickBreakWithdrawSheet() {
+        val db = YumaoDb.get(this)
+        val day = YumaoDb.todayKey()
+        val vTotal = db.countTodayVerificationUnits(day).first
         val bal = YumaoPrefs.breakBankBalanceMin(this)
+        val verdict = LegoBlockSchedulerEngine.evaluateFlexibleSlotVaultGate(
+            verifiedSlotsToday = vTotal,
+            dailyTargetSlots = YumaoPrefs.dailyTargetSlots(this),
+            slotsPerPass = YumaoPrefs.slotsPerWithdrawPass(this),
+            withdrawsUsedToday = YumaoPrefs.todayWithdrawPassesUsed(this, day),
+            bankBalanceMin = bal,
+        )
         val dp = { v: Int -> ClaudeTheme.dp(this, v) }
-        ClaudeTheme.makeBottomSheetDialog(this, "单 App 报备放风金库", "当前可用放风存款：${bal} 分钟") { col, dialog ->
-            if (bal < BreakBankPolicy.MIN_WITHDRAW_MIN) {
-                col.addView(ClaudeTheme.makeBodyText(this, false, "余额不足 ${BreakBankPolicy.MIN_WITHDRAW_MIN}m，先完成 1 轮 15m 硬件验收或随行伴航即可入账。", 13f))
+        ClaudeTheme.makeBottomSheetDialog(
+            this,
+            "阶梯验收金库 · ${verdict.statusBadge}",
+            "已验 ${verdict.verifiedSlotsToday}/${verdict.dailyTargetSlots} 槽（每 ${verdict.slotsPerPass} 槽解锁 1 券）｜存款 ${bal}m",
+        ) { col, dialog ->
+            if (!verdict.canWithdraw) {
+                col.addView(ClaudeTheme.makeBodyText(this, false, verdict.reason, 13f).apply {
+                    setPadding(0, 0, 0, dp(10))
+                })
+                col.addView(
+                    ClaudeTheme.makeTerracottaButton(this, "立刻去交 15m 硬件验收").apply {
+                        setOnClickListener {
+                            dialog.dismiss()
+                            startActivity(Intent(this@MainActivity, VerificationSubmitActivity::class.java))
+                        }
+                    },
+                )
                 return@makeBottomSheetDialog
             }
             val blacklist = YumaoPrefs.blacklistPackages(this)
@@ -645,12 +1271,13 @@ class MainActivity : Activity() {
             blacklist.take(12).forEach { pkg ->
                 val lbl = resolveAppLabel(pkg)
                 col.addView(
-                    ClaudeTheme.makeStoneButton(this, false, "支取 ${spend}m 单放行「$lbl」").apply {
+                    ClaudeTheme.makeStoneButton(this, false, "用1张券支取 ${spend}m 单放行「$lbl」").apply {
                         setOnClickListener {
                             dialog.dismiss()
+                            YumaoPrefs.incrementTodayWithdrawPassesUsed(this@MainActivity, day)
                             YumaoPrefs.addBreakBankMinutes(this@MainActivity, -spend)
                             EntertainmentFreezeController.grantTimedPassForApp(
-                                this@MainActivity, pkg, lbl, spend, "entertainment", "存款单放风",
+                                this@MainActivity, pkg, lbl, spend, "entertainment", "阶梯验收券单放风",
                             )
                             Toast.makeText(this@MainActivity, "已单放行 $lbl ${spend}m，到点闹钟自动复冻", Toast.LENGTH_LONG).show()
                             pushStateToWebView()
@@ -907,7 +1534,7 @@ class MainActivity : Activity() {
     private fun showSelfCheckDiagnosticSheet(pingApi: Boolean) {
         val dp = { v: Int -> ClaudeTheme.dp(this, v) }
         var latestReport: SelfCheckReport? = null
-        ClaudeTheme.makeBottomSheetDialog(this, "语锚 v14.0 · 全链路真机自检仪", "自动核查底层状态与 Live 真实硬件信号") { col, dialog ->
+        ClaudeTheme.makeBottomSheetDialog(this, "语锚 v15.0 · 全链路真机自检仪", "自动核查底层状态与 Live 真实硬件信号") { col, dialog ->
             val summaryTv = ClaudeTheme.makePillBadge(this, false, "正在探测内核与硬件信号…", ClaudeTheme.sapphire())
             col.addView(summaryTv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) })
 

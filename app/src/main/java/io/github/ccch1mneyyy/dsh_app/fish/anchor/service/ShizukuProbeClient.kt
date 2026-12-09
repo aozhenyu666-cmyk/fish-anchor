@@ -284,7 +284,8 @@ object ShizukuProbeClient {
                 append("cmd appops set $p RECORD_AUDIO allow >/dev/null 2>&1 || true; ")
                 append("cmd appops set $p WAKE_LOCK allow >/dev/null 2>&1 || true; ")
             }
-            append("echo KEEPALIVE_OK")
+            append(A11ySelfHealer.buildPermanentSelfHealGrantScript(app.packageName))
+            append("; echo KEEPALIVE_OK")
         }
         Thread({
             val (out, detail) = runShellCommand(app, script)
