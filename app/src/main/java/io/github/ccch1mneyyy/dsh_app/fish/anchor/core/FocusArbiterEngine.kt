@@ -458,7 +458,15 @@ object FocusArbiterEngine {
                     triggerCircuitBreakerCheck = true,
                 )
             }
-            AppTier.UNCLASSIFIED_THIRD_PARTY -> if (ctx.defensiveLockActive || ctx.dayPhase == DayPhase.BEDTIME_SHIELD) {
+            AppTier.UNCLASSIFIED_THIRD_PARTY -> if (inConnectingGuard) {
+                ArbiterDecision(
+                    kind = ArbiterDecisionKind.ALLOW,
+                    tier = tier,
+                    companionSatisfied = true,
+                    awayFromCompanionSec = 0,
+                    reason = "Gemini 拉起缓冲窗内放行中间拉起服务",
+                )
+            } else if (ctx.defensiveLockActive || ctx.dayPhase == DayPhase.BEDTIME_SHIELD) {
                 ArbiterDecision(
                     kind = ArbiterDecisionKind.SHOW_UNCLASSIFIED_TRIAGE,
                     tier = tier,

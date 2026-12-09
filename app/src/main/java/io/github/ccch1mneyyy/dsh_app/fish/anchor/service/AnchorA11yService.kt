@@ -53,6 +53,7 @@ class AnchorA11yService : AccessibilityService() {
     private val hoppingDetector = AppHoppingDetector()
     @Volatile private var detectedHomes: Set<String> = emptySet()
     @Volatile private var lastImeRefreshElapsedMs: Long = 0L
+    @Volatile private var lastHelperRefreshElapsedMs: Long = 0L
     @Volatile private var lastWindowScanElapsedMs: Long = 0L
     @Volatile private var lastHarvestScanElapsedMs: Long = 0L
     @Volatile private var lastArbiterEvalMs: Long = 0L
@@ -82,6 +83,7 @@ class AnchorA11yService : AccessibilityService() {
             val now = lastWatchdogTickMs
             refreshDynamicImesIfNeeded(app, force = false)
             refreshDynamicOrgansIfNeeded(app, force = false)
+            refreshDynamicGeminiHelpersIfNeeded(app, force = false)
             EntertainmentFreezeController.checkAndEnforceOverdueRefreeze(app)
             val flipUntil = YumaoPrefs.silentFlipUntilWallMs(app)
             if (flipUntil > 0L && now >= flipUntil) {
@@ -115,6 +117,7 @@ class AnchorA11yService : AccessibilityService() {
         detectedHomes = resolveInstalledHomePackages(app)
         refreshDynamicImesIfNeeded(app, force = true)
         refreshDynamicOrgansIfNeeded(app, force = true)
+        refreshDynamicGeminiHelpersIfNeeded(app, force = true)
         AnchorLiveSignalSensor.ensureWatchers(app)
         AnchorGuardianService.startIfEnabled(app)
         if (YumaoPrefs.floatingCapsuleEnabled(app)) {
@@ -156,7 +159,12 @@ class AnchorA11yService : AccessibilityService() {
             val prevFront = latestFrontPackage
             latestFrontPackage = pkg
 
-            // Entering Gemini -> attempt 1-tap optional auto-fill of fresh brief if input box is empty
+            // Entering Gemini or its launcher/voice assistant -> auto-arm 25s connecting runway & optional brief auto-fill
+            val enteringGeminiOrHelper = pkg in ProtectedAppPolicy.GEMINI_PACKAGES ||
+                ProtectedAppPolicy.isGeminiOrHelperPackage(pkg, detectedGeminiHelperPackages)
+            if (enteringGeminiOrHelper && !latestLiveOnline) {
+                YumaoPrefs.armConnectingProtectWindow(app, 25)
+            }
             if (pkg in ProtectedAppPolicy.GEMINI_PACKAGES && prevFront !in ProtectedAppPolicy.GEMINI_PACKAGES) {
                 main.postDelayed({ tryAutoFillPendingGeminiBrief(app) }, 900L)
             }
@@ -277,6 +285,7 @@ class AnchorA11yService : AccessibilityService() {
                 dayPhase = dayPhase,
                 wartimeOverrideActive = wartime,
                 isStudyPackage = front in YumaoPrefs.studyToolPackages(app),
+                isGeminiHelperPackage = ProtectedAppPolicy.isGeminiOrHelperPackage(front, detectedGeminiHelperPackages),
                 strikesIn10m = YumaoPrefs.liveManualCloseTimestamps(app).count { it >= nowWall - 600_000L },
                 cooldownUntilWallMs = YumaoPrefs.liveCooldownUntilWallMs(app),
                 nowMs = nowWall,
@@ -606,8 +615,80 @@ class AnchorA11yService : AccessibilityService() {
                 }
             }
         }
-        detectedOrganPackages = found
+        detectedOrganPackages = found + detectedGeminiHelperPackages
         detectedOrganDetails = details
+    }
+
+    private fun refreshDynamicGeminiHelpersIfNeeded(app: Context, force: Boolean) {
+        val nowElapsed = SystemClock.elapsedRealtime()
+        if (!force && nowElapsed - lastHelperRefreshElapsedMs < 60_000L && detectedGeminiHelperPackages.isNotEmpty()) return
+        lastHelperRefreshElapsedMs = nowElapsed
+
+        val helpers = LinkedHashSet<String>()
+        val pm = app.packageManager
+        val excluded = ProtectedAppPolicy.BROWSER_PACKAGES + YumaoPrefs.blacklistPackages(app) + app.packageName
+
+        fun addPkg(raw: String?) {
+            val clean = raw?.trim().orEmpty()
+            if (clean.isEmpty() || clean in excluded) return
+            helpers.add(clean)
+        }
+
+        val secureKeys = listOf(
+            "assistant",
+            "voice_interaction_service",
+            "voice_recognition_service",
+            "accessibility_button_targets",
+            "accessibility_shortcut_target_service",
+        )
+        for (key in secureKeys) {
+            runCatching {
+                val raw = Settings.Secure.getString(app.contentResolver, key).orEmpty()
+                raw.split(':').forEach { entry ->
+                    val candidate = entry.trim().substringBefore('/')
+                    if (candidate.contains('.')) addPkg(candidate)
+                }
+            }
+        }
+
+        val actProbes = listOf(
+            Intent(Intent.ACTION_VOICE_COMMAND),
+            Intent(Intent.ACTION_ASSIST),
+            Intent(Intent.ACTION_MAIN).addCategory("android.intent.category.ACCESSIBILITY_SHORTCUT_TARGET"),
+            Intent("android.speech.action.WEB_SEARCH"),
+        )
+        for (probe in actProbes) {
+            runCatching {
+                val infos = if (Build.VERSION.SDK_INT >= 33) {
+                    pm.queryIntentActivities(probe, PackageManager.ResolveInfoFlags.of(0))
+                } else {
+                    @Suppress("DEPRECATION")
+                    pm.queryIntentActivities(probe, 0)
+                }
+                infos.forEach { addPkg(it.activityInfo?.packageName) }
+            }
+        }
+
+        val svcProbes = listOf(
+            Intent("android.service.voice.VoiceInteractionService"),
+            Intent("android.speech.RecognitionService"),
+        )
+        for (probe in svcProbes) {
+            runCatching {
+                val infos = if (Build.VERSION.SDK_INT >= 33) {
+                    pm.queryIntentServices(probe, PackageManager.ResolveInfoFlags.of(0))
+                } else {
+                    @Suppress("DEPRECATION")
+                    pm.queryIntentServices(probe, 0)
+                }
+                infos.forEach { addPkg(it.serviceInfo?.packageName) }
+            }
+        }
+
+        detectedGeminiHelperPackages = helpers
+        if (helpers.isNotEmpty()) {
+            detectedOrganPackages = detectedOrganPackages + helpers
+        }
     }
 
     private fun tickV13TaintChatAndEscalation(app: Context, nowWall: Long) {
@@ -1060,6 +1141,7 @@ class AnchorA11yService : AccessibilityService() {
         @Volatile var detectedImeDetails: List<Pair<String, String>> = emptyList()
         @Volatile var detectedOrganPackages: Set<String> = emptySet()
         @Volatile var detectedOrganDetails: List<Pair<String, String>> = emptyList()
+        @Volatile var detectedGeminiHelperPackages: Set<String> = emptySet()
         @Volatile var pendingHarvestedOrder: GeminiDispatchOrder? = null
         @Volatile var watchdogAlive: Boolean = false
         @Volatile var lastWatchdogTickMs: Long = 0L

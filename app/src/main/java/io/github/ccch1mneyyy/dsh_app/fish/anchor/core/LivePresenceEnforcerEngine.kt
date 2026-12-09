@@ -47,6 +47,7 @@ data class LiveGateContext(
     val dayPhase: DayPhase = DayPhase.ACTIVE_FLOW,
     val wartimeOverrideActive: Boolean = false,
     val isStudyPackage: Boolean = false,
+    val isGeminiHelperPackage: Boolean = false,
     val strikesIn10m: Int = 0,
     val cooldownUntilWallMs: Long = 0L,
     val nowMs: Long = System.currentTimeMillis(),
@@ -131,6 +132,9 @@ object LivePresenceEnforcerEngine {
         }
 
         val inGeminiApp = clean in ProtectedAppPolicy.GEMINI_PACKAGES
+        if (ctx.isGeminiHelperPackage && !inGeminiApp) {
+            return LiveGateDecision(false, "Gemini 语音/快捷拉起服务安全豁免", ctx.offlineSec, cooldownRem, ctx.strikesIn10m)
+        }
         if (inGeminiApp && (ctx.connectingProtectActive || ctx.textBriefGraceActive)) {
             return LiveGateDecision(false, "Gemini 启动/文字收割保护窗中", ctx.offlineSec, cooldownRem, ctx.strikesIn10m)
         }

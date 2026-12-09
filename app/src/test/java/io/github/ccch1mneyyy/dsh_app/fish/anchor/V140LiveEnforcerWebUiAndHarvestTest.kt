@@ -1,6 +1,11 @@
 package io.github.ccch1mneyyy.dsh_app.fish.anchor
 
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AppTier
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AppTierGuardEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ArbiterContext
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ArbiterDecisionKind
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayPhase
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.FocusArbiterEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiBridgeParser
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GuidedVisionButtonState
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LiveEnforcerConfig
@@ -195,5 +200,69 @@ class V140LiveEnforcerWebUiAndHarvestTest {
 
         val gateSrc = File(moduleRoot, "src/main/java/io/github/ccch1mneyyy/dsh_app/fish/anchor/ui/LiveEnforcerGateActivity.kt").readText()
         assertFalse("Full-screen gate must not contain add-to-whitelist shortcut button", gateSrc.contains("加入白名单"))
+    }
+
+    @Test
+    fun `gemini launcher helpers and connecting protect window are exempt from lock and live gate`() {
+        val now = 1_765_300_000_000L
+
+        // 1. Known Gemini helper/voice packages classify as Layer 0 constitutional never-block
+        listOf(
+            "com.google.android.tts",
+            "com.google.android.apps.googleassistant",
+            "com.vivo.appfilter",
+        ).forEach { pkg ->
+            assertEquals(
+                AppTier.CONSTITUTIONAL_NEVER_BLOCK,
+                AppTierGuardEngine.classifyPackage(pkg),
+            )
+        }
+
+        // 2. Unknown third-party Gemini launcher service during 25s connecting window must ALLOW,
+        //    while Tier 3 entertainment app remains strictly blocked.
+        val helperDuringConnect = FocusArbiterEngine.arbitrate(
+            ArbiterContext(
+                frontPackage = "com.custom.gemini.launcherservice",
+                defensiveLockActive = true,
+                connectingProtectUntilMs = now + 20_000L,
+                nowMs = now,
+            ),
+        )
+        assertEquals(ArbiterDecisionKind.ALLOW, helperDuringConnect.kind)
+
+        val tiktokDuringConnect = FocusArbiterEngine.arbitrate(
+            ArbiterContext(
+                frontPackage = "com.ss.android.ugc.aweme",
+                defensiveLockActive = true,
+                connectingProtectUntilMs = now + 20_000L,
+                nowMs = now,
+            ),
+        )
+        assertEquals(ArbiterDecisionKind.SHOW_HARD_BRICK_BLOCK, tiktokDuringConnect.kind)
+
+        // 3. LivePresenceEnforcerEngine exempts Gemini helper/launcher packages while still gating WeChat
+        val liveGateOnHelper = LivePresenceEnforcerEngine.evaluateLiveGate(
+            LiveGateContext(
+                frontPackage = "com.custom.gemini.launcherservice",
+                config = LiveEnforcerConfig(enabled = true, graceSec = 5),
+                liveHardwareOnline = false,
+                offlineSec = 12,
+                isGeminiHelperPackage = true,
+                nowMs = now,
+            ),
+        )
+        assertFalse(liveGateOnHelper.shouldShowGate)
+
+        val liveGateOnWeChat = LivePresenceEnforcerEngine.evaluateLiveGate(
+            LiveGateContext(
+                frontPackage = "com.tencent.mm",
+                config = LiveEnforcerConfig(enabled = true, graceSec = 5, enforceOverWeChat = true),
+                liveHardwareOnline = false,
+                offlineSec = 12,
+                isGeminiHelperPackage = false,
+                nowMs = now,
+            ),
+        )
+        assertTrue(liveGateOnWeChat.shouldShowGate)
     }
 }

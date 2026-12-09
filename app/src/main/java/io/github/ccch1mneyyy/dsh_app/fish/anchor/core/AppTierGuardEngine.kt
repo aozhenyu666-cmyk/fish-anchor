@@ -98,6 +98,7 @@ object AppTierGuardEngine {
         add(ProtectedAppPolicy.OWN_PACKAGE)
         add(ProtectedAppPolicy.SHIZUKU_PACKAGE)
         addAll(ProtectedAppPolicy.GEMINI_PACKAGES)
+        addAll(ProtectedAppPolicy.GEMINI_HELPER_PACKAGES)
         addAll(ProtectedAppPolicy.PHONE_AND_SMS_PACKAGES)
         addAll(ProtectedAppPolicy.MEDIA_AND_VERIFY_PACKAGES)
         addAll(ProtectedAppPolicy.SYSTEM_CORE_PACKAGES)

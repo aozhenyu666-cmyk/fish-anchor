@@ -23,6 +23,36 @@ object ProtectedAppPolicy {
         "com.google.android.gms",
     )
 
+    val GEMINI_HELPER_PACKAGES: Set<String> = setOf(
+        "com.google.android.gsf",
+        "com.google.android.apps.googleassistant",
+        "com.google.android.tts",
+        "com.google.android.as",
+        "com.google.android.as.oss",
+        "com.vivo.appfilter",
+        "com.vivo.abe",
+        "com.iqoo.secure",
+        "io.github.ccch1mneyyy.dsh_app.fish.live",
+        "com.follow.clash",
+        "com.metacubex.clash.meta",
+        "com.karing.app",
+        "app.hiddify.com",
+        "com.getsurfboard.surfboard",
+    )
+
+    fun isGeminiOrHelperPackage(
+        pkg: String?,
+        dynamicHelpers: Set<String> = emptySet(),
+    ): Boolean {
+        val clean = pkg?.trim().orEmpty()
+        if (clean.isEmpty()) return false
+        if (clean in GEMINI_PACKAGES || clean in GEMINI_HELPER_PACKAGES || clean in dynamicHelpers) return true
+        val low = clean.lowercase()
+        return low.startsWith("com.google.android.apps.bard") ||
+            low.contains("googleassistant") ||
+            low.contains("visualinterpreter")
+    }
+
     val PHONE_AND_SMS_PACKAGES: Set<String> = setOf(
         "com.android.phone",
         "com.android.incallui",
@@ -111,6 +141,7 @@ object ProtectedAppPolicy {
         add(OWN_PACKAGE)
         add(SHIZUKU_PACKAGE)
         addAll(GEMINI_PACKAGES)
+        addAll(GEMINI_HELPER_PACKAGES)
         addAll(PHONE_AND_SMS_PACKAGES)
         addAll(MEDIA_AND_VERIFY_PACKAGES)
         addAll(BROWSER_PACKAGES)
