@@ -646,7 +646,7 @@ object YumaoApiAgent {
             if (code !in 200..299) {
                 return@runCatching Triple(false, "", "HTTP $code: ${raw.take(160)}")
             }
-            val parsed = AnchorJson.parse(raw) as? Map<*, *>
+            val parsed = runCatching { AnchorJson.parse(raw) as? Map<*, *> }.getOrNull()
             val choices = parsed?.get("choices") as? List<*>
             val msgMap = (choices?.firstOrNull() as? Map<*, *>)?.get("message") as? Map<*, *>
             val content = (msgMap?.get("content") as? String)?.trim().orEmpty()
@@ -1032,7 +1032,7 @@ object YumaoApiAgent {
             YumaoPrefs.recordApiFailure(app, System.currentTimeMillis())
             return Triple(false, "", "HTTP $code: ${raw.take(140)}")
         }
-        val parsed = AnchorJson.parse(raw) as? Map<*, *>
+        val parsed = runCatching { AnchorJson.parse(raw) as? Map<*, *> }.getOrNull()
         val msgMap = ((parsed?.get("choices") as? List<*>)?.firstOrNull() as? Map<*, *>)?.get("message") as? Map<*, *>
         val content = (msgMap?.get("content") as? String)?.trim().orEmpty()
         if (content.isEmpty()) {

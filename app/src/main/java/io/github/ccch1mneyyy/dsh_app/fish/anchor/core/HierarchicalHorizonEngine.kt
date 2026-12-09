@@ -314,7 +314,8 @@ object HierarchicalHorizonEngine {
     }
 
     fun decodeQuarterGoals(json: String?): List<QuarterGoalItem> {
-        val list = AnchorJson.parse(json.orEmpty()) as? List<*> ?: return emptyList()
+        if (json.isNullOrBlank()) return emptyList()
+        val list = runCatching { AnchorJson.parse(json) as? List<*> }.getOrNull() ?: return emptyList()
         return list.mapNotNull { item ->
             val m = item as? Map<*, *> ?: return@mapNotNull null
             val title = (m["title"] as? String).orEmpty().trim()
@@ -344,7 +345,8 @@ object HierarchicalHorizonEngine {
 
     fun decodeWeekPlans(json: String?): MutableMap<String, WeekPlanRecord> {
         val out = linkedMapOf<String, WeekPlanRecord>()
-        val raw = AnchorJson.parse(json.orEmpty()) as? Map<*, *> ?: return out
+        if (json.isNullOrBlank()) return out
+        val raw = runCatching { AnchorJson.parse(json) as? Map<*, *> }.getOrNull() ?: return out
         for ((k, v) in raw) {
             val wk = (k as? String).orEmpty().trim()
             val m = v as? Map<*, *> ?: continue
@@ -383,7 +385,8 @@ object HierarchicalHorizonEngine {
 
     fun decodeDayJournals(json: String?): MutableMap<String, DayJournalNote> {
         val out = linkedMapOf<String, DayJournalNote>()
-        val raw = AnchorJson.parse(json.orEmpty()) as? Map<*, *> ?: return out
+        if (json.isNullOrBlank()) return out
+        val raw = runCatching { AnchorJson.parse(json) as? Map<*, *> }.getOrNull() ?: return out
         for ((k, v) in raw) {
             val dk = (k as? String).orEmpty().trim()
             val m = v as? Map<*, *> ?: continue

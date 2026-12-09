@@ -140,5 +140,32 @@ class V170DeepSeekVisionKineticsAndConstitutionalGuardTest {
 
         val html = File(root, "app/src/main/assets/cockpit/index.html").readText()
         assertFalse(html.contains("http://") || html.contains("https://"))
+
+        val mainKt = File(root, "app/src/main/java/io/github/ccch1mneyyy/dsh_app/fish/anchor/ui/MainActivity.kt").readText()
+        assertTrue("MainActivity 后台推送必须捕获 Throwable 防止首次冷启动异常闪退", mainKt.contains("catch (t: Throwable)"))
+
+        val horizonKt = File(root, "app/src/main/java/io/github/ccch1mneyyy/dsh_app/fish/anchor/core/HierarchicalHorizonEngine.kt").readText()
+        assertFalse("HierarchicalHorizonEngine 不可无保护直接 AnchorJson.parse(json.orEmpty())", horizonKt.contains("AnchorJson.parse(json.orEmpty())"))
+    }
+
+    @Test
+    fun coldStartNullAndCorruptJsonDecoders_neverThrow() {
+        val hh = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HierarchicalHorizonEngine
+        assertTrue(hh.decodeQuarterGoals(null).isEmpty())
+        assertTrue(hh.decodeQuarterGoals("").isEmpty())
+        assertTrue(hh.decodeQuarterGoals("   ").isEmpty())
+        assertTrue(hh.decodeQuarterGoals("{corrupt").isEmpty())
+
+        assertTrue(hh.decodeWeekPlans(null).isEmpty())
+        assertTrue(hh.decodeWeekPlans("").isEmpty())
+        assertTrue(hh.decodeWeekPlans("corrupt").isEmpty())
+
+        assertTrue(hh.decodeDayJournals(null).isEmpty())
+        assertTrue(hh.decodeDayJournals("").isEmpty())
+        assertTrue(hh.decodeDayJournals("corrupt").isEmpty())
+
+        assertNull(DeepSeekCounselEngine.decodeCompiledHarvest(null))
+        assertNull(DeepSeekCounselEngine.decodeCompiledHarvest(""))
+        assertNull(DeepSeekCounselEngine.decodeCompiledHarvest("{corrupt"))
     }
 }

@@ -241,27 +241,33 @@ class MainActivity : Activity() {
 
     private fun pushStateToWebView(force: Boolean = false) {
         if (!this::webView.isInitialized || !webReady) return
+        if (isFinishing || isDestroyed || uiJsonExec.isShutdown) return
         if (!force && uiPushInFlight) return
         uiPushInFlight = true
-        val app = applicationContext ?: this
-        uiJsonExec.execute {
-            try {
-                val json = buildCockpitStateJson()
-                val h = json.hashCode()
-                if (!force && h == lastCockpitJsonHash) return@execute
-                lastCockpitJsonHash = h
-                val safeArg = AnchorJson.encode(json)
-                    .replace("\u2028", "\\u2028")
-                    .replace("\u2029", "\\u2029")
-                val js = "window.renderState && window.renderState($safeArg);"
-                main.post {
-                    if (this::webView.isInitialized && webReady && !isDestroyed) {
-                        webView.evaluateJavascript(js, null)
+        runCatching {
+            uiJsonExec.execute {
+                try {
+                    val json = buildCockpitStateJson()
+                    val h = json.hashCode()
+                    if (!force && h == lastCockpitJsonHash) return@execute
+                    lastCockpitJsonHash = h
+                    val safeArg = AnchorJson.encode(json)
+                        .replace("\u2028", "\\u2028")
+                        .replace("\u2029", "\\u2029")
+                    val js = "window.renderState && window.renderState($safeArg);"
+                    main.post {
+                        if (this::webView.isInitialized && webReady && !isDestroyed) {
+                            webView.evaluateJavascript(js, null)
+                        }
                     }
+                } catch (t: Throwable) {
+                    android.util.Log.e("FishAnchor", "pushStateToWebView failed", t)
+                } finally {
+                    uiPushInFlight = false
                 }
-            } finally {
-                uiPushInFlight = false
             }
+        }.onFailure {
+            uiPushInFlight = false
         }
     }
 
@@ -725,7 +731,7 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun saveDeepSeekConfig(jsonStr: String) {
             main.post {
-                val m = AnchorJson.parse(jsonStr) as? Map<*, *> ?: return@post
+                val m = runCatching { AnchorJson.parse(jsonStr) as? Map<*, *> }.getOrNull() ?: return@post
                 val url = (m["baseUrl"] as? String).orEmpty().trim().ifBlank { "https://api.deepseek.com/v1" }
                 val rawKey = (m["apiKey"] as? String).orEmpty().trim()
                 val model = (m["model"] as? String).orEmpty().trim().ifBlank { "deepseek-chat" }
@@ -854,7 +860,7 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun selectHorizonScope(jsonStr: String) {
             main.post {
-                val m = AnchorJson.parse(jsonStr) as? Map<*, *> ?: return@post
+                val m = runCatching { AnchorJson.parse(jsonStr) as? Map<*, *> }.getOrNull() ?: return@post
                 val todayLocal = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HierarchicalHorizonEngine.parseDayOrToday(YumaoDb.todayKey())
                 val curM = selectedHorizonMonth.ifBlank { YumaoDb.todayKey().take(7) }
                 val curW = selectedHorizonWeek.ifBlank {
@@ -883,7 +889,7 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun updateQuarterGoal(jsonStr: String) {
             main.post {
-                val m = AnchorJson.parse(jsonStr) as? Map<*, *> ?: return@post
+                val m = runCatching { AnchorJson.parse(jsonStr) as? Map<*, *> }.getOrNull() ?: return@post
                 val op = (m["op"] as? String).orEmpty()
                 val cur = YumaoPrefs.quarterGoals(this@MainActivity).toMutableList()
                 if (op == "toggle") {
@@ -912,7 +918,7 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun updateWeekPlan(jsonStr: String) {
             main.post {
-                val m = AnchorJson.parse(jsonStr) as? Map<*, *> ?: return@post
+                val m = runCatching { AnchorJson.parse(jsonStr) as? Map<*, *> }.getOrNull() ?: return@post
                 val wk = (m["weekKey"] as? String).orEmpty().trim().ifBlank {
                     selectedHorizonWeek.ifBlank {
                         io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HierarchicalHorizonEngine.isoWeekKey(
@@ -943,7 +949,7 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun saveDayJournal(jsonStr: String) {
             main.post {
-                val m = AnchorJson.parse(jsonStr) as? Map<*, *> ?: return@post
+                val m = runCatching { AnchorJson.parse(jsonStr) as? Map<*, *> }.getOrNull() ?: return@post
                 val dk = (m["dayKey"] as? String).orEmpty().trim().ifBlank { selectedHorizonDay.ifBlank { YumaoDb.todayKey() } }
                 YumaoPrefs.saveDayJournal(
                     this@MainActivity,

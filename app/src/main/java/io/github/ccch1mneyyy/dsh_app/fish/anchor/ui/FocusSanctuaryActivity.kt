@@ -158,12 +158,14 @@ class FocusSanctuaryActivity : Activity() {
     }
 
     private fun pushStateAsync(shuffle: Boolean) {
+        if (isFinishing || isDestroyed || bgExec.isShutdown) return
         val app = applicationContext ?: this
         if (shuffle) {
             seedOffset = System.currentTimeMillis()
         }
-        bgExec.execute {
-            runCatching {
+        runCatching {
+            bgExec.execute {
+                runCatching {
                 val now = System.currentTimeMillis()
                 val db = YumaoDb.get(app)
                 val todayKey = YumaoDb.todayKey()
@@ -256,9 +258,10 @@ class FocusSanctuaryActivity : Activity() {
                 val h = json.hashCode()
                 if (h == lastPushedHash) return@runCatching
                 lastPushedHash = h
-                mainHandler.post {
-                    if (webReady && !isDestroyed) {
-                        webView.evaluateJavascript("window.renderSanctuaryState($json)", null)
+                    mainHandler.post {
+                        if (webReady && !isDestroyed) {
+                            webView.evaluateJavascript("window.renderSanctuaryState($json)", null)
+                        }
                     }
                 }
             }
