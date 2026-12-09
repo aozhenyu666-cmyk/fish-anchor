@@ -1735,4 +1735,42 @@ object YumaoPrefs {
     fun setSanctuaryLauncherAliasEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean("v18_sanctuary_launcher_alias", enabled).apply()
     }
+
+    fun telemetryGithubRepo(context: Context): String =
+        prefs(context).getString("v181_telemetry_repo", "aozhenyu666-cmyk/fish-anchor-telemetry")
+            .orEmpty()
+            .ifBlank { "aozhenyu666-cmyk/fish-anchor-telemetry" }
+
+    fun setTelemetryGithubRepo(context: Context, repo: String) {
+        prefs(context).edit().putString("v181_telemetry_repo", repo.trim()).apply()
+    }
+
+    fun telemetryGithubToken(context: Context): String =
+        prefs(context).getString("v181_telemetry_pat", "").orEmpty()
+
+    fun setTelemetryGithubToken(context: Context, token: String) {
+        prefs(context).edit().putString("v181_telemetry_pat", token.trim()).apply()
+    }
+
+    fun telemetryAutoPushEnabled(context: Context): Boolean =
+        prefs(context).getBoolean("v181_telemetry_auto_push", true)
+
+    fun setTelemetryAutoPushEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean("v181_telemetry_auto_push", enabled).apply()
+    }
+
+    fun lastTelemetryPushWallMs(context: Context): Long =
+        prefs(context).getLong("v181_telemetry_last_push_ms", 0L)
+
+    fun setLastTelemetryPushWallMs(context: Context, wallMs: Long) {
+        prefs(context).edit().putLong("v181_telemetry_last_push_ms", wallMs).apply()
+    }
+
+    fun lastTelemetryPushStatus(context: Context): String =
+        prefs(context).getString("v181_telemetry_last_status", "尚未上报（本地持续记录中）").orEmpty()
+            .ifBlank { "尚未上报（本地持续记录中）" }
+
+    fun setLastTelemetryPushStatus(context: Context, status: String) {
+        prefs(context).edit().putString("v181_telemetry_last_status", status).apply()
+    }
 }

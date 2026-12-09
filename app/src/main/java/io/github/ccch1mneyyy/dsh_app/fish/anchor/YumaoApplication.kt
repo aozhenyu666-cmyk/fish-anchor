@@ -17,6 +17,7 @@ class YumaoApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        io.github.ccch1mneyyy.dsh_app.fish.anchor.service.TelemetryBlackbox.installGlobalCrashHandler(this)
         registerActivityLifecycleCallbacks(
             object : ActivityLifecycleCallbacks {
                 override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit

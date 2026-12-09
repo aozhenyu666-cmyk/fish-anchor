@@ -1,0 +1,34 @@
+appId: io.github.ccch1mneyyy.dsh_app.fish.anchor
+name: FishAnchor Cockpit Full Walkthrough (V18.1)
+---
+- launchApp:
+    clearState: true
+- tapOn:
+    text: "允许|Allow"
+    optional: true
+- extendedWaitUntil:
+    visible: "此刻"
+    timeout: 15000
+- assertNotVisible: "界面渲染异常"
+- assertVisible: "圣殿"
+- assertVisible: "档案"
+- assertVisible: "防线"
+- tapOn: "圣殿"
+- extendedWaitUntil:
+    visible: "随机抽下一张"
+    timeout: 8000
+- tapOn: "随机抽下一张"
+- assertNotVisible: "界面渲染异常"
+- tapOn: "档案"
+- assertNotVisible: "界面渲染异常"
+- tapOn: "防线"
+- extendedWaitUntil:
+    visible: "7 天黑匣子遥测监控.*"
+    timeout: 8000
+- tapOn: "全链路自检.*"
+- extendedWaitUntil:
+    visible: "复制完整诊断报告.*"
+    timeout: 8000
+- pressKey: back
+- tapOn: "此刻"
+- assertNotVisible: "界面渲染异常"

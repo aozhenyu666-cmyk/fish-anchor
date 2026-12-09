@@ -29,6 +29,8 @@ import android.view.View
 import android.webkit.ConsoleMessage
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.LinearLayout
@@ -78,6 +80,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.RefreezeAlarmReceiver
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.RuntimeSelfCheckRunner
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.ScreenshotHandoffHelper
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.ShizukuProbeClient
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.TelemetryBlackbox
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.UsageStatsCollector
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoApiAgent
 import java.text.SimpleDateFormat
@@ -124,6 +127,7 @@ class MainActivity : Activity() {
         ClaudeTheme.isDark(this)
         applyPorcelainSystemBars()
         requestNotificationPermissionIfNeeded()
+        TelemetryBlackbox.recordEvent(this, "app_launch")
 
         if (YumaoPrefs.guardianEnabled(this)) {
             AnchorGuardianService.startIfEnabled(this)
@@ -153,6 +157,7 @@ class MainActivity : Activity() {
                 override fun onConsoleMessage(cm: ConsoleMessage?): Boolean {
                     if (cm?.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
                         android.util.Log.e("FishAnchorWeb", "${cm.message()} @${cm.lineNumber()}")
+                        TelemetryBlackbox.recordWebError(this@MainActivity, "cockpit_console", "${cm.message()} @${cm.lineNumber()}")
                     }
                     return super.onConsoleMessage(cm)
                 }
@@ -161,6 +166,19 @@ class MainActivity : Activity() {
                 override fun onPageFinished(view: WebView?, url: String?) {
                     webReady = true
                     pushStateToWebView()
+                }
+
+                override fun onReceivedError(
+                    view: WebView?,
+                    request: WebResourceRequest?,
+                    error: WebResourceError?,
+                ) {
+                    super.onReceivedError(view, request, error)
+                    TelemetryBlackbox.recordWebError(
+                        this@MainActivity,
+                        "cockpit_webview",
+                        "err=${error?.errorCode} desc=${error?.description} url=${request?.url}",
+                    )
                 }
             }
             loadUrl("file:///android_asset/cockpit/index.html")
@@ -208,6 +226,7 @@ class MainActivity : Activity() {
         }
 
         pushStateToWebView(force = true)
+        TelemetryBlackbox.pushTodayToGitHubAsync(this, force = false)
         main.removeCallbacks(telemetryTicker)
         main.postDelayed(telemetryTicker, 2_500L)
     }
@@ -605,12 +624,24 @@ class MainActivity : Activity() {
             )
             portalForceCardCode = ""
             portalCurrentCard = picked
+            TelemetryBlackbox.recordEvent(this, "sanctuary_expose_${picked.kind.code}")
             picked
         } else {
             portalCurrentCard!!
         }
 
+        val (telEventsToday, telCrashesToday) = TelemetryBlackbox.getTodayQuickSummarySync(this)
+        val telToken = YumaoPrefs.telemetryGithubToken(this)
         val state = linkedMapOf<String, Any?>(
+            "telemetry" to linkedMapOf(
+                "enabled" to YumaoPrefs.telemetryAutoPushEnabled(this),
+                "repo" to YumaoPrefs.telemetryGithubRepo(this),
+                "tokenConfigured" to telToken.isNotBlank(),
+                "tokenMask" to io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TelemetryBlackboxEngine.maskToken(telToken),
+                "lastPushStatus" to YumaoPrefs.lastTelemetryPushStatus(this),
+                "todayEventsCount" to telEventsToday,
+                "todayCrashesCount" to telCrashesToday,
+            ),
             "desktopReclaimEnabled" to YumaoPrefs.desktopReclaimEnabled(this),
             "progressiveFrictionEnabled" to YumaoPrefs.progressiveFrictionEnabled(this),
             "frictionBaseTapCount" to YumaoPrefs.frictionBaseTapCount(this),
@@ -1709,6 +1740,50 @@ class MainActivity : Activity() {
                 if (tom.isNotEmpty()) YumaoPrefs.setLastTomorrowFirst10s(this@MainActivity, tom)
                 Toast.makeText(this@MainActivity, "已保存精力评分 ($sc/5) 与今日复盘", Toast.LENGTH_SHORT).show()
                 pushStateToWebView(force = true)
+            }
+        }
+
+        @JavascriptInterface
+        fun saveTelemetryConfig(repo: String, token: String, enabled: Boolean) {
+            main.post {
+                val validRepo = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TelemetryBlackboxEngine.validateRepoSlug(repo)
+                if (validRepo == null) {
+                    Toast.makeText(this@MainActivity, "私有仓格式应为 用户名/仓库名（例如 aozhenyu666-cmyk/fish-anchor-telemetry）", Toast.LENGTH_LONG).show()
+                    return@post
+                }
+                YumaoPrefs.setTelemetryGithubRepo(this@MainActivity, validRepo)
+                if (token.trim().isNotEmpty()) {
+                    YumaoPrefs.setTelemetryGithubToken(this@MainActivity, token.trim())
+                }
+                YumaoPrefs.setTelemetryAutoPushEnabled(this@MainActivity, enabled)
+                Toast.makeText(this@MainActivity, "✓ 私有仓黑匣子配置已保存", Toast.LENGTH_SHORT).show()
+                pushStateToWebView(force = true)
+            }
+        }
+
+        @JavascriptInterface
+        fun pushTelemetryNow() {
+            Toast.makeText(this@MainActivity, "正在打包今日数据并上传私有仓...", Toast.LENGTH_SHORT).show()
+            TelemetryBlackbox.pushTodayToGitHubAsync(this@MainActivity, force = true) { ok, msg ->
+                main.post {
+                    Toast.makeText(this@MainActivity, (if (ok) "✓ " else "✗ ") + msg, Toast.LENGTH_LONG).show()
+                    pushStateToWebView(force = true)
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun copyTodayTelemetryJson() {
+            uiJsonExec.execute {
+                val (day, json) = TelemetryBlackbox.buildEnrichedTodayJsonSync(this@MainActivity)
+                main.post {
+                    runCatching {
+                        (getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
+                            ?.setPrimaryClip(ClipData.newPlainText("FishAnchor Telemetry $day", json))
+                        Toast.makeText(this@MainActivity, "✓ 已复制今日黑匣子 JSON ($day)", Toast.LENGTH_SHORT).show()
+                    }
+                    pushStateToWebView(force = true)
+                }
             }
         }
     }

@@ -1028,6 +1028,7 @@ object WindowOverlayGuard {
             // Prominent Primary CTA: Return to Wheel of Time Sanctuary!
             card.addView(
                 buildPorcelainBtn(ctx, "放弃点开 · 立刻回时之轮圣殿", PorcelainTokens.INK_PRIMARY, "#FFFFFF") {
+                    io.github.ccch1mneyyy.dsh_app.fish.anchor.service.TelemetryBlackbox.recordEvent(app, "policy_friction_aborted")
                     dismissGuardLockInternal()
                     goHome(app)
                     io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.launchManual(app)
@@ -1075,6 +1076,7 @@ object WindowOverlayGuard {
                     purpose = reasonClean.take(24),
                 )
                 YumaoPrefs.setPendingMidSessionCheck(app, targetPkg, nowTap + spec.midSessionRecheckSec * 1000L)
+                io.github.ccch1mneyyy.dsh_app.fish.anchor.service.TelemetryBlackbox.recordEvent(app, "policy_friction_passed")
                 dismissGuardLockInternal()
                 showOrUpdateCapsule(app)
                 Toast.makeText(app, "已放行「$appLabel」${grantMin}m（${spec.midSessionRecheckSec}s后第2波复核）", Toast.LENGTH_LONG).show()

@@ -41,7 +41,7 @@ object RuntimeSelfCheckRunner {
                     pm.getPackageInfo(app.packageName, 0)
                 }
             }.getOrNull()
-            val vName = pi?.versionName.orEmpty().ifBlank { "18.0.0-fish-anchor" }
+            val vName = pi?.versionName.orEmpty().ifBlank { "18.1.0-fish-anchor" }
             val vCode = if (pi != null) {
                 if (Build.VERSION.SDK_INT >= 28) pi.longVersionCode else @Suppress("DEPRECATION") pi.versionCode.toLong()
             } else 0L

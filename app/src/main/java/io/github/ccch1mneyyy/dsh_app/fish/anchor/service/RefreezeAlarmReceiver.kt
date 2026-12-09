@@ -204,6 +204,7 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                 }
             }
             ACTION_NIGHT_REMINDER -> {
+                TelemetryBlackbox.pushTodayToGitHubAsync(app, force = true)
                 if (YumaoPrefs.nightReminderEnabled(app)) {
                     val alreadySettled = YumaoPrefs.lastEveningSettlementDay(app) == YumaoDb.todayKey()
                     if (!alreadySettled) {

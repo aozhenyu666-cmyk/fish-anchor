@@ -84,6 +84,7 @@ class AnchorA11yService : AccessibilityService() {
                 return
             }
             val now = lastWatchdogTickMs
+            TelemetryBlackbox.recordWatchdogTick(app, now)
             refreshDynamicImesIfNeeded(app, force = false)
             refreshDynamicOrgansIfNeeded(app, force = false)
             refreshDynamicGeminiHelpersIfNeeded(app, force = false)
@@ -422,6 +423,7 @@ class AnchorA11yService : AccessibilityService() {
                 return
             }
             io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UnifiedPolicyAction.SANCTUARY_LIVE_PULLBACK -> {
+                TelemetryBlackbox.recordEvent(app, "policy_live_pullback")
                 if (nowWall - lastGateLaunchWallMs >= 1_600L && !io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.isShowing) {
                     lastGateLaunchWallMs = nowWall
                     WindowOverlayGuard.dismissGuardLockOverlays()
@@ -437,6 +439,7 @@ class AnchorA11yService : AccessibilityService() {
                 if (nowWall - lastGateLaunchWallMs >= 2_000L && !io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.isShowing) {
                     lastGateLaunchWallMs = nowWall
                     desktopEnteredWallMs = 0L
+                    TelemetryBlackbox.recordEvent(app, "policy_desktop_reclaim")
                     WindowOverlayGuard.dismissGuardLockOverlays()
                     io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.launchDesktopReclaim(
                         context = app,
@@ -448,6 +451,7 @@ class AnchorA11yService : AccessibilityService() {
             io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UnifiedPolicyAction.SANCTUARY_BLACKLIST_PULLBACK -> {
                 if (nowWall - lastGateLaunchWallMs >= 1_400L) {
                     lastGateLaunchWallMs = nowWall
+                    TelemetryBlackbox.recordEvent(app, "policy_blacklist_pullback")
                     WindowOverlayGuard.dismissGuardLockOverlays()
                     if (unified.shouldKickHomeFirst) runCatching { performGlobalAction(GLOBAL_ACTION_HOME) }
                     io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.launchPortalPullback(
@@ -467,6 +471,7 @@ class AnchorA11yService : AccessibilityService() {
                 }
                 lastFrictionShownPkg = front
                 lastFrictionShownAtMs = nowWall
+                TelemetryBlackbox.recordEvent(app, "policy_friction_shown")
                 val label = resolveLabel(app, front)
                 val (spec, updatedTs) = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProgressiveFrictionEngine.evaluateAppAttempt(
                     pkg = front,
@@ -500,6 +505,7 @@ class AnchorA11yService : AccessibilityService() {
             }
             io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UnifiedPolicyAction.HOPPING_SANCTUARY_RESET -> {
                 hoppingDetector.reset()
+                TelemetryBlackbox.recordEvent(app, "policy_hopping_reset")
                 if (nowWall - lastGateLaunchWallMs >= 1_600L) {
                     lastGateLaunchWallMs = nowWall
                     WindowOverlayGuard.dismissGuardLockOverlays()
@@ -531,6 +537,7 @@ class AnchorA11yService : AccessibilityService() {
                     val waveDue = YumaoPrefs.pendingMidSessionCheckWallMs(app)
                     if (wavePkg == front && waveDue > 0L && nowWall >= waveDue) {
                         YumaoPrefs.clearPendingMidSessionCheck(app)
+                        TelemetryBlackbox.recordEvent(app, "policy_wave2_shown")
                         WindowOverlayGuard.showMidSessionWaveCheckOverlay(app, front, resolveLabel(app, front))
                         return
                     }

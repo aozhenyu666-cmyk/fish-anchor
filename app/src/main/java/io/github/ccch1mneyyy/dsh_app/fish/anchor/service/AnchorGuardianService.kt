@@ -98,10 +98,13 @@ class AnchorGuardianService : Service() {
         }
     }
 
+    @Volatile private var lastShizukuTelemetryCheckMs: Long = 0L
+
     private fun runLiveHeartbeatTickInner(now: Long) {
         ArbiterRuntimeCache.refreshIfStaleSync(this, now)
         if (YumaoPrefs.a11yGuardEnabled(this) && AnchorA11yService.instance == null) {
             A11ySelfHealer.attemptAutoHealIfCooledDown(this, now)
+            TelemetryBlackbox.recordEvent(this, "a11y_self_heal_triggered")
             val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
             if ((pm?.isInteractive != false) &&
                 !AnchorA11yService.ownUiResumed &&
@@ -190,6 +193,16 @@ class AnchorGuardianService : Service() {
                 bgExec.execute {
                     try {
                         runGreyLeakCheck(System.currentTimeMillis())
+                val tickNow = System.currentTimeMillis()
+                if (tickNow - lastShizukuTelemetryCheckMs >= 30 * 60_000L) {
+                    lastShizukuTelemetryCheckMs = tickNow
+                    val (shzOk, _) = EntertainmentFreezeController.isShizukuReady()
+                    TelemetryBlackbox.recordEvent(
+                        this@AnchorGuardianService,
+                        if (shzOk) "shizuku_online_checks" else "shizuku_offline_checks",
+                    )
+                    TelemetryBlackbox.pushTodayToGitHubAsync(this@AnchorGuardianService, force = false)
+                }
                     } finally {
                         checkInFlight.set(false)
                     }

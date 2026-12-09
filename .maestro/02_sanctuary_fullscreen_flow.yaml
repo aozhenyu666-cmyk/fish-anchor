@@ -1,0 +1,20 @@
+appId: io.github.ccch1mneyyy.dsh_app.fish.anchor
+name: FishAnchor Fullscreen Sanctuary Flow (V18.1)
+---
+- launchApp
+- tapOn:
+    text: "允许|Allow"
+    optional: true
+- extendedWaitUntil:
+    visible: "防线"
+    timeout: 12000
+- tapOn: "防线"
+- extendedWaitUntil:
+    visible: "进入全屏圣殿"
+    timeout: 8000
+- tapOn: "进入全屏圣殿"
+- extendedWaitUntil:
+    visible: "换一张.*"
+    timeout: 10000
+- assertNotVisible: "界面渲染异常"
+- pressKey: back

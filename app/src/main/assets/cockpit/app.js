@@ -770,7 +770,20 @@
     html.push('<button type="button" class="micro-chip" data-act="drillFrictionGate">实测渐进连击阻尼</button>');
     html.push('<button type="button" class="micro-chip warn" data-act="drillCatchBackRing">实测 8s 抓回警戒</button>');
     html.push('<button type="button" class="micro-chip warn" data-act="drillIdleGate">实测空转破冰圣殿</button>');
-    html.push('<button type="button" class="micro-chip" data-act="openSelfCheckSheet">全链路自检 v18.0</button>');
+    html.push('<button type="button" class="micro-chip" data-act="openSelfCheckSheet">全链路自检 v18.1</button>');
+    html.push("</div>");
+    html.push("</section>");
+
+    // Card 0.5: V18.1 7-Day Private GitHub Telemetry Blackbox
+    var tel = s.telemetry || {};
+    html.push('<section class="porcelain-card">');
+    html.push('<div class="row-between"><span class="tile-title" style="font-size:16px;">7 天黑匣子遥测监控（GitHub 私有仓）</span><span class="pill ' + (tel.tokenConfigured ? "pill-sage" : "pill-amber") + '">' + (tel.tokenConfigured ? "私有仓直传中" : "仅本地采数") + "</span></div>");
+    html.push('<p class="hero-sub" style="margin-top:6px;">全自动记录崩溃栈、无障碍断流、Shizuku 掉线、阻尼拦截与 11 模块点击分布；每 3h 及晚间静默归档，零手写体会。</p>');
+    html.push('<div class="well-box" style="margin-top:10px;"><div class="well-text"><div class="well-title">今日采数 ' + (tel.todayEventsCount || 0) + ' 条 · 异常 ' + (tel.todayCrashesCount || 0) + ' 次</div><div class="well-sub">仓库：' + esc(tel.repo || "aozhenyu666-cmyk/fish-anchor-telemetry") + " · " + esc(tel.lastPushStatus || "本地持续记录中") + "</div></div></div>");
+    html.push('<div class="chip-group" style="margin-top:12px;">');
+    html.push('<button type="button" class="btn btn-obsidian btn-sm" data-act="openTelemetrySheet">' + (tel.tokenConfigured ? ("修改私有仓 Token (" + esc(tel.tokenMask || "已设") + ")") : "配置私有仓 Token") + "</button>");
+    html.push('<button type="button" class="btn btn-sapphire btn-sm" data-act="pushTelemetryNow">立刻上报测试</button>');
+    html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="copyTodayTelemetryJson">复制今日 JSON</button>');
     html.push("</div>");
     html.push("</section>");
 
@@ -1321,7 +1334,7 @@
 
   function openSelfCheckSheet() {
     var html = [];
-    html.push('<h2 class="sheet-title">语锚 v18.0 · 全链路真机自检仪</h2>');
+    html.push('<h2 class="sheet-title">语锚 v18.1 · 全链路真机自检仪</h2>');
     html.push('<p class="sheet-sub" id="sc-summary">正在异步探查底层硬件信号与权限状态...</p>');
     html.push('<div id="sc-list" class="list-col"><div class="list-item"><div class="list-item-main"><div class="list-item-title">探针运行中</div><div class="list-item-sub">预计耗时 &lt; 1 秒</div></div></div></div>');
     html.push('<div style="margin-top:12px;"><button type="button" class="btn btn-obsidian btn-full" id="sc-copy-btn">复制完整诊断报告 (.md)</button></div>');
@@ -1350,6 +1363,41 @@
       }
     } catch (e) {}
   };
+
+  function openTelemetrySheet() {
+    var tel = lastState.telemetry || {};
+    var html = [];
+    html.push('<h2 class="sheet-title">GitHub 私有仓遥测黑匣子</h2>');
+    html.push('<p class="sheet-sub">仅填入绑定「fish-anchor-telemetry」单仓的 Fine-grained Token（权限只开 Contents: Read &amp; write）。</p>');
+    html.push('<div class="list-col">');
+    html.push('<label style="font-size:12px;color:#556072;font-weight:700;">私有仓库 (用户名/仓库名)</label>');
+    html.push('<input id="tel-repo" class="porcelain-input" value="' + esc(tel.repo || "aozhenyu666-cmyk/fish-anchor-telemetry") + '" placeholder="aozhenyu666-cmyk/fish-anchor-telemetry" />');
+    html.push('<label style="font-size:12px;color:#556072;font-weight:700;">GitHub Fine-grained PAT (' + (tel.tokenConfigured ? ("已存 " + esc(tel.tokenMask || "****")) : "未配置") + ')</label>');
+    html.push('<input id="tel-pat" type="password" class="porcelain-input" placeholder="' + (tel.tokenConfigured ? "留空则保留当前 Token" : "粘贴 github_pat_... 或 ghp_...") + '" />');
+    html.push('<label class="row-between" style="font-size:13px;font-weight:600;padding:4px 0;"><span>开启每 3 小时及夜间自动上报</span><input id="tel-auto" type="checkbox" ' + (tel.enabled !== false ? "checked" : "") + ' /></label>');
+    html.push("</div>");
+    html.push('<div class="chip-group" style="margin-top:14px;">');
+    html.push('<button type="button" class="btn btn-obsidian" style="flex:1;" id="tel-save-btn">保存并固化</button>');
+    html.push('<button type="button" class="btn btn-sapphire" id="tel-test-btn">保存并测传</button>');
+    html.push("</div>");
+    openSheet(html.join(""));
+    setTimeout(function () {
+      var saveBtn = document.getElementById("tel-save-btn");
+      var testBtn = document.getElementById("tel-test-btn");
+      var readAndSave = function (andPush) {
+        var r = (document.getElementById("tel-repo").value || "").trim();
+        var t = (document.getElementById("tel-pat").value || "").trim();
+        var a = !!document.getElementById("tel-auto").checked;
+        callNative("saveTelemetryConfig", r, t, a);
+        closeSheet();
+        if (andPush) {
+          setTimeout(function () { callNative("pushTelemetryNow"); }, 350);
+        }
+      };
+      if (saveBtn) saveBtn.onclick = function () { readAndSave(false); };
+      if (testBtn) testBtn.onclick = function () { readAndSave(true); };
+    }, 30);
+  }
 
   function openToggleResistanceSheet(actionTitle, nativeMethod, arg) {
     if (frictionConfirmTimer) {
@@ -1816,6 +1864,15 @@
         return;
       case "openSelfCheckSheet":
         openSelfCheckSheet();
+        return;
+      case "openTelemetrySheet":
+        openTelemetrySheet();
+        return;
+      case "pushTelemetryNow":
+        callNative("pushTelemetryNow");
+        return;
+      case "copyTodayTelemetryJson":
+        callNative("copyTodayTelemetryJson");
         return;
       case "toggleDesktopReclaim":
         if (lastState.desktopReclaimEnabled !== false) {

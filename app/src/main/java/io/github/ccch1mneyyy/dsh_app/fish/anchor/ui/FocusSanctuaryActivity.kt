@@ -71,6 +71,7 @@ class FocusSanctuaryActivity : Activity() {
     @Volatile private var currentCard: SanctuarySpotlightCard? = null
     @Volatile private var currentQuiz: OfflineSeedBank.SeedQuestion? = null
     @Volatile private var lastPushedHash = 0
+    @Volatile private var lastTelemetryExposedCode = ""
 
     private val tickerRunnable = object : Runnable {
         override fun run() {
@@ -266,6 +267,13 @@ class FocusSanctuaryActivity : Activity() {
                     } else {
                         currentCard!!
                     }
+                    if (card.kind.code != lastTelemetryExposedCode) {
+                        lastTelemetryExposedCode = card.kind.code
+                        io.github.ccch1mneyyy.dsh_app.fish.anchor.service.TelemetryBlackbox.recordEvent(
+                            app,
+                            "sanctuary_expose_${card.kind.code}",
+                        )
+                    }
 
                     val microEnd = YumaoPrefs.microBlockEndWallMs(app)
                     val remSec = if (microEnd > now) ((microEnd - now) / 1000L).toInt() else 0
@@ -452,6 +460,7 @@ class FocusSanctuaryActivity : Activity() {
         @JavascriptInterface
         fun quickAddBrick(brickId: String) {
             val app = applicationContext ?: this@FocusSanctuaryActivity
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.service.TelemetryBlackbox.recordEvent(app, "sanctuary_action_lego_queue_edit")
             bgExec.execute {
                 runCatching {
                     val all = LegoBlockSchedulerEngine.DEFAULT_BRICKS + YumaoPrefs.customActionBricks(app)
@@ -518,6 +527,7 @@ class FocusSanctuaryActivity : Activity() {
         @JavascriptInterface
         fun saveHorizonQuickEdit(jsonStr: String) {
             val app = applicationContext ?: this@FocusSanctuaryActivity
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.service.TelemetryBlackbox.recordEvent(app, "sanctuary_action_horizon_edit")
             bgExec.execute {
                 runCatching {
                     val m = AnchorJson.parse(jsonStr) as? Map<*, *> ?: return@runCatching
@@ -558,6 +568,7 @@ class FocusSanctuaryActivity : Activity() {
         @JavascriptInterface
         fun saveDayJournalQuick(energyScore: Int, summaryLine: String, tomorrowStep: String) {
             val app = applicationContext ?: this@FocusSanctuaryActivity
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.service.TelemetryBlackbox.recordEvent(app, "sanctuary_action_day_journal_result")
             bgExec.execute {
                 runCatching {
                     val today = YumaoDb.todayKey()
@@ -621,6 +632,7 @@ class FocusSanctuaryActivity : Activity() {
         @JavascriptInterface
         fun applyHarvestQuick() {
             val app = applicationContext ?: this@FocusSanctuaryActivity
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.service.TelemetryBlackbox.recordEvent(app, "sanctuary_action_gemini_harvest_exec")
             bgExec.execute {
                 runCatching {
                     val compiled = DeepSeekCounselEngine.decodeCompiledHarvest(YumaoPrefs.lastCompiledHarvestJson(app))
@@ -686,6 +698,7 @@ class FocusSanctuaryActivity : Activity() {
         @JavascriptInterface
         fun executeSpotlightAction(kindCode: String, minutes: Int, extraText: String) {
             val app = applicationContext ?: this@FocusSanctuaryActivity
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.service.TelemetryBlackbox.recordEvent(app, "sanctuary_action_${kindCode.trim()}")
             if (kindCode == SanctuaryCardKind.VERIFY_RESULT_CHECK.code) {
                 openVerifyScreen()
                 return
