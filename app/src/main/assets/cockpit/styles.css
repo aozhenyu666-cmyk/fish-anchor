@@ -127,6 +127,7 @@ body {
 .pill-amber { background: var(--amber-bg); color: var(--amber); }
 .pill-vermilion { background: var(--vermilion-bg); color: var(--vermilion); }
 .pill-neutral { background: var(--surface-soft); color: var(--ink-2); }
+.pill-obsidian { background: var(--ink); color: #FFFFFF; }
 
 .dot {
   width: 7px;
@@ -361,6 +362,11 @@ body {
 .btn-sapphire {
   background: var(--sapphire-bg);
   color: var(--sapphire);
+}
+
+.btn-amber {
+  background: var(--amber-bg);
+  color: var(--amber);
 }
 
 .btn-full {

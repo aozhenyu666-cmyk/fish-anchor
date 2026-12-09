@@ -26,7 +26,9 @@ import android.text.TextWatcher
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
+import android.webkit.ConsoleMessage
 import android.webkit.JavascriptInterface
+import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.LinearLayout
@@ -107,6 +109,14 @@ class MainActivity : Activity() {
             settings.allowFileAccess = true
             settings.textZoom = 100
             addJavascriptInterface(YumaoJsBridge(), "YumaoBridge")
+            webChromeClient = object : WebChromeClient() {
+                override fun onConsoleMessage(cm: ConsoleMessage?): Boolean {
+                    if (cm?.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
+                        android.util.Log.e("FishAnchorWeb", "${cm.message()} @${cm.lineNumber()}")
+                    }
+                    return super.onConsoleMessage(cm)
+                }
+            }
             webViewClient = object : WebViewClient() {
                 override fun onPageFinished(view: WebView?, url: String?) {
                     webReady = true
@@ -184,7 +194,10 @@ class MainActivity : Activity() {
     private fun pushStateToWebView() {
         if (!this::webView.isInitialized || !webReady) return
         val json = buildCockpitStateJson()
-        val js = "window.renderState && window.renderState(${AnchorJson.encode(json)});"
+        val safeArg = AnchorJson.encode(json)
+            .replace("\u2028", "\\u2028")
+            .replace("\u2029", "\\u2029")
+        val js = "window.renderState && window.renderState($safeArg);"
         webView.evaluateJavascript(js, null)
     }
 

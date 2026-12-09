@@ -200,7 +200,7 @@
     html.push('<div class="well-box">');
     html.push('<div class="wave-bars ' + waveActive + '"><span></span><span></span><span></span><span></span><span></span></div>');
     html.push('<div class="well-text">');
-    html.push('<div class="well-title">' + esc(s.liveOnline ? "硬件雷达在线 · Shizuku防杀保活" : "当前靶子 · " + s.anchor12) + "</div>');
+    html.push('<div class="well-title">' + esc(s.liveOnline ? "硬件雷达在线 · Shizuku防杀保活" : "当前靶子 · " + s.anchor12) + '</div>');
     html.push('<div class="well-sub">' + esc(s.liveYieldReason || "切出不靠猜通知，3秒录音中断即重抓回") + "</div>");
     html.push("</div>");
     html.push('<button type="button" class="btn btn-porcelain" data-act="toggleStrictLive">' + (s.strictLiveGuard ? "铁律开" : "铁律关") + "</button>");
@@ -553,12 +553,19 @@
   function render() {
     var root = document.getElementById("page-content");
     if (!root) return;
-    if (currentTab === "archive") {
-      root.innerHTML = renderArchiveTab(lastState);
-    } else if (currentTab === "shield") {
-      root.innerHTML = renderShieldTab(lastState);
-    } else {
-      root.innerHTML = renderNowTab(lastState);
+    try {
+      if (currentTab === "archive") {
+        root.innerHTML = renderArchiveTab(lastState);
+      } else if (currentTab === "shield") {
+        root.innerHTML = renderShieldTab(lastState);
+      } else {
+        root.innerHTML = renderNowTab(lastState);
+      }
+    } catch (err) {
+      root.innerHTML =
+        '<section class="porcelain-card"><div class="hero-title">界面渲染异常</div><p class="hero-sub">' +
+        esc(err && err.message ? err.message : String(err)) +
+        "</p></section>";
     }
   }
 
