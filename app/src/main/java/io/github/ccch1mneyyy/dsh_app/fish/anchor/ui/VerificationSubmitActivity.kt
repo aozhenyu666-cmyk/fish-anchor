@@ -1,6 +1,9 @@
 package io.github.ccch1mneyyy.dsh_app.fish.anchor.ui
 
 import android.app.Activity
+import android.app.AlertDialog
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -9,6 +12,7 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.provider.DocumentsContract
+import android.provider.MediaStore
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -22,32 +26,37 @@ import android.widget.Toast
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.R
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ChallengeCodeStatus
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ChallengeTaintEngine
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ContextRouterKind
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchOutcome
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiReceiptValidationResult
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiSkillFirmware
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HardVerificationEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LedgerCategory
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LedgerEntryType
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.OneBoxVerificationInput
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PorcelainTokens
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.VerificationUpgradeEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.VerifyTaskTemplate
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.VisualProofQualityResult
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.overlay.WindowOverlayGuard
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorA11yService
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.EntertainmentFreezeController
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.GeminiLiveProbe
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.LifeLedgerExporter
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.MicroBlockService
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.ScreenshotHandoffHelper
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.UsageStatsCollector
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoApiAgent
+import java.io.ByteArrayOutputStream
 import java.security.MessageDigest
 import java.util.Calendar
 import java.util.TimeZone
 
 /**
- * V10 Porcelain 1-Box Hard Verification Desk:
- * - Zero emoji, porcelain thick-card aesthetics.
- * - Top highlighted random/Gemini question prompt + single low-friction text input box + 1-tap category pill.
- * - Optional fresh (<=20m) screenshot with SHA-256 & 64-bit aHash distance check.
- * - Variable-ratio random audit reveal + celebratory Stamp Slam haptic seal on pass.
+ * V19.1 Porcelain Hard Verification Desk:
+ * - Zero blind free-pass: rejects repeat submissions, empty/wall/dark bluff photos, tainted challenge codes, and parrot text.
+ * - Task-aware low-friction templates (First-Slot Icebreaker / Quiz Paper / Course / Real Receipt).
+ * - In-app MediaStore camera capture (`ACTION_IMAGE_CAPTURE`) without leaving to system gallery/camera distractions.
+ * - Bidirectional Gemini verification protocol (`[YUMAO_PASS|CODE=K-XXXX|SCORE=88|NEXT=...]`) + 2h Spaced Recall Callback.
  */
 class VerificationSubmitActivity : Activity() {
     private var appliedThemeSig = ""
@@ -55,10 +64,17 @@ class VerificationSubmitActivity : Activity() {
     private var pickedSha256: String = ""
     private var pickedAHash: String = ""
     private var pickedModifiedWallMs: Long = 0L
+    private var pickedVisualQuality: VisualProofQualityResult? = null
+    private var pendingCameraUri: Uri? = null
     private var selectedCategory: LedgerCategory = LedgerCategory.STUDY
     private var selectedStarId: String = ""
     private var promptSeed: Int = 0
-    private var deepSeekFollowUpDone: Boolean = false
+    private var verifiedTodayCount: Int = 0
+    private var activeSliceProofSpec: String = ""
+    private var taskTemplate: VerifyTaskTemplate = VerifyTaskTemplate.QUIZ_PAPER
+    private var lastRejectedBodyText: String = ""
+    private var dsRejectCount: Int = 0
+    private var geminiVerifiedReceipt: GeminiReceiptValidationResult? = null
     private var submittingAsync: Boolean = false
     private val starViews = ArrayList<Pair<String, TextView>>()
 
@@ -129,12 +145,32 @@ class VerificationSubmitActivity : Activity() {
         val openQs = db.listOpenProactiveQuestions(3).map { it.questionText }
         val chosenQuestion = HardVerificationEngine.pickPromptQuestion(promptSeed, openQs)
 
+        val focusAnchor = YumaoPrefs.pinnedFocusAnchor12(this).ifBlank { "当前 10m 推进" }
+        val activeSliceId = YumaoPrefs.activeFocusSliceId(this)
+        val activeSlice = db.listTodaySlices().firstOrNull {
+            (activeSliceId.isNotBlank() && it.id == activeSliceId) || it.status == "open"
+        }
+        activeSliceProofSpec = activeSlice?.title.orEmpty().ifBlank { focusAnchor }
+        verifiedTodayCount = db.countTodayVerificationUnits().first
+        taskTemplate = VerificationUpgradeEngine.inferTemplate(focusAnchor, selectedCategory, verifiedTodayCount)
+
+        if (YumaoPrefs.activeChallengeState(this) == null) {
+            YumaoPrefs.setActiveChallengeState(
+                this,
+                ChallengeTaintEngine.issueChallengeCode(
+                    sliceId = activeSlice?.id ?: "manual",
+                    sliceTitle = focusAnchor,
+                    nowWallMs = now,
+                ),
+            )
+        }
+
         val card = ClaudeTheme.makePorcelainCard(this, topAccentColor = ClaudeTheme.signalAccent())
         val activeChallenge = YumaoPrefs.activeChallengeState(this)
         val challengePillText = when {
-            activeChallenge == null -> "未绑挑战码（自由提交）"
-            activeChallenge.status == ChallengeCodeStatus.TAINTED -> "⚠️ 挑战码 ${activeChallenge.code} 已污染 (${activeChallenge.taintOffenderPkg})"
-            else -> "🛡 挑战码 ${activeChallenge.code} 干净有效"
+            activeChallenge == null -> "待签发挑战码"
+            activeChallenge.status == ChallengeCodeStatus.TAINTED -> "挑战码 ${activeChallenge.code} 已污染 (${activeChallenge.taintOffenderPkg})"
+            else -> "挑战码 ${activeChallenge.code} 干净有效"
         }
         val challengePillColor = when {
             activeChallenge == null -> ClaudeTheme.inkMuted(false)
@@ -149,6 +185,65 @@ class VerificationSubmitActivity : Activity() {
                 if (activeChallenge?.status == ChallengeCodeStatus.TAINTED) challengePillColor else if (wallOk) ClaudeTheme.signalAccent() else ClaudeTheme.warnAmber(),
             ),
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(8)
+            },
+        )
+
+        if (activeChallenge?.status == ChallengeCodeStatus.TAINTED) {
+            val taintBox = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(14).toFloat()
+                    setColor(Color.parseColor("#FFF1F2"))
+                    setStroke(dp(1), ClaudeTheme.vermilion())
+                }
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+            }
+            taintBox.addView(ClaudeTheme.makeBodyText(this, false, "拦截通知：本轮切片越界停留「${activeChallenge.taintOffenderPkg}」≥20s，挑战码已污染，不可计入有效验收槽或解防御锁。", 12.5f).apply {
+                setTextColor(ClaudeTheme.vermilion())
+            })
+            taintBox.addView(
+                ClaudeTheme.makeGhostChip(this, false, "归档污染断点 · 重开干净 10m") {
+                    db.logDispatchEvent(
+                        channel = "one_box_verify_10m",
+                        target = "污染断点：${activeChallenge.taintOffenderPkg}",
+                        outcome = DispatchOutcome.PENALIZED,
+                        durationSec = 0,
+                        bankDeltaMin = 0,
+                        verdictText = "挑战码 ${activeChallenge.code} 已污染归档，重开干净 10m",
+                    )
+                    YumaoPrefs.setActiveChallengeState(this, null)
+                    YumaoPrefs.clearEscalationState(this, System.currentTimeMillis())
+                    MicroBlockService.startOrResume(this, 10, focusAnchor)
+                    Toast.makeText(this, "已归档污染断点，重开干净 10m 计时", Toast.LENGTH_LONG).show()
+                    finish()
+                },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dp(6)
+                },
+            )
+            card.addView(
+                taintBox,
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(10)
+                },
+            )
+        }
+
+        // Task-Aware Low-Friction Template Guidance Box
+        val tplBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat()
+                setColor(Color.parseColor("#EEF4FF"))
+            }
+            setPadding(dp(12), dp(9), dp(12), dp(9))
+        }
+        tplBox.addView(ClaudeTheme.makeEyebrow(this, false, "按任务分流 · ${taskTemplate.badge}｜原定标准：${activeSliceProofSpec.take(26)}"))
+        tplBox.addView(ClaudeTheme.makeBodyText(this, false, taskTemplate.guidance, 12.5f))
+        card.addView(
+            tplBox,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = dp(10)
             },
         )
@@ -273,8 +368,15 @@ class VerificationSubmitActivity : Activity() {
 
         val autoPicRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         autoPicRow.addView(
-            ClaudeTheme.makeStoneButton(this, false, "自动抓近20m最新截图").apply {
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            ClaudeTheme.makeStoneButton(this, false, "页内直拍书桌").apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                setOnClickListener { launchInAppCameraCapture() }
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(5) },
+        )
+        autoPicRow.addView(
+            ClaudeTheme.makeStoneButton(this, false, "抓近20m截图").apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
                 setOnClickListener {
                     if (!ScreenshotHandoffHelper.hasImageReadPermission(this@VerificationSubmitActivity)) {
                         val perm = if (android.os.Build.VERSION.SDK_INT >= 33) {
@@ -283,7 +385,7 @@ class VerificationSubmitActivity : Activity() {
                             android.Manifest.permission.READ_EXTERNAL_STORAGE
                         }
                         requestPermissions(arrayOf(perm), 8102)
-                        Toast.makeText(this@VerificationSubmitActivity, "请先授予相册读取权限，或点右侧手动选图", Toast.LENGTH_LONG).show()
+                        Toast.makeText(this@VerificationSubmitActivity, "请先授予相册读取权限，或点左侧页内直拍", Toast.LENGTH_LONG).show()
                         return@setOnClickListener
                     }
                     val fresh = ScreenshotHandoffHelper.queryLatestFreshImage(this@VerificationSubmitActivity)
@@ -295,6 +397,7 @@ class VerificationSubmitActivity : Activity() {
                     pickedSha256 = fresh.sha256
                     pickedAHash = fresh.aHash
                     pickedModifiedWallMs = fresh.modifiedWallMs
+                    pickedVisualQuality = fresh.visualQuality
                     runCatching {
                         contentResolver.openInputStream(fresh.uri)?.use { stream ->
                             BitmapFactory.decodeStream(stream, null, BitmapFactory.Options().apply { inSampleSize = 4 })
@@ -304,16 +407,24 @@ class VerificationSubmitActivity : Activity() {
                         previewIv.visibility = View.VISIBLE
                     }
                     auditCol.visibility = View.GONE
-                    picInfoTv.text = "已自动抓取：${fresh.displayName} (${fresh.sizeKb}KB · ${fresh.aHash.take(8).ifBlank { fresh.sha256.take(8) }})"
-                    picInfoTv.setTextColor(ClaudeTheme.signalAccent())
+                    val vq = fresh.visualQuality
+                    if (vq != null && !vq.usable) {
+                        picInfoTv.text = "纹理拦截：${vq.rejectReason}"
+                        picInfoTv.setTextColor(ClaudeTheme.vermilion())
+                    } else {
+                        val tag = vq?.qualityLabel ?: fresh.aHash.take(8)
+                        picInfoTv.text = "已抓最新图：${fresh.displayName} (${fresh.sizeKb}KB · $tag)"
+                        picInfoTv.setTextColor(ClaudeTheme.signalAccent())
+                    }
+                    refreshTriLatches()
                     feedbackTv.visibility = View.GONE
                 }
             },
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.15f).apply { marginEnd = dp(6) },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(5) },
         )
         autoPicRow.addView(
-            ClaudeTheme.makeStoneButton(this, false, "手动相册选图").apply {
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            ClaudeTheme.makeStoneButton(this, false, "相册选图").apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
                 setOnClickListener {
                     val pick = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                         addCategory(Intent.CATEGORY_OPENABLE)
@@ -324,7 +435,7 @@ class VerificationSubmitActivity : Activity() {
                     }
                 }
             },
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.9f),
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.85f),
         )
         card.addView(
             autoPicRow,
@@ -421,15 +532,21 @@ class VerificationSubmitActivity : Activity() {
             },
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) },
         )
-        card.addView(
-            ClaudeTheme.makeStoneButton(this, false, "1 键交图 + 简报直投 Gemini (ACTION_SEND)").apply {
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+        val geminiRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        geminiRow.addView(
+            ClaudeTheme.makeStoneButton(this, false, "直投 Gemini 严审").apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
                 setOnClickListener {
-                    val note = bodyEt.text.toString().trim()
-                    val brief = GeminiLiveProbe.buildTargetedBriefSync(
-                        this@VerificationSubmitActivity,
-                        ContextRouterKind.VERIFY_15M,
-                        extraNote = note,
+                    val ch = YumaoPrefs.activeChallengeState(this@VerificationSubmitActivity)
+                        ?: ChallengeTaintEngine.issueChallengeCode(
+                            sliceId = activeSliceId.ifBlank { "manual" },
+                            sliceTitle = focusAnchor,
+                        ).also { YumaoPrefs.setActiveChallengeState(this@VerificationSubmitActivity, it) }
+                    val brief = GeminiSkillFirmware.buildStrictVerifierWithChallengePrompt(
+                        challengeCode = ch.code,
+                        focusAnchor12 = focusAnchor,
+                        proofSpec = activeSliceProofSpec,
+                        userDraftNote = bodyEt.text.toString().trim(),
                     )
                     val targetUri = pickedUri ?: ScreenshotHandoffHelper.queryLatestFreshImage(this@VerificationSubmitActivity)?.uri
                     val (_, msg) = ScreenshotHandoffHelper.sendToGeminiMultimodal(
@@ -440,7 +557,16 @@ class VerificationSubmitActivity : Activity() {
                     Toast.makeText(this@VerificationSubmitActivity, msg, Toast.LENGTH_LONG).show()
                 }
             },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) },
         )
+        geminiRow.addView(
+            ClaudeTheme.makeStoneButton(this, false, "核销 Gemini 回执码").apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                setOnClickListener { handleGeminiReceiptClaim() }
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        card.addView(geminiRow)
 
         root.addView(card)
         scroll.addView(root)
@@ -452,8 +578,10 @@ class VerificationSubmitActivity : Activity() {
         val now = System.currentTimeMillis()
         val lastWall = db.lastVerificationWallMs()
         val timeOk = lastWall <= 0L || (now - lastWall) >= 9 * 60_000L
-        val picOk = pickedSha256.isNotEmpty()
-        val dsOk = YumaoPrefs.apiKey(this).isNotBlank()
+        val picOk = pickedSha256.isNotEmpty() && (pickedVisualQuality?.usable != false)
+        val dsOk = YumaoPrefs.apiKey(this).isNotBlank() ||
+            YumaoPrefs.apiVisionBaseUrl(this).isNotBlank() ||
+            geminiVerifiedReceipt?.valid == true
         fun styleLatch(tv: TextView, ok: Boolean, title: String) {
             val prevText = tv.text?.toString().orEmpty()
             val nextText = if (ok) "已开 · $title" else "待办 · $title"
@@ -471,8 +599,83 @@ class VerificationSubmitActivity : Activity() {
             }
         }
         styleLatch(latch1Tv, timeOk, "9m 时间墙")
-        styleLatch(latch2Tv, picOk, "20m 图戳")
-        styleLatch(latch3Tv, dsOk, if (dsOk) "DS视觉就绪" else "离线核销")
+        styleLatch(latch2Tv, picOk, if (picOk) "清晰图戳" else "20m 纹理图")
+        val visReady = YumaoPrefs.apiVisionBaseUrl(this).isNotBlank() && YumaoPrefs.apiVisionModel(this).isNotBlank()
+        styleLatch(
+            latch3Tv,
+            dsOk,
+            when {
+                geminiVerifiedReceipt?.valid == true -> "Gem严审已过"
+                visReady -> "真视觉通道"
+                YumaoPrefs.apiKey(this).isNotBlank() -> "DS文本审"
+                else -> "离线硬核"
+            },
+        )
+    }
+
+    private fun launchInAppCameraCapture() {
+        val outUri = ScreenshotHandoffHelper.createCameraCaptureUri(this)
+        pendingCameraUri = outUri
+        YumaoPrefs.armConnectingProtectWindow(this, 45)
+        val camIntent = Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
+            if (outUri != null) {
+                putExtra(MediaStore.EXTRA_OUTPUT, outUri)
+                addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        }
+        runCatching { startActivityForResult(camIntent, REQ_CAPTURE_CAMERA) }.onFailure {
+            Toast.makeText(this, "未检测到系统相机，可点右侧抓截图或相册选图", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun handleGeminiReceiptClaim() {
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        val clipText = cm?.primaryClip?.let { clip ->
+            if (clip.itemCount > 0) clip.getItemAt(0).coerceToText(this)?.toString().orEmpty() else ""
+        }.orEmpty()
+        if (clipText.contains("YUMAO_PASS", ignoreCase = true) || clipText.contains("YUMAO_FAIL", ignoreCase = true)) {
+            applyGeminiReceiptText(clipText)
+            return
+        }
+        val et = EditText(this).apply {
+            hint = "粘贴含 [YUMAO_PASS|CODE=K-XXXX|...] 的 Gemini 回复"
+            setText(clipText.take(400))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("核销 Gemini 严审回执")
+            .setView(et)
+            .setPositiveButton("验证回执") { _, _ ->
+                applyGeminiReceiptText(et.text.toString())
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun applyGeminiReceiptText(raw: String) {
+        val activeCh = YumaoPrefs.activeChallengeState(this)
+        val burned = YumaoPrefs.burnedChallengeCodes(this)
+        val r = VerificationUpgradeEngine.parseAndVerifyGeminiReceipt(
+            rawText = raw,
+            activeChallenge = activeCh,
+            burnedCodes = burned,
+            nowWallMs = System.currentTimeMillis(),
+        )
+        if (!r.valid) {
+            feedbackTv.visibility = View.VISIBLE
+            feedbackTv.setTextColor(ClaudeTheme.vermilion())
+            feedbackTv.text = "Gemini 回执核验失败：${r.reason}"
+            MotionKit.shakeError(feedbackTv)
+            return
+        }
+        geminiVerifiedReceipt = r
+        auditCol.visibility = View.GONE
+        feedbackTv.visibility = View.VISIBLE
+        feedbackTv.setTextColor(ClaudeTheme.signalAccent())
+        feedbackTv.text = "已核销 Gemini 挑战码 ${r.code}（评分 ${r.score}）！直接点上方提交即可通关。"
+        if (bodyEt.text.toString().trim().length < 4) {
+            bodyEt.setText("Gemini已核验${r.code}：完成$activeSliceProofSpec")
+        }
+        refreshTriLatches()
     }
 
     private fun refreshCats() {
@@ -520,7 +723,31 @@ class VerificationSubmitActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != REQ_PICK_IMAGE || resultCode != RESULT_OK) return
+        if (resultCode != RESULT_OK) return
+        if (requestCode == REQ_CAPTURE_CAMERA) {
+            val uri = pendingCameraUri ?: data?.data
+            if (uri != null) {
+                val handled = runCatching {
+                    val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return@runCatching false
+                    if (bytes.isEmpty()) return@runCatching false
+                    val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = 4 })
+                        ?: return@runCatching false
+                    val sha = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+                    applyPickedImageBitmap(uri, bytes.size / 1024, sha, System.currentTimeMillis(), bmp, "页内直拍")
+                    true
+                }.getOrDefault(false)
+                if (handled) return
+            }
+            @Suppress("DEPRECATION")
+            val thumb = data?.extras?.get("data") as? Bitmap ?: return
+            val baos = ByteArrayOutputStream()
+            thumb.compress(Bitmap.CompressFormat.JPEG, 90, baos)
+            val bytes = baos.toByteArray()
+            val sha = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+            applyPickedImageBitmap(pendingCameraUri, (bytes.size / 1024).coerceAtLeast(1), sha, System.currentTimeMillis(), thumb, "页内直拍")
+            return
+        }
+        if (requestCode != REQ_PICK_IMAGE) return
         val uri = data?.data ?: return
         runCatching {
             val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return
@@ -530,22 +757,38 @@ class VerificationSubmitActivity : Activity() {
                     if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else 0L
                 } ?: 0L
             }.getOrDefault(0L)
-            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = 4 })
-            val aHash = if (bmp != null) computeAHash(bmp) else ""
-            pickedUri = uri
-            pickedSha256 = sha
-            pickedAHash = aHash
-            pickedModifiedWallMs = modifiedMs
-            if (bmp != null) {
-                previewIv.setImageBitmap(bmp)
-                previewIv.visibility = View.VISIBLE
-            }
-            auditCol.visibility = View.GONE
-            picInfoTv.text = "已挂载最新图 (${bytes.size / 1024}KB · ${aHash.take(8).ifBlank { sha.take(8) }})"
-            picInfoTv.setTextColor(ClaudeTheme.signalAccent())
-            refreshTriLatches()
-            feedbackTv.visibility = View.GONE
+            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = 4 }) ?: return
+            applyPickedImageBitmap(uri, (bytes.size / 1024).coerceAtLeast(1), sha, modifiedMs, bmp, "相册选图")
         }
+    }
+
+    private fun applyPickedImageBitmap(
+        uri: Uri?,
+        sizeKb: Int,
+        sha: String,
+        modifiedMs: Long,
+        bmp: Bitmap,
+        sourceTag: String,
+    ) {
+        val aHash = computeAHash(bmp)
+        val vq = ScreenshotHandoffHelper.evaluateBitmapVisualQuality(bmp)
+        pickedUri = uri
+        pickedSha256 = sha
+        pickedAHash = aHash
+        pickedModifiedWallMs = modifiedMs
+        pickedVisualQuality = vq
+        previewIv.setImageBitmap(bmp)
+        previewIv.visibility = View.VISIBLE
+        auditCol.visibility = View.GONE
+        if (!vq.usable) {
+            picInfoTv.text = "纹理拦截：${vq.rejectReason}"
+            picInfoTv.setTextColor(ClaudeTheme.vermilion())
+        } else {
+            picInfoTv.text = "$sourceTag 就绪 (${sizeKb}KB · ${vq.qualityLabel})"
+            picInfoTv.setTextColor(ClaudeTheme.signalAccent())
+        }
+        refreshTriLatches()
+        feedbackTv.visibility = View.GONE
     }
 
     private fun computeAHash(bmp: Bitmap): String {
@@ -571,10 +814,23 @@ class VerificationSubmitActivity : Activity() {
         selectedStarId = reqStar.ifBlank { prefStar }
             .takeIf { id -> starNodes.any { it.id == id } }
             ?: starNodes.firstOrNull()?.id.orEmpty()
+        val bodyClean = bodyEt.text.toString().trim()
+        val geminiReceipt = geminiVerifiedReceipt
+        if (dsRejectCount > 0 && geminiReceipt == null) {
+            if (!VerificationUpgradeEngine.isSubstantiveFollowUpRevision(lastRejectedBodyText, bodyClean)) {
+                feedbackTv.visibility = View.VISIBLE
+                feedbackTv.setTextColor(ClaudeTheme.vermilion())
+                feedbackTv.text = "禁止原样连点白嫖：请按 DS 追问补充具体数字/公式/错因（新增 ≥6 字不同字符），或改交 Gemini 严审。"
+                MotionKit.shakeError(feedbackTv)
+                return
+            }
+        }
+        val activeCh = YumaoPrefs.activeChallengeState(this)
+        val recentNotes = db.listVerificationUnits(1, 8).map { it.noteText }
         val hasPic = pickedSha256.isNotEmpty()
         val res = HardVerificationEngine.validateOneBox(
             OneBoxVerificationInput(
-                bodyText = bodyEt.text.toString(),
+                bodyText = bodyClean,
                 category = selectedCategory,
                 hasScreenshot = hasPic,
                 screenshotSha256 = pickedSha256,
@@ -587,11 +843,20 @@ class VerificationSubmitActivity : Activity() {
                 rollSeed = promptSeed,
                 randomAuditAnswer = auditEt.text.toString(),
                 nowWallMs = now,
+                recent10mEntertainmentMin = (activeCh?.unauthorizedSec ?: 0) / 60,
+                recentBodyTexts = recentNotes,
+                challengeTainted = (activeCh?.status == ChallengeCodeStatus.TAINTED),
+                challengeOffenderPkg = activeCh?.taintOffenderPkg.orEmpty(),
+                visualQualityPassed = pickedVisualQuality?.usable ?: true,
+                visualRejectReason = pickedVisualQuality?.rejectReason.orEmpty(),
+                firstSlotIcebreaker = (verifiedTodayCount == 0),
+                geminiReceiptVerified = (geminiReceipt?.valid == true),
             ),
         )
 
         if (!res.passed) {
             feedbackTv.visibility = View.VISIBLE
+            feedbackTv.setTextColor(ClaudeTheme.vermilion())
             feedbackTv.text = res.reason
             if (res.needsRandomAudit) {
                 auditCol.visibility = View.VISIBLE
@@ -601,25 +866,50 @@ class VerificationSubmitActivity : Activity() {
             return
         }
 
-        val bodyClean = bodyEt.text.toString().trim()
-        if (YumaoPrefs.apiKey(this).isNotBlank() && !deepSeekFollowUpDone) {
+        if (geminiReceipt != null && geminiReceipt.valid) {
+            val nextNote = if (geminiReceipt.nextAnchor12.isNotBlank()) " · 下一棒=${geminiReceipt.nextAnchor12}" else ""
+            commitVerifiedUnit(res, hasPic, bodyClean, now, " · Gemini严审(${geminiReceipt.score}分)$nextNote")
+            return
+        }
+
+        val hasAnyApi = YumaoPrefs.apiKey(this).isNotBlank() ||
+            (YumaoPrefs.apiVisionBaseUrl(this).isNotBlank() && YumaoPrefs.apiVisionApiKey(this).isNotBlank())
+        if (hasAnyApi) {
             submittingAsync = true
             feedbackTv.visibility = View.VISIBLE
-            feedbackTv.text = if (hasPic) "DeepSeek 多模态图审校验中 (≤6s)..." else "DeepSeek 反套话快审中 (≤6s)..."
-            YumaoApiAgent.verifyMultimodalSubmissionAsync(this, bodyClean, pickedUri) { outcome ->
+            feedbackTv.setTextColor(ClaudeTheme.inkBody(false))
+            feedbackTv.text = if (hasPic) "视觉/多模态反套话严审中 (≤8s)..." else "反套话严格核验中 (≤8s)..."
+            val usageBrief = UsageStatsCollector.collectRecentDaysSync(this, daysBack = 0)?.toBriefLine().orEmpty()
+            val picUsable = hasPic && (pickedVisualQuality?.usable != false)
+            YumaoApiAgent.verifyMultimodalSubmissionAsync(
+                context = this,
+                noteText = bodyClean,
+                imageUri = pickedUri,
+                proofSpec = activeSliceProofSpec,
+                recent10mUsageSummary = usageBrief,
+                recentVerifiedNotes = recentNotes.take(2),
+                visualSignalHint = pickedVisualQuality?.qualityLabel.orEmpty(),
+                hasLocalVerifiedImage = picUsable,
+            ) { outcome ->
                 bodyEt.post {
                     submittingAsync = false
-                    if (!outcome.passed && outcome.fromApi) {
-                        deepSeekFollowUpDone = true
+                    if (!outcome.passed) {
+                        dsRejectCount += 1
+                        lastRejectedBodyText = bodyClean
                         feedbackTv.visibility = View.VISIBLE
+                        feedbackTv.setTextColor(ClaudeTheme.vermilion())
                         val q = outcome.followUpQuestion.ifBlank { "请补充 1 个刚才做题/实干的具体数字或公式细节" }
-                        feedbackTv.text = "DS 反套话打回 (${outcome.score}分)：${outcome.critique}\n追问：$q（补充后再点提交即可）"
+                        feedbackTv.text = "严格审回 (${outcome.score}分)：${outcome.critique}\n追问：$q"
+                        if (dsRejectCount >= 2) {
+                            auditCol.visibility = View.VISIBLE
+                        }
                         MotionKit.shakeError(feedbackTv)
                     } else {
                         val tag = buildString {
                             if (outcome.fromApi) append(" · DS ${outcome.score}分")
-                            if (outcome.visionUsed) append("[视觉图审]")
-                            if (outcome.sparkQuiz != null) append(" · 已生成1道时之轮变式题")
+                            if (outcome.visionUsed) append("[真视觉图审]")
+                            else if (picUsable) append("[纹理门禁+文本审]")
+                            if (outcome.sparkQuiz != null) append(" · 已排入2h回马枪抽考")
                         }
                         commitVerifiedUnit(res, hasPic, bodyClean, now, tag)
                     }
@@ -692,7 +982,10 @@ class VerificationSubmitActivity : Activity() {
             }
         }
         val nextOpen = db.listTodaySlices().firstOrNull { it.status == "open" }
-        if (nextOpen != null) {
+        val gemNext = geminiVerifiedReceipt?.nextAnchor12.orEmpty().trim()
+        if (gemNext.isNotEmpty()) {
+            YumaoPrefs.setPinnedFocusAnchor12(this, gemNext.take(12))
+        } else if (nextOpen != null) {
             YumaoPrefs.setPinnedFocusAnchor12(this, nextOpen.title.take(12))
         }
         io.github.ccch1mneyyy.dsh_app.fish.anchor.service.ArbiterRuntimeCache.invalidateAndRefreshAsync(this)
@@ -741,6 +1034,7 @@ class VerificationSubmitActivity : Activity() {
 
     companion object {
         private const val REQ_PICK_IMAGE = 8101
+        private const val REQ_CAPTURE_CAMERA = 8103
         const val EXTRA_PREFILL_NOTE = "prefill_note"
         const val EXTRA_TARGET_STAR_ID = "target_star_id"
     }

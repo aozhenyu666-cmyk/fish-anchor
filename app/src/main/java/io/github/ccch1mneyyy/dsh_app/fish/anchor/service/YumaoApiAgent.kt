@@ -26,6 +26,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HierarchicalHorizonEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MultimodalVerifyOutcome
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryNegotiationOutcome
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SpacedRecallQueueEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.WeekPlanRecord
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.YumaoDirective
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.CampaignRow
@@ -955,8 +956,44 @@ object YumaoApiAgent {
         readTimeoutMs: Int = 6_500,
         useReasoner: Boolean = false,
     ): Triple<Boolean, String, String> {
-        val key = YumaoPrefs.apiKey(app).trim()
-        if (key.isEmpty()) return Triple(false, "", "未填写 API Key")
+        val (resTriple, _) = callVisionAwareJson(
+            app = app,
+            systemStaticPrompt = systemStaticPrompt,
+            userText = userText,
+            imageBase64Jpeg = imageBase64Jpeg,
+            maxTokens = maxTokens,
+            readTimeoutMs = readTimeoutMs,
+            useReasoner = useReasoner,
+        )
+        return resTriple
+    }
+
+    /**
+     * V19.1: Honest vision-aware HTTP caller.
+     * - When `imageBase64Jpeg != null && apiVisionEnabled` and a dedicated Vision route (`apiVisionBaseUrl` + `apiVisionModel`) is configured,
+     *   routes directly to that Vision provider/key/model.
+     * - If the provider rejects `image_url` (400/422) and falls back to text-only, returns `actuallyUsedVision = false` honestly!
+     */
+    private fun callVisionAwareJson(
+        app: Context,
+        systemStaticPrompt: String,
+        userText: String,
+        imageBase64Jpeg: String? = null,
+        maxTokens: Int = 360,
+        readTimeoutMs: Int = 6_500,
+        useReasoner: Boolean = false,
+    ): Pair<Triple<Boolean, String, String>, Boolean> {
+        val dedicatedVisionReady = imageBase64Jpeg != null &&
+            YumaoPrefs.apiVisionEnabled(app) &&
+            YumaoPrefs.apiVisionBaseUrl(app).isNotBlank() &&
+            YumaoPrefs.apiVisionModel(app).isNotBlank()
+
+        val key = if (dedicatedVisionReady) {
+            YumaoPrefs.apiVisionApiKey(app).ifBlank { YumaoPrefs.apiKey(app).trim() }
+        } else {
+            YumaoPrefs.apiKey(app).trim()
+        }
+        if (key.isEmpty()) return Triple(false, "", "未填写 API Key") to false
 
         val now = System.currentTimeMillis()
         val today = YumaoDb.todayKey()
@@ -967,12 +1004,20 @@ object YumaoApiAgent {
             circuitOpenUntilMs = YumaoPrefs.apiCircuitOpenUntilWallMs(app),
             nowMs = now,
         )
-        if (!allowed) return Triple(false, "", guardReason)
+        if (!allowed) return Triple(false, "", guardReason) to false
 
-        var cleanBase = YumaoPrefs.apiBaseUrl(app).trim().trimEnd('/')
+        var cleanBase = if (dedicatedVisionReady) {
+            YumaoPrefs.apiVisionBaseUrl(app).trim().trimEnd('/')
+        } else {
+            YumaoPrefs.apiBaseUrl(app).trim().trimEnd('/')
+        }
         if (cleanBase.isEmpty()) cleanBase = "https://api.deepseek.com/v1"
         val endpoint = if (cleanBase.endsWith("/chat/completions")) cleanBase else "$cleanBase/chat/completions"
-        val modelName = if (useReasoner) "deepseek-reasoner" else YumaoPrefs.apiModel(app).trim().ifBlank { "deepseek-chat" }
+        val modelName = when {
+            dedicatedVisionReady -> YumaoPrefs.apiVisionModel(app)
+            useReasoner -> "deepseek-reasoner"
+            else -> YumaoPrefs.apiModel(app).trim().ifBlank { "deepseek-chat" }
+        }
 
         fun doHttp(withImage: Boolean): Pair<Int, String> {
             val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
@@ -1011,33 +1056,36 @@ object YumaoApiAgent {
         }
 
         val t0 = System.currentTimeMillis()
+        var actuallyUsedVision = false
         val attempt = runCatching {
             val tryImg = imageBase64Jpeg != null && YumaoPrefs.apiVisionEnabled(app)
             var (code, raw) = doHttp(tryImg)
-            // 若当前端模型暂不接受 image_url，优雅自动回退纯文本一次
-            if (tryImg && (code == 400 || code == 422)) {
+            if (tryImg && code in 200..299) {
+                actuallyUsedVision = true
+            } else if (tryImg && (code == 400 || code == 422)) {
                 val retry = doHttp(false)
                 code = retry.first
                 raw = retry.second
+                actuallyUsedVision = false
             }
             Triple(code, raw, "")
         }.getOrElse { t ->
             YumaoPrefs.recordApiFailure(app, System.currentTimeMillis())
-            return Triple(false, "", "${t.javaClass.simpleName}: ${t.message}")
+            return Triple(false, "", "${t.javaClass.simpleName}: ${t.message}") to false
         }
 
         val rtt = (System.currentTimeMillis() - t0).toInt().coerceAtLeast(1)
         val (code, raw, _) = attempt
         if (code !in 200..299) {
             YumaoPrefs.recordApiFailure(app, System.currentTimeMillis())
-            return Triple(false, "", "HTTP $code: ${raw.take(140)}")
+            return Triple(false, "", "HTTP $code: ${raw.take(140)}") to false
         }
         val parsed = runCatching { AnchorJson.parse(raw) as? Map<*, *> }.getOrNull()
         val msgMap = ((parsed?.get("choices") as? List<*>)?.firstOrNull() as? Map<*, *>)?.get("message") as? Map<*, *>
         val content = (msgMap?.get("content") as? String)?.trim().orEmpty()
         if (content.isEmpty()) {
             YumaoPrefs.recordApiFailure(app, System.currentTimeMillis())
-            return Triple(false, "", "模型返回为空")
+            return Triple(false, "", "模型返回为空") to false
         }
         YumaoPrefs.resetApiCircuit(app)
         val estCost = DeepSeekBudgetGuard.estimateMilliCny(systemStaticPrompt.length + userText.length, content.length)
@@ -1045,7 +1093,7 @@ object YumaoApiAgent {
         lastApiProbeOk = true
         lastApiProbeLatencyMs = rtt
         lastApiProbeNote = "DS在岗 · ${rtt}ms ($modelName)"
-        return Triple(true, content, "")
+        return Triple(true, content, "") to actuallyUsedVision
     }
 
     fun negotiateSanctuaryIcebreakerAsync(
@@ -1137,19 +1185,51 @@ object YumaoApiAgent {
         context: Context,
         noteText: String,
         imageUri: Uri?,
+        proofSpec: String = "",
+        recent10mUsageSummary: String = "",
+        recentVerifiedNotes: List<String> = emptyList(),
+        visualSignalHint: String = "",
+        hasLocalVerifiedImage: Boolean = false,
         onResult: (MultimodalVerifyOutcome) -> Unit,
     ) {
         val app = context.applicationContext ?: context
         val clean = noteText.trim()
-        if (YumaoPrefs.apiKey(app).isBlank()) {
-            onResult(MultimodalVerifyOutcome(true, 80, "离线通道已记录硬核验", "", null, false, false))
+        val hasAnyKey = YumaoPrefs.apiKey(app).isNotBlank() ||
+            (YumaoPrefs.apiVisionBaseUrl(app).isNotBlank() && YumaoPrefs.apiVisionApiKey(app).isNotBlank())
+        if (!hasAnyKey) {
+            if (hasLocalVerifiedImage || clean.length >= 18) {
+                onResult(MultimodalVerifyOutcome(true, 80, "离线纹理/长句通道已核销", "", null, false, false))
+            } else {
+                onResult(
+                    MultimodalVerifyOutcome(
+                        passed = false,
+                        score = 0,
+                        critique = "未配置 API Key 且本地证据偏弱",
+                        followUpQuestion = "请页内直拍清晰书桌/草稿图，或把具体题号/算式/卡点写满 ≥18 字",
+                        sparkQuiz = null,
+                        visionUsed = false,
+                        fromApi = false,
+                    ),
+                )
+            }
             return
         }
         fastExec.execute {
             val imgB64 = encodeUriToJpegBase64(app, imageUri)
-            val visionAttempted = imgB64 != null && YumaoPrefs.apiVisionEnabled(app)
-            val userPrompt = "此刻任务=${YumaoPrefs.pinnedFocusAnchor12(app)}\n用户口述/总结=$clean\n附图状态=${if (imgB64 != null) "已附最新近照/截图" else "纯文字口述"}"
-            val (ok, raw, err) = callDeepSeekJson(
+            val recentBlock = recentVerifiedNotes.take(2)
+                .mapIndexed { idx, txt -> "${idx + 1}) ${txt.take(48)}" }
+                .joinToString(" | ")
+                .ifBlank { "今日首条" }
+            val userPrompt = buildString {
+                append("此刻任务=").append(YumaoPrefs.pinnedFocusAnchor12(app))
+                if (proofSpec.isNotBlank()) append("\n切片原定验收标准(proofSpec)=").append(proofSpec.take(60))
+                if (recent10mUsageSummary.isNotBlank()) append("\n近10m客观行为与App用时=").append(recent10mUsageSummary.take(120))
+                append("\n今日前序已交记录(严禁复读雷同)=").append(recentBlock)
+                if (visualSignalHint.isNotBlank()) append("\n本地图像纹理检测=").append(visualSignalHint)
+                append("\n用户口述/总结=").append(clean)
+                append("\n附图状态=").append(if (imgB64 != null) "已附最新近照/截图" else "纯文字口述")
+            }
+            val (resTriple, actuallyUsedVision) = callVisionAwareJson(
                 app = app,
                 systemStaticPrompt = DeepSeekCounselEngine.SYS_MULTIMODAL_VERIFY,
                 userText = userPrompt,
@@ -1157,24 +1237,61 @@ object YumaoApiAgent {
                 maxTokens = 440,
                 readTimeoutMs = 8_000,
             )
+            val (ok, raw, err) = resTriple
             if (!ok) {
-                onResult(MultimodalVerifyOutcome(true, 78, "本地放行（DS暂不可用：${err.take(20)}）", "", null, false, false))
+                if (hasLocalVerifiedImage || clean.length >= 18) {
+                    onResult(MultimodalVerifyOutcome(true, 76, "API暂不可用(${err.take(18)})，凭本地清晰纹理/长句放行", "", null, false, false))
+                } else {
+                    onResult(
+                        MultimodalVerifyOutcome(
+                            passed = false,
+                            score = 0,
+                            critique = "API 暂不可用（${err.take(20)}）且文字/图片证据不足",
+                            followUpQuestion = "请补拍清晰草稿图或补充具体题号/算式/卡点至 ≥18 字",
+                            sparkQuiz = null,
+                            visionUsed = false,
+                            fromApi = false,
+                        ),
+                    )
+                }
                 return@execute
             }
-            val parsed = DeepSeekCounselEngine.parseMultimodalVerifyOutcome(raw, visionAttempted, System.currentTimeMillis())
+            val parsed = DeepSeekCounselEngine.parseMultimodalVerifyOutcome(raw, actuallyUsedVision, System.currentTimeMillis())
             if (parsed == null) {
-                onResult(MultimodalVerifyOutcome(true, 80, "本地通道放行", "", null, false, false))
+                if (hasLocalVerifiedImage || clean.length >= 18) {
+                    onResult(MultimodalVerifyOutcome(true, 78, "本地证据有效（返回解析降级放行）", "", null, false, false))
+                } else {
+                    onResult(
+                        MultimodalVerifyOutcome(
+                            passed = false,
+                            score = 0,
+                            critique = "模型返回异常且本地证据偏少",
+                            followUpQuestion = "请补拍清晰草稿图或补充具体题号/算式/卡点至 ≥18 字",
+                            sparkQuiz = null,
+                            visionUsed = false,
+                            fromApi = false,
+                        ),
+                    )
+                }
                 return@execute
             }
             val spark = parsed.sparkQuiz
             if (parsed.passed && spark != null) {
                 bgExec.execute {
                     runCatching {
-                        YumaoDb.get(app).upsertQuizQuestions("DeepSeek 实时变式题库", listOf(spark))
+                        val db = YumaoDb.get(app)
+                        db.upsertQuizQuestions("DeepSeek 实时变式题库", listOf(spark))
+                        val curQ = YumaoPrefs.spacedRecallQueue(app)
+                        val nextQ = SpacedRecallQueueEngine.enqueueFromSparkQuiz(
+                            existing = curQ,
+                            quiz = spark,
+                            sourceSliceTitle = YumaoPrefs.pinnedFocusAnchor12(app),
+                        )
+                        YumaoPrefs.saveSpacedRecallQueue(app, nextQ)
                     }
                 }
             }
-            onResult(parsed)
+            onResult(parsed.copy(visionUsed = actuallyUsedVision))
         }
     }
 

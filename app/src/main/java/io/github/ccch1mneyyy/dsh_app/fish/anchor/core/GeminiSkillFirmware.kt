@@ -83,4 +83,31 @@ object GeminiSkillFirmware {
             }
         }.trim()
     }
+
+    /**
+     * V19.1 双向挑战码严审固件：绑定未污染一次性 K-XXXX 挑战码，要求 Gemini 必须先验图/推导细节，
+     * 并在末尾按协议输出 `[YUMAO_PASS|CODE=K-XXXX|SCORE=88|NEXT=...]` 或 `[YUMAO_FAIL|REASON=...|ASK=...]`。
+     */
+    fun buildStrictVerifierWithChallengePrompt(
+        challengeCode: String,
+        focusAnchor12: String,
+        proofSpec: String,
+        userDraftNote: String,
+    ): String {
+        val code = challengeCode.trim().ifBlank { "K-0000" }
+        val anchor = focusAnchor12.trim().ifBlank { "当前 10m 推进" }
+        val spec = proofSpec.trim().ifBlank { "见草稿/做题实体痕迹或明确步骤" }
+        val note = userDraftNote.trim().ifBlank { "（见随附现场拍照/截图）" }
+        return buildString {
+            appendLine("【语锚 V19.1 双向挑战码严审 · CODE=$code】")
+            appendLine("当前切片=「$anchor」｜原定验收标准=「$spec」")
+            appendLine("用户提交口述=$note")
+            appendLine("严格裁判规则（严禁做老好人）：")
+            appendLine("1. 先从我附带的草稿图/题面/口述里，点出至少 1 处具体计算步骤、题号或关键推导痕迹；若是空白/乱拍/套话复读/纯抄结论，直接判不通过！")
+            appendLine("2. 若确实真干且达到标准，必须在回复最后一行原样输出机器回执（不要改括号内字段名）：")
+            appendLine("[YUMAO_PASS|CODE=$code|SCORE=88|NEXT=<=12字下10m唯一动作]")
+            appendLine("3. 若敷衍作弊，最后一行输出：")
+            appendLine("[YUMAO_FAIL|REASON=<=20字具体打回点|ASK=1个15秒反例追问]")
+        }.trim()
+    }
 }

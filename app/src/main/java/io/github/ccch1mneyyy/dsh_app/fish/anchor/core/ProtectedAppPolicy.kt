@@ -94,9 +94,56 @@ object ProtectedAppPolicy {
         "com.bytedance.android.doubaoime",
     )
 
-    val BROWSER_PACKAGES: Set<String> = setOf(
+    val SYSTEM_BROWSER_PACKAGES: Set<String> = setOf(
         "com.android.browser",
         "com.vivo.browser",
+        "com.huawei.browser",
+        "com.miui.browser",
+        "com.heytap.browser",
+        "com.coloros.browser",
+        "com.oppo.browser",
+        "com.sec.android.app.sbrowser",
+    )
+
+    val SYSTEM_UTILITY_PACKAGES: Set<String> = setOf(
+        "com.android.deskclock",
+        "com.android.BBKClock",
+        "com.bbk.calendar",
+        "com.android.calendar",
+        "com.android.bbkcalculator",
+        "com.vivo.calculator",
+        "com.android.calculator2",
+        "com.vivo.notes",
+        "com.android.notes",
+        "com.android.bbksoundrecorder",
+        "com.android.soundrecorder",
+        "com.vivo.weather",
+        "com.vivo.compass",
+        "com.vivo.scanner",
+        "com.vivo.wallet",
+        "com.android.contacts",
+        "com.vivo.contacts",
+        "com.android.providers.downloads.ui",
+        "com.vivo.ai.copilot",
+        "com.vivo.aiservice",
+        "com.vivo.assistant",
+        "com.vivo.translator",
+        "com.vivo.easyshare",
+        "com.vivo.findphone",
+        "com.vivo.hiboard",
+        "com.vivo.secime.service",
+        "com.android.bluetooth",
+        "com.android.nfc",
+        "com.android.printspooler",
+        "com.android.vpndialogs",
+        "com.android.captiveportallogin",
+        "com.google.android.deskclock",
+        "com.google.android.calendar",
+        "com.google.android.calculator",
+        "com.google.android.contacts",
+    )
+
+    val BROWSER_PACKAGES: Set<String> = SYSTEM_BROWSER_PACKAGES + setOf(
         "com.android.chrome",
         "org.mozilla.firefox",
         "com.microsoft.emmx",
@@ -147,6 +194,8 @@ object ProtectedAppPolicy {
         addAll(BROWSER_PACKAGES)
         addAll(LIFE_AND_NET_PACKAGES)
         addAll(SYSTEM_CORE_PACKAGES)
+        addAll(SYSTEM_BROWSER_PACKAGES)
+        addAll(SYSTEM_UTILITY_PACKAGES)
     }
 
     val DEFAULT_L4_BLACKLIST: List<String> = listOf(

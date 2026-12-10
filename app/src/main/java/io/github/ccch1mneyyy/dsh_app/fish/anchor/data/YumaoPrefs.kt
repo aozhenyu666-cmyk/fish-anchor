@@ -1793,4 +1793,44 @@ object YumaoPrefs {
             .putLong("v19_acoustic_last_kind_${kindCode.trim()}", nowMs)
             .apply()
     }
+
+    // ==================== V19.1 Vision Route & 2h Spaced Recall Queue ====================
+
+    fun apiVisionBaseUrl(context: Context): String =
+        prefs(context).getString("v191_vision_base_url", "").orEmpty().trim()
+
+    fun setApiVisionBaseUrl(context: Context, baseUrl: String) {
+        prefs(context).edit().putString("v191_vision_base_url", baseUrl.trim().trimEnd('/')).apply()
+    }
+
+    fun apiVisionApiKey(context: Context): String =
+        prefs(context).getString("v191_vision_api_key", "").orEmpty().trim()
+
+    fun setApiVisionApiKey(context: Context, key: String) {
+        prefs(context).edit().putString("v191_vision_api_key", key.trim()).apply()
+    }
+
+    fun apiVisionModel(context: Context): String =
+        prefs(context).getString("v191_vision_model", "").orEmpty().trim()
+
+    fun setApiVisionModel(context: Context, model: String) {
+        prefs(context).edit().putString("v191_vision_model", model.trim()).apply()
+    }
+
+    fun spacedRecallQueue(
+        context: Context,
+    ): List<io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SpacedRecallItem> =
+        io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SpacedRecallQueueEngine.decodeQueue(
+            prefs(context).getString("v191_spaced_recall_queue_json", ""),
+        )
+
+    fun saveSpacedRecallQueue(
+        context: Context,
+        items: List<io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SpacedRecallItem>,
+    ) {
+        prefs(context).edit().putString(
+            "v191_spaced_recall_queue_json",
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SpacedRecallQueueEngine.encodeQueue(items),
+        ).apply()
+    }
 }

@@ -102,6 +102,8 @@ object AppTierGuardEngine {
         addAll(ProtectedAppPolicy.PHONE_AND_SMS_PACKAGES)
         addAll(ProtectedAppPolicy.MEDIA_AND_VERIFY_PACKAGES)
         addAll(ProtectedAppPolicy.SYSTEM_CORE_PACKAGES)
+        addAll(ProtectedAppPolicy.SYSTEM_BROWSER_PACKAGES)
+        addAll(ProtectedAppPolicy.SYSTEM_UTILITY_PACKAGES)
         add("com.tencent.mm")
         add("com.eg.android.AlipayGphone")
         add("com.vivo.upslide")
@@ -167,8 +169,6 @@ object AppTierGuardEngine {
         "com.cainiao.wireless",
         "com.MobileTicket",
         "com.sdu.didi.psnger",
-        "com.vivo.browser",
-        "com.android.browser",
         "com.android.chrome",
         "com.microsoft.emmx",
         "com.quark.browser",

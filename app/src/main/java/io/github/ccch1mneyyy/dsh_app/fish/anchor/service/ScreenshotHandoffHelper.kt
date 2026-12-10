@@ -5,6 +5,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.ContentUris
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -13,9 +14,12 @@ import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.provider.MediaStore
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HardVerificationEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.VerificationUpgradeEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.VisualProofQualityResult
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
 import java.security.MessageDigest
 
@@ -26,6 +30,7 @@ data class FreshImageProof(
     val modifiedWallMs: Long,
     val sizeKb: Int,
     val displayName: String,
+    val visualQuality: VisualProofQualityResult? = null,
 )
 
 /**
@@ -99,6 +104,7 @@ object ScreenshotHandoffHelper {
         val sha = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
         val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = 4 })
         val aHash = if (bmp != null) computeAHash(bmp) else ""
+        val visualQ = if (bmp != null) evaluateBitmapVisualQuality(bmp) else null
         FreshImageProof(
             uri = uri,
             sha256 = sha,
@@ -106,7 +112,35 @@ object ScreenshotHandoffHelper {
             modifiedWallMs = modifiedWallMsHint,
             sizeKb = (bytes.size / 1024).coerceAtLeast(1),
             displayName = displayNameHint,
+            visualQuality = visualQ,
         )
+    }.getOrNull()
+
+    fun evaluateBitmapVisualQuality(bmp: Bitmap): VisualProofQualityResult {
+        val w = 96
+        val h = 96
+        val scaled = Bitmap.createScaledBitmap(bmp, w, h, true)
+        val pixels = IntArray(w * h)
+        var idx = 0
+        for (y in 0 until h) {
+            for (x in 0 until w) {
+                val px = scaled.getPixel(x, y)
+                pixels[idx++] = (Color.red(px) * 30 + Color.green(px) * 59 + Color.blue(px) * 11) / 100
+            }
+        }
+        return VerificationUpgradeEngine.evaluateVisualProofGrayscale(pixels, w, h)
+    }
+
+    fun createCameraCaptureUri(context: Context): Uri? = runCatching {
+        val now = System.currentTimeMillis()
+        val cv = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, "yumao_proof_$now.jpg")
+            put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/YumaoProofs")
+            }
+        }
+        context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv)
     }.getOrNull()
 
     private fun computeAHash(bmp: Bitmap): String {

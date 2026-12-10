@@ -87,7 +87,7 @@ object SelfCheckDoctorEngine {
             title = "1. 版本与构建身份",
             severity = if (vOk) CheckSeverity.PASS else CheckSeverity.WARN,
             summary = "当前运行 ${s.versionName} (code=${s.versionCode})",
-            fixHint = if (vOk) "" else "请前往 GitHub Latest 获取最新 v19.0.0 APK。",
+            fixHint = if (vOk) "" else "请前往 GitHub Latest 获取最新 v19.1.0 APK。",
         )
 
         // 2. Clock / DayPhase / Why Lock IS or IS NOT active right now

@@ -116,12 +116,16 @@ class ApiCoachActivity : Activity() {
                     )
                 }
                 val key = YumaoPrefs.apiKey(app)
+                val vKey = YumaoPrefs.apiVisionApiKey(app)
                 val freshImg = ScreenshotHandoffHelper.queryLatestFreshImage(app) != null
                 val payload = linkedMapOf<String, Any?>(
                     "configured" to key.isNotBlank(),
                     "keyMask" to TelemetryBlackboxEngine.maskToken(key),
                     "baseUrl" to YumaoPrefs.apiBaseUrl(app),
                     "model" to YumaoPrefs.apiModel(app),
+                    "visionBaseUrl" to YumaoPrefs.apiVisionBaseUrl(app),
+                    "visionKeyMask" to if (vKey.isNotBlank()) TelemetryBlackboxEngine.maskToken(vKey) else "",
+                    "visionModel" to YumaoPrefs.apiVisionModel(app),
                     "probeOk" to (YumaoApiAgent.lastApiProbeLatencyMs != null),
                     "probeNote" to YumaoApiAgent.lastApiProbeNote,
                     "sending" to sending,
@@ -233,6 +237,25 @@ class ApiCoachActivity : Activity() {
                     Toast.makeText(this@ApiCoachActivity, detail, Toast.LENGTH_LONG).show()
                     pushStateAsync()
                 }
+            }
+        }
+
+        @JavascriptInterface
+        fun saveVisionConfig(baseUrl: String, apiKey: String, model: String) {
+            val app = applicationContext ?: this@ApiCoachActivity
+            YumaoPrefs.setApiVisionBaseUrl(app, baseUrl)
+            if (apiKey.trim().isNotEmpty()) {
+                YumaoPrefs.setApiVisionApiKey(app, apiKey.trim())
+            }
+            YumaoPrefs.setApiVisionModel(app, model)
+            main.post {
+                val hint = if (YumaoPrefs.apiVisionBaseUrl(app).isNotBlank() && YumaoPrefs.apiVisionModel(app).isNotBlank()) {
+                    "✓ 视觉专审通道已保存：${YumaoPrefs.apiVisionModel(app)}"
+                } else {
+                    "已清空视觉专审通道（恢复共用主模型）"
+                }
+                Toast.makeText(this@ApiCoachActivity, hint, Toast.LENGTH_SHORT).show()
+                pushStateAsync()
             }
         }
 

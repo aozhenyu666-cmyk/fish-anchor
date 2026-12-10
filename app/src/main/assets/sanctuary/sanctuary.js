@@ -43,6 +43,7 @@
       { code: 'day_journal_result', label: '复盘与精力打分' },
       { code: 'gemini_harvest_exec', label: '外脑收割直执' },
       { code: 'gemini_plan_cobuild', label: '强制共建计划' },
+      { code: 'spaced_recall_audit', label: '2h回马枪复核' },
       { code: 'one_thought_harvest', label: '碎碎念与72h' },
       { code: 'one_quiz_spark', label: '一题破冰' },
       { code: 'gemini_live_bridge', label: 'Live 伴航点火' },
@@ -57,6 +58,7 @@
   var draggingWheel = false;
   var quizSolved = false;
   var selectedEnergy = 3;
+  var pendingSwitchAction = null;
   var toastTimer = 0;
 
   // Pause 5-tap progressive resistance state
@@ -408,13 +410,13 @@
     if (state.microBlockRemainingSec > 0) {
       var mm = Math.floor(state.microBlockRemainingSec / 60);
       var ss = state.microBlockRemainingSec % 60;
-      if (modeTag) modeTag.textContent = '专注目运转中';
+      if (modeTag) modeTag.textContent = '专注计时运转中';
       if (digitsEl) digitsEl.innerHTML = (mm < 10 ? '0' + mm : mm) + ':' + (ss < 10 ? '0' + ss : ss);
-      if (subHintEl) subHintEl.textContent = '专注窗已锁定 · 按节奏稳步推进';
+      if (subHintEl) subHintEl.textContent = '点圆心直进硬验收台';
     } else {
-      if (modeTag) modeTag.textContent = state.mandatoryTakeover ? '点转即核销' : '拨转定槽';
+      if (modeTag) modeTag.textContent = state.mandatoryTakeover ? '点此解除接管' : '点此直接开转';
       if (digitsEl) digitsEl.innerHTML = state.selectedMinutes + '<span class="unit">m</span>';
-      if (subHintEl) subHintEl.textContent = '指尖顺时针拨环 · 零阻起手';
+      if (subHintEl) subHintEl.textContent = '点圆心开跑 · 拨外环调时';
     }
 
     var presets = document.querySelectorAll('.preset-chip');
@@ -439,14 +441,15 @@
     if (titleEl) titleEl.textContent = card.title || '';
     if (subEl) {
       subEl.textContent = card.subtitle || '';
-      if (card.kind === 'one_quiz_spark') subEl.classList.add('quiz-scroll');
+      if (card.kind === 'one_quiz_spark' || card.kind === 'spaced_recall_audit') subEl.classList.add('quiz-scroll');
       else subEl.classList.remove('quiz-scroll');
     }
     if (btnEl) btnEl.textContent = card.primaryActionLabel || ('转动开跑 ' + state.selectedMinutes + 'm');
 
     var quizBox = document.getElementById('quizBox');
     if (quizBox) {
-      if (card.kind === 'one_quiz_spark' && Array.isArray(card.quizChoices) && card.quizChoices.length > 0) {
+      var isQuizCard = card.kind === 'one_quiz_spark' || card.kind === 'spaced_recall_audit';
+      if (isQuizCard && Array.isArray(card.quizChoices) && card.quizChoices.length > 0) {
         quizBox.classList.remove('hidden');
         quizBox.innerHTML = '';
         card.quizChoices.forEach(function (choice, idx) {
@@ -457,14 +460,26 @@
           b.onclick = function () {
             var ok = idx === card.quizCorrectIndex;
             b.className = 'quiz-choice ' + (ok ? 'correct' : 'wrong');
-            if (ok) {
-              quizSolved = true;
-              showToast('答对了！点下方按钮直接开转 ' + state.selectedMinutes + 'm');
+            if (card.kind === 'spaced_recall_audit') {
+              if (bridge() && bridge().recordSpacedRecallAnswer) {
+                bridge().recordSpacedRecallAnswer(state.dueSpacedRecallId || '', ok);
+              }
+              if (ok) {
+                quizSolved = true;
+                showToast('2h 回马枪复核过关！+2m 余额');
+              } else {
+                showToast(card.quizExplain ? '已记错待复考 · ' + card.quizExplain : '未答出：30 分钟后再次复核');
+              }
             } else {
-              showToast(card.quizExplain ? '解析：' + card.quizExplain : '再看一眼题目选项~');
-            }
-            if (bridge() && bridge().recordQuizAnswer) {
-              bridge().recordQuizAnswer(ok);
+              if (ok) {
+                quizSolved = true;
+                showToast('答对了！点下方按钮直接开转 ' + state.selectedMinutes + 'm');
+              } else {
+                showToast(card.quizExplain ? '解析：' + card.quizExplain : '再看一眼题目选项~');
+              }
+              if (bridge() && bridge().recordQuizAnswer) {
+                bridge().recordQuizAnswer(ok);
+              }
             }
           };
           quizBox.appendChild(b);
@@ -520,7 +535,69 @@
       if (bridge() && bridge().notifyUserInteraction) bridge().notifyUserInteraction();
     });
   }
+  function openSwitchConfirm(actionObj) {
+    pendingSwitchAction = actionObj;
+    var modal = document.getElementById('switchConfirmModal');
+    var hintEl = document.getElementById('switchConfirmHint');
+    var enqBtn = document.getElementById('switchConfirmEnqueueBtn');
+    if (hintEl) {
+      var mm = Math.floor((state.microBlockRemainingSec || 0) / 60);
+      var ss = (state.microBlockRemainingSec || 0) % 60;
+      hintEl.textContent = '当前正在运转「' + (state.focusAnchor12 || '专注切片') + '」（余 ' + mm + '分' + ss + '秒），确认直接切换还是先排入下一块？';
+    }
+    if (enqBtn) {
+      if (actionObj && actionObj.type === 'slice') enqBtn.classList.remove('hidden');
+      else enqBtn.classList.add('hidden');
+    }
+    if (modal) modal.classList.remove('hidden');
+  }
+  window.closeSwitchConfirm = function () {
+    pendingSwitchAction = null;
+    var modal = document.getElementById('switchConfirmModal');
+    if (modal) modal.classList.add('hidden');
+  };
+  window.confirmSwitchEnqueue = function () {
+    var act = pendingSwitchAction;
+    window.closeSwitchConfirm();
+    if (act && act.type === 'slice' && bridge() && bridge().enqueueSliceNext) {
+      bridge().enqueueSliceNext(act.sliceId);
+    }
+  };
+  window.confirmSwitchOverwrite = function () {
+    var act = pendingSwitchAction;
+    window.closeSwitchConfirm();
+    if (!act || !bridge()) return;
+    if (act.type === 'slice' && bridge().quickStartSlice) {
+      bridge().quickStartSlice(act.sliceId);
+    } else if (act.type === 'card' && bridge().executeSpotlightAction) {
+      bridge().executeSpotlightAction(act.kind, act.minutes, act.noteText);
+    }
+  };
+  window.onTapWheelCenter = function () {
+    if (state.microBlockRemainingSec > 0) {
+      if (bridge() && bridge().openVerifyScreen) bridge().openVerifyScreen();
+      return;
+    }
+    var mins = state.selectedMinutes || 10;
+    if (bridge() && bridge().quickReleaseTakeover) {
+      bridge().quickReleaseTakeover(mins);
+    } else if (bridge() && bridge().executeSpotlightAction) {
+      bridge().executeSpotlightAction('wheel_ignite', mins, '');
+    }
+  };
+  window.onQuickReleaseTakeover = function () {
+    var mins = state.selectedMinutes || 10;
+    if (bridge() && bridge().quickReleaseTakeover) {
+      bridge().quickReleaseTakeover(mins);
+    } else if (bridge() && bridge().executeSpotlightAction) {
+      bridge().executeSpotlightAction('wheel_ignite', mins, '');
+    }
+  };
   window.onQuickStartSlice = function (sliceId) {
+    if (state.microBlockRemainingSec > 0) {
+      openSwitchConfirm({ type: 'slice', sliceId: sliceId });
+      return;
+    }
     if (bridge() && bridge().quickStartSlice) bridge().quickStartSlice(sliceId);
   };
   window.onQuickDownscaleSlice = function (sliceId) {
@@ -630,8 +707,14 @@
       showToast('先敲至少 4 个字倒空脑中杂念');
       return;
     }
-    if (kind === 'one_quiz_spark' && !quizSolved) {
+    if ((kind === 'one_quiz_spark' || kind === 'spaced_recall_audit') && !quizSolved) {
       showToast('先点一个选项热身激活大脑');
+      return;
+    }
+    var startsNewTimer = kind === 'wheel_ignite' || kind === 'next_slice_execute' || kind === 'low_resistance_reset' || kind === 'gemini_plan_cobuild';
+    if (startsNewTimer && state.microBlockRemainingSec > 0) {
+      openSwitchConfirm({ type: 'card', kind: kind, minutes: state.selectedMinutes, noteText: noteText });
+      if (thoughtInput) thoughtInput.value = '';
       return;
     }
     if (bridge() && bridge().executeSpotlightAction) {
@@ -781,6 +864,9 @@
         ],
       });
     });
+    window.onQuickReleaseTakeover();
+    window.onTapWheelCenter();
+    window.closeSwitchConfirm();
     window.onTapTrialPause();
     pauseReady = true;
     for (var t = 0; t < 5; t++) {

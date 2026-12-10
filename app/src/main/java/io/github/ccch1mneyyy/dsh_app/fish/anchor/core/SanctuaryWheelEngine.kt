@@ -29,6 +29,7 @@ enum class SanctuaryCardKind(
     DAY_JOURNAL_RESULT("day_journal_result", "复盘与精力打分", "#5B21B6"),
     GEMINI_HARVEST_EXEC("gemini_harvest_exec", "外脑收割直执", "#0F766E"),
     GEMINI_PLAN_COBUILD("gemini_plan_cobuild", "强制共建计划", "#2F5AF6"),
+    SPACED_RECALL_AUDIT("spaced_recall_audit", "2h回马枪复核", "#D97706"),
 }
 
 data class SanctuarySpotlightCard(
@@ -75,6 +76,7 @@ data class SanctuaryWheelContext(
     val todayEnergyScore: Int = 3,
     val todayJournalSummary: String = "",
     val forceKindCode: String = "",
+    val dueSpacedRecall: SpacedRecallItem? = null,
 )
 
 object SanctuaryWheelEngine {
@@ -131,7 +133,7 @@ object SanctuaryWheelEngine {
             ),
             SanctuarySpotlightCard(
                 kind = SanctuaryCardKind.LOW_RESISTANCE_RESET,
-                title = if (ctx.escalationStage >= 1) "S${ctx.escalationStage} 低阻力断点核销" else "10s 物理重置 · 人回桌前",
+                title = if (ctx.escalationStage >= 1) "S${ctx.escalationStage} 低阻力解除接管" else "10s 物理重置 · 人回桌前",
                 subtitle = if (ctx.breakpoint10s.isNotBlank()) {
                     "直接接起上次 10 秒断点：「${ctx.breakpoint10s}」"
                 } else {
@@ -223,6 +225,24 @@ object SanctuaryWheelEngine {
             ),
         )
 
+        val dueRecall = ctx.dueSpacedRecall
+        if (dueRecall != null) {
+            list.add(
+                SanctuarySpotlightCard(
+                    kind = SanctuaryCardKind.SPACED_RECALL_AUDIT,
+                    title = "2h 回马枪复核：${dueRecall.topic}",
+                    subtitle = dueRecall.stem,
+                    primaryActionLabel = "完成回马枪复核并开跑",
+                    suggestedMinutes = 10,
+                    requiresTyping = false,
+                    quizPrompt = dueRecall.stem,
+                    quizChoices = dueRecall.options.take(4),
+                    quizCorrectIndex = dueRecall.correctIndex.coerceIn(0, (dueRecall.options.size - 1).coerceAtLeast(0)),
+                    quizExplain = dueRecall.analysis,
+                ),
+            )
+        }
+
         if (hasQuiz) {
             list.add(
                 SanctuarySpotlightCard(
@@ -262,6 +282,10 @@ object SanctuaryWheelEngine {
             SanctuaryCardKind.GEMINI_PLAN_COBUILD.code !in recentSet
         ) {
             freshPool.firstOrNull { it.kind == SanctuaryCardKind.GEMINI_PLAN_COBUILD }?.let { return it }
+        }
+
+        if (ctx.dueSpacedRecall != null && SanctuaryCardKind.SPACED_RECALL_AUDIT.code !in recentSet) {
+            freshPool.firstOrNull { it.kind == SanctuaryCardKind.SPACED_RECALL_AUDIT }?.let { return it }
         }
 
         val weighted = buildList {

@@ -1184,7 +1184,7 @@ class ProactivePopupActivity : Activity() {
                     FocusSanctuaryActivity.launchMandatoryTakeover(
                         context = appCtx,
                         stageLevel = stage,
-                        reason = "S$stage 主动接管未核销（$cardTitle）：不可直接划走，请点1次进入 10m 起手",
+                        reason = "S$stage 主动接管待解除（$cardTitle）：不可直接划走，点圆盘中心直接开跑 10m",
                     )
                 }, 360L)
             }

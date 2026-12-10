@@ -800,7 +800,10 @@ class AnchorA11yService : AccessibilityService() {
                 }
             }
         }
-        val browsersAndBlacklist = ProtectedAppPolicy.BROWSER_PACKAGES + YumaoPrefs.blacklistPackages(app)
+        val oemGameExclude = setOf("com.vivo.game", "com.bbk.game", "com.xiaomi.gamecenter", "com.heytap.market")
+        val browsersAndBlacklist = (ProtectedAppPolicy.BROWSER_PACKAGES - ProtectedAppPolicy.SYSTEM_BROWSER_PACKAGES) +
+            YumaoPrefs.blacklistPackages(app) +
+            oemGameExclude
         runCatching {
             val allApps = if (Build.VERSION.SDK_INT >= 33) {
                 pm.getInstalledApplications(PackageManager.ApplicationInfoFlags.of(0))
@@ -828,7 +831,8 @@ class AnchorA11yService : AccessibilityService() {
 
         val helpers = LinkedHashSet<String>()
         val pm = app.packageManager
-        val excluded = ProtectedAppPolicy.BROWSER_PACKAGES + YumaoPrefs.blacklistPackages(app) + app.packageName
+        val thirdPartyBrowsers = ProtectedAppPolicy.BROWSER_PACKAGES - ProtectedAppPolicy.SYSTEM_BROWSER_PACKAGES
+        val excluded = thirdPartyBrowsers + YumaoPrefs.blacklistPackages(app) + app.packageName
 
         fun addPkg(raw: String?) {
             val clean = raw?.trim().orEmpty()

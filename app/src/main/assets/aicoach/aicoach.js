@@ -244,8 +244,39 @@
       '<input id="apiModelIn" class="field-input" value="' + esc(state.model || 'deepseek-chat') + '" />' +
       '<div class="preset-strip" style="margin-top:8px;">' + modelChips + '</div>' +
       '<button type="button" class="btn-block blue" onclick="fetchModelsNow()">拉取服务端可用 /models 列表</button>' +
-      '<button type="button" class="btn-block dark" onclick="saveAndTestApi()">保存配置并实测连通 + 延迟</button>';
+      '<button type="button" class="btn-block dark" onclick="saveAndTestApi()">保存配置并实测连通 + 延迟</button>' +
+      '<hr style="border:none;border-top:1px dashed #D7DFE9;margin:14px 0 10px;" />' +
+      '<div style="font-size:12.5px;font-weight:800;color:#111622;margin-bottom:6px;">视觉专审通道（选填 · 专用于验收台真看草稿图）</div>' +
+      '<div class="preset-strip">' +
+      '<button type="button" class="q-chip" onclick="applyVisionPreset(\'https://open.bigmodel.cn/api/paas/v4\',\'glm-4v-flash\')">智谱 GLM-4V-Flash</button>' +
+      '<button type="button" class="q-chip" onclick="applyVisionPreset(\'https://dashscope.aliyuncs.com/compatible-mode/v1\',\'qwen-vl-plus\')">通义 Qwen-VL</button>' +
+      '<button type="button" class="q-chip" onclick="applyVisionPreset(\'https://openrouter.ai/api/v1\',\'google/gemini-2.0-flash-001\')">OpenRouter Gemini</button>' +
+      '</div>' +
+      '<label class="field-label">视觉 Base URL</label>' +
+      '<input id="visBaseIn" class="field-input" value="' + esc(state.visionBaseUrl || '') + '" placeholder="留空则共用主接口" />' +
+      '<label class="field-label">视觉 API Key (' + (state.visionKeyMask ? ('已存 ' + esc(state.visionKeyMask)) : '留空共用主Key') + ')</label>' +
+      '<input id="visKeyIn" type="password" class="field-input" placeholder="独立视觉 Key（可留空）" />' +
+      '<label class="field-label">视觉模型名</label>' +
+      '<input id="visModelIn" class="field-input" value="' + esc(state.visionModel || '') + '" placeholder="如 glm-4v-flash / qwen-vl-plus" />' +
+      '<button type="button" class="btn-block blue" onclick="saveVisionConfig()">保存视觉专审通道</button>';
     bd.classList.remove('hidden');
+  };
+
+  window.applyVisionPreset = function (url, model) {
+    var b = document.getElementById('visBaseIn');
+    var m = document.getElementById('visModelIn');
+    if (b) b.value = url;
+    if (m) m.value = model;
+  };
+
+  window.saveVisionConfig = function () {
+    var b = (document.getElementById('visBaseIn').value || '').trim();
+    var k = (document.getElementById('visKeyIn').value || '').trim();
+    var m = (document.getElementById('visModelIn').value || '').trim();
+    if (bridge() && bridge().saveVisionConfig) {
+      bridge().saveVisionConfig(b, k, m);
+      window.closeSheet();
+    }
   };
 
   window.applyPreset = function (idx) {

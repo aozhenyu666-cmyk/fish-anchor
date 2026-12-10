@@ -42,6 +42,14 @@ data class OneBoxVerificationInput(
     val rollSeed: Int = 0,
     val randomAuditAnswer: String = "",
     val nowWallMs: Long = System.currentTimeMillis(),
+    val recent10mEntertainmentMin: Int = 0,
+    val recentBodyTexts: List<String> = emptyList(),
+    val challengeTainted: Boolean = false,
+    val challengeOffenderPkg: String = "",
+    val visualQualityPassed: Boolean = true,
+    val visualRejectReason: String = "",
+    val firstSlotIcebreaker: Boolean = false,
+    val geminiReceiptVerified: Boolean = false,
 )
 
 data class OneBoxVerificationResult(
@@ -100,19 +108,77 @@ object HardVerificationEngine {
             }
         }
 
+        if (input.challengeTainted) {
+            val offender = input.challengeOffenderPkg.ifBlank { "非白名单应用" }
+            return OneBoxVerificationResult(
+                passed = false,
+                needsRandomAudit = false,
+                auditPrompt = "",
+                bonusBankMin = 0,
+                reason = "挑战码污染拦截：本轮切片期间越界停留「$offender」≥20s，不能计入有效验收槽（请先归档污染断点重开 10m）。",
+            )
+        }
+
+        if (input.recent10mEntertainmentMin >= 3) {
+            return OneBoxVerificationResult(
+                passed = false,
+                needsRandomAudit = false,
+                auditPrompt = "",
+                bonusBankMin = 0,
+                reason = "行为反作弊拦截：近 10 分钟纯娱乐软件停留 ${input.recent10mEntertainmentMin} 分钟（≥3m），不能计入有效验收槽。",
+            )
+        }
+
+        if (input.hasScreenshot && !input.visualQualityPassed) {
+            return OneBoxVerificationResult(
+                passed = false,
+                needsRandomAudit = false,
+                auditPrompt = "",
+                bonusBankMin = 0,
+                reason = input.visualRejectReason.ifBlank { "图片本地纹理门禁未通过（过暗或纯色空白），请对准题干或草稿纸重拍。" },
+            )
+        }
+
+        if (input.geminiReceiptVerified) {
+            return OneBoxVerificationResult(
+                passed = true,
+                needsRandomAudit = false,
+                auditPrompt = "",
+                bonusBankMin = BONUS_BANK_PER_10M_MIN,
+                reason = "Gemini 挑战码双向严审通关！+${BONUS_BANK_PER_10M_MIN}m 存款已落袋",
+            )
+        }
+
         val clean = extractSubstantive(input.bodyText)
-        val minLen = if (input.hasScreenshot) 4 else 10
+        val minLen = when {
+            input.firstSlotIcebreaker && input.hasScreenshot -> 2
+            input.hasScreenshot -> 4
+            else -> 10
+        }
         if (clean.length < minLen || isLowEntropySpam(input.bodyText)) {
             return OneBoxVerificationResult(
                 passed = false,
                 needsRandomAudit = false,
                 auditPrompt = "",
                 bonusBankMin = 0,
-                reason = if (input.hasScreenshot) {
-                    "附图至少写 4 个真实字符说明推进内容，禁止无意义刷字。"
-                } else {
-                    "纯文字 1 段验收至少写 10 个实质字符（建议点键盘语音直接说 1 句），禁止敷衍。"
+                reason = when {
+                    input.firstSlotIcebreaker && input.hasScreenshot ->
+                        "今日第1槽破冰：已附图，至少写 2 个真实起手字即可通关。"
+                    input.hasScreenshot ->
+                        "附图至少写 4 个真实字符说明推进内容，禁止无意义刷字。"
+                    else ->
+                        "纯文字 1 段验收至少写 10 个实质字符（建议点键盘语音直接说 1 句），禁止敷衍。"
                 },
+            )
+        }
+
+        if (VerificationUpgradeEngine.isDuplicateOfRecentNote(input.bodyText, input.recentBodyTexts)) {
+            return OneBoxVerificationResult(
+                passed = false,
+                needsRandomAudit = false,
+                auditPrompt = "",
+                bonusBankMin = 0,
+                reason = "反复读拦截：与近期已提交验收高度雷同，请写出本轮新推进的页码、算式或错因。",
             )
         }
 

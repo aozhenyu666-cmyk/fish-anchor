@@ -200,7 +200,7 @@ class FocusSanctuaryActivity : Activity() {
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
         if (mandatoryTakeover && YumaoPrefs.mandatoryTakeoverPending(this)) {
-            Toast.makeText(this, "S${max(1, stageLevel)} 强接管未核销：先点 1 下时之轮开跑 10m", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "S${max(1, stageLevel)} 强接管待解除：点圆盘中心直接开跑 10m", Toast.LENGTH_SHORT).show()
             return
         }
         super.onBackPressed()
@@ -254,6 +254,11 @@ class FocusSanctuaryActivity : Activity() {
                         activeSlice?.title ?: "此刻专心攻克眼下 1 小步"
                     }
 
+                    val dueRecall = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SpacedRecallQueueEngine.pickDueItem(
+                        YumaoPrefs.spacedRecallQueue(app),
+                        now,
+                    )
+
                     val effectiveForce = if (shuffle) forcedCardCode else ""
                     val card = if (shuffle || currentCard == null) {
                         val picked = SanctuaryWheelEngine.pickNextSpotlightCard(
@@ -288,6 +293,7 @@ class FocusSanctuaryActivity : Activity() {
                                 todayEnergyScore = dayJournal?.energyScore ?: 3,
                                 todayJournalSummary = dayJournal?.summaryLine.orEmpty(),
                                 forceKindCode = effectiveForce,
+                                dueSpacedRecall = dueRecall,
                             ),
                         )
                         if (forcedCardCode.isNotEmpty() && shuffle) {
@@ -319,8 +325,8 @@ class FocusSanctuaryActivity : Activity() {
                         "sanctuaryModeLabel" to YumaoPrefs.sanctuaryMode(app).label,
                         "mandatoryTakeover" to (mandatoryTakeover && YumaoPrefs.mandatoryTakeoverPending(app)),
                         "takeoverReason" to takeoverReason.ifBlank {
-                            if (blockedPkg.isNotBlank()) "已从[$blockedPkg]拉回时之轮正面入口，先拨 10m 起手再决定。"
-                            else "主动强接管未核销，选 1 个动作立刻开转即可解除。"
+                            if (blockedPkg.isNotBlank()) "已从[$blockedPkg]拉回时之轮正面入口，点圆盘中心直接开跑 10m。"
+                            else "主动强接管待解除，直接点右侧红钮或圆盘中心开跑即可解除。"
                         },
                         "blockedPkg" to blockedPkg,
                         "liveConnected" to liveOn,
@@ -385,6 +391,7 @@ class FocusSanctuaryActivity : Activity() {
                         "geminiSkills" to io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiSkillKind.entries.map {
                             mapOf("code" to it.code, "title" to it.title, "badge" to it.badge)
                         },
+                        "dueSpacedRecallId" to (dueRecall?.id.orEmpty()),
                         "popupStallSec" to ((now - lastUserInteractionWallMs) / 1000L).toInt().coerceAtLeast(0),
                     )
                     val json = AnchorJson.encode(payload)
@@ -591,6 +598,126 @@ class FocusSanctuaryActivity : Activity() {
                     mainHandler.post {
                         MicroBlockService.startOrResume(this@FocusSanctuaryActivity, sl.durationMin.coerceIn(10, 25), sl.title)
                         Toast.makeText(this@FocusSanctuaryActivity, "已启动切片：${sl.title}", Toast.LENGTH_SHORT).show()
+                        lastPushedHash = 0
+                        pushStateAsync(shuffle = false)
+                    }
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun enqueueSliceNext(sliceId: String) {
+            val app = applicationContext ?: this@FocusSanctuaryActivity
+            bgExec.execute {
+                runCatching {
+                    val db = YumaoDb.get(app)
+                    val today = YumaoDb.todayKey()
+                    val all = db.listTodaySlices(today)
+                    val chosen = all.firstOrNull { it.id == sliceId } ?: return@runCatching
+                    val activeId = YumaoPrefs.activeFocusSliceId(app)
+                    val active = all.firstOrNull { it.id == activeId || it.status == "running" }
+                    val rest = all.filter { it.id != chosen.id && it.id != active?.id }
+                    val reordered = buildList {
+                        if (active != null) add(active)
+                        add(chosen)
+                        addAll(rest)
+                    }
+                    db.replaceTodaySlices(reordered, today)
+                    mainHandler.post {
+                        Toast.makeText(this@FocusSanctuaryActivity, "已排到下一块（未打断当前倒计时）：${chosen.title}", Toast.LENGTH_SHORT).show()
+                        lastPushedHash = 0
+                        pushStateAsync(shuffle = false)
+                    }
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun quickReleaseTakeover(minutes: Int) {
+            val app = applicationContext ?: this@FocusSanctuaryActivity
+            val cleanMin = minutes.coerceIn(5, 30)
+            val anchor = YumaoPrefs.pinnedFocusAnchor12(app).ifBlank { "时之轮启动专注" }
+            val now = System.currentTimeMillis()
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.service.TelemetryBlackbox.recordEvent(app, "sanctuary_action_quick_release")
+            notifyUserInteraction()
+            bgExec.execute {
+                runCatching {
+                    YumaoPrefs.setMandatoryTakeoverPending(app, false)
+                    YumaoPrefs.setUnansweredPopupStreak(app, 0)
+                    YumaoPrefs.clearEscalationState(app, now)
+                    RefreezeAlarmReceiver.cancelEscalationTick(app)
+                    mandatoryTakeover = false
+                    blockedPkg = ""
+                    YumaoDb.get(app).logDispatchEvent(
+                        channel = "sanctuary_wheel",
+                        target = "quick_release (${cleanMin}m)",
+                        outcome = DispatchOutcome.COMPLETED,
+                        durationSec = 10,
+                        bankDeltaMin = 0,
+                        verdictText = "一键解除强接管并启动 ${cleanMin}m：$anchor",
+                        nowWallMs = now,
+                    )
+                    mainHandler.post {
+                        MicroBlockService.startOrResume(this@FocusSanctuaryActivity, cleanMin, anchor)
+                        Toast.makeText(this@FocusSanctuaryActivity, "已解除接管并开跑 ${cleanMin}m：$anchor", Toast.LENGTH_SHORT).show()
+                        lastPushedHash = 0
+                        pushStateAsync(shuffle = false)
+                    }
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun recordSpacedRecallAnswer(itemId: String, correct: Boolean) {
+            val app = applicationContext ?: this@FocusSanctuaryActivity
+            val now = System.currentTimeMillis()
+            bgExec.execute {
+                runCatching {
+                    val cur = YumaoPrefs.spacedRecallQueue(app)
+                    val (nextList, updated) = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SpacedRecallQueueEngine.recordAttempt(
+                        items = cur,
+                        itemId = itemId,
+                        correct = correct,
+                        nowMs = now,
+                    )
+                    YumaoPrefs.saveSpacedRecallQueue(app, nextList)
+                    val db = YumaoDb.get(app)
+                    val today = YumaoDb.todayKey(now)
+                    when {
+                        correct -> {
+                            YumaoPrefs.addBreakBankMinutes(app, 2)
+                            db.logDispatchEvent(
+                                channel = "spaced_recall_mastered",
+                                target = updated?.topic ?: "回马枪复核",
+                                outcome = DispatchOutcome.COMPLETED,
+                                durationSec = 15,
+                                bankDeltaMin = 2,
+                                verdictText = "2h 回马枪复核通过（+2m）",
+                                nowWallMs = now,
+                            )
+                        }
+                        updated?.status == "fake_mastery" -> {
+                            db.saveMemory("fake_mastery", "伪掌握预警：${updated.topic}", "题干：${updated.stem}")
+                            val q = db.listTodaySlices(today)
+                            val remedial = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ActionBrickTemplate(
+                                id = "remed_${now.toString(36)}",
+                                categoryCode = "study",
+                                categoryLabel = "伪掌握重修",
+                                title = "重修：${updated.topic.take(12)}",
+                                slotsCount = 1,
+                                profileCode = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.WorkProfile.GENERAL_STUDY.code,
+                                proofHint = "手写重做该题并拍草稿",
+                            )
+                            db.replaceTodaySlices(LegoBlockSchedulerEngine.appendBrickToQueue(q, remedial, today), today)
+                        }
+                    }
+                    mainHandler.post {
+                        val msg = when {
+                            correct -> "2h 回马枪复核过关！知识巩固 +2m"
+                            updated?.status == "fake_mastery" -> "连续 2 次复核未过，已标「伪掌握」并排入今日重修切片"
+                            else -> "暂未答出，已安排 30 分钟后再次回马枪抽考"
+                        }
+                        Toast.makeText(this@FocusSanctuaryActivity, msg, Toast.LENGTH_LONG).show()
                         lastPushedHash = 0
                         pushStateAsync(shuffle = false)
                     }
@@ -851,7 +978,7 @@ class FocusSanctuaryActivity : Activity() {
                             val (_, msg) = AnchorA11yService.triggerGuidedVisionShortcut(this@FocusSanctuaryActivity)
                             Toast.makeText(this@FocusSanctuaryActivity, msg, Toast.LENGTH_SHORT).show()
                         } else {
-                            Toast.makeText(this@FocusSanctuaryActivity, "时之轮已转起 ${cleanMin}m · 状态已核销", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(this@FocusSanctuaryActivity, "时之轮已转起 ${cleanMin}m · 接管已解除", Toast.LENGTH_SHORT).show()
                         }
                         lastPushedHash = 0
                         pushStateAsync(shuffle = false)
@@ -900,7 +1027,7 @@ class FocusSanctuaryActivity : Activity() {
         fun requestTrialPauseConfirmed() {
             mainHandler.post {
                 if (mandatoryTakeover && YumaoPrefs.mandatoryTakeoverPending(this@FocusSanctuaryActivity)) {
-                    Toast.makeText(this@FocusSanctuaryActivity, "强接管未核销不可直接跳过，先点 1 下时之轮", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@FocusSanctuaryActivity, "强接管待解除不可直接跳过，点圆盘中心直接开跑", Toast.LENGTH_SHORT).show()
                     return@post
                 }
                 YumaoPrefs.setSanctuaryTrialPausedForMinutes(this@FocusSanctuaryActivity, 15)
@@ -913,7 +1040,7 @@ class FocusSanctuaryActivity : Activity() {
         fun returnToCockpit() {
             mainHandler.post {
                 if (mandatoryTakeover && YumaoPrefs.mandatoryTakeoverPending(this@FocusSanctuaryActivity)) {
-                    Toast.makeText(this@FocusSanctuaryActivity, "强接管未核销：先点 1 下时之轮开跑 10m", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@FocusSanctuaryActivity, "强接管待解除：点圆盘中心直接开跑 10m", Toast.LENGTH_SHORT).show()
                     return@post
                 }
                 startActivity(

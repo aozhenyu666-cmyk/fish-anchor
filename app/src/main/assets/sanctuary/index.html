@@ -22,8 +22,13 @@
 
     <!-- Mandatory Takeover Banner (shown when S1/S2/S3 not cleared) -->
     <section id="takeoverBanner" class="takeover-banner hidden">
-      <div class="takeover-title">主动强接管未核销 · 不可划走绕过</div>
-      <div id="takeoverReason" class="takeover-reason">请拨动时之轮开跑 10 分钟，或完成下方 1 张随机核销卡。</div>
+      <div class="takeover-row">
+        <div class="takeover-copy">
+          <div class="takeover-title">主动强接管待解除 · 不可划走绕过</div>
+          <div id="takeoverReason" class="takeover-reason">直接点右侧红钮或圆盘中心开转 10m 即可立刻解除接管。</div>
+        </div>
+        <button id="takeoverQuickBtn" class="takeover-cta" type="button" onclick="onQuickReleaseTakeover()">立刻 10m 解除</button>
+      </div>
     </section>
 
     <!-- V19 Popup Stall Escalation Banner (45s Acoustic + 90s Vibrate/NFC Escalation) -->
@@ -44,11 +49,11 @@
 
       <div class="wheel-canvas-wrap">
         <canvas id="wheelCanvas" width="560" height="560"></canvas>
-        <div class="wheel-center-overlay">
-          <div id="wheelModeTag" class="wheel-tag">拨转定槽</div>
-          <div id="wheelDigits" class="wheel-digits">10<span class="unit">m</span></div>
-          <div id="wheelSubHint" class="wheel-subhint">指尖顺时针拨环 · 零阻起手</div>
-        </div>
+        <button id="wheelCenterBtn" class="wheel-center-btn" type="button" onclick="onTapWheelCenter()">
+          <span id="wheelModeTag" class="wheel-tag">点此直接开转</span>
+          <span id="wheelDigits" class="wheel-digits">10<span class="unit">m</span></span>
+          <span id="wheelSubHint" class="wheel-subhint">点圆心开跑 · 拨外环调时</span>
+        </button>
       </div>
 
       <div class="preset-row">
@@ -111,6 +116,18 @@
       <div id="pauseStepsRow" class="pause-steps-row"></div>
       <button id="pauseKeepFocusBtn" class="primary-cta" type="button" onclick="closePauseFriction()">放弃暂停 · 留在时之轮</button>
       <button id="pauseConfirmTapBtn" class="secondary-cta" type="button" onclick="advancePauseFriction()">停顿中 (4s)...</button>
+    </div>
+  </div>
+
+  <!-- Accidental Active-Slice Overwrite Guard Modal -->
+  <div id="switchConfirmModal" class="friction-backdrop hidden">
+    <div class="friction-card">
+      <div class="eyebrow">防误覆盖运行中切片</div>
+      <div class="card-title" style="margin-top:4px;">当前切片仍在倒计时</div>
+      <div id="switchConfirmHint" class="card-subtitle">正在运转当前切片，确定直接切换或先排入下一块？</div>
+      <button id="switchConfirmEnqueueBtn" class="primary-cta" type="button" onclick="confirmSwitchEnqueue()">排到下一块（不打断当前）</button>
+      <button id="switchConfirmOverwriteBtn" class="secondary-cta" type="button" onclick="confirmSwitchOverwrite()">覆盖并切换新切片</button>
+      <button class="secondary-cta" type="button" onclick="closeSwitchConfirm()">留在当前切片</button>
     </div>
   </div>
 
