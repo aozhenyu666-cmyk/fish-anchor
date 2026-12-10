@@ -378,9 +378,28 @@
     if (banner && reasonEl) {
       if (state.mandatoryTakeover || state.blockedPkg) {
         banner.classList.remove('hidden');
-        reasonEl.textContent = state.takeoverReason || '已拦截越界尝试，请从时之轮正向起手。';
+        reasonEl.textContent = state.takeoverReason || '已拦截越界尝试，点右侧或圆盘中心开转 10m 解除。';
       } else {
         banner.classList.add('hidden');
+      }
+    }
+
+    var usageBanner = document.getElementById('usagePermBanner');
+    if (usageBanner) {
+      if (state.usageStatsGranted === false) usageBanner.classList.remove('hidden');
+      else usageBanner.classList.add('hidden');
+    }
+
+    var taintBanner = document.getElementById('taintBanner');
+    var taintReasonEl = document.getElementById('taintBannerReason');
+    if (taintBanner) {
+      if (state.activeChallengeTainted) {
+        taintBanner.classList.remove('hidden');
+        if (taintReasonEl) {
+          taintReasonEl.textContent = '污染源：' + (state.challengeOffenderPkg || '非白名单应用') + '。点右侧按钮立刻清理并重开干净 10m。';
+        }
+      } else {
+        taintBanner.classList.add('hidden');
       }
     }
 
@@ -746,31 +765,62 @@
     }
   }
 
+  window.onOpenUsageAccess = function () {
+    if (bridge() && bridge().openUsageAccess) bridge().openUsageAccess();
+  };
+  window.onClearTaintedChallenge = function () {
+    if (bridge() && bridge().clearTaintedChallenge) bridge().clearTaintedChallenge();
+  };
+
   window.onTapTrialPause = function () {
     var modal = document.getElementById('pauseFrictionModal');
     if (!modal) return;
-    pauseReady = false;
-    pauseTaps = 0;
-    pauseLastTapMs = 0;
     if (pauseTimer) clearInterval(pauseTimer);
     modal.classList.remove('hidden');
-    var rem = 4;
+    var qContainer = document.getElementById('pauseQuizContainer');
+    var stepsRow = document.getElementById('pauseStepsRow');
     var btnEl = document.getElementById('pauseConfirmTapBtn');
     var hintEl = document.getElementById('pauseFrictionHint');
-    if (hintEl) hintEl.textContent = '先完成 4 秒静默呼吸，再按步骤连续确认 5 次防误触逃避。';
-    if (btnEl) btnEl.textContent = '停顿中 (' + rem + 's)...';
+    var pq = state.pauseQuiz;
+    if (pq && pq.stem && Array.isArray(pq.options) && pq.options.length >= 2 && qContainer) {
+      if (stepsRow) stepsRow.classList.add('hidden');
+      if (btnEl) btnEl.classList.add('hidden');
+      if (hintEl) hintEl.textContent = '回答对这道题库真题即可立刻暂停 15 分钟：';
+      qContainer.innerHTML = '';
+      var stemP = document.createElement('div');
+      stemP.className = 'quiz-scroll';
+      stemP.style.marginBottom = '8px';
+      stemP.textContent = pq.stem;
+      qContainer.appendChild(stemP);
+      pq.options.forEach(function (opt, idx) {
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'quiz-choice';
+        b.textContent = String.fromCharCode(65 + idx) + '. ' + opt;
+        b.onclick = function () {
+          var ok = idx === (pq.correctIndex || 0);
+          b.className = 'quiz-choice ' + (ok ? 'correct' : 'wrong');
+          if (ok) {
+            window.closePauseFriction();
+            if (bridge() && bridge().requestTrialPauseConfirmed) bridge().requestTrialPauseConfirmed();
+            else if (bridge() && bridge().pauseTrialFor15m) bridge().pauseTrialFor15m();
+          } else {
+            showToast('答错了！再仔细看下题干或点「留在时之轮」');
+          }
+        };
+        qContainer.appendChild(b);
+      });
+      return;
+    }
+
+    if (qContainer) qContainer.innerHTML = '';
+    if (stepsRow) stepsRow.classList.remove('hidden');
+    if (btnEl) btnEl.classList.remove('hidden');
+    pauseReady = true;
+    pauseTaps = 0;
+    pauseLastTapMs = 0;
+    if (hintEl) hintEl.textContent = '暂无题库题目：请连续清醒确认 5 步暂停。';
     renderPauseFrictionUi();
-    pauseTimer = setInterval(function () {
-      rem -= 1;
-      if (rem <= 0) {
-        clearInterval(pauseTimer);
-        pauseTimer = 0;
-        pauseReady = true;
-        renderPauseFrictionUi();
-      } else if (btnEl) {
-        btnEl.textContent = '停顿中 (' + rem + 's)...';
-      }
-    }, 1000);
   };
 
   window.closePauseFriction = function () {

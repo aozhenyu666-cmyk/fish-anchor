@@ -161,7 +161,7 @@ object LegoBlockSchedulerEngine {
         val remainingPasses = (unlockedPasses - safeUsed).coerceAtLeast(0)
         val mod = safeVerified % safeStep
         val slotsUntilNextPass = if (fullDayMet) 0 else (safeStep - mod)
-        val canWithdraw = safeBank >= 5 && (fullDayMet || remainingPasses > 0)
+        val canWithdraw = remainingPasses > 0 || (fullDayMet && safeBank >= 1)
 
         val cells = (0 until safeTarget).map { idx -> idx < safeVerified }
         val targetHours = "%.1fh".format((safeTarget * SLOT_MINUTES) / 60.0)
@@ -173,14 +173,12 @@ object LegoBlockSchedulerEngine {
         }
 
         val reason = when {
-            fullDayMet && safeBank >= 5 ->
-                "今日已达成 ${safeVerified}/${safeTarget} 槽（$targetHours 满贯），金库自由支取（余额 ${safeBank}m）。"
-            safeBank < 5 ->
-                "金库存款仅 ${safeBank}m（最低 5m 起提）；已验 ${safeVerified}/${safeTarget} 槽，请先交 15m 硬验收攒时长。"
+            fullDayMet ->
+                "今日已达成 ${safeVerified}/${safeTarget} 槽（$targetHours 满贯），可自由支取单 App 放风（余额 ${safeBank}m）。"
             remainingPasses > 0 ->
-                "已验 ${safeVerified}/${safeTarget} 槽（每 ${safeStep} 槽解锁 1 次提现），可用提现券 ${remainingPasses} 张（余额 ${safeBank}m）。"
+                "已验 ${safeVerified}/${safeTarget} 槽（每 ${safeStep} 槽解锁 1 张券），可用 ${remainingPasses} 张放风券（单次保底 10m；存款余 ${safeBank}m）。"
             else ->
-                "验收锁拦截：已验 ${safeVerified}/${safeTarget} 槽、已用提现 ${safeUsed} 次；再交 ${slotsUntilNextPass} 槽 15m 硬验收即可解锁下次放风。"
+                "验收锁拦截：已验 ${safeVerified}/${safeTarget} 槽、已用提现 ${safeUsed} 次；再交 ${slotsUntilNextPass} 槽硬验收即可解锁下次放风。"
         }
 
         return VaultSlotGateVerdict(

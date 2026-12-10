@@ -955,21 +955,6 @@ class VerificationSubmitActivity : Activity() {
         )
         db.incrementStarNodeOnVerification(nodeId = selectedStarId, addLiveMin = 10)
         YumaoPrefs.advanceActiveHorizonSlots(this, deltaSlots = 1, newBreakpoint10s = bodyClean.take(48))
-        runCatching {
-            val dayKey = YumaoDb.todayKey(now)
-            val prevJournal = YumaoPrefs.dayJournalFor(this, dayKey)
-            if (prevJournal == null || prevJournal.focusLine.isBlank()) {
-                YumaoPrefs.saveDayJournal(
-                    this,
-                    io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayJournalNote(
-                        dayKey = dayKey,
-                        focusLine = bodyClean.take(44),
-                        energyScore = prevJournal?.energyScore ?: 4,
-                        summaryLine = prevJournal?.summaryLine.orEmpty(),
-                    ),
-                )
-            }
-        }
         val activeSliceId = YumaoPrefs.activeFocusSliceId(this)
         if (activeSliceId.isNotBlank()) {
             db.markPlanSliceDone(activeSliceId, true)
@@ -981,6 +966,8 @@ class VerificationSubmitActivity : Activity() {
                 db.markPlanSliceDone(firstOpen.id, true)
             }
         }
+        // Stop finished countdown timer cleanly on checkout so it never keeps spinning idle
+        MicroBlockService.stop(this)
         val nextOpen = db.listTodaySlices().firstOrNull { it.status == "open" }
         val gemNext = geminiVerifiedReceipt?.nextAnchor12.orEmpty().trim()
         if (gemNext.isNotEmpty()) {

@@ -788,8 +788,18 @@
     html.push('<button type="button" class="micro-chip" data-act="drillFrictionGate">实测渐进连击阻尼</button>');
     html.push('<button type="button" class="micro-chip warn" data-act="drillCatchBackRing">实测 8s 抓回警戒</button>');
     html.push('<button type="button" class="micro-chip warn" data-act="drillIdleGate">实测空转破冰圣殿</button>');
-    html.push('<button type="button" class="micro-chip" data-act="openSelfCheckSheet">全链路自检 v19.0</button>');
+    html.push('<button type="button" class="micro-chip" data-act="openSelfCheckSheet">全链路自检 v20.0</button>');
     html.push("</div>");
+    if (s.usageStatsGranted === false || s.activeChallengeTainted) {
+      html.push('<div class="chip-group" style="margin-top:10px;">');
+      if (s.usageStatsGranted === false) {
+        html.push('<button type="button" class="btn btn-vermilion btn-sm" data-act="jumpUsageAccess">未授时长权限 · 去开启</button>');
+      }
+      if (s.activeChallengeTainted) {
+        html.push('<button type="button" class="btn btn-amber btn-sm" data-act="clearTaintedChallenge">挑战码污染' + (s.challengeOffenderPkg ? " (" + esc(s.challengeOffenderPkg) + ")" : "") + " · 重开干净10m</button>");
+      }
+      html.push("</div>");
+    }
     html.push("</section>");
 
     // Card 0.5: V18.1 7-Day Private GitHub Telemetry Blackbox
@@ -830,6 +840,9 @@
     html.push('<button type="button" class="micro-chip" data-act="toggleEnforceWeChat">穿透微信：' + (s.enforceOverWeChat ? "开" : "关") + "</button>");
     html.push('<button type="button" class="micro-chip" data-act="toggleEnforceStudy">穿透学习：' + (s.enforceOverStudy ? "开" : "关") + "</button>");
     html.push('<button type="button" class="micro-chip" data-act="toggleAcousticBridge">声学桥外放：' + (s.acousticBridgeEnabled !== false ? "开" : "关") + "</button>");
+    html.push('<button type="button" class="micro-chip" data-act="toggleAcousticIndoorOnly">仅居家Wi-Fi外放：' + (s.acousticIndoorOnly !== false ? "开" : "关") + "</button>");
+    html.push('<button type="button" class="micro-chip" data-act="importQuizDoc">导入 PDF/TXT 题库 (' + (s.quizBankCount || 0) + "题)</button>");
+    html.push('<button type="button" class="micro-chip" data-act="openApiMistakeCritique">API 错题深度追问</button>');
     html.push('<button type="button" class="micro-chip warn" data-act="drillAcousticBridge">实测声学喊Live</button>');
     html.push('<button type="button" class="micro-chip warn" data-act="drillLiveGate">演练Live门禁</button>');
     html.push('<button type="button" class="micro-chip" data-act="toggleCapsuleNow">边缘胶囊：' + (s.capsuleEnabled ? "开" : "关") + "</button>");
@@ -1346,12 +1359,12 @@
     html.push('<div class="well-box" style="margin-top:10px;"><div class="well-text"><div class="well-title">2:1 伴航换文字额度</div><div class="well-sub">今日已获 ' + (tq.earnedMin || 0) + "m · 已用 " + (tq.usedMin || 0) + "m · 剩余 " + (tq.remainingMin || 0) + "m</div></div></div>");
     if (!vg.canWithdraw) {
       html.push('<p class="hero-sub" style="margin-top:10px;">' + esc(vg.reason || "再交满 3 槽硬验收后解锁放风券。") + "</p>");
-      html.push('<div style="margin-top:12px;"><button type="button" class="btn btn-obsidian btn-full" id="vw-go-verify">立刻去交 10m 硬件验收</button></div>');
+      html.push('<div style="margin-top:12px;"><button type="button" class="btn btn-obsidian btn-full" id="vw-go-verify">立刻去交 10m 硬验收</button></div>');
     } else if (bl.length === 0) {
       html.push('<p class="hero-sub" style="margin-top:10px;">黑名单为空，无需单独解冻放行。</p>');
     } else {
       html.push('<div class="list-col" style="margin-top:10px;">');
-      var spend = Math.min(10, Math.max(0, s.breakBankMin || 0));
+      var spend = (vg.remainingPasses > 0) ? Math.max(10, Math.min(15, s.breakBankMin || 0)) : Math.min(10, Math.max(0, s.breakBankMin || 0));
       bl.slice(0, 8).forEach(function (app) {
         html.push('<div class="list-item"><div class="list-item-main"><div class="list-item-title">' + esc(app.label) + '</div><div class="list-item-sub">单次支取 ' + spend + 'm · 到点自动收回</div></div><button type="button" class="btn btn-obsidian btn-sm vw-app-btn" data-pkg="' + esc(app.pkg) + '">支取放行</button></div>');
       });
@@ -1373,7 +1386,7 @@
 
   function openSelfCheckSheet() {
     var html = [];
-    html.push('<h2 class="sheet-title">语锚 v19.0 · 全链路真机自检仪</h2>');
+    html.push('<h2 class="sheet-title">语锚 v20.0 · 全链路真机自检仪</h2>');
     html.push('<p class="sheet-sub" id="sc-summary">正在异步探查底层硬件信号与权限状态...</p>');
     html.push('<div id="sc-list" class="list-col"><div class="list-item"><div class="list-item-main"><div class="list-item-title">探针运行中</div><div class="list-item-sub">预计耗时 &lt; 1 秒</div></div></div></div>');
     html.push('<div style="margin-top:12px;"><button type="button" class="btn btn-obsidian btn-full" id="sc-copy-btn">复制完整诊断报告 (.md)</button></div>');
@@ -1819,10 +1832,26 @@
   }
 
   function openDayJournalModal() {
-    var dm = lastState.horizonDayModel || {};
+    var s = lastState || {};
+    var dm = s.horizonDayModel || {};
+    var feed = Array.isArray(s.todayVerifiedFeed) ? s.todayVerifiedFeed : [];
+    var frags = Array.isArray(s.pureFragments) ? s.pureFragments : [];
     var selectedScore = dm.energyScore || 3;
     var html = [];
     html.push('<h2 class="sheet-title">当日复盘日记 (' + esc(dm.dayKey || "") + ")</h2>");
+    html.push('<div class="well-box" style="margin-top:8px;margin-bottom:10px;"><div class="well-text">');
+    html.push('<div class="well-title">今日客观时间线 · 学 ' + (s.studyMin || 0) + 'm · AI ' + (s.aiMin || 0) + 'm · 灰 ' + (s.greyMin || 0) + 'm · 娱 ' + (s.entMin || 0) + "m</div>");
+    if (feed.length === 0 && frags.length === 0) {
+      html.push('<div class="well-sub">今日尚无硬验收提交与纯净碎碎念，先完成 1 槽专注后再来收口。</div>');
+    } else {
+      feed.slice(0, 6).forEach(function (item) {
+        html.push('<div class="well-sub" style="margin-top:3px;">[' + esc(item.time || "--:--") + " · " + (item.mins || 15) + "m硬验] " + esc(item.note || "已提交证明") + "</div>");
+      });
+      frags.slice(0, 4).forEach(function (fg) {
+        html.push('<div class="well-sub" style="margin-top:3px;">[碎碎念] ' + esc(fg.title || fg.content || "") + "</div>");
+      });
+    }
+    html.push("</div></div>");
     html.push('<label class="field-label">今日核心聚焦</label>');
     html.push('<input id="dj-focus" class="field-input" value="' + esc(dm.focusLine || "") + '" maxlength="50" />');
     html.push('<label class="field-label">精力状态 (1-5)</label>');
@@ -2250,6 +2279,11 @@
       case "bindObsidianFolder":
       case "syncObsidianNow":
       case "openToolHub":
+      case "toggleAcousticIndoorOnly":
+      case "importQuizDoc":
+      case "openApiMistakeCritique":
+      case "clearTaintedChallenge":
+      case "jumpUsageAccess":
         closeSheet();
         callNative("performAction", act);
         return;

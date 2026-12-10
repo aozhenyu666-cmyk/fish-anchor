@@ -23,7 +23,9 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EnergyMode
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.FragmentTriageOutcome
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GovernanceRules
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HierarchicalHorizonEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LocalQuizImporter
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MultimodalVerifyOutcome
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.OfflineSeedBank
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryNegotiationOutcome
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SpacedRecallQueueEngine
@@ -134,7 +136,8 @@ object YumaoApiAgent {
             runCatching {
                 UsageStatsCollector.collectRecentDaysSync(app, daysBack = 1)
                 val sysPrompt = buildSystemPrompt(app)
-                val history = db.recentChatMessages(16).map { msg ->
+                val historyLimit = YumaoPrefs.apiMaxContextMsgs(app)
+                val history = db.recentChatMessages(historyLimit).map { msg ->
                     val r = if (msg.role == "user") "user" else "assistant"
                     mapOf("role" to r, "content" to msg.content)
                 }
@@ -148,6 +151,7 @@ object YumaoApiAgent {
                     apiKey = apiKey,
                     model = YumaoPrefs.apiModel(app),
                     messages = messages1,
+                    temperature = YumaoPrefs.apiTemperature(app).toDouble(),
                 )
                 if (!ok1) {
                     db.appendChatMessage(
@@ -619,6 +623,7 @@ object YumaoApiAgent {
         apiKey: String,
         model: String,
         messages: List<Map<String, String>>,
+        temperature: Double = 0.35,
     ): Triple<Boolean, String, String> {
         var cleanBase = baseUrl.trim().trimEnd('/')
         if (cleanBase.isEmpty()) cleanBase = "https://api.deepseek.com/v1"
@@ -636,7 +641,7 @@ object YumaoApiAgent {
             val payload = AnchorJson.encode(
                 linkedMapOf(
                     "model" to model.trim().ifBlank { "deepseek-chat" },
-                    "temperature" to 0.35,
+                    "temperature" to temperature.coerceIn(0.0, 1.5),
                     "messages" to messages,
                 ),
             )
@@ -919,6 +924,23 @@ object YumaoApiAgent {
             val parsed = if (ok) io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RelayQueueAndNegotiator.parseWeakApiVariantCloze(raw) else null
             onResult(parsed ?: offlineFallback)
         }
+    }
+
+    fun extractQuizzesFromRawTextSync(
+        context: Context,
+        rawDocumentChunk: String,
+        bankTitle: String,
+    ): List<OfflineSeedBank.SeedQuestion> {
+        val app = context.applicationContext ?: context
+        val (ok, raw, _) = callDeepSeekJson(
+            app = app,
+            systemStaticPrompt = "你是精密题库结构化抽取器，只输出严格 JSON 数组或 {\"questions\":[{\"stem\":\"...\",\"options\":[\"A\",\"B\",\"C\",\"D\"],\"answer\":\"A\",\"analysis\":\"...\"}]}，保留完整题干与选项，不编造。",
+            userText = "来源题库=$bankTitle\n请从下面混排文档/PDF文本中抽取完整选择题：\n$rawDocumentChunk",
+            maxTokens = 1200,
+            readTimeoutMs = 15_000,
+        )
+        if (!ok) return emptyList()
+        return LocalQuizImporter.importQuestions(raw, bankTitle).questions
     }
 
     // ==================== V17 DeepSeek Official Multimodal + KV-Cached Dual-Lane Workflows ====================

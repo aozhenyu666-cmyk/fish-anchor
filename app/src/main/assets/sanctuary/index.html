@@ -31,6 +31,27 @@
       </div>
     </section>
 
+    <!-- V20 Usage Permission / Tainted Challenge Alerts -->
+    <section id="usagePermBanner" class="takeover-banner hidden" style="background:#FFFBEB;border-color:#FCD34D;">
+      <div class="takeover-row">
+        <div class="takeover-copy">
+          <div class="takeover-title" style="color:#B45309;">未授屏幕使用时长权限 · 已启用无障碍秒表兜底</div>
+          <div class="takeover-reason" style="color:#92400E;">建议点右侧授权系统时长权限，四栏与24h色带统计将更精确。</div>
+        </div>
+        <button class="takeover-cta" style="background:#D97706;" type="button" onclick="onOpenUsageAccess()">一键去开</button>
+      </div>
+    </section>
+
+    <section id="taintBanner" class="takeover-banner hidden">
+      <div class="takeover-row">
+        <div class="takeover-copy">
+          <div class="takeover-title">挑战码已被污染（越界停留黑名单）</div>
+          <div id="taintBannerReason" class="takeover-reason">点右侧归档污染断点，重新起跑干净 10m 才可计入有效验收。</div>
+        </div>
+        <button class="takeover-cta" type="button" onclick="onClearTaintedChallenge()">重开干净10m</button>
+      </div>
+    </section>
+
     <!-- V19 Popup Stall Escalation Banner (45s Acoustic + 90s Vibrate/NFC Escalation) -->
     <section id="stallBanner" class="takeover-banner hidden" style="background:#FFF7ED;border-color:#FDBA74;">
       <div id="stallTitle" class="takeover-title" style="color:#C2410C;">已静止 45 秒 · 外脑声学介入中</div>
@@ -107,15 +128,16 @@
     </section>
   </div>
 
-  <!-- 5-Tap Anti-Impulse Pause Friction Overlay -->
+  <!-- Forced Quiz Unlock Pause Modal (replaces useless breathing countdown) -->
   <div id="pauseFrictionModal" class="friction-backdrop hidden">
     <div class="friction-card">
-      <div class="eyebrow">防冲动高阻尼确认</div>
-      <div class="card-title" style="margin-top:4px;">暂停柔和试做圣殿 15 分钟</div>
-      <div id="pauseFrictionHint" class="card-subtitle">先完成 4 秒静默呼吸，再按步骤连续确认 5 次防误触逃避。</div>
-      <div id="pauseStepsRow" class="pause-steps-row"></div>
+      <div class="eyebrow">以练代停 · 错题唤醒闸门</div>
+      <div class="card-title" style="margin-top:4px;">暂停试做圣殿 15 分钟</div>
+      <div id="pauseFrictionHint" class="card-subtitle">不做无意义干等呼吸：答对下面 1 道题库真题即可立即暂停 15 分钟。</div>
+      <div id="pauseQuizContainer" style="margin-top:10px;"></div>
+      <div id="pauseStepsRow" class="pause-steps-row hidden"></div>
       <button id="pauseKeepFocusBtn" class="primary-cta" type="button" onclick="closePauseFriction()">放弃暂停 · 留在时之轮</button>
-      <button id="pauseConfirmTapBtn" class="secondary-cta" type="button" onclick="advancePauseFriction()">停顿中 (4s)...</button>
+      <button id="pauseConfirmTapBtn" class="secondary-cta hidden" type="button" onclick="advancePauseFriction()">继续确认暂停 (0/5)</button>
     </div>
   </div>
 

@@ -153,13 +153,14 @@ class AnchorGuardianService : Service() {
                     headsetConnected = headset,
                 )
                 when (decision) {
-                    is LiveHeartbeatDecision.SPEAK_SHORT_KEEPALIVE -> {
-                        YumaoPrefs.setLastHeartbeatSpokenWallMs(this, now)
-                        YumaoVoiceSpeaker.speak(this, decision.phrase, forceEvenIfQuiet = true)
-                    }
+                    is LiveHeartbeatDecision.SPEAK_SHORT_KEEPALIVE,
                     is LiveHeartbeatDecision.HEADSET_WHISPER -> {
                         YumaoPrefs.setLastHeartbeatSpokenWallMs(this, now)
-                        YumaoVoiceSpeaker.speak(this, decision.phrase, forceEvenIfQuiet = true)
+                        YumaoVoiceSpeaker.speakAcousticToGeminiLive(
+                            this,
+                            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AcousticCueKind.LIVE_KEEPALIVE,
+                            YumaoPrefs.pinnedFocusAnchor12(this),
+                        )
                     }
                     LiveHeartbeatDecision.NONE -> {}
                 }
@@ -182,6 +183,40 @@ class AnchorGuardianService : Service() {
         }
     }.getOrDefault(false)
 
+    private fun runProactiveDepartmentCheck(nowWall: Long) {
+        if (!YumaoPrefs.a11yGuardEnabled(this)) return
+        if (io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.isShowing || AnchorA11yService.ownUiResumed) return
+        if (YumaoPrefs.sanctuaryMode(this) == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryEnforcementMode.OFF) return
+        if (YumaoPrefs.isSanctuaryTrialPaused(this, nowWall)) return
+        val pm = getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+        val km = getSystemService(Context.KEYGUARD_SERVICE) as? android.app.KeyguardManager
+        if (pm?.isInteractive == false || km?.isKeyguardLocked == true) return
+        if (YumaoPrefs.activeBreakPkg(this).isNotBlank() && nowWall < YumaoPrefs.tempUnfreezeUntilWallMs(this)) return
+
+        val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai")).apply { timeInMillis = nowWall }
+        val dayKey = YumaoDb.todayKey(nowWall)
+        val db = YumaoDb.get(this)
+        val openSlices = db.listTodaySlices(dayKey).count { it.status != "done" }
+        val doneSlots = db.countTodayVerificationUnits(dayKey).first
+        val triggered = YumaoPrefs.triggeredDeptSlotsForDay(this, dayKey)
+
+        val due = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveDepartmentScheduleEngine.decideDueDepartmentSlot(
+            hourOfDay = cal.get(Calendar.HOUR_OF_DAY),
+            minuteOfHour = cal.get(Calendar.MINUTE),
+            openSlicesCount = openSlices,
+            todayDoneSlots = doneSlots,
+            alreadyTriggeredSlots = triggered,
+        ) ?: return
+
+        YumaoPrefs.markDeptSlotTriggered(this, dayKey, due.slotKey)
+        TelemetryBlackbox.recordEvent(this, "proactive_${due.slotKey}")
+        io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.launchWithCard(
+            context = this,
+            cardCode = due.forceCardCode,
+            reason = due.promptReason,
+        )
+    }
+
     private val periodicCheck = object : Runnable {
         override fun run() {
             if (!YumaoPrefs.guardianEnabled(this@AnchorGuardianService)) {
@@ -195,6 +230,7 @@ class AnchorGuardianService : Service() {
                         runGreyLeakCheck(System.currentTimeMillis())
                 UsageStatsCollector.refreshAsyncIfStale(this@AnchorGuardianService, maxAgeMs = 120_000L)
                 val tickNow = System.currentTimeMillis()
+                runProactiveDepartmentCheck(tickNow)
                 if (tickNow - lastShizukuTelemetryCheckMs >= 30 * 60_000L) {
                     lastShizukuTelemetryCheckMs = tickNow
                     val (shzOk, _) = EntertainmentFreezeController.isShizukuReady()

@@ -4,6 +4,8 @@
     baseUrl: '',
     model: 'deepseek-chat',
     keyMask: '',
+    temperature: 0.65,
+    maxContextMsgs: 12,
     probeOk: false,
     probeNote: '未实测',
     sending: false,
@@ -258,8 +260,24 @@
       '<input id="visKeyIn" type="password" class="field-input" placeholder="独立视觉 Key（可留空）" />' +
       '<label class="field-label">视觉模型名</label>' +
       '<input id="visModelIn" class="field-input" value="' + esc(state.visionModel || '') + '" placeholder="如 glm-4v-flash / qwen-vl-plus" />' +
-      '<button type="button" class="btn-block blue" onclick="saveVisionConfig()">保存视觉专审通道</button>';
+      '<button type="button" class="btn-block blue" onclick="saveVisionConfig()">保存视觉专审通道</button>' +
+      '<hr style="border:none;border-top:1px dashed #D7DFE9;margin:14px 0 10px;" />' +
+      '<div style="font-size:12.5px;font-weight:800;color:#111622;margin-bottom:6px;">模型参数设置 (RikkaHub 同款微调)</div>' +
+      '<label class="field-label">Temperature 温度 (0.0 – 1.5)</label>' +
+      '<input id="paramTempIn" type="number" step="0.05" min="0" max="1.5" class="field-input" value="' + esc(state.temperature != null ? state.temperature : 0.65) + '" />' +
+      '<label class="field-label">上下文窗口条数 (4 – 32)</label>' +
+      '<input id="paramCtxIn" type="number" step="1" min="4" max="32" class="field-input" value="' + esc(state.maxContextMsgs != null ? state.maxContextMsgs : 12) + '" />' +
+      '<button type="button" class="btn-block dark" onclick="saveModelParamsNow()">保存模型参数</button>';
     bd.classList.remove('hidden');
+  };
+
+  window.saveModelParamsNow = function () {
+    var t = (document.getElementById('paramTempIn').value || '0.65').trim();
+    var c = parseInt(document.getElementById('paramCtxIn').value || '12', 10) || 12;
+    if (bridge() && bridge().saveModelParams) {
+      bridge().saveModelParams(t, c);
+      window.closeSheet();
+    }
   };
 
   window.applyVisionPreset = function (url, model) {

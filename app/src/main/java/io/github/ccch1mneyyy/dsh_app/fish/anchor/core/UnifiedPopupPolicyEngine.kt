@@ -42,6 +42,7 @@ data class UnifiedPolicyInput(
     val isBlacklist: Boolean = false,
     val isUnclassified: Boolean = false,
     val activePassValid: Boolean = false,
+    val anyActiveBreakPass: Boolean = false,
     val sanctuaryMode: SanctuaryEnforcementMode = SanctuaryEnforcementMode.TRIAL_SOFT,
     val sanctuaryTrialPaused: Boolean = false,
     val desktopReclaimEnabled: Boolean = true,
@@ -99,19 +100,21 @@ object UnifiedPopupPolicyEngine {
             )
         }
 
-        // U2: Unresolved S1-S3 Mandatory Takeover
-        if ((input.mandatoryTakeoverPending || input.escalationStage >= 1) && !input.isGeminiOrHelper) {
+        val hasLegalPass = input.activePassValid || input.anyActiveBreakPass
+
+        // U2: Unresolved S1-S3 Mandatory Takeover (never hijack an active paid break pass!)
+        if (!hasLegalPass && (input.mandatoryTakeoverPending || input.escalationStage >= 1) && !input.isGeminiOrHelper) {
             return UnifiedPolicyDecision(
                 action = UnifiedPolicyAction.SANCTUARY_MANDATORY_TAKEOVER,
                 priority = 2,
-                reason = "存在未核销主动接管 (S${input.escalationStage.coerceAtLeast(1)})，强制收归时之轮核销",
+                reason = "存在未解除主动接管 (S${input.escalationStage.coerceAtLeast(1)})，强制收归时之轮解除",
                 shouldDismissGuardOverlays = true,
                 preferredSanctuaryCardCode = SanctuaryCardKind.LOW_RESISTANCE_RESET.code,
             )
         }
 
         // U3: Gemini Live Presence Enforcement
-        if (input.liveGateShouldTrigger && !input.isGeminiOrHelper) {
+        if (!hasLegalPass && input.liveGateShouldTrigger && !input.isGeminiOrHelper) {
             return if (input.sanctuaryMode != SanctuaryEnforcementMode.OFF) {
                 UnifiedPolicyDecision(
                     action = UnifiedPolicyAction.SANCTUARY_LIVE_PULLBACK,
@@ -132,8 +135,9 @@ object UnifiedPopupPolicyEngine {
         val activeDefenseWindow = input.defensiveLockActive || input.focusSliceRunning || input.wartimeActive
         val portalActive = input.sanctuaryMode != SanctuaryEnforcementMode.OFF && !input.sanctuaryTrialPaused
 
-        // U4: Focus-period System Desktop Reclaim (stop leaving raw distracting home screen exposed)
-        if (input.isHomeLauncher &&
+        // U4: Focus-period System Desktop Reclaim (disabled while an active paid break pass is running)
+        if (!hasLegalPass &&
+            input.isHomeLauncher &&
             input.desktopReclaimEnabled &&
             portalActive &&
             activeDefenseWindow &&

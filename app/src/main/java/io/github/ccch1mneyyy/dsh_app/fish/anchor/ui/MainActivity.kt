@@ -76,6 +76,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.EntertainmentFreezeCont
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.GeminiLiveProbe
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.LifeLedgerExporter
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.MicroBlockService
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.QuizBankImportHelper
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.RefreezeAlarmReceiver
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.RuntimeSelfCheckRunner
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.ScreenshotHandoffHelper
@@ -185,6 +186,18 @@ class MainActivity : Activity() {
         }
         setContentView(webView)
         handleIncomingShareIntent(intent)
+        handleOpenSheetIntent(intent)
+    }
+
+    private fun handleOpenSheetIntent(incoming: Intent?) {
+        if (incoming?.getStringExtra(EXTRA_OPEN_SHEET) == "whitelist") {
+            incoming.removeExtra(EXTRA_OPEN_SHEET)
+            main.postDelayed({
+                if (!isFinishing && !isDestroyed) {
+                    handleNativeAction("pickStudyApps")
+                }
+            }, 250L)
+        }
     }
 
     private fun applyPorcelainSystemBars() {
@@ -202,6 +215,7 @@ class MainActivity : Activity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleIncomingShareIntent(intent)
+        handleOpenSheetIntent(intent)
         pushStateToWebView()
     }
 
@@ -607,48 +621,57 @@ class MainActivity : Activity() {
         val curTodaySlices = db.listTodaySlices(todayKeyStr)
         val curOpenSlices = curTodaySlices.filter { it.status != "done" }
         val primaryActiveTrack = rawTracks.firstOrNull { it.active } ?: rawTracks.firstOrNull()
-        val portalCard = if (portalForceCardCode.isNotEmpty() || portalCurrentCard == null) {
-            val picked = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryWheelEngine.pickNextSpotlightCard(
-                io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryWheelContext(
-                    focusAnchor12 = anchor12,
-                    activeTrackTitle = primaryActiveTrack?.title.orEmpty(),
-                    currentSliceTitle = curOpenSlices.firstOrNull()?.title.orEmpty(),
-                    liveConnected = liveActive,
-                    escalationStage = YumaoPrefs.escalationStage(this),
-                    todayCompletedSlices = vTotal,
-                    dailyTargetSlots = dailyTargetSlots,
-                    breakBankMin = bankBal,
-                    openFragmentCount = frags.size,
-                    quizQuestionTitle = portalQuizItem?.stem.orEmpty(),
-                    quizChoices = portalQuizItem?.options.orEmpty(),
-                    quizCorrectIndex = portalCorrectIdx,
-                    quizExplain = portalQuizItem?.analysis.orEmpty(),
-                    recentCardCodes = YumaoPrefs.recentSanctuaryCardCodes(this),
-                    seed = portalSeed,
-                    openSliceCount = curOpenSlices.size,
-                    weekOneThing = weekVm.focusOneThing,
-                    todayPlanNote = weekVm.days.firstOrNull { it.dayKey == todayKeyStr }?.planNote.orEmpty(),
-                    breakpoint10s = primaryActiveTrack?.lastBreakpoint10s.orEmpty(),
-                    urgentRealTaskCount = real72h.size,
-                    urgentRealTaskTitle = real72h.firstOrNull()?.get("title")?.toString().orEmpty(),
-                    studyMin = studyMin,
-                    aiMin = usage?.aiMin ?: 0,
-                    greyMin = usage?.effectiveGreyZoneMin ?: 0,
-                    entMin = usage?.entertainmentMin ?: 0,
-                    hasPendingHarvestOrCompiled = hasHarvest || compiledBundle != null,
-                    pendingHarvestSummary = compiledBundle?.summary ?: harvestOrderSummary.ifBlank { harvestRaw.take(48) },
-                    todayEnergyScore = dayJournal.energyScore,
-                    todayJournalSummary = dayJournal.summaryLine,
-                    forceKindCode = portalForceCardCode,
-                ),
-            )
-            portalForceCardCode = ""
-            portalCurrentCard = picked
-            TelemetryBlackbox.recordEvent(this, "sanctuary_expose_${picked.kind.code}")
-            picked
-        } else {
-            portalCurrentCard!!
+        val shouldRecordPortalExposure = portalForceCardCode.isNotEmpty() || portalCurrentCard == null
+        val targetKindCode = portalForceCardCode.ifBlank { portalCurrentCard?.kind?.code.orEmpty() }
+        val portalCard = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryWheelEngine.pickNextSpotlightCard(
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryWheelContext(
+                focusAnchor12 = anchor12,
+                activeTrackTitle = primaryActiveTrack?.title.orEmpty(),
+                currentSliceTitle = curOpenSlices.firstOrNull()?.title.orEmpty(),
+                liveConnected = liveActive,
+                escalationStage = YumaoPrefs.escalationStage(this),
+                todayCompletedSlices = vTotal,
+                dailyTargetSlots = dailyTargetSlots,
+                breakBankMin = bankBal,
+                openFragmentCount = frags.size,
+                quizQuestionTitle = portalQuizItem?.stem.orEmpty(),
+                quizChoices = portalQuizItem?.options.orEmpty(),
+                quizCorrectIndex = portalCorrectIdx,
+                quizExplain = portalQuizItem?.analysis.orEmpty(),
+                recentCardCodes = YumaoPrefs.recentSanctuaryCardCodes(this),
+                seed = portalSeed,
+                openSliceCount = curOpenSlices.size,
+                weekOneThing = weekVm.focusOneThing,
+                todayPlanNote = weekVm.days.firstOrNull { it.dayKey == todayKeyStr }?.planNote.orEmpty(),
+                breakpoint10s = primaryActiveTrack?.lastBreakpoint10s.orEmpty(),
+                urgentRealTaskCount = real72h.size,
+                urgentRealTaskTitle = real72h.firstOrNull()?.get("title")?.toString().orEmpty(),
+                studyMin = studyMin,
+                aiMin = usage?.aiMin ?: 0,
+                greyMin = usage?.effectiveGreyZoneMin ?: 0,
+                entMin = usage?.entertainmentMin ?: 0,
+                hasPendingHarvestOrCompiled = hasHarvest || compiledBundle != null,
+                pendingHarvestSummary = compiledBundle?.summary ?: harvestOrderSummary.ifBlank { harvestRaw.take(48) },
+                todayEnergyScore = dayJournal.energyScore,
+                todayJournalSummary = dayJournal.summaryLine,
+                forceKindCode = targetKindCode,
+            ),
+        )
+        if (shouldRecordPortalExposure) {
+            TelemetryBlackbox.recordEvent(this, "sanctuary_expose_${portalCard.kind.code}")
         }
+        portalForceCardCode = ""
+        portalCurrentCard = portalCard
+
+        val todayVerifiedFeed = db.listVerificationUnits(1, 16)
+            .filter { it.day == todayKeyStr }
+            .map { v ->
+                linkedMapOf(
+                    "time" to timeFmt.format(Date(v.createdAt)),
+                    "note" to v.noteText,
+                    "mins" to v.unitMinutes,
+                )
+            }
 
         val (telEventsToday, telCrashesToday) = TelemetryBlackbox.getTodayQuickSummarySync(this)
         val telToken = YumaoPrefs.telemetryGithubToken(this)
@@ -667,6 +690,12 @@ class MainActivity : Activity() {
             "frictionBaseTapCount" to YumaoPrefs.frictionBaseTapCount(this),
             "sanctuaryLauncherEnabled" to YumaoPrefs.sanctuaryLauncherAliasEnabled(this),
             "acousticBridgeEnabled" to YumaoPrefs.acousticBridgeEnabled(this),
+            "acousticIndoorOnly" to YumaoPrefs.acousticIndoorOnly(this),
+            "usageStatsGranted" to UsageStatsCollector.hasUsageStatsAccess(this),
+            "activeChallengeTainted" to (activeCh?.status == ChallengeCodeStatus.TAINTED),
+            "challengeOffenderPkg" to (activeCh?.taintOffenderPkg.orEmpty()),
+            "quizBankCount" to db.quizBankCount(),
+            "todayVerifiedFeed" to todayVerifiedFeed,
             "geminiSkills" to io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiSkillKind.entries.map {
                 linkedMapOf("code" to it.code, "title" to it.title, "badge" to it.badge, "summary" to it.summary)
             },
@@ -1623,19 +1652,36 @@ class MainActivity : Activity() {
                     Toast.makeText(this@MainActivity, verdict.reason, Toast.LENGTH_LONG).show()
                     return@post
                 }
-                val spend = minOf(10, bal)
-                if (spend <= 0) {
+                if (verdict.remainingPasses <= 0 && bal <= 0) {
                     Toast.makeText(this@MainActivity, "放风余额不足 1 分钟", Toast.LENGTH_SHORT).show()
                     return@post
                 }
+                val grantMin = if (verdict.remainingPasses > 0) maxOf(10, minOf(15, bal)) else minOf(10, bal)
+                val deductMin = minOf(grantMin, bal)
                 val lbl = resolveAppLabel(cleanPkg)
                 YumaoPrefs.incrementTodayWithdrawPassesUsed(this@MainActivity, day)
-                YumaoPrefs.addBreakBankMinutes(this@MainActivity, -spend)
+                YumaoPrefs.addBreakBankMinutes(this@MainActivity, -deductMin)
+                YumaoPrefs.setMandatoryTakeoverPending(this@MainActivity, false)
+                YumaoPrefs.clearEscalationState(this@MainActivity, System.currentTimeMillis())
+                MicroBlockService.stop(this@MainActivity)
                 EntertainmentFreezeController.grantTimedPassForApp(
-                    this@MainActivity, cleanPkg, lbl, spend, "entertainment", "阶梯验收券单放风",
-                )
-                Toast.makeText(this@MainActivity, "已放行「$lbl」${spend}m，到点自动收回", Toast.LENGTH_LONG).show()
-                pushStateToWebView(force = true)
+                    this@MainActivity, cleanPkg, lbl, grantMin, "entertainment", "阶梯验收券单放风",
+                ) { ok, detail ->
+                    main.post {
+                        if (ok) {
+                            val li = packageManager.getLaunchIntentForPackage(cleanPkg)?.apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+                            }
+                            if (li != null) {
+                                runCatching { startActivity(li) }
+                            }
+                            Toast.makeText(this@MainActivity, "已放行并直达「$lbl」${grantMin}m，到点自动收回", Toast.LENGTH_LONG).show()
+                        } else {
+                            Toast.makeText(this@MainActivity, detail, Toast.LENGTH_LONG).show()
+                        }
+                        pushStateToWebView(force = true)
+                    }
+                }
             }
         }
 
@@ -2190,6 +2236,68 @@ class MainActivity : Activity() {
                     main.post { Toast.makeText(this@MainActivity, status, Toast.LENGTH_LONG).show(); pushStateToWebView() }
                 }
             }
+            "importQuizDoc" -> {
+                runCatching {
+                    val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "*/*"
+                        putExtra(
+                            Intent.EXTRA_MIME_TYPES,
+                            arrayOf("application/pdf", "text/plain", "text/markdown", "application/json"),
+                        )
+                    }
+                    startActivityForResult(i, REQ_PICK_QUIZ_FILE)
+                }.onFailure {
+                    Toast.makeText(this, "无法打开系统文件选择器：${it.message}", Toast.LENGTH_SHORT).show()
+                }
+            }
+            "openApiMistakeCritique" -> {
+                val q = runCatching { YumaoDb.get(this).pickNextQuizQuestion(emptySet()) }.getOrNull()
+                val prompt = if (q != null) {
+                    val opts = q.options.mapIndexed { idx, opt -> "${'A' + idx}. $opt" }.joinToString("\n")
+                    "你怎么看这道题？请写出或语音说出你的解题思路、错因和选项排除逻辑，我来逐条给你深度追问批改：\n\n【${q.topic}】${q.stem}\n$opts"
+                } else {
+                    "你怎么看最近做错或卡壳的一道真题？请把题干和你的思路发给我，我来逐条给你深度追问批改。"
+                }
+                startActivity(
+                    Intent(this, ApiCoachActivity::class.java).apply {
+                        putExtra(ApiCoachActivity.EXTRA_MISTAKE_CRITIQUE_PROMPT, prompt)
+                    },
+                )
+            }
+            "toggleAcousticIndoorOnly" -> {
+                val next = !YumaoPrefs.acousticIndoorOnly(this)
+                YumaoPrefs.setAcousticIndoorOnly(this, next)
+                Toast.makeText(
+                    this,
+                    if (next) "✓ 已开启仅居家 Wi-Fi 主动外放（户外通勤静音防社死）" else "已允许全时段主动语音外放",
+                    Toast.LENGTH_SHORT,
+                ).show()
+                pushStateToWebView(force = true)
+            }
+            "clearTaintedChallenge" -> {
+                val db = YumaoDb.get(this)
+                val ch = YumaoPrefs.activeChallengeState(this)
+                if (ch != null) {
+                    db.logDispatchEvent(
+                        channel = "cockpit_shield",
+                        target = "污染断点清理 (${ch.taintOffenderPkg})",
+                        outcome = DispatchOutcome.PENALIZED,
+                        durationSec = 0,
+                        bankDeltaMin = 0,
+                        verdictText = "手动清理污染挑战码 ${ch.code} 并重开干净 10m",
+                    )
+                }
+                YumaoPrefs.setActiveChallengeState(this, null)
+                YumaoPrefs.clearEscalationState(this, System.currentTimeMillis())
+                val anchor = YumaoPrefs.pinnedFocusAnchor12(this).ifBlank { "10m 最小起手" }
+                MicroBlockService.startOrResume(this, 10, anchor)
+                Toast.makeText(this, "✓ 已清除挑战码污染并重启干净 10m", Toast.LENGTH_LONG).show()
+                pushStateToWebView(force = true)
+            }
+            "jumpUsageAccess" -> {
+                UsageStatsCollector.openUsageAccessSettings(this)
+            }
         }
     }
 
@@ -2246,7 +2354,7 @@ class MainActivity : Activity() {
                     setPadding(0, 0, 0, dp(10))
                 })
                 col.addView(
-                    ClaudeTheme.makeTerracottaButton(this, "立刻去交 15m 硬件验收").apply {
+                    ClaudeTheme.makeTerracottaButton(this, "立刻去交 10m 硬验收").apply {
                         setOnClickListener {
                             dialog.dismiss()
                             startActivity(Intent(this@MainActivity, VerificationSubmitActivity::class.java))
@@ -2260,20 +2368,37 @@ class MainActivity : Activity() {
                 col.addView(ClaudeTheme.makeBodyText(this, false, "黑名单为空，无需单独解冻。", 13f))
                 return@makeBottomSheetDialog
             }
-            val spend = minOf(10, bal)
+            val grantMin = if (verdict.remainingPasses > 0) maxOf(10, minOf(15, bal)) else minOf(10, bal)
+            val deductMin = minOf(grantMin, bal)
             blacklist.take(12).forEach { pkg ->
                 val lbl = resolveAppLabel(pkg)
                 col.addView(
-                    ClaudeTheme.makeStoneButton(this, false, "用1张券支取 ${spend}m 单放行「$lbl」").apply {
+                    ClaudeTheme.makeStoneButton(this, false, "用1张券支取 ${grantMin}m 单放行「$lbl」").apply {
                         setOnClickListener {
                             dialog.dismiss()
                             YumaoPrefs.incrementTodayWithdrawPassesUsed(this@MainActivity, day)
-                            YumaoPrefs.addBreakBankMinutes(this@MainActivity, -spend)
+                            YumaoPrefs.addBreakBankMinutes(this@MainActivity, -deductMin)
+                            YumaoPrefs.setMandatoryTakeoverPending(this@MainActivity, false)
+                            YumaoPrefs.clearEscalationState(this@MainActivity, System.currentTimeMillis())
+                            MicroBlockService.stop(this@MainActivity)
                             EntertainmentFreezeController.grantTimedPassForApp(
-                                this@MainActivity, pkg, lbl, spend, "entertainment", "阶梯验收券单放风",
-                            )
-                            Toast.makeText(this@MainActivity, "已单放行 $lbl ${spend}m，到点闹钟自动复冻", Toast.LENGTH_LONG).show()
-                            pushStateToWebView()
+                                this@MainActivity, pkg, lbl, grantMin, "entertainment", "阶梯验收券单放风",
+                            ) { ok, detail ->
+                                main.post {
+                                    if (ok) {
+                                        val li = packageManager.getLaunchIntentForPackage(pkg)?.apply {
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+                                        }
+                                        if (li != null) {
+                                            runCatching { startActivity(li) }
+                                        }
+                                        Toast.makeText(this@MainActivity, "已放行并直达「$lbl」${grantMin}m，到点自动复冻", Toast.LENGTH_LONG).show()
+                                    } else {
+                                        Toast.makeText(this@MainActivity, detail, Toast.LENGTH_LONG).show()
+                                    }
+                                    pushStateToWebView(force = true)
+                                }
+                            }
                         }
                     },
                     LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) },
@@ -2496,16 +2621,12 @@ class MainActivity : Activity() {
             }
         } else if (requestCode == REQ_PICK_QUIZ_FILE && resultCode == RESULT_OK) {
             val uri = data?.data ?: return
-            val text = runCatching {
-                contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-            }.getOrDefault("")
-            val res = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LocalQuizImporter.importQuestions(text, "本地文件题库")
-            if (res.questions.isNotEmpty()) {
-                YumaoDb.get(this).upsertQuizQuestions(res.bankName, res.questions)
-                Toast.makeText(this, "已导入 ${res.questions.size} 道题到「${res.bankName}」", Toast.LENGTH_LONG).show()
-                pushStateToWebView()
-            } else {
-                Toast.makeText(this, "未在所选文件中识别到有效选择题", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "正在解析导入题库文件…", Toast.LENGTH_SHORT).show()
+            QuizBankImportHelper.importFromDocumentUriAsync(this, uri) { _, statusMsg ->
+                main.post {
+                    Toast.makeText(this@MainActivity, statusMsg, Toast.LENGTH_LONG).show()
+                    pushStateToWebView(force = true)
+                }
             }
         }
     }
@@ -2527,7 +2648,7 @@ class MainActivity : Activity() {
     private fun showSelfCheckDiagnosticSheet(pingApi: Boolean) {
         val dp = { v: Int -> ClaudeTheme.dp(this, v) }
         var latestReport: SelfCheckReport? = null
-        ClaudeTheme.makeBottomSheetDialog(this, "语锚 v15.0 · 全链路真机自检仪", "自动核查底层状态与 Live 真实硬件信号") { col, dialog ->
+        ClaudeTheme.makeBottomSheetDialog(this, "语锚 v20.0 · 全链路真机自检仪", "自动核查底层状态与 Live 真实硬件信号") { col, dialog ->
             val summaryTv = ClaudeTheme.makePillBadge(this, false, "正在探测内核与硬件信号…", ClaudeTheme.sapphire())
             col.addView(summaryTv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) })
 
@@ -2609,6 +2730,7 @@ class MainActivity : Activity() {
     }
 
     companion object {
+        const val EXTRA_OPEN_SHEET = "open_sheet"
         private const val REQ_PICK_OBSIDIAN_TREE = 9001
         private const val REQ_PICK_QUIZ_FILE = 9002
     }

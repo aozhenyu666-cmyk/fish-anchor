@@ -1833,4 +1833,43 @@ object YumaoPrefs {
             io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SpacedRecallQueueEngine.encodeQueue(items),
         ).apply()
     }
+
+    // ==================== V20.0 Acoustic Indoor Gate, RikkaHub Params & 4-Dept Schedule ====================
+
+    fun acousticIndoorOnly(context: Context): Boolean =
+        prefs(context).getBoolean("v20_acoustic_indoor_only", false)
+
+    fun setAcousticIndoorOnly(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean("v20_acoustic_indoor_only", enabled).apply()
+    }
+
+    fun apiTemperature(context: Context): Float =
+        prefs(context).getFloat("v20_api_temperature", 0.35f).coerceIn(0.0f, 1.5f)
+
+    fun setApiTemperature(context: Context, temp: Float) {
+        prefs(context).edit().putFloat("v20_api_temperature", temp.coerceIn(0.0f, 1.5f)).apply()
+    }
+
+    fun apiMaxContextMsgs(context: Context): Int =
+        prefs(context).getInt("v20_api_max_ctx_msgs", 14).coerceIn(4, 32)
+
+    fun setApiMaxContextMsgs(context: Context, count: Int) {
+        prefs(context).edit().putInt("v20_api_max_ctx_msgs", count.coerceIn(4, 32)).apply()
+    }
+
+    fun triggeredDeptSlotsForDay(context: Context, dayKey: String): Set<String> {
+        val p = prefs(context)
+        if (p.getString("v20_dept_day", "") != dayKey) return emptySet()
+        val raw = p.getString("v20_dept_slots_json", "").orEmpty()
+        val parsed = runCatching { AnchorJson.parse(raw) as? List<*> }.getOrNull() ?: return emptySet()
+        return parsed.mapNotNull { it?.toString()?.trim() }.toSet()
+    }
+
+    fun markDeptSlotTriggered(context: Context, dayKey: String, slotKey: String) {
+        val next = (triggeredDeptSlotsForDay(context, dayKey) + slotKey.trim()).toList()
+        prefs(context).edit()
+            .putString("v20_dept_day", dayKey)
+            .putString("v20_dept_slots_json", AnchorJson.encode(next))
+            .apply()
+    }
 }

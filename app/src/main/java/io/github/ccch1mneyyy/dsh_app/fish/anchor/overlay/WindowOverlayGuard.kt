@@ -1038,11 +1038,29 @@ object WindowOverlayGuard {
                 },
             )
 
+            // V20: Forced Quiz Unlock (replaces useless 5m calm-down breathing)
+            card.addView(
+                buildPorcelainBtn(ctx, "以练代停 · 答对 2 道题库真题立刻解锁 5m", "#EEF4FF", PorcelainTokens.ACCENT_SAPPHIRE) {
+                    dismissGuardLockInternal()
+                    val qIntent = android.content.Intent(app, io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.QuizGateActivity::class.java).apply {
+                        addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                        putExtra(io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.QuizGateActivity.EXTRA_TARGET_COUNT, 2)
+                        putExtra(io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.QuizGateActivity.EXTRA_PASS_TARGET_PKG, targetPkg)
+                        putExtra(io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.QuizGateActivity.EXTRA_PASS_TARGET_LABEL, appLabel)
+                        putExtra(io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.QuizGateActivity.EXTRA_PASS_MINUTES, 5)
+                    }
+                    runCatching { app.startActivity(qIntent) }
+                },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(ctx, 8)
+                },
+            )
+
             var pauseDone = false
             var tapsDone = 0
             var lastTapMs = 0L
 
-            val tapBtn = buildPorcelainBtn(ctx, "呼吸停顿中 (${spec.pauseSeconds}s)...", "#F2F5FA", PorcelainTokens.INK_MUTED) {
+            val tapBtn = buildPorcelainBtn(ctx, "仅应急多击确认 (${spec.requiredTaps}次)...", "#F2F5FA", PorcelainTokens.INK_MUTED) {
                 val nowTap = System.currentTimeMillis()
                 if (!pauseDone) {
                     Toast.makeText(app, "请先等待呼吸停顿倒计时结束", Toast.LENGTH_SHORT).show()
@@ -1092,7 +1110,7 @@ object WindowOverlayGuard {
                     if (el < totalPauseMs) {
                         val remSec = ((totalPauseMs - el + 999L) / 1000L).toInt()
                         ringView.setFraction(1f - el.toFloat() / totalPauseMs.toFloat())
-                        tapBtn.text = "呼吸停顿中 (${remSec}s)..."
+                        tapBtn.text = "冷静读取 (${remSec}s)..."
                         main.postDelayed(this, 80L)
                     } else {
                         pauseDone = true

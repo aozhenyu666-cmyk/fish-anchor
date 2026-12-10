@@ -9,12 +9,14 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Process
 import android.provider.Settings
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AppDailyUsage
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.BreakBankPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.BreakHopAudit
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DailyUsageSummary
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GovernanceRules
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RawUsageEvent
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UsageBucket
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UsageModels
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
@@ -68,11 +70,28 @@ object UsageStatsCollector {
 
     fun collectRecentDaysSync(context: Context, daysBack: Int = 2): DailyUsageSummary? {
         val app = context.applicationContext ?: context
-        if (!hasUsageStatsAccess(app)) return null
-        val usm = app.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager ?: return null
         val db = YumaoDb.get(app)
         val tz = TimeZone.getTimeZone("Asia/Shanghai")
         val nowWall = System.currentTimeMillis()
+        val todayKeyNow = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayLifecycleEngine.logicalDayKey(nowWall)
+        if (!hasUsageStatsAccess(app)) {
+            val a11yFallback = A11yUsageStopwatch.buildFallbackSummary(app, todayKeyNow)
+            if (a11yFallback != null) {
+                db.replaceDayAppUsage(todayKeyNow, a11yFallback.topApps)
+                db.upsertDayMetrics(a11yFallback)
+            }
+            lastRefreshWallMs = nowWall
+            return a11yFallback
+        }
+        val usm = app.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
+        if (usm == null) {
+            val a11yFallback = A11yUsageStopwatch.buildFallbackSummary(app, todayKeyNow)
+            if (a11yFallback != null) {
+                db.replaceDayAppUsage(todayKeyNow, a11yFallback.topApps)
+                db.upsertDayMetrics(a11yFallback)
+            }
+            return a11yFallback
+        }
         var todaySummary: DailyUsageSummary? = null
 
         for (offset in 0..daysBack.coerceIn(0, 6)) {
@@ -89,7 +108,7 @@ object UsageStatsCollector {
             val dayKey = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayLifecycleEngine.logicalDayKey(dayStartWall + 4 * 3_600_000L)
             if (offset > 0 && db.listDayAppUsage(dayKey).isNotEmpty()) continue
 
-            val summary = collectWindow(app, usm, db, dayKey, dayStartWall, dayEndWall)
+            val summary = collectWindow(app, usm, db, dayKey, dayStartWall, dayEndWall, isToday = (offset == 0))
             if (offset == 0) todaySummary = summary
         }
         lastRefreshWallMs = nowWall
@@ -172,7 +191,7 @@ object UsageStatsCollector {
             val pkg = ev.packageName.orEmpty()
             val t = when (ev.eventType) {
                 1 -> RawUsageEvent.TYPE_RESUMED
-                2 -> RawUsageEvent.TYPE_PAUSED
+                2, 23 -> RawUsageEvent.TYPE_PAUSED // V20: include ACTIVITY_STOPPED (23) per AppManager/MinST
                 15 -> RawUsageEvent.TYPE_SCREEN_INTERACTIVE
                 16 -> RawUsageEvent.TYPE_SCREEN_NON_INTERACTIVE
                 17 -> RawUsageEvent.TYPE_KEYGUARD_SHOWN
@@ -181,7 +200,7 @@ object UsageStatsCollector {
             }
             rawList.add(RawUsageEvent(pkg = pkg, type = t, timestampWall = ev.timeStamp))
         }
-        return rawList
+        return rawList.sortedBy { it.timestampWall }
     }
 
     fun queryRecentGreyLeakMinSync(context: Context, windowMin: Int = 35): Int {
@@ -234,35 +253,38 @@ object UsageStatsCollector {
         dayKey: String,
         dayStartWall: Long,
         dayEndWall: Long,
+        isToday: Boolean = false,
     ): DailyUsageSummary? {
         val queryStart = (dayStartWall - 30 * 60_000L).coerceAtLeast(0L)
-        val rawList = queryRawEvents(usm, queryStart, dayEndWall) ?: return null
+        val rawList = queryRawEvents(usm, queryStart, dayEndWall) ?: emptyList()
 
         val pm = app.packageManager
         val labelsByPkg = HashMap<String, String>()
+        fun resolveAppName(pkg: String): String = labelsByPkg.getOrPut(pkg) {
+            runCatching {
+                val ai = if (Build.VERSION.SDK_INT >= 33) {
+                    pm.getApplicationInfo(pkg, PackageManager.ApplicationInfoFlags.of(0))
+                } else {
+                    @Suppress("DEPRECATION")
+                    pm.getApplicationInfo(pkg, 0)
+                }
+                pm.getApplicationLabel(ai).toString()
+            }.getOrNull().orEmpty().ifBlank { pkg.substringAfterLast('.') }
+        }
         for (e in rawList) {
-            if (e.pkg.isNotEmpty() && !labelsByPkg.containsKey(e.pkg)) {
-                val label = runCatching {
-                    val ai = if (Build.VERSION.SDK_INT >= 33) {
-                        pm.getApplicationInfo(e.pkg, PackageManager.ApplicationInfoFlags.of(0))
-                    } else {
-                        @Suppress("DEPRECATION")
-                        pm.getApplicationInfo(e.pkg, 0)
-                    }
-                    pm.getApplicationLabel(ai).toString()
-                }.getOrNull().orEmpty()
-                labelsByPkg[e.pkg] = label.ifBlank { e.pkg.substringAfterLast('.') }
-            }
+            if (e.pkg.isNotEmpty()) resolveAppName(e.pkg)
         }
 
         val rules = db.rulesMap()
         val campaign = db.activeCampaign()
-        val summary = UsageModels.aggregateEvents(
+        val blacklistSet = YumaoPrefs.blacklistPackages(app).toSet()
+        val studySet = YumaoPrefs.studyToolPackages(app).toSet()
+        var summary = UsageModels.aggregateEvents(
             day = dayKey,
             events = rawList,
             labelsByPkg = labelsByPkg,
-            blacklistPkgs = YumaoPrefs.blacklistPackages(app).toSet(),
-            studyToolPkgs = YumaoPrefs.studyToolPackages(app).toSet(),
+            blacklistPkgs = blacklistSet,
+            studyToolPkgs = studySet,
             ownPackage = app.packageName,
             energyMode = campaign.energyMode,
             workdayExemptStartHour = GovernanceRules.resolveInt(rules, GovernanceRules.KEY_WORKDAY_EXEMPT_START, 9),
@@ -270,6 +292,92 @@ object UsageStatsCollector {
             dayStartWall = dayStartWall,
             nowWall = dayEndWall,
         )
+
+        // Fallback 1: UsageStatsManager INTERVAL_DAILY if UsageEvents returned zero total screen minutes
+        val eventsTotal = summary.studyMin + summary.aiMin + summary.effectiveGreyZoneMin + summary.entertainmentMin
+        if (eventsTotal <= 0) {
+            val statsFallback = runCatching {
+                val list = usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, dayStartWall, dayEndWall).orEmpty()
+                if (list.isEmpty()) null
+                else {
+                    val msByPkg = HashMap<String, Long>()
+                    for (st in list) {
+                        val fg = st.totalTimeInForeground
+                        if (fg >= 30_000L && !st.packageName.isNullOrBlank()) {
+                            val p = st.packageName.trim()
+                            msByPkg[p] = (msByPkg[p] ?: 0L) + fg
+                        }
+                    }
+                    if (msByPkg.isEmpty()) null
+                    else {
+                        var sMin = 0
+                        var aMin = 0
+                        var gMin = 0
+                        var eMin = 0
+                        val appList = ArrayList<AppDailyUsage>()
+                        for ((p, fgMs) in msByPkg) {
+                            val mins = ((fgMs + 29_999L) / 60_000L).toInt().coerceAtLeast(1)
+                            val bucket = UsageModels.classifyPackage(p, blacklistSet, studySet, app.packageName)
+                            when (bucket) {
+                                UsageBucket.L1_STUDY -> sMin += mins
+                                UsageBucket.L2_AI -> aMin += mins
+                                UsageBucket.L35_GREY_ZONE -> gMin += mins
+                                UsageBucket.L4_ENTERTAINMENT -> eMin += mins
+                                else -> Unit
+                            }
+                            appList.add(AppDailyUsage(dayKey, p, resolveAppName(p), bucket, mins, (fgMs / 1000L).toInt(), 0))
+                        }
+                        summary.copy(
+                            studyMin = sMin,
+                            aiMin = aMin,
+                            rawGreyZoneMin = gMin,
+                            entertainmentMin = eMin,
+                            topApps = appList.sortedByDescending { it.foregroundMin }.take(25),
+                        )
+                    }
+                }
+            }.getOrNull()
+            if (statsFallback != null) {
+                summary = statsFallback
+            }
+        }
+
+        // Fallback 2 (Today): Merge A11yUsageStopwatch if OS telemetry still shows 0 or sparse hours
+        if (isToday) {
+            val sw = A11yUsageStopwatch.buildFallbackSummary(app, dayKey)
+            if (sw != null) {
+                val curCore = summary.studyMin + summary.aiMin + summary.effectiveGreyZoneMin + summary.entertainmentMin
+                val swCore = sw.studyMin + sw.aiMin + sw.effectiveGreyZoneMin + sw.entertainmentMin
+                if (curCore <= 0 && swCore > 0) {
+                    summary = sw
+                } else if (curCore > 0) {
+                    // Enrich empty hourly slots from local stopwatch if UsageEvents omitted some hours
+                    val hS = IntArray(24) { summary.hourlyStudyMin.getOrElse(it) { 0 } }
+                    val hA = IntArray(24) { summary.hourlyAiMin.getOrElse(it) { 0 } }
+                    val hG = IntArray(24) { summary.hourlyGreyMin.getOrElse(it) { 0 } }
+                    val hE = IntArray(24) { summary.hourlyEntMin.getOrElse(it) { 0 } }
+                    val hT = IntArray(24) { summary.hourlyTotalMin.getOrElse(it) { 0 } }
+                    for (hr in 0..23) {
+                        val swTot = sw.hourlyTotalMin.getOrElse(hr) { 0 }
+                        if (hT[hr] <= 0 && swTot > 0) {
+                            hS[hr] = sw.hourlyStudyMin.getOrElse(hr) { 0 }
+                            hA[hr] = sw.hourlyAiMin.getOrElse(hr) { 0 }
+                            hG[hr] = sw.hourlyGreyMin.getOrElse(hr) { 0 }
+                            hE[hr] = sw.hourlyEntMin.getOrElse(hr) { 0 }
+                            hT[hr] = swTot
+                        }
+                    }
+                    summary = summary.copy(
+                        hourlyStudyMin = hS.toList(),
+                        hourlyAiMin = hA.toList(),
+                        hourlyGreyMin = hG.toList(),
+                        hourlyEntMin = hE.toList(),
+                        hourlyTotalMin = hT.toList(),
+                    )
+                }
+            }
+        }
+
         db.replaceDayAppUsage(dayKey, summary.topApps)
         db.upsertDayMetrics(summary)
         return summary

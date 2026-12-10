@@ -81,6 +81,7 @@ class AnchorA11yService : AccessibilityService() {
             lastWatchdogTickMs = System.currentTimeMillis()
             if (!interactive) {
                 TelemetryBlackbox.recordScreenOff()
+                A11yUsageStopwatch.resetGapOnScreenOff()
                 main.postDelayed(this, 5_000L)
                 return
             }
@@ -101,11 +102,15 @@ class AnchorA11yService : AccessibilityService() {
                 if (!activePkg.isNullOrEmpty() && activePkg != app.packageName) {
                     latestFrontPackage = activePkg
                 }
+                A11yUsageStopwatch.recordForegroundTick(app, latestFrontPackage ?: "", now)
                 scanLiveSignals(force = false)
                 evaluateAndEnforce(app, now, fromWatchdog = true)
                 tickV13TaintChatAndEscalation(app, now)
-            } else if (YumaoPrefs.a11yGuardEnabled(app)) {
-                tickV13TaintChatAndEscalation(app, now)
+            } else {
+                A11yUsageStopwatch.recordForegroundTick(app, if (ownUiResumed) app.packageName else (latestFrontPackage ?: ""), now)
+                if (YumaoPrefs.a11yGuardEnabled(app)) {
+                    tickV13TaintChatAndEscalation(app, now)
+                }
             }
             if (YumaoPrefs.floatingCapsuleEnabled(app)) {
                 WindowOverlayGuard.showOrUpdateCapsule(app)
@@ -385,6 +390,7 @@ class AnchorA11yService : AccessibilityService() {
                 isBlacklist = frontInBlacklist,
                 isUnclassified = if (allowFriction) isUnclassifiedNow else false,
                 activePassValid = activePassValidNow,
+                anyActiveBreakPass = (YumaoPrefs.activeBreakPkg(app).isNotBlank() && nowWall < YumaoPrefs.tempUnfreezeUntilWallMs(app)),
                 sanctuaryMode = sanctuaryMode,
                 sanctuaryTrialPaused = sanctuaryPaused,
                 desktopReclaimEnabled = YumaoPrefs.desktopReclaimEnabled(app),
@@ -453,6 +459,12 @@ class AnchorA11yService : AccessibilityService() {
                 if (nowWall - lastGateLaunchWallMs >= 1_400L) {
                     lastGateLaunchWallMs = nowWall
                     TelemetryBlackbox.recordEvent(app, "policy_blacklist_pullback")
+                    YumaoVoiceSpeaker.speakAcousticToGeminiLive(
+                        app,
+                        io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AcousticCueKind.DRIFT_ESCAPE,
+                        YumaoPrefs.pinnedFocusAnchor12(app),
+                        resolveLabel(app, front),
+                    )
                     WindowOverlayGuard.dismissGuardLockOverlays()
                     if (unified.shouldKickHomeFirst) runCatching { performGlobalAction(GLOBAL_ACTION_HOME) }
                     io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.launchPortalPullback(
@@ -1411,7 +1423,7 @@ class AnchorA11yService : AccessibilityService() {
                 return true to "Live 已在线 · 已直触发通知栏「共享屏幕」"
             }
 
-            if (AnchorLiveNotifListener.liveNotificationActive && AnchorLiveNotifListener.triggerReturnToActiveLive()) {
+            if (AnchorLiveNotifListener.liveNotificationActive && latestLiveOnline && AnchorLiveNotifListener.triggerReturnToActiveLive()) {
                 return true to "已无损切回进行中的 Gemini Live"
             }
 

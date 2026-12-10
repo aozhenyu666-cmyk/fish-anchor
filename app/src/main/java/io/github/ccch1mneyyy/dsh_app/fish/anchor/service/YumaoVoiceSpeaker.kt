@@ -4,6 +4,8 @@ import android.app.KeyguardManager
 import android.content.Context
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -35,6 +37,9 @@ object YumaoVoiceSpeaker {
         val clean = text.trim()
         if (clean.isEmpty()) return
         val app = context.applicationContext ?: context
+        val pm = app.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val km = app.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        if (pm?.isInteractive == false || km?.isKeyguardLocked == true) return
         if (!forceEvenIfQuiet && !YumaoPrefs.voiceBroadcastEnabled(app)) return
         if (!forceEvenIfQuiet && isDeviceSilent(app)) return
 
@@ -96,8 +101,14 @@ object YumaoVoiceSpeaker {
                     it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
             } ?: false
         }.getOrDefault(false)
-        val inCall = am?.mode == AudioManager.MODE_IN_CALL || am?.mode == AudioManager.MODE_IN_COMMUNICATION
+        // Critical V20 fix: Gemini Live uses MODE_IN_COMMUNICATION itself! Only block real carrier calls (MODE_IN_CALL).
+        val inCall = am?.mode == AudioManager.MODE_IN_CALL
         val mediaVolZero = (am?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 1) <= 0
+        val cm = app.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val wifiOk = runCatching {
+            val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
+            caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        }.getOrDefault(true)
 
         val verdict = AcousticLiveBridgeEngine.evaluate(
             AcousticGateInput(
@@ -114,6 +125,9 @@ object YumaoVoiceSpeaker {
                 kind = kind,
                 focusAnchor = focusAnchor.ifBlank { YumaoPrefs.pinnedFocusAnchor12(app) },
                 extraDetail = extraDetail,
+                indoorOnly = YumaoPrefs.acousticIndoorOnly(app),
+                wifiConnected = wifiOk,
+                variantSeed = (now / 1000L).toInt(),
             ),
         )
         if (verdict.allowSpeak) {

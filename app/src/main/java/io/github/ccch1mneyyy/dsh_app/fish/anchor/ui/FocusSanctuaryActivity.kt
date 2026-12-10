@@ -41,6 +41,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.GeminiLiveProbe
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.MicroBlockService
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.RefreezeAlarmReceiver
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.ScreenshotHandoffHelper
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.UsageStatsCollector
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoApiAgent
 import java.util.concurrent.Executors
 import kotlin.math.max
@@ -227,7 +228,10 @@ class FocusSanctuaryActivity : Activity() {
                     val tracks = YumaoPrefs.longHorizonTracks(app)
                     val activeTrack = tracks.firstOrNull { it.id == YumaoPrefs.activeHorizonTrackId(app) } ?: tracks.firstOrNull()
 
-                    val usage = db.summarizeDays(1).firstOrNull()
+                    UsageStatsCollector.refreshAsyncIfStale(app, maxAgeMs = 30_000L)
+                    val usage = db.summarizeDays(3).firstOrNull { it.day == todayKey }
+                    val chState = YumaoPrefs.activeChallengeState(app)
+                    val usageGranted = UsageStatsCollector.hasUsageStatsAccess(app)
                     val real72h = db.listOpenRealTasks(8)
                     val weekRec = YumaoPrefs.weekPlanFor(app, wkKey)
                     val dayJournal = YumaoPrefs.dayJournalFor(app, todayKey)
@@ -392,6 +396,19 @@ class FocusSanctuaryActivity : Activity() {
                             mapOf("code" to it.code, "title" to it.title, "badge" to it.badge)
                         },
                         "dueSpacedRecallId" to (dueRecall?.id.orEmpty()),
+                        "usageStatsGranted" to usageGranted,
+                        "activeChallengeTainted" to (chState?.status == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ChallengeCodeStatus.TAINTED),
+                        "challengeOffenderPkg" to (chState?.taintOffenderPkg.orEmpty()),
+                        "pauseQuiz" to quiz?.let { q ->
+                            val corrIdx = ((q.answer.trim().uppercase().firstOrNull() ?: 'A') - 'A')
+                                .coerceIn(0, (q.options.size - 1).coerceAtLeast(0))
+                            mapOf(
+                                "stem" to q.stem,
+                                "options" to q.options.take(4),
+                                "correctIndex" to corrIdx,
+                                "explain" to q.analysis,
+                            )
+                        },
                         "popupStallSec" to ((now - lastUserInteractionWallMs) / 1000L).toInt().coerceAtLeast(0),
                     )
                     val json = AnchorJson.encode(payload)
@@ -411,29 +428,37 @@ class FocusSanctuaryActivity : Activity() {
     private fun buildSafeDockEntries(app: Context): List<Map<String, String>> {
         val pm = app.packageManager
         val out = mutableListOf<Map<String, String>>()
-        out.add(mapOf("pkg" to "com.google.android.apps.bard", "label" to "Gemini", "tag" to "外脑"))
+        val seen = HashSet<String>()
+        if (pm.getLaunchIntentForPackage("com.google.android.apps.bard") != null) {
+            out.add(mapOf("pkg" to "com.google.android.apps.bard", "label" to "Gemini", "tag" to "外脑"))
+            seen.add("com.google.android.apps.bard")
+        }
         out.add(mapOf("pkg" to app.packageName, "label" to "主驾驶舱", "tag" to "规划"))
-        val studyAndSafe = (YumaoPrefs.studyToolPackages(app) + YumaoPrefs.lifeUtilityPackages(app))
-            .filter { it != app.packageName && it !in ProtectedAppPolicy.GEMINI_PACKAGES }
+        seen.add(app.packageName)
+
+        val candidates = (YumaoPrefs.studyToolPackages(app) + YumaoPrefs.extraSafePackages(app))
+            .filter { it.isNotBlank() && it !in seen && it !in ProtectedAppPolicy.GEMINI_PACKAGES }
             .distinct()
-            .take(6)
-        for (pkg in studyAndSafe) {
+        for (pkg in candidates) {
+            if (out.size >= 7) break
+            // Strictly render ONLY genuinely installed, launchable apps (fixes ghost solar/leo/zhenti buttons!)
+            if (pm.getLaunchIntentForPackage(pkg) == null) continue
             val label = runCatching {
                 val ai = pm.getApplicationInfo(pkg, 0)
-                pm.getApplicationLabel(ai).toString()
-            }.getOrDefault(pkg.substringAfterLast('.'))
+                pm.getApplicationLabel(ai).toString().trim()
+            }.getOrNull().orEmpty()
+            if (label.isBlank()) continue
+            seen.add(pkg)
             out.add(
                 mapOf(
                     "pkg" to pkg,
-                    "label" to label,
-                    "tag" to if (pkg in YumaoPrefs.studyToolPackages(app)) "学习" else "工具",
+                    "label" to label.take(8),
+                    "tag" to "已装白名单",
                 ),
             )
         }
-        if (out.size < 6) {
-            out.add(mapOf("pkg" to "com.android.settings", "label" to "系统设置", "tag" to "权限"))
-        }
-        return out.take(6)
+        out.add(mapOf("pkg" to "__manage_whitelist__", "label" to "+ 管白名单", "tag" to "自选App"))
+        return out.take(8)
     }
 
     inner class SanctuaryBridge {
@@ -988,9 +1013,57 @@ class FocusSanctuaryActivity : Activity() {
         }
 
         @JavascriptInterface
+        fun openUsageAccess() {
+            mainHandler.post {
+                UsageStatsCollector.openUsageAccessSettings(this@FocusSanctuaryActivity)
+            }
+        }
+
+        @JavascriptInterface
+        fun clearTaintedChallenge() {
+            val app = applicationContext ?: this@FocusSanctuaryActivity
+            bgExec.execute {
+                val ch = YumaoPrefs.activeChallengeState(app)
+                if (ch != null) {
+                    YumaoDb.get(app).logDispatchEvent(
+                        channel = "sanctuary_wheel",
+                        target = "污染断点清理 (${ch.taintOffenderPkg})",
+                        outcome = DispatchOutcome.PENALIZED,
+                        durationSec = 0,
+                        bankDeltaMin = 0,
+                        verdictText = "手动清理污染挑战码 ${ch.code} 并重开干净 10m",
+                    )
+                }
+                YumaoPrefs.setActiveChallengeState(app, null)
+                YumaoPrefs.clearEscalationState(app, System.currentTimeMillis())
+                mainHandler.post {
+                    val anchor = YumaoPrefs.pinnedFocusAnchor12(app).ifBlank { "10m 最小起手" }
+                    MicroBlockService.startOrResume(this@FocusSanctuaryActivity, 10, anchor)
+                    Toast.makeText(this@FocusSanctuaryActivity, "已清理污染挑战码并重启干净 10m", Toast.LENGTH_LONG).show()
+                    lastPushedHash = 0
+                    pushStateAsync(shuffle = false)
+                }
+            }
+        }
+
+        @JavascriptInterface
         fun launchSafeApp(pkg: String) {
             mainHandler.post {
                 val target = pkg.trim()
+                if (target == "__manage_whitelist__") {
+                    if (mandatoryTakeover && YumaoPrefs.mandatoryTakeoverPending(this@FocusSanctuaryActivity)) {
+                        Toast.makeText(this@FocusSanctuaryActivity, "请先点圆盘中心开跑 10m 解除接管", Toast.LENGTH_SHORT).show()
+                        return@post
+                    }
+                    startActivity(
+                        Intent(this@FocusSanctuaryActivity, MainActivity::class.java).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                            putExtra(MainActivity.EXTRA_OPEN_SHEET, "whitelist")
+                        },
+                    )
+                    finish()
+                    return@post
+                }
                 if (target.isEmpty() || target == packageName) {
                     returnToCockpit()
                     return@post

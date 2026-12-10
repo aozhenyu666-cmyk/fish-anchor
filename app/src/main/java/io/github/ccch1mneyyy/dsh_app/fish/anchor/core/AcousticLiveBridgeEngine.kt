@@ -1,5 +1,7 @@
 package io.github.ccch1mneyyy.dsh_app.fish.anchor.core
 
+import kotlin.math.abs
+
 enum class AcousticCueKind(val code: String, val label: String) {
     MORNING_NO_PLAN("morning_no_plan", "晨间零计划催办"),
     POPUP_STALL_45S("popup_stall_45s", "弹窗发呆45秒呼救"),
@@ -22,6 +24,9 @@ data class AcousticGateInput(
     val kind: AcousticCueKind,
     val focusAnchor: String = "",
     val extraDetail: String = "",
+    val indoorOnly: Boolean = false,
+    val wifiConnected: Boolean = true,
+    val variantSeed: Int = 0,
 )
 
 data class AcousticVerdict(
@@ -31,9 +36,9 @@ data class AcousticVerdict(
 )
 
 /**
- * V19.0 6-Gate Acoustic Live Bridge:
- * Prevents useless / infinite TTS talk when screen is off, locked, earbuds connected, Live offline, or cooling down.
- * Fires crisp structured directives ONLY when Gemini Live speaker->mic loop can genuinely hear and reply.
+ * V20.0 Contextual Acoustic Live Bridge:
+ * - Fixes the V19 `MODE_IN_COMMUNICATION` false-block bug and supports optional Indoor Wi-Fi gate.
+ * - Uses crisp 3-char AEC wake prefix `"滴，系统播报："` + randomized contextual templates tied to live activity.
  */
 object AcousticLiveBridgeEngine {
     const val GLOBAL_COOLDOWN_MS = 90_000L
@@ -42,6 +47,9 @@ object AcousticLiveBridgeEngine {
     fun evaluate(input: AcousticGateInput): AcousticVerdict {
         if (!input.enabled) {
             return AcousticVerdict(false, "声学桥开关已关闭", "")
+        }
+        if (input.indoorOnly && !input.wifiConnected) {
+            return AcousticVerdict(false, "仅居家 Wi-Fi 防社死开启：外出移动网络暂不出声", "")
         }
         if (!input.screenInteractive) {
             return AcousticVerdict(false, "屏幕已熄灭：禁放防自言自语", "")
@@ -56,7 +64,7 @@ object AcousticLiveBridgeEngine {
             return AcousticVerdict(false, "耳机接入中：声学回环无法到达麦克风", "")
         }
         if (input.inPhoneCall) {
-            return AcousticVerdict(false, "正常语音通话中：禁止抢通道", "")
+            return AcousticVerdict(false, "运营商电话通话中：禁止抢通道", "")
         }
         if (input.mediaVolumeZero) {
             return AcousticVerdict(false, "媒体音量为零：声音发不出", "")
@@ -70,18 +78,38 @@ object AcousticLiveBridgeEngine {
             return AcousticVerdict(false, "同类播报冷却中 (${left}s)", "")
         }
 
-        val cleanAnchor = input.focusAnchor.trim().take(12).ifBlank { "当前任务" }
+        val cleanAnchor = input.focusAnchor.trim().take(14).ifBlank { "当前学习切片" }
+        val cleanExtra = input.extraDetail.trim().take(14)
+        val pick = abs(input.variantSeed) % 2
         val directive = when (input.kind) {
-            AcousticCueKind.MORNING_NO_PLAN ->
-                "小鱼汇报：今日零计划，请用两句话逼他定下第一个十分钟动作。"
-            AcousticCueKind.POPUP_STALL_45S ->
-                "小鱼汇报：他在弹窗前发呆卡住了，请立刻点名叫醒他选第一步。"
-            AcousticCueKind.SLICE_DUE_VERIFY ->
-                "小鱼汇报：十五分钟到点，请立刻追问刚学核心点防敷衍过关。"
-            AcousticCueKind.DRIFT_ESCAPE ->
-                "小鱼汇报：检测到切离专注，请立刻喊他回到${cleanAnchor}。"
-            AcousticCueKind.LIVE_KEEPALIVE ->
-                "小鱼在线汇报：正在做${cleanAnchor}，请保持随行。"
+            AcousticCueKind.MORNING_NO_PLAN -> if (pick == 0) {
+                "滴，系统播报：今日还是零计划空转，请立刻点名逼他定下第一个十分钟动手位置。"
+            } else {
+                "滴，系统播报：他卡在早间零切片，请只用两句话问他手边翻开哪一页，马上开工。"
+            }
+            AcousticCueKind.POPUP_STALL_45S -> if (pick == 0) {
+                "滴，系统播报：小鱼汇报，他在${cleanAnchor}前已经发呆卡住四十五秒，请直接追问卡因拉回对话。"
+            } else {
+                "滴，系统播报：小鱼汇报，弹窗静止不动中，请给他一句最简单十秒动作打破发呆。"
+            }
+            AcousticCueKind.SLICE_DUE_VERIFY -> if (pick == 0) {
+                "滴，系统播报：${cleanAnchor}到点了，请立刻口头抽考他一个刚学的核心公式或错因。"
+            } else {
+                "滴，系统播报：计时结束，别让他直接划走，追问${cleanAnchor}到底产出什么结果。"
+            }
+            AcousticCueKind.DRIFT_ESCAPE -> {
+                val appHint = if (cleanExtra.isNotEmpty()) cleanExtra else "无关娱乐软件"
+                if (pick == 0) {
+                    "滴，系统播报：刚拦截他偷偷切到${appHint}，请直接问他为什么走神，并拉回${cleanAnchor}。"
+                } else {
+                    "滴，系统播报：检测到离开${cleanAnchor}点开${appHint}，请帮他收心回到当前一页。"
+                }
+            }
+            AcousticCueKind.LIVE_KEEPALIVE -> if (pick == 0) {
+                "滴，系统同步：仍在推进${cleanAnchor}，请保持轻声随行不用客套。"
+            } else {
+                "滴，系统同步：他在静默做${cleanAnchor}，可以随机抛一句极短反例确认他在专注。"
+            }
         }
         return AcousticVerdict(true, "6 闸门全绿：外放唤醒 Gemini Live", directive)
     }

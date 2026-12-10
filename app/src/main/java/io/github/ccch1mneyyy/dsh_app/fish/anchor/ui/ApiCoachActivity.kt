@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import android.os.Handler
@@ -75,6 +76,30 @@ class ApiCoachActivity : Activity() {
             loadUrl("file:///android_asset/aicoach/index.html")
         }
         setContentView(webView)
+        handleIncomingMistakeCritique(intent)
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingMistakeCritique(intent)
+    }
+
+    private fun handleIncomingMistakeCritique(incoming: Intent?) {
+        val prompt = incoming?.getStringExtra(EXTRA_MISTAKE_CRITIQUE_PROMPT)?.trim().orEmpty()
+        if (prompt.isEmpty()) return
+        incoming?.removeExtra(EXTRA_MISTAKE_CRITIQUE_PROMPT)
+        val app = applicationContext ?: this
+        bgExec.execute {
+            runCatching {
+                YumaoDb.get(app).appendChatMessage(
+                    role = "assistant",
+                    content = prompt,
+                    moodTag = "错题深度追问",
+                )
+            }
+            pushStateAsync()
+        }
     }
 
     override fun onResume() {
@@ -126,6 +151,8 @@ class ApiCoachActivity : Activity() {
                     "visionBaseUrl" to YumaoPrefs.apiVisionBaseUrl(app),
                     "visionKeyMask" to if (vKey.isNotBlank()) TelemetryBlackboxEngine.maskToken(vKey) else "",
                     "visionModel" to YumaoPrefs.apiVisionModel(app),
+                    "temperature" to YumaoPrefs.apiTemperature(app),
+                    "maxContextMsgs" to YumaoPrefs.apiMaxContextMsgs(app),
                     "probeOk" to (YumaoApiAgent.lastApiProbeLatencyMs != null),
                     "probeNote" to YumaoApiAgent.lastApiProbeNote,
                     "sending" to sending,
@@ -260,6 +287,19 @@ class ApiCoachActivity : Activity() {
         }
 
         @JavascriptInterface
+        fun saveModelParams(tempStr: String, maxCtx: Int) {
+            val app = applicationContext ?: this@ApiCoachActivity
+            val temp = (tempStr.toFloatOrNull() ?: 0.65f).coerceIn(0.0f, 1.5f)
+            val ctxLimit = maxCtx.coerceIn(4, 32)
+            YumaoPrefs.setApiTemperature(app, temp)
+            YumaoPrefs.setApiMaxContextMsgs(app, ctxLimit)
+            main.post {
+                Toast.makeText(this@ApiCoachActivity, "✓ 模型参数已保存：temp=${"%.2f".format(temp)} · ctx=${ctxLimit}条", Toast.LENGTH_SHORT).show()
+                pushStateAsync()
+            }
+        }
+
+        @JavascriptInterface
         fun fetchModelsNow(baseUrl: String, apiKey: String) {
             val app = applicationContext ?: this@ApiCoachActivity
             val effectiveKey = apiKey.trim().ifBlank { YumaoPrefs.apiKey(app) }
@@ -368,5 +408,9 @@ class ApiCoachActivity : Activity() {
                 GeminiLiveProbe.dispatchToGeminiViaRouter(this@ApiCoachActivity, ContextRouterKind.SCHEDULE_DISPATCH)
             }
         }
+    }
+
+    companion object {
+        const val EXTRA_MISTAKE_CRITIQUE_PROMPT = "mistake_critique_prompt"
     }
 }

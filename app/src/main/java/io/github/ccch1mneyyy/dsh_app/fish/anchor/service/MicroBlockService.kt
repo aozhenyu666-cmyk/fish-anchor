@@ -44,6 +44,11 @@ class MicroBlockService : Service() {
                 val reward = if (dur >= 40) BreakBankPolicy.REWARD_SESSION_45_MIN else BreakBankPolicy.REWARD_MICRO_15_20_MIN
                 val newBal = YumaoPrefs.addBreakBankMinutes(this@MicroBlockService, reward)
                 RefreezeAlarmReceiver.triggerGentleChimeAndVibrate(this@MicroBlockService)
+                YumaoVoiceSpeaker.speakAcousticToGeminiLive(
+                    this@MicroBlockService,
+                    io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AcousticCueKind.SLICE_DUE_VERIFY,
+                    label,
+                )
                 val db = YumaoDb.get(this@MicroBlockService)
                 db.logDispatchEvent(
                     channel = "focus_lock",
