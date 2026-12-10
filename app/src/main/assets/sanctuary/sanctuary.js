@@ -42,6 +42,7 @@
       { code: 'four_bucket_result', label: '四栏实测结果' },
       { code: 'day_journal_result', label: '复盘与精力打分' },
       { code: 'gemini_harvest_exec', label: '外脑收割直执' },
+      { code: 'gemini_plan_cobuild', label: '强制共建计划' },
       { code: 'one_thought_harvest', label: '碎碎念与72h' },
       { code: 'one_quiz_spark', label: '一题破冰' },
       { code: 'gemini_live_bridge', label: 'Live 伴航点火' },
@@ -330,6 +331,21 @@
       return;
     }
 
+    if (kind === 'gemini_plan_cobuild') {
+      box.classList.remove('hidden');
+      var skills = Array.isArray(state.geminiSkills) ? state.geminiSkills : [
+        { code: 'plan_cobuild', title: '共建今日 3 块 10m 计划', badge: '计划护航' },
+        { code: 'strict_verifier', title: '严苛冷面验收裁判', badge: '严苛验收' },
+        { code: 'anti_stall_coach', title: '发呆破冰 10 秒起手', badge: '破冰起手' },
+        { code: 'social_risk_radar', title: '72h 社会事务排雷', badge: '现实排雷' },
+      ];
+      box.innerHTML = skills.map(function (sk) {
+        return '<div class="mini-row-card"><div class="mini-row-title">[' + escapeHtml(sk.badge || '') + '] ' + escapeHtml(sk.title || '') + '</div>' +
+          '<button type="button" class="mini-pill-btn primary" onclick="onSendGeminiSkill(\'' + escapeHtml(sk.code) + '\')">注入Gemini</button></div>';
+      }).join('');
+      return;
+    }
+
     box.classList.add('hidden');
     box.innerHTML = '';
   }
@@ -366,6 +382,23 @@
       }
     }
 
+    var stallBanner = document.getElementById('stallBanner');
+    var stallTitle = document.getElementById('stallTitle');
+    var stallReason = document.getElementById('stallReason');
+    if (stallBanner && stallTitle && stallReason) {
+      var stSec = state.popupStallSec || 0;
+      if (stSec >= 45 && state.microBlockRemainingSec <= 0) {
+        stallBanner.classList.remove('hidden');
+        stallTitle.textContent = stSec >= 90
+          ? ('已卡死静止 ' + stSec + ' 秒 · 震动催办激活')
+          : ('弹窗静止 ' + stSec + ' 秒 · 声学桥呼唤外脑介入');
+        stallReason.textContent = stSec >= 90
+          ? '立刻点下方「10m 起手 / 一键生成 3 块计划」，或贴一下桌面 NFC 打卡消除静音僵持！'
+          : '若 Gemini Live 在线且未插耳机，语锚已语音播报请外脑点名叫醒你。';
+      } else {
+        stallBanner.classList.add('hidden');
+      }
+    }
     var anchorEl = document.getElementById('focusAnchorLabel');
     if (anchorEl) anchorEl.textContent = state.focusAnchor12 || '此刻焦点';
 
@@ -404,7 +437,11 @@
       badgeEl.style.background = card.colorHex || '#2F5AF6';
     }
     if (titleEl) titleEl.textContent = card.title || '';
-    if (subEl) subEl.textContent = card.subtitle || '';
+    if (subEl) {
+      subEl.textContent = card.subtitle || '';
+      if (card.kind === 'one_quiz_spark') subEl.classList.add('quiz-scroll');
+      else subEl.classList.remove('quiz-scroll');
+    }
     if (btnEl) btnEl.textContent = card.primaryActionLabel || ('转动开跑 ' + state.selectedMinutes + 'm');
 
     var quizBox = document.getElementById('quizBox');
@@ -468,9 +505,21 @@
     scheduleDraw();
   }
 
+  window.onSendGeminiSkill = function (code) {
+    if (bridge() && bridge().sendGeminiSkill) bridge().sendGeminiSkill(code);
+  };
   window.onQuickAddBrick = function (brickId) {
+    if (bridge() && bridge().notifyUserInteraction) bridge().notifyUserInteraction();
     if (bridge() && bridge().quickAddBrick) bridge().quickAddBrick(brickId);
   };
+  if (typeof document !== 'undefined' && document.addEventListener) {
+    document.addEventListener('touchstart', function () {
+      if (bridge() && bridge().notifyUserInteraction) bridge().notifyUserInteraction();
+    });
+    document.addEventListener('click', function () {
+      if (bridge() && bridge().notifyUserInteraction) bridge().notifyUserInteraction();
+    });
+  }
   window.onQuickStartSlice = function (sliceId) {
     if (bridge() && bridge().quickStartSlice) bridge().quickStartSlice(sliceId);
   };

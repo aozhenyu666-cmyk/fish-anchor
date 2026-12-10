@@ -226,6 +226,9 @@ class MainActivity : Activity() {
         }
 
         pushStateToWebView(force = true)
+        UsageStatsCollector.refreshAsyncIfStale(this, maxAgeMs = 30_000L) {
+            main.post { pushStateToWebView(force = true) }
+        }
         TelemetryBlackbox.pushTodayToGitHubAsync(this, force = false)
         main.removeCallbacks(telemetryTicker)
         main.postDelayed(telemetryTicker, 2_500L)
@@ -303,7 +306,8 @@ class MainActivity : Activity() {
         AnchorA11yService.latestLiveYieldReason = eval.yieldReason
 
         val db = YumaoDb.get(this)
-        val usage = db.summarizeDays(1).firstOrNull()
+        val todayRealKey = YumaoDb.todayKey(now)
+        val usage = db.summarizeDays(3).firstOrNull { it.day == todayRealKey }
         val (vTotal, _, _) = db.countTodayVerificationUnits()
         val camp = db.activeCampaign()
         val anchor12 = YumaoPrefs.pinnedFocusAnchor12(this)
@@ -499,21 +503,37 @@ class MainActivity : Activity() {
             todayGeminiTextUsedSec = YumaoPrefs.todayGeminiTextUsedSec(this),
         )
         val hStudy = usage?.hourlyStudyMin ?: List(24) { 0 }
+        val hAi = usage?.hourlyAiMin ?: List(24) { 0 }
         val hGrey = usage?.hourlyGreyMin ?: List(24) { 0 }
+        val hEnt = usage?.hourlyEntMin ?: List(24) { 0 }
         val hTotal = usage?.hourlyTotalMin ?: List(24) { 0 }
         val hourly24h = (0..23).map { hr ->
-            val st = hStudy.getOrElse(hr) { 0 }
+            val stCombined = hStudy.getOrElse(hr) { 0 }
+            val ai = hAi.getOrElse(hr) { 0 }
+            val st = (stCombined - ai).coerceAtLeast(0)
             val gr = hGrey.getOrElse(hr) { 0 }
-            val tot = hTotal.getOrElse(hr) { 0 }
-            val rem = (tot - st - gr).coerceAtLeast(0)
+            val en = hEnt.getOrElse(hr) { 0 }
+            val rawTot = hTotal.getOrElse(hr) { 0 }
+            val tot = maxOf(rawTot, st + ai + gr + en)
+            val rem = (tot - st - ai - gr - en).coerceAtLeast(0)
             linkedMapOf(
                 "h" to hr,
                 "study" to st,
+                "ai" to ai,
                 "grey" to gr,
+                "ent" to en,
                 "other" to rem,
                 "total" to tot,
             )
         }
+        val todayTopApps = usage?.topApps?.take(8)?.map { appRow ->
+            linkedMapOf(
+                "pkg" to appRow.pkg,
+                "label" to appRow.appLabel,
+                "min" to appRow.foregroundMin,
+                "bucket" to appRow.bucket.label,
+            )
+        }.orEmpty()
         val compiledBundle = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DeepSeekCounselEngine.decodeCompiledHarvest(
             YumaoPrefs.lastCompiledHarvestJson(this),
         )
@@ -646,9 +666,14 @@ class MainActivity : Activity() {
             "progressiveFrictionEnabled" to YumaoPrefs.progressiveFrictionEnabled(this),
             "frictionBaseTapCount" to YumaoPrefs.frictionBaseTapCount(this),
             "sanctuaryLauncherEnabled" to YumaoPrefs.sanctuaryLauncherAliasEnabled(this),
+            "acousticBridgeEnabled" to YumaoPrefs.acousticBridgeEnabled(this),
+            "geminiSkills" to io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiSkillKind.entries.map {
+                linkedMapOf("code" to it.code, "title" to it.title, "badge" to it.badge, "summary" to it.summary)
+            },
             "capsuleEnabled" to YumaoPrefs.floatingCapsuleEnabled(this),
             "blacklistApps" to blacklistAppsMeta,
             "hourly24h" to hourly24h,
+            "todayTopApps" to todayTopApps,
             "liveTextQuota" to linkedMapOf(
                 "earnedMin" to (textQuota.earnedTextSec / 60),
                 "usedMin" to (textQuota.todayGeminiTextUsedSec / 60),
@@ -1768,6 +1793,84 @@ class MainActivity : Activity() {
                 main.post {
                     Toast.makeText(this@MainActivity, (if (ok) "✓ " else "✗ ") + msg, Toast.LENGTH_LONG).show()
                     pushStateToWebView(force = true)
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun setAcousticBridgeEnabled(enabledStr: String) {
+            main.post {
+                val en = enabledStr == "true" || enabledStr == "1"
+                YumaoPrefs.setAcousticBridgeEnabled(this@MainActivity, en)
+                Toast.makeText(this@MainActivity, if (en) "已开启声学桥（仅亮屏且无耳机且 Live 在线时）" else "已关闭声学外放唤醒", Toast.LENGTH_SHORT).show()
+                pushStateToWebView(force = true)
+            }
+        }
+
+        @JavascriptInterface
+        fun drillAcousticBridge() {
+            val res = io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoVoiceSpeaker.speakAcousticToGeminiLive(
+                this@MainActivity,
+                io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AcousticCueKind.SLICE_DUE_VERIFY,
+            )
+            main.post {
+                Toast.makeText(
+                    this@MainActivity,
+                    if (res.allowSpeak) "✓ 已触发声学桥：${res.spokenDirective}" else "闸门拦截：${res.skipReason}",
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
+        }
+
+        @JavascriptInterface
+        fun sendGeminiSkill(skillCode: String) {
+            uiJsonExec.execute {
+                runCatching {
+                    val today = YumaoDb.todayKey()
+                    val db = YumaoDb.get(this@MainActivity)
+                    val usage = db.summarizeDays(3).firstOrNull { it.day == today }
+                    val openCount = db.listTodaySlices(today).count { it.status != "done" }
+                    val urgent = db.listOpenRealTasks(1).firstOrNull()?.title.orEmpty()
+                    val anchor = YumaoPrefs.pinnedFocusAnchor12(this@MainActivity)
+                    val kind = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiSkillKind.fromCode(skillCode)
+                    val packet = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiSkillFirmware.buildSkillPrompt(
+                        kind = kind,
+                        focusAnchor12 = anchor,
+                        studyMinToday = usage?.studyMin ?: 0,
+                        openSlicesCount = openCount,
+                        urgentRealTaskTitle = urgent,
+                    )
+                    TelemetryBlackbox.recordEvent(this@MainActivity, "gemini_skill_${kind.code}")
+                    main.post {
+                        YumaoPrefs.armTextBriefGraceWindow(this@MainActivity, 90)
+                        val (_, msg) = GeminiLiveProbe.copyContextAndLaunchGemini(this@MainActivity, extraScenario = packet)
+                        Toast.makeText(this@MainActivity, "已装载「${kind.badge}」Skill 并跳转 Gemini：$msg", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun quickBootstrap3Slices() {
+            uiJsonExec.execute {
+                runCatching {
+                    val db = YumaoDb.get(this@MainActivity)
+                    val today = YumaoDb.todayKey()
+                    var q = db.listPlanSlices(today)
+                    if (q.none { it.status != "done" }) {
+                        for (bk in LegoBlockSchedulerEngine.DEFAULT_BRICKS.take(3)) {
+                            q = LegoBlockSchedulerEngine.appendBrickToQueue(q, bk, today)
+                        }
+                        db.replaceTodaySlices(q, today)
+                    }
+                    val firstOpen = q.firstOrNull { it.status != "done" }
+                    val targetTitle = firstOpen?.title ?: "10m 最小起手"
+                    YumaoPrefs.setPinnedFocusAnchor12(this@MainActivity, targetTitle.take(12))
+                    main.post {
+                        MicroBlockService.startOrResume(this@MainActivity, 10, targetTitle)
+                        Toast.makeText(this@MainActivity, "✓ 已生成 3 块 10m 起手计划并开跑第 1 块", Toast.LENGTH_SHORT).show()
+                        pushStateToWebView(force = true)
+                    }
                 }
             }
         }

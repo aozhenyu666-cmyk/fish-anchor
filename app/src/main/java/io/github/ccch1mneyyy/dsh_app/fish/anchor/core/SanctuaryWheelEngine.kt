@@ -28,6 +28,7 @@ enum class SanctuaryCardKind(
     FOUR_BUCKET_RESULT("four_bucket_result", "四栏实测结果", "#141923"),
     DAY_JOURNAL_RESULT("day_journal_result", "复盘与精力打分", "#5B21B6"),
     GEMINI_HARVEST_EXEC("gemini_harvest_exec", "外脑收割直执", "#0F766E"),
+    GEMINI_PLAN_COBUILD("gemini_plan_cobuild", "强制共建计划", "#2F5AF6"),
 }
 
 data class SanctuarySpotlightCard(
@@ -207,6 +208,21 @@ object SanctuaryWheelEngine {
             )
         }
 
+        list.add(
+            SanctuarySpotlightCard(
+                kind = SanctuaryCardKind.GEMINI_PLAN_COBUILD,
+                title = if (ctx.openSliceCount == 0) "今日零积木 · 强制唤起 Gemini 共建计划" else "注入 Gemini Skill 固件 · 深化当前计划",
+                subtitle = if (ctx.openSliceCount == 0) {
+                    "不自己硬扛列清单！一键把今日上下文 + 计划 Skill 塞给 Gemini，30 秒吐出前 3 块 10m 动作；或点下方「1 秒生成 3 块起手」。"
+                } else {
+                    "当前还剩 ${ctx.openSliceCount} 块待跑切片。可一键给 Gemini 挂载严苛验收 / 72h 排雷 / 破冰 Skill 固件。"
+                },
+                primaryActionLabel = "1 秒先生成 3 块 10m 破冰计划",
+                suggestedMinutes = 10,
+                requiresTyping = false,
+            ),
+        )
+
         if (hasQuiz) {
             list.add(
                 SanctuarySpotlightCard(
@@ -240,9 +256,18 @@ object SanctuaryWheelEngine {
         val recentSet = ctx.recentCardCodes.takeLast(2).toSet()
         val freshPool = candidates.filterNot { it.kind.code in recentSet }.ifEmpty { candidates }
 
+        if (ctx.openSliceCount == 0 &&
+            ctx.todayCompletedSlices == 0 &&
+            !ctx.hasPendingHarvestOrCompiled &&
+            SanctuaryCardKind.GEMINI_PLAN_COBUILD.code !in recentSet
+        ) {
+            freshPool.firstOrNull { it.kind == SanctuaryCardKind.GEMINI_PLAN_COBUILD }?.let { return it }
+        }
+
         val weighted = buildList {
             for (card in freshPool) {
                 val weight = when {
+                    ctx.openSliceCount == 0 && ctx.todayCompletedSlices == 0 && card.kind == SanctuaryCardKind.GEMINI_PLAN_COBUILD -> 6
                     ctx.hasPendingHarvestOrCompiled && card.kind == SanctuaryCardKind.GEMINI_HARVEST_EXEC -> 4
                     ctx.escalationStage >= 1 && card.kind == SanctuaryCardKind.LOW_RESISTANCE_RESET -> 3
                     ctx.escalationStage >= 1 && card.kind == SanctuaryCardKind.ONE_QUIZ_SPARK -> 2

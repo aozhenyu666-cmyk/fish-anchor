@@ -1,11 +1,18 @@
 package io.github.ccch1mneyyy.dsh_app.fish.anchor.service
 
+import android.app.KeyguardManager
 import android.content.Context
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.speech.tts.TextToSpeech
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AcousticCueKind
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AcousticGateInput
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AcousticLiveBridgeEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AcousticVerdict
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
 import java.util.Locale
 
@@ -65,6 +72,58 @@ object YumaoVoiceSpeaker {
                 }
             }
         }
+    }
+
+    fun speakAcousticToGeminiLive(
+        context: Context,
+        kind: AcousticCueKind,
+        focusAnchor: String = "",
+        extraDetail: String = "",
+    ): AcousticVerdict {
+        val app = context.applicationContext ?: context
+        val now = System.currentTimeMillis()
+        val pm = app.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val km = app.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        val am = app.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+
+        val screenInteractive = pm?.isInteractive ?: true
+        val keyguardLocked = km?.isKeyguardLocked ?: false
+        val headsetConnected = runCatching {
+            am?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)?.any {
+                it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                    it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                    it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                    it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
+            } ?: false
+        }.getOrDefault(false)
+        val inCall = am?.mode == AudioManager.MODE_IN_CALL || am?.mode == AudioManager.MODE_IN_COMMUNICATION
+        val mediaVolZero = (am?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 1) <= 0
+
+        val verdict = AcousticLiveBridgeEngine.evaluate(
+            AcousticGateInput(
+                enabled = YumaoPrefs.acousticBridgeEnabled(app),
+                screenInteractive = screenInteractive,
+                keyguardLocked = keyguardLocked,
+                liveHardwareOnline = AnchorA11yService.latestLiveOnline,
+                headsetConnected = headsetConnected,
+                inPhoneCall = inCall,
+                mediaVolumeZero = mediaVolZero,
+                nowMs = now,
+                lastGlobalSpeakMs = YumaoPrefs.lastAcousticGlobalSpeakWallMs(app),
+                lastSameKindSpeakMs = YumaoPrefs.lastAcousticKindSpeakWallMs(app, kind.code),
+                kind = kind,
+                focusAnchor = focusAnchor.ifBlank { YumaoPrefs.pinnedFocusAnchor12(app) },
+                extraDetail = extraDetail,
+            ),
+        )
+        if (verdict.allowSpeak) {
+            YumaoPrefs.recordAcousticSpeakTimestamp(app, kind.code, now)
+            TelemetryBlackbox.recordEvent(app, "acoustic_bridge_${kind.code}")
+            speak(app, verdict.spokenDirective, forceEvenIfQuiet = true)
+        } else {
+            TelemetryBlackbox.recordEvent(app, "acoustic_bridge_blocked")
+        }
+        return verdict
     }
 
     fun stop() {

@@ -1773,4 +1773,24 @@ object YumaoPrefs {
     fun setLastTelemetryPushStatus(context: Context, status: String) {
         prefs(context).edit().putString("v181_telemetry_last_status", status).apply()
     }
+
+    fun acousticBridgeEnabled(context: Context): Boolean =
+        prefs(context).getBoolean("v19_acoustic_bridge_enabled", true)
+
+    fun setAcousticBridgeEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean("v19_acoustic_bridge_enabled", enabled).apply()
+    }
+
+    fun lastAcousticGlobalSpeakWallMs(context: Context): Long =
+        prefs(context).getLong("v19_acoustic_last_global_ms", 0L)
+
+    fun lastAcousticKindSpeakWallMs(context: Context, kindCode: String): Long =
+        prefs(context).getLong("v19_acoustic_last_kind_${kindCode.trim()}", 0L)
+
+    fun recordAcousticSpeakTimestamp(context: Context, kindCode: String, nowMs: Long = System.currentTimeMillis()) {
+        prefs(context).edit()
+            .putLong("v19_acoustic_last_global_ms", nowMs)
+            .putLong("v19_acoustic_last_kind_${kindCode.trim()}", nowMs)
+            .apply()
+    }
 }

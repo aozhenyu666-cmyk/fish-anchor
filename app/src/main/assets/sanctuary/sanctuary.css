@@ -281,15 +281,34 @@ html, body {
   gap: 7px;
 }
 
+.card-subtitle.quiz-scroll {
+  max-height: 200px;
+  overflow-y: auto;
+  background: #F6F8FC;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 10px 12px;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--ink);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
 .quiz-choice {
   text-align: left;
   border: 1px solid var(--line);
   background: var(--card-soft);
   color: var(--ink);
   border-radius: 12px;
-  padding: 9px 12px;
-  font-size: 13px;
+  padding: 10px 12px;
+  font-size: 13.5px;
+  line-height: 1.52;
   font-weight: 600;
+  white-space: normal;
+  word-break: break-word;
+  width: 100%;
+  display: block;
 }
 
 .quiz-choice.correct {

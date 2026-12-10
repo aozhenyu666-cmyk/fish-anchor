@@ -60,6 +60,8 @@ data class DailyUsageSummary(
     val hourlyStudyMin: List<Int> = List(24) { 0 },
     val hourlyGreyMin: List<Int> = List(24) { 0 },
     val hourlyTotalMin: List<Int> = List(24) { 0 },
+    val hourlyAiMin: List<Int> = List(24) { 0 },
+    val hourlyEntMin: List<Int> = List(24) { 0 },
 ) {
     val effectiveGreyZoneMin: Int
         get() = (rawGreyZoneMin - exemptedWorkdayGreyMin).coerceAtLeast(0)
@@ -135,7 +137,9 @@ object UsageModels {
         var studyChainEnd = 0L
         var longestStudyChainMs = 0L
         val hourlyStudySec = LongArray(24)
+        val hourlyAiSec = LongArray(24)
         val hourlyGreySec = LongArray(24)
+        val hourlyEntSec = LongArray(24)
         val hourlyTotalSec = LongArray(24)
         val tz = TimeZone.getTimeZone("Asia/Shanghai")
 
@@ -151,10 +155,15 @@ object UsageModels {
                 val segEnd = minOf(e, nextHourStart)
                 val segSec = ((segEnd - cursor) / 1000L).coerceAtLeast(0L)
                 hourlyTotalSec[hr] += segSec
-                if (bucket == UsageBucket.L1_STUDY || bucket == UsageBucket.L2_AI) {
-                    hourlyStudySec[hr] += segSec
-                } else if (bucket == UsageBucket.L35_GREY_ZONE) {
-                    hourlyGreySec[hr] += segSec
+                when (bucket) {
+                    UsageBucket.L1_STUDY -> hourlyStudySec[hr] += segSec
+                    UsageBucket.L2_AI -> {
+                        hourlyStudySec[hr] += segSec
+                        hourlyAiSec[hr] += segSec
+                    }
+                    UsageBucket.L35_GREY_ZONE -> hourlyGreySec[hr] += segSec
+                    UsageBucket.L4_ENTERTAINMENT -> hourlyEntSec[hr] += segSec
+                    UsageBucket.OTHER -> Unit
                 }
                 cursor = segEnd.coerceAtLeast(cursor + 1_000L)
             }
@@ -297,6 +306,8 @@ object UsageModels {
             hourlyStudyMin = hourlyStudySec.map { (it / 60L).toInt() },
             hourlyGreyMin = hourlyGreySec.map { (it / 60L).toInt() },
             hourlyTotalMin = hourlyTotalSec.map { (it / 60L).toInt() },
+            hourlyAiMin = hourlyAiSec.map { (it / 60L).toInt() },
+            hourlyEntMin = hourlyEntSec.map { (it / 60L).toInt() },
         )
     }
 

@@ -72,10 +72,36 @@ class FocusSanctuaryActivity : Activity() {
     @Volatile private var currentQuiz: OfflineSeedBank.SeedQuestion? = null
     @Volatile private var lastPushedHash = 0
     @Volatile private var lastTelemetryExposedCode = ""
+    @Volatile private var lastUserInteractionWallMs = System.currentTimeMillis()
+    @Volatile private var acoustic45FiredThisStall = false
+    @Volatile private var haptic90FiredThisStall = false
 
     private val tickerRunnable = object : Runnable {
         override fun run() {
             if (isShowing) {
+                val now = System.currentTimeMillis()
+                val app = applicationContext ?: this@FocusSanctuaryActivity
+                val microRunning = YumaoPrefs.microBlockEndWallMs(app) > now
+                if (!microRunning) {
+                    val stallSec = ((now - lastUserInteractionWallMs) / 1000L).toInt().coerceAtLeast(0)
+                    if (stallSec >= 45 && !acoustic45FiredThisStall) {
+                        acoustic45FiredThisStall = true
+                        val noPlan = runCatching { YumaoDb.get(app).listTodaySlices().none { it.status != "done" } }.getOrDefault(false)
+                        val cue = if (noPlan) {
+                            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AcousticCueKind.MORNING_NO_PLAN
+                        } else {
+                            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AcousticCueKind.POPUP_STALL_45S
+                        }
+                        io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoVoiceSpeaker.speakAcousticToGeminiLive(app, cue)
+                    }
+                    if (stallSec >= 90 && !haptic90FiredThisStall) {
+                        haptic90FiredThisStall = true
+                        runCatching {
+                            val vib = getSystemService(Context.VIBRATOR_SERVICE) as? android.os.Vibrator
+                            vib?.vibrate(android.os.VibrationEffect.createOneShot(260L, android.os.VibrationEffect.DEFAULT_AMPLITUDE))
+                        }
+                    }
+                }
                 pushStateAsync(shuffle = false)
                 mainHandler.postDelayed(this, 1_500L)
             }
@@ -138,11 +164,17 @@ class FocusSanctuaryActivity : Activity() {
         takeoverReason = src.getStringExtra(EXTRA_REASON).orEmpty()
         blockedPkg = src.getStringExtra(EXTRA_BLOCKED_PKG).orEmpty()
         forcedCardCode = src.getStringExtra(EXTRA_FORCE_CARD_CODE).orEmpty().trim()
+        lastUserInteractionWallMs = System.currentTimeMillis()
+        acoustic45FiredThisStall = false
+        haptic90FiredThisStall = false
     }
 
     override fun onResume() {
         super.onResume()
         isShowing = true
+        lastUserInteractionWallMs = System.currentTimeMillis()
+        acoustic45FiredThisStall = false
+        haptic90FiredThisStall = false
         AnchorA11yService.sanctuaryResumed = true
         WindowOverlayGuard.dismissGuardLockOverlays()
         mainHandler.removeCallbacks(tickerRunnable)
@@ -350,6 +382,10 @@ class FocusSanctuaryActivity : Activity() {
                         "moduleKinds" to SanctuaryCardKind.entries.map {
                             mapOf("code" to it.code, "label" to it.badge)
                         },
+                        "geminiSkills" to io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiSkillKind.entries.map {
+                            mapOf("code" to it.code, "title" to it.title, "badge" to it.badge)
+                        },
+                        "popupStallSec" to ((now - lastUserInteractionWallMs) / 1000L).toInt().coerceAtLeast(0),
                     )
                     val json = AnchorJson.encode(payload)
                     val h = json.hashCode()
@@ -431,7 +467,45 @@ class FocusSanctuaryActivity : Activity() {
         }
 
         @JavascriptInterface
+        fun notifyUserInteraction() {
+            lastUserInteractionWallMs = System.currentTimeMillis()
+            acoustic45FiredThisStall = false
+            haptic90FiredThisStall = false
+        }
+
+        @JavascriptInterface
+        fun sendGeminiSkill(skillCode: String) {
+            notifyUserInteraction()
+            val app = applicationContext ?: this@FocusSanctuaryActivity
+            bgExec.execute {
+                runCatching {
+                    val db = YumaoDb.get(app)
+                    val today = YumaoDb.todayKey()
+                    val usage = db.summarizeDays(3).firstOrNull { it.day == today }
+                    val openCount = db.listTodaySlices(today).count { it.status != "done" }
+                    val urgent = db.listOpenRealTasks(1).firstOrNull()?.title.orEmpty()
+                    val anchor = YumaoPrefs.pinnedFocusAnchor12(app)
+                    val kind = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiSkillKind.fromCode(skillCode)
+                    val packet = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiSkillFirmware.buildSkillPrompt(
+                        kind = kind,
+                        focusAnchor12 = anchor,
+                        studyMinToday = usage?.studyMin ?: 0,
+                        openSlicesCount = openCount,
+                        urgentRealTaskTitle = urgent,
+                    )
+                    io.github.ccch1mneyyy.dsh_app.fish.anchor.service.TelemetryBlackbox.recordEvent(app, "gemini_skill_${kind.code}")
+                    mainHandler.post {
+                        YumaoPrefs.armTextBriefGraceWindow(app, 90)
+                        val (_, msg) = GeminiLiveProbe.copyContextAndLaunchGemini(app, extraScenario = packet)
+                        Toast.makeText(this@FocusSanctuaryActivity, "已注入「${kind.badge}」Skill 并跳转 Gemini：$msg", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }
+
+        @JavascriptInterface
         fun shuffleCard() {
+            notifyUserInteraction()
             forcedCardCode = ""
             lastPushedHash = 0
             pushStateAsync(shuffle = true)
@@ -709,6 +783,35 @@ class FocusSanctuaryActivity : Activity() {
             }
             if (kindCode == SanctuaryCardKind.GEMINI_HARVEST_EXEC.code) {
                 applyHarvestQuick()
+                return
+            }
+            if (kindCode == SanctuaryCardKind.GEMINI_PLAN_COBUILD.code) {
+                notifyUserInteraction()
+                bgExec.execute {
+                    runCatching {
+                        val db = YumaoDb.get(app)
+                        val today = YumaoDb.todayKey()
+                        var q = db.listPlanSlices(today)
+                        if (q.none { it.status != "done" }) {
+                            val defaults = LegoBlockSchedulerEngine.DEFAULT_BRICKS.take(3)
+                            for (bk in defaults) {
+                                q = LegoBlockSchedulerEngine.appendBrickToQueue(q, bk, today)
+                            }
+                            db.replaceTodaySlices(q, today)
+                        }
+                        val firstOpen = q.firstOrNull { it.status != "done" }
+                        val targetTitle = firstOpen?.title ?: YumaoPrefs.pinnedFocusAnchor12(app).ifBlank { "10m 最小起手" }
+                        YumaoPrefs.setPinnedFocusAnchor12(app, targetTitle.take(12))
+                        YumaoPrefs.setMandatoryTakeoverPending(app, false)
+                        YumaoPrefs.clearEscalationState(app, System.currentTimeMillis())
+                        mainHandler.post {
+                            MicroBlockService.startOrResume(this@FocusSanctuaryActivity, 10, targetTitle)
+                            Toast.makeText(this@FocusSanctuaryActivity, "已一键生成今日 3 块破冰计划并启动第 1 块：${targetTitle.take(12)}", Toast.LENGTH_SHORT).show()
+                            lastPushedHash = 0
+                            pushStateAsync(shuffle = false)
+                        }
+                    }
+                }
                 return
             }
             val cleanMin = minutes.coerceIn(5, 30)

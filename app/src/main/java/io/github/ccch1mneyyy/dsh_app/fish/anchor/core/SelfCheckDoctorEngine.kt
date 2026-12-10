@@ -81,13 +81,13 @@ object SelfCheckDoctorEngine {
         val tsLabel = fmt.format(Date(s.nowWallMs))
 
         // 1. Version & Build Identity
-        val vOk = s.versionName.startsWith("18.") || s.versionName.startsWith("13.")
+        val vOk = s.versionName.startsWith("19.") || s.versionName.startsWith("18.") || s.versionName.startsWith("13.")
         items += SelfCheckItem(
             id = "version",
             title = "1. 版本与构建身份",
             severity = if (vOk) CheckSeverity.PASS else CheckSeverity.WARN,
             summary = "当前运行 ${s.versionName} (code=${s.versionCode})",
-            fixHint = if (vOk) "" else "请前往 GitHub Latest 获取最新 v18.0.0 APK。",
+            fixHint = if (vOk) "" else "请前往 GitHub Latest 获取最新 v19.0.0 APK。",
         )
 
         // 2. Clock / DayPhase / Why Lock IS or IS NOT active right now

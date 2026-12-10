@@ -80,6 +80,7 @@ class AnchorA11yService : AccessibilityService() {
             val interactive = pm?.isInteractive ?: true
             lastWatchdogTickMs = System.currentTimeMillis()
             if (!interactive) {
+                TelemetryBlackbox.recordScreenOff()
                 main.postDelayed(this, 5_000L)
                 return
             }
@@ -423,9 +424,9 @@ class AnchorA11yService : AccessibilityService() {
                 return
             }
             io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UnifiedPolicyAction.SANCTUARY_LIVE_PULLBACK -> {
-                TelemetryBlackbox.recordEvent(app, "policy_live_pullback")
                 if (nowWall - lastGateLaunchWallMs >= 1_600L && !io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.isShowing) {
                     lastGateLaunchWallMs = nowWall
+                    TelemetryBlackbox.recordEvent(app, "policy_live_pullback")
                     WindowOverlayGuard.dismissGuardLockOverlays()
                     io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.launchLivePullback(
                         context = app,

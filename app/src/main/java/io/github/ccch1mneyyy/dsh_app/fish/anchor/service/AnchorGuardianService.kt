@@ -193,6 +193,7 @@ class AnchorGuardianService : Service() {
                 bgExec.execute {
                     try {
                         runGreyLeakCheck(System.currentTimeMillis())
+                UsageStatsCollector.refreshAsyncIfStale(this@AnchorGuardianService, maxAgeMs = 120_000L)
                 val tickNow = System.currentTimeMillis()
                 if (tickNow - lastShizukuTelemetryCheckMs >= 30 * 60_000L) {
                     lastShizukuTelemetryCheckMs = tickNow

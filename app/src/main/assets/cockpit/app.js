@@ -340,22 +340,28 @@
     var pA = k.ribbonAiPct || 0;
     var pG = k.ribbonGreyPct || 0;
     var pE = k.ribbonEntPct || 0;
+    var nowHr = new Date().getHours();
     var maxH = 1;
     hrs.forEach(function (x) { if ((x.total || 0) > maxH) maxH = x.total; });
 
     var colsHtml = '<div class="ribbon-24h-cols">';
     for (var h = 0; h < 24; h++) {
-      var item = hrs[h] || { study: 0, grey: 0, other: 0, total: 0 };
+      var item = hrs[h] || { study: 0, ai: 0, grey: 0, ent: 0, other: 0, total: 0 };
       var tot = item.total || 0;
+      var curCls = h === nowHr ? " now-hr" : "";
       if (tot <= 0) {
-        colsHtml += '<div class="hour-col" title="' + h + 'h: 0m"></div>';
+        colsHtml += '<div class="hour-col' + curCls + '" title="' + h + 'h: 0m"></div>';
       } else {
         var hSt = Math.round(((item.study || 0) / Math.max(1, maxH)) * 100);
+        var hAi = Math.round(((item.ai || 0) / Math.max(1, maxH)) * 100);
         var hGr = Math.round(((item.grey || 0) / Math.max(1, maxH)) * 100);
+        var hEn = Math.round(((item.ent || 0) / Math.max(1, maxH)) * 100);
         var hOt = Math.round(((item.other || 0) / Math.max(1, maxH)) * 100);
-        colsHtml += '<div class="hour-col" title="' + h + 'h: ' + tot + 'm">';
-        if (hOt > 0) colsHtml += '<div class="hour-seg-other" style="height:' + Math.max(10, hOt) + '%"></div>';
-        if (hGr > 0) colsHtml += '<div class="hour-seg-grey" style="height:' + Math.max(10, hGr) + '%"></div>';
+        colsHtml += '<div class="hour-col' + curCls + '" title="' + h + 'h: ' + tot + 'm">';
+        if (hOt > 0) colsHtml += '<div class="hour-seg-other" style="height:' + Math.max(6, hOt) + '%"></div>';
+        if (hEn > 0) colsHtml += '<div class="hour-seg-ent" style="height:' + Math.max(10, hEn) + '%"></div>';
+        if (hGr > 0) colsHtml += '<div class="hour-seg-grey" style="height:' + Math.max(8, hGr) + '%"></div>';
+        if (hAi > 0) colsHtml += '<div class="hour-seg-ai" style="height:' + Math.max(10, hAi) + '%"></div>';
         if (hSt > 0) colsHtml += '<div class="hour-seg-study" style="height:' + Math.max(12, hSt) + '%"></div>';
         colsHtml += "</div>";
       }
@@ -366,7 +372,7 @@
     var propBar = hasProp
       ? '<div class="ribbon-24h"><div class="ribbon-seg-study" style="width:' + pS + '%"></div><div class="ribbon-seg-ai" style="width:' + pA + '%"></div><div class="ribbon-seg-grey" style="width:' + pG + '%"></div><div class="ribbon-seg-ent" style="width:' + pE + '%"></div></div>'
       : '<div class="ribbon-24h"><div class="ribbon-seg-study" style="width:0%"></div></div>';
-    return '<section class="porcelain-card" style="padding:12px 14px;"><div class="row-between"><span class="tile-title" style="font-size:13px;">今日 24h 真实像素时间色带</span><span style="font-size:10.5px;color:#5A6478;">学 ' + (s.studyMin || 0) + 'm · AI ' + (s.aiMin || 0) + 'm · 娱 ' + (s.entMin || 0) + 'm</span></div>' + colsHtml + axis + propBar + '<div class="ribbon-legend"><span>蓝=专注 ' + pS + '%</span><span>绿=伴航 ' + pA + '%</span><span>金=灰区 ' + pG + '%</span><span>红=红区 ' + pE + '%</span></div></section>';
+    return '<section class="porcelain-card" style="padding:12px 14px;cursor:pointer;" data-act="drillToday24h"><div class="row-between"><span class="tile-title" style="font-size:13px;">今日 24h 真实像素时间色带</span><span class="pill pill-sapphire" style="font-size:10px;">点开看今日明细 ›</span></div><p class="hero-sub" style="margin-top:3px;">学 ' + (s.studyMin || 0) + 'm · AI ' + (s.aiMin || 0) + 'm · 灰 ' + (s.greyMin || 0) + 'm · 娱 ' + (s.entMin || 0) + 'm</p>' + colsHtml + axis + propBar + '<div class="ribbon-legend"><span>蓝=专注 ' + pS + '%</span><span>绿=伴航 ' + pA + '%</span><span>金=灰区 ' + pG + '%</span><span>红=红区 ' + pE + '%</span></div></section>';
   }
 
   function renderNowTab(s) {
@@ -584,9 +590,12 @@
     html.push('<section class="porcelain-card spring-unfold">');
     html.push('<div class="row-between"><span class="pill pill-obsidian">' + esc(card.badge || "随机任务") + '</span><span style="font-size:11.5px;color:#5A6478;">今日已验 ' + (s.verificationsDone || 0) + "/" + (s.dailyTargetSlots || 16) + " 槽</span></div>");
     html.push('<div class="hero-title" style="font-size:17px;margin-top:8px;">' + esc(card.title || "") + "</div>");
-    html.push('<p class="hero-sub" style="margin-bottom:10px;">' + esc(card.subtitle || "") + "</p>");
-
     var cKind = card.kind || "wheel_ignite";
+    if (cKind === "one_quiz_spark") {
+      html.push('<div class="quiz-stem-box" style="margin-top:8px;">' + esc(card.subtitle || "") + "</div>");
+    } else {
+      html.push('<p class="hero-sub" style="margin-bottom:10px;">' + esc(card.subtitle || "") + "</p>");
+    }
     if (cKind === "lego_queue_edit") {
       var openSlices = (s.todaySlices || []).filter(function (sl) { return sl.status === "open"; });
       html.push('<div class="list-col">');
@@ -645,12 +654,21 @@
         html.push("</div>");
       }
     } else if (cKind === "one_quiz_spark" && Array.isArray(card.quizChoices) && card.quizChoices.length > 0) {
+      var letters = ["A", "B", "C", "D", "E", "F"];
       html.push('<div class="list-col">');
       card.quizChoices.forEach(function (ch, idx) {
-        html.push('<button type="button" class="btn btn-porcelain" style="text-align:left;" data-act="answerPortalQuiz" data-val="' + idx + '">' + String.fromCharCode(65 + idx) + ". " + esc(ch) + "</button>");
+        var letter = letters[idx] || String(idx + 1);
+        html.push('<button type="button" class="btn btn-porcelain quiz-option-btn" data-act="answerPortalQuiz" data-val="' + idx + '"><span class="quiz-opt-badge">' + letter + '</span><span style="flex:1;">' + esc(ch) + "</span></button>");
       });
       html.push("</div>");
-      html.push('<div id="pt-quiz-fb" class="hero-sub" style="margin-top:8px;"></div>');
+      html.push('<div id="pt-quiz-fb" class="quiz-stem-box" style="margin-top:8px;max-height:140px;font-size:12.5px;">点选上方完整选项后显示详细解析</div>');
+    } else if (cKind === "gemini_plan_cobuild") {
+      html.push('<div class="list-col">');
+      (s.geminiSkills || []).forEach(function (sk) {
+        html.push('<div class="list-item"><div class="list-item-main"><div class="list-item-title">[' + esc(sk.badge || "") + "] " + esc(sk.title || "") + '</div><div class="list-item-sub">' + esc(sk.summary || "") + '</div></div><button type="button" class="btn btn-sapphire btn-sm" data-act="sendGeminiSkill" data-val="' + esc(sk.code) + '">注入Gemini</button></div>');
+      });
+      html.push("</div>");
+      html.push('<div style="margin-top:10px;"><button type="button" class="btn btn-obsidian btn-full" data-act="quickBootstrap3Slices">1 秒先生成今日 3 块 10m 破冰计划并开跑</button></div>');
     } else if (cKind === "gemini_harvest_exec") {
       html.push('<div class="harvest-preview">' + esc((s.compiledHarvest && s.compiledHarvest.summary) || (s.harvest && s.harvest.preview) || "暂无待处理外脑内容") + "</div>");
       html.push('<div class="chip-group" style="margin-top:10px;">');
@@ -770,7 +788,7 @@
     html.push('<button type="button" class="micro-chip" data-act="drillFrictionGate">实测渐进连击阻尼</button>');
     html.push('<button type="button" class="micro-chip warn" data-act="drillCatchBackRing">实测 8s 抓回警戒</button>');
     html.push('<button type="button" class="micro-chip warn" data-act="drillIdleGate">实测空转破冰圣殿</button>');
-    html.push('<button type="button" class="micro-chip" data-act="openSelfCheckSheet">全链路自检 v18.1</button>');
+    html.push('<button type="button" class="micro-chip" data-act="openSelfCheckSheet">全链路自检 v19.0</button>');
     html.push("</div>");
     html.push("</section>");
 
@@ -811,6 +829,8 @@
     html.push('<div class="micro-grid" style="margin-top:12px;">');
     html.push('<button type="button" class="micro-chip" data-act="toggleEnforceWeChat">穿透微信：' + (s.enforceOverWeChat ? "开" : "关") + "</button>");
     html.push('<button type="button" class="micro-chip" data-act="toggleEnforceStudy">穿透学习：' + (s.enforceOverStudy ? "开" : "关") + "</button>");
+    html.push('<button type="button" class="micro-chip" data-act="toggleAcousticBridge">声学桥外放：' + (s.acousticBridgeEnabled !== false ? "开" : "关") + "</button>");
+    html.push('<button type="button" class="micro-chip warn" data-act="drillAcousticBridge">实测声学喊Live</button>');
     html.push('<button type="button" class="micro-chip warn" data-act="drillLiveGate">演练Live门禁</button>');
     html.push('<button type="button" class="micro-chip" data-act="toggleCapsuleNow">边缘胶囊：' + (s.capsuleEnabled ? "开" : "关") + "</button>");
     html.push("</div>");
@@ -1143,6 +1163,25 @@
     html.push('<p class="hero-sub" style="margin-top:6px;">专注焦点：' + esc(dayM.focusLine || dsInfo.lastTomorrow10s || "尚未填写") + "</p>");
     html.push('<p class="hero-sub" style="margin-top:4px;">精力打分：' + (dayM.energyScore || 3) + "/5 ｜ 摘要：" + esc(dayM.summaryLine || dsInfo.lastDayDigest || "点击右上角 10 秒记完今日得失") + "</p>");
     html.push("</section>");
+    var topApps = Array.isArray(s.todayTopApps) ? s.todayTopApps : [];
+    if (topApps.length > 0) {
+      html.push('<section class="porcelain-card"><div class="row-between"><span class="tile-title" style="font-size:15.5px;">今日主要应用与做了什么</span><span class="pill pill-neutral">UsageStats 实测</span></div><div class="list-col" style="margin-top:10px;">');
+      topApps.forEach(function (ap) {
+        html.push('<div class="list-item"><div class="list-item-main"><div class="list-item-title">' + esc(ap.label) + '</div><div class="list-item-sub">' + esc(ap.bucket || "") + '</div></div><span class="pill pill-neutral">' + (ap.min || 0) + 'm</span></div>');
+      });
+      html.push("</div></section>");
+    }
+    var doneSlicesToday = (s.todaySlices || []).filter(function (sl) { return sl.status === "done"; });
+    var openSlicesToday = (s.todaySlices || []).filter(function (sl) { return sl.status !== "done"; });
+    html.push('<section class="porcelain-card"><div class="row-between"><span class="tile-title" style="font-size:15.5px;">今日切片完成明细</span><button type="button" class="btn btn-porcelain btn-sm" data-act="goLego">管积木</button></div><div class="list-col" style="margin-top:10px;">');
+    if (doneSlicesToday.length === 0 && openSlicesToday.length === 0) {
+      html.push('<div class="list-item"><div class="list-item-main"><div class="list-item-title">今日尚未排入任何积木</div><div class="list-item-sub">去圣殿或积木工坊一键拼入 10m 起手动作</div></div></div>');
+    } else {
+      doneSlicesToday.concat(openSlicesToday).slice(0, 8).forEach(function (sl) {
+        html.push('<div class="list-item"><div class="list-item-main"><div class="list-item-title">' + (sl.status === "done" ? "[已完成] " : "[待做] ") + esc(sl.title) + '</div></div><span class="pill ' + (sl.status === "done" ? "pill-sage" : "pill-amber") + '">' + (sl.durationMin || 15) + 'm</span></div>');
+      });
+    }
+    html.push("</div></section>");
     html.push(renderRealHourly24hHtml(s));
     return html.join("");
   }
@@ -1334,7 +1373,7 @@
 
   function openSelfCheckSheet() {
     var html = [];
-    html.push('<h2 class="sheet-title">语锚 v18.1 · 全链路真机自检仪</h2>');
+    html.push('<h2 class="sheet-title">语锚 v19.0 · 全链路真机自检仪</h2>');
     html.push('<p class="sheet-sub" id="sc-summary">正在异步探查底层硬件信号与权限状态...</p>');
     html.push('<div id="sc-list" class="list-col"><div class="list-item"><div class="list-item-main"><div class="list-item-title">探针运行中</div><div class="list-item-sub">预计耗时 &lt; 1 秒</div></div></div></div>');
     html.push('<div style="margin-top:12px;"><button type="button" class="btn btn-obsidian btn-full" id="sc-copy-btn">复制完整诊断报告 (.md)</button></div>');
@@ -1874,6 +1913,18 @@
       case "copyTodayTelemetryJson":
         callNative("copyTodayTelemetryJson");
         return;
+      case "toggleAcousticBridge":
+        callNative("setAcousticBridgeEnabled", lastState.acousticBridgeEnabled === false ? "true" : "false");
+        return;
+      case "drillAcousticBridge":
+        callNative("drillAcousticBridge");
+        return;
+      case "sendGeminiSkill":
+        callNative("sendGeminiSkill", val);
+        return;
+      case "quickBootstrap3Slices":
+        callNative("quickBootstrap3Slices");
+        return;
       case "toggleDesktopReclaim":
         if (lastState.desktopReclaimEnabled !== false) {
           openToggleResistanceSheet("关闭桌面自动收拢", "setDesktopReclaimEnabled", "false");
@@ -1989,6 +2040,12 @@
         return;
       case "drillDay":
         callNative("selectHorizonScope", JSON.stringify({ dayKey: val }));
+        horizonView = "day";
+        activeSubpage = "horizon";
+        render();
+        return;
+      case "drillToday24h":
+        callNative("selectHorizonScope", JSON.stringify({ shiftDay: 0 }));
         horizonView = "day";
         activeSubpage = "horizon";
         render();

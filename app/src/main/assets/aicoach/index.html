@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>语锚 RikkaHub 参谋工作室</title>
+  <link rel="stylesheet" href="aicoach.css" />
+</head>
+<body>
+  <div class="studio-shell">
+    <!-- Material 3 / Porcelain Top Studio Bar -->
+    <header class="top-studio-bar">
+      <button type="button" class="nav-pill" onclick="onBack()">‹ 返回</button>
+      <button type="button" class="persona-pill" id="personaBtn" onclick="cyclePersona()">
+        <span class="status-dot" id="apiDot"></span>
+        <span id="personaLabel">冷峻验收裁判</span>
+        <span class="model-tag" id="modelTag">未配置</span>
+      </button>
+      <button type="button" class="nav-pill primary" onclick="openApiDrawer()">API 配置</button>
+    </header>
+
+    <!-- Quick Dispatch Prompts Strip -->
+    <div class="quick-strip">
+      <button type="button" class="q-chip" onclick="sendQuick('请读取我今天的客观用时与待办战役，只给我接下来 2 小时的 3 个 10-15m 接力切片（含名称/时长/唯一允许App）。')">排2h切片</button>
+      <button type="button" class="q-chip" onclick="sendQuick('我刚完成 1 个 15 分钟切片，请结合客观用时严格验收，并追问我 1 个防假动作反例细节问题。')">严苛验收15m</button>
+      <button type="button" class="q-chip" onclick="sendQuick('请清淤我未归类的碎碎念与 72h 现实事务，只指出最容易爆雷的 1 件事以及今天先打哪一通电话/找谁问哪 3 个参数。')">72h排雷侦察</button>
+      <button type="button" class="q-chip accent" onclick="onJumpExternalGemini()">转外部Gemini</button>
+    </div>
+
+    <!-- Rich Chat Stream -->
+    <main id="chatStream" class="chat-stream"></main>
+
+    <!-- Bottom Zero-Typing Attachment & Input Composer -->
+    <footer class="composer-dock">
+      <div class="attach-strip">
+        <button type="button" class="att-chip" id="attLedgerBtn" onclick="toggleAttach('ledger')">+ 挂今日 24h 账本</button>
+        <button type="button" class="att-chip" id="attImageBtn" onclick="toggleAttach('image')">+ 挂最新书桌/题图</button>
+        <button type="button" class="att-chip" id="attDeadlineBtn" onclick="toggleAttach('deadlines')">+ 挂 72h 死线</button>
+        <button type="button" class="att-chip" onclick="onInjectSkillSheet()">+ Gemini Skill</button>
+      </div>
+      <div class="composer-row">
+        <textarea id="msgInput" class="composer-input" rows="1" placeholder="输入问题、语音转写或粘贴题干（支持 Markdown / 公式）…"></textarea>
+        <button type="button" id="sendBtn" class="send-btn" onclick="onSend()">发送</button>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Provider & Model Drawer Sheet -->
+  <div id="sheetBackdrop" class="sheet-backdrop hidden" onclick="onBackdropClick(event)">
+    <div class="sheet-panel" id="sheetPanel">
+      <div class="sheet-head">
+        <span class="sheet-title" id="sheetTitle">RikkaHub 多模型 API 工作室</span>
+        <button type="button" class="close-btn" onclick="closeSheet()">关闭</button>
+      </div>
+      <div id="sheetBody" class="sheet-body"></div>
+    </div>
+  </div>
+
+  <div id="toastBar" class="toast-bar hidden"></div>
+  <script src="aicoach.js"></script>
+</body>
+</html>

@@ -41,9 +41,10 @@ class QuizGateActivity : Activity() {
     private var openedWallMs = 0L
     private var solvedCount = 0
     private var currentCooldown = 0
+    private var quizFontSp = 15.5f
     private val seenIds = HashSet<String>()
     private var currentQ: OfflineSeedBank.SeedQuestion? = null
-    private val optionButtons = ArrayList<Button>()
+    private val optionButtons = ArrayList<android.view.View>()
     private var cooldownLabel: TextView? = null
     private var feedbackLabel: TextView? = null
     private var nextQuestionBtn: Button? = null
@@ -146,7 +147,15 @@ class QuizGateActivity : Activity() {
             ),
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
         )
-        topBar.addView(ClaudeTheme.makeCeramicIconWell(this, R.drawable.ic_v10_shield, ClaudeTheme.sapphire()))
+        val fontBtn = ClaudeTheme.makeGhostChip(this, false, "字号 A+/A-") {
+            quizFontSp = when {
+                quizFontSp < 17f -> 17.5f
+                quizFontSp < 19f -> 19.5f
+                else -> 15.5f
+            }
+            renderCurrentState()
+        }
+        topBar.addView(fontBtn)
         rootCol.addView(topBar)
 
         val (shizukuReady, _) = EntertainmentFreezeController.isShizukuReady()
@@ -192,25 +201,85 @@ class QuizGateActivity : Activity() {
             bottomMargin = dp(12)
         })
 
+        // Dedicated nested scrollable container for long civil-service stems (no clipping!)
+        val stemBox = android.graphics.drawable.GradientDrawable().apply {
+            setColor(Color.parseColor("#F5F7FB"))
+            cornerRadius = dp(14).toFloat()
+            setStroke(dp(1).coerceAtLeast(1), Color.parseColor("#E1E7F0"))
+        }
+        val stemScroll = ScrollView(this).apply {
+            background = stemBox
+            isNestedScrollingEnabled = true
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            addView(
+                TextView(this@QuizGateActivity).apply {
+                    text = q.stem
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, quizFontSp)
+                    setTextColor(ClaudeTheme.inkPrimary(dark))
+                    setLineSpacing(dp(4).toFloat(), 1.15f)
+                },
+            )
+        }
         infoCard.addView(
-            ClaudeTheme.makeBodyText(this, dark, q.stem, 15.5f).apply {
-                setPadding(0, 0, 0, dp(14))
+            stemScroll,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(220)).apply {
+                bottomMargin = dp(14)
             },
         )
 
         val letters = listOf("A", "B", "C", "D", "E", "F")
         q.options.forEachIndexed { idx, optText ->
             val letter = letters.getOrElse(idx) { "${idx + 1}" }
-            val btn = ClaudeTheme.makeStoneButton(this, dark, "$letter. $optText").apply {
-                gravity = Gravity.START or Gravity.CENTER_VERTICAL
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            val rowCard = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.TOP
+                isClickable = true
+                isFocusable = true
+                background = ClaudeTheme.buttonBackground(
+                    this@QuizGateActivity,
+                    ClaudeTheme.softPillColor(dark),
+                    ClaudeTheme.rippleTintColor(dark),
+                    ClaudeTheme.buttonBorderColor(dark),
+                )
+                setPadding(dp(13), dp(12), dp(13), dp(12))
                 setOnClickListener { handleAnswer(letter, q) }
             }
-            optionButtons.add(btn)
+            val letterBadge = TextView(this).apply {
+                text = letter
+                gravity = Gravity.CENTER
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                typeface = ClaudeTheme.thickTitleTypeface()
+                setTextColor(ClaudeTheme.inkPrimary(dark))
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(Color.parseColor("#E3E9F3"))
+                    cornerRadius = dp(99).toFloat()
+                }
+            }
+            val optBody = TextView(this).apply {
+                text = optText
+                isSingleLine = false
+                maxLines = 16
+                ellipsize = null
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, (quizFontSp - 1f).coerceAtLeast(14f))
+                setTextColor(ClaudeTheme.inkPrimary(dark))
+                setLineSpacing(dp(3).toFloat(), 1.12f)
+            }
+            rowCard.addView(
+                letterBadge,
+                LinearLayout.LayoutParams(dp(24), dp(24)).apply {
+                    marginEnd = dp(10)
+                    topMargin = dp(2)
+                },
+            )
+            rowCard.addView(
+                optBody,
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+            )
+            optionButtons.add(rowCard)
             infoCard.addView(
-                btn,
+                rowCard,
                 LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                    bottomMargin = dp(8)
+                    bottomMargin = dp(9)
                 },
             )
         }

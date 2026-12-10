@@ -143,6 +143,10 @@ object TelemetryBlackbox {
         }
     }
 
+    fun recordScreenOff() {
+        prevWatchdogTickWallMs = 0L
+    }
+
     fun recordWatchdogTick(context: Context, nowMs: Long = System.currentTimeMillis()) {
         val prev = prevWatchdogTickWallMs
         prevWatchdogTickWallMs = nowMs

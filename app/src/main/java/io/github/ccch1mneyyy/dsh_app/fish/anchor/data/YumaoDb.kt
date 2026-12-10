@@ -504,7 +504,9 @@ class YumaoDb private constructor(context: Context) : SQLiteOpenHelper(context, 
         val hourlyJson = AnchorJson.encode(
             linkedMapOf(
                 "study" to summary.hourlyStudyMin,
+                "ai" to summary.hourlyAiMin,
                 "grey" to summary.hourlyGreyMin,
+                "ent" to summary.hourlyEntMin,
                 "total" to summary.hourlyTotalMin,
             ),
         )
@@ -561,7 +563,8 @@ class YumaoDb private constructor(context: Context) : SQLiteOpenHelper(context, 
             }
             var unlocks = 0; var switches = 0; var longest = 0
             var firstAct = ""; var lastAct = ""
-            var hStudy = List(24) { 0 }; var hGrey = List(24) { 0 }; var hTotal = List(24) { 0 }
+            var hStudy = List(24) { 0 }; var hAi = List(24) { 0 }
+            var hGrey = List(24) { 0 }; var hEnt = List(24) { 0 }; var hTotal = List(24) { 0 }
 
             readableDatabase.rawQuery(
                 "SELECT study_min, ai_min, grey_raw_min, grey_exempt_min, ent_min, ent_opens, unlock_count, switch_count, longest_study_min, first_active, last_active, hourly_json FROM usage_daily_metrics WHERE day = ?",
@@ -584,7 +587,9 @@ class YumaoDb private constructor(context: Context) : SQLiteOpenHelper(context, 
                             return if (raw.size == 24) raw else List(24) { i -> raw.getOrElse(i) { 0 } }
                         }
                         hStudy = parse24("study")
+                        hAi = parse24("ai")
                         hGrey = parse24("grey")
+                        hEnt = parse24("ent")
                         hTotal = parse24("total")
                     }
                 }
@@ -606,6 +611,8 @@ class YumaoDb private constructor(context: Context) : SQLiteOpenHelper(context, 
                 hourlyStudyMin = hStudy,
                 hourlyGreyMin = hGrey,
                 hourlyTotalMin = hTotal,
+                hourlyAiMin = hAi,
+                hourlyEntMin = hEnt,
             )
         }
     }
