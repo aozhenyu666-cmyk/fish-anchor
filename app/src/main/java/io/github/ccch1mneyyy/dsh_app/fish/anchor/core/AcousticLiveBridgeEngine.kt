@@ -33,12 +33,14 @@ data class AcousticVerdict(
     val allowSpeak: Boolean,
     val skipReason: String,
     val spokenDirective: String,
+    val skipCode: String = "",
 )
 
 /**
- * V20.0 Contextual Acoustic Live Bridge:
+ * V20.0 -> V21.1 Contextual Acoustic Live Bridge:
  * - Fixes the V19 `MODE_IN_COMMUNICATION` false-block bug and supports optional Indoor Wi-Fi gate.
  * - Uses crisp 3-char AEC wake prefix `"滴，系统播报："` + randomized contextual templates tied to live activity.
+ * - V21.1 adds fine-grained `skipCode` blackbox codes for each gate so 3-day real telemetry pinpoints exact mute reasons.
  */
 object AcousticLiveBridgeEngine {
     const val GLOBAL_COOLDOWN_MS = 90_000L
@@ -46,36 +48,36 @@ object AcousticLiveBridgeEngine {
 
     fun evaluate(input: AcousticGateInput): AcousticVerdict {
         if (!input.enabled) {
-            return AcousticVerdict(false, "声学桥开关已关闭", "")
+            return AcousticVerdict(false, "声学桥开关已关闭", "", "acoustic_skip_disabled")
         }
         if (input.indoorOnly && !input.wifiConnected) {
-            return AcousticVerdict(false, "仅居家 Wi-Fi 防社死开启：外出移动网络暂不出声", "")
+            return AcousticVerdict(false, "仅居家 Wi-Fi 防社死开启：外出移动网络暂不出声", "", "acoustic_skip_wifi")
         }
         if (!input.screenInteractive) {
-            return AcousticVerdict(false, "屏幕已熄灭：禁放防自言自语", "")
+            return AcousticVerdict(false, "屏幕已熄灭：禁放防自言自语", "", "acoustic_skip_screen_off")
         }
         if (input.keyguardLocked) {
-            return AcousticVerdict(false, "处于锁屏态：Gemini Live 不会响应", "")
+            return AcousticVerdict(false, "处于锁屏态：Gemini Live 不会响应", "", "acoustic_skip_locked")
         }
         if (!input.liveHardwareOnline) {
-            return AcousticVerdict(false, "Gemini Live 未在实时通话态", "")
+            return AcousticVerdict(false, "Gemini Live 未在实时通话态", "", "acoustic_skip_live_offline")
         }
         if (input.headsetConnected) {
-            return AcousticVerdict(false, "耳机接入中：声学回环无法到达麦克风", "")
+            return AcousticVerdict(false, "耳机接入中：声学回环无法到达麦克风", "", "acoustic_skip_headset")
         }
         if (input.inPhoneCall) {
-            return AcousticVerdict(false, "运营商电话通话中：禁止抢通道", "")
+            return AcousticVerdict(false, "运营商电话通话中：禁止抢通道", "", "acoustic_skip_in_call")
         }
         if (input.mediaVolumeZero) {
-            return AcousticVerdict(false, "媒体音量为零：声音发不出", "")
+            return AcousticVerdict(false, "媒体音量为零：声音发不出", "", "acoustic_skip_vol0")
         }
         if (input.lastGlobalSpeakMs > 0L && (input.nowMs - input.lastGlobalSpeakMs) < GLOBAL_COOLDOWN_MS) {
             val left = ((GLOBAL_COOLDOWN_MS - (input.nowMs - input.lastGlobalSpeakMs) + 999L) / 1000L).toInt()
-            return AcousticVerdict(false, "全局声学防循环冷却中 (${left}s)", "")
+            return AcousticVerdict(false, "全局声学防循环冷却中 (${left}s)", "", "acoustic_skip_cooldown")
         }
         if (input.lastSameKindSpeakMs > 0L && (input.nowMs - input.lastSameKindSpeakMs) < SAME_KIND_COOLDOWN_MS) {
             val left = ((SAME_KIND_COOLDOWN_MS - (input.nowMs - input.lastSameKindSpeakMs) + 999L) / 1000L).toInt()
-            return AcousticVerdict(false, "同类播报冷却中 (${left}s)", "")
+            return AcousticVerdict(false, "同类播报冷却中 (${left}s)", "", "acoustic_skip_cooldown")
         }
 
         val cleanAnchor = input.focusAnchor.trim().take(14).ifBlank { "当前学习切片" }
@@ -111,6 +113,6 @@ object AcousticLiveBridgeEngine {
                 "滴，系统同步：他在静默做${cleanAnchor}，可以随机抛一句极短反例确认他在专注。"
             }
         }
-        return AcousticVerdict(true, "6 闸门全绿：外放唤醒 Gemini Live", directive)
+        return AcousticVerdict(true, "6 闸门全绿：外放唤醒 Gemini Live", directive, "acoustic_speak_ok")
     }
 }

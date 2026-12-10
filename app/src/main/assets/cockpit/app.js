@@ -1421,8 +1421,8 @@
     html.push('<input id="pc-host-in" class="field-input" value="' + esc(pb.host || "laptop-hanac4q6.tailc51dda.ts.net") + '" placeholder="laptop-hanac4q6.tailc51dda.ts.net 或 100.77.226.124" />');
     html.push('<label class="field-label">同步端口（Funnel 公网走 443，私网直连走 8765）</label>');
     html.push('<input id="pc-port-in" type="number" class="field-input" value="' + esc(pb.bridgePort || 443) + '" />');
-    html.push('<label class="field-label">X-Yumao-Token 密钥（D:\\code\\brain-mcp\\secret.key）' + (pb.tokenSet ? " [已存密钥，留空不改]" : "") + '</label>');
-    html.push('<input id="pc-tok-in" type="password" class="field-input" placeholder="粘贴 secret.key 密钥" />');
+    html.push('<label class="field-label">X-Yumao-Token / 一键粘贴三元组或配对链接（D:\\code\\brain-mcp\\secret.key）' + (pb.tokenSet ? " [已存密钥，留空不改]" : "") + '</label>');
+    html.push('<input id="pc-tok-in" type="text" autocomplete="off" class="field-input" placeholder="支持粘贴裸 Token、驾驶舱复制的三元组，或 https://.../ui/<token>" />');
     html.push('<div style="margin-top:10px;"><label style="font-size:12.5px;font-weight:700;display:flex;align-items:center;gap:6px;"><input id="pc-auto-in" type="checkbox" ' + (pb.autoSync !== false ? "checked" : "") + ' /> 开启 2 分钟静默双向同步（自动接收 Gemini 切片/放风/题库）</label></div>');
     html.push('<div class="btn-row" style="margin-top:14px;"><button type="button" class="btn btn-obsidian" id="pc-save-btn">保存并立即同步</button><button type="button" class="btn btn-sapphire" id="pc-open-dash">打开 PC 驾驶舱</button></div>');
     openSheet(html.join(""));
@@ -1445,7 +1445,7 @@
 
   function openSelfCheckSheet() {
     var html = [];
-    html.push('<h2 class="sheet-title">语锚 v21.0 · 全链路真机自检仪</h2>');
+    html.push('<h2 class="sheet-title">语锚 v21.1 · 全链路真机自检仪</h2>');
     html.push('<p class="sheet-sub" id="sc-summary">正在异步探查底层硬件信号与权限状态...</p>');
     html.push('<div id="sc-list" class="list-col"><div class="list-item"><div class="list-item-main"><div class="list-item-title">探针运行中</div><div class="list-item-sub">预计耗时 &lt; 1 秒</div></div></div></div>');
     html.push('<div style="margin-top:12px;"><button type="button" class="btn btn-obsidian btn-full" id="sc-copy-btn">复制完整诊断报告 (.md)</button></div>');

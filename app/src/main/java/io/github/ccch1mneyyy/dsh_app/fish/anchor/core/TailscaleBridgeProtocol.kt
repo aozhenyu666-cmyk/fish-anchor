@@ -45,6 +45,13 @@ data class InboundSyncPayload(
     val deepTutorOnline: Boolean = false,
 )
 
+data class ParsedPairingConfig(
+    val host: String,
+    val port: Int,
+    val token: String,
+    val matchedTriadOrUrl: Boolean,
+)
+
 /**
  * Pure JVM-testable Tailscale cross-device protocol for linking Android 语锚 to PC DeepTutor & Obsidian Vault:
  * - Normalizes Tailscale / LAN hostnames & validates CGNAT 100.64.0.0/10 / MagicDNS `*.ts.net`.
@@ -54,6 +61,39 @@ data class InboundSyncPayload(
 object TailscaleBridgeProtocol {
     private val VALID_HOST_RE = Regex("^[a-zA-Z0-9.-]{2,120}$")
     private val IPV4_RE = Regex("^(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})$")
+    private val FULL_URL_PAIR_RE = Regex("https?://([a-zA-Z0-9.-]+)(?::(\\d{1,5}))?/(?:ui|mcp)/([A-Za-z0-9._~-]{12,})")
+    private val TRIAD_HOST_RE = Regex("(?:主机|host)\\s*[:：]\\s*([^\\s\\n,;]+)", RegexOption.IGNORE_CASE)
+    private val TRIAD_PORT_RE = Regex("(?:端口|port)\\s*[:：]\\s*(\\d{1,5})", RegexOption.IGNORE_CASE)
+    private val TRIAD_TOKEN_RE = Regex("(?:Token|令牌|密钥)\\s*[:：]\\s*([A-Za-z0-9._~-]{12,})", RegexOption.IGNORE_CASE)
+
+    fun parseQuickPairingInput(
+        raw: String,
+        fallbackHost: String = "laptop-hanac4q6.tailc51dda.ts.net",
+        fallbackPort: Int = 443,
+    ): ParsedPairingConfig {
+        val text = raw.trim()
+        val defHost = normalizeHost(fallbackHost).ifBlank { "laptop-hanac4q6.tailc51dda.ts.net" }
+        val defPort = fallbackPort.coerceIn(1, 65535)
+        if (text.isEmpty()) {
+            return ParsedPairingConfig(defHost, defPort, "", false)
+        }
+        FULL_URL_PAIR_RE.find(text)?.let { m ->
+            val h = normalizeHost(m.groupValues[1]).ifBlank { defHost }
+            val p = m.groupValues[2].toIntOrNull()?.coerceIn(1, 65535) ?: 443
+            val tok = m.groupValues[3].trim()
+            return ParsedPairingConfig(h, p, tok, true)
+        }
+        val th = TRIAD_HOST_RE.find(text)?.groupValues?.getOrNull(1)
+        val tp = TRIAD_PORT_RE.find(text)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        val tt = TRIAD_TOKEN_RE.find(text)?.groupValues?.getOrNull(1)
+        if (!th.isNullOrBlank() || !tt.isNullOrBlank()) {
+            val h = th?.let { normalizeHost(it) }?.takeIf { it.isNotEmpty() } ?: defHost
+            val p = (tp ?: defPort).coerceIn(1, 65535)
+            val tok = tt?.trim().orEmpty()
+            return ParsedPairingConfig(h, p, tok, true)
+        }
+        return ParsedPairingConfig(defHost, defPort, text, false)
+    }
 
     fun normalizeHost(raw: String): String {
         var s = raw.trim()

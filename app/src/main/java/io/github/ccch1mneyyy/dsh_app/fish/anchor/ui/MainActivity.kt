@@ -246,6 +246,9 @@ class MainActivity : Activity() {
         UsageStatsCollector.refreshAsyncIfStale(this, maxAgeMs = 30_000L) {
             main.post { pushStateToWebView(force = true) }
         }
+        TailscaleBridgeClient.syncIfStaleOnResume(this) {
+            main.post { pushStateToWebView(force = true) }
+        }
         val tsCfgNow = YumaoPrefs.tailscaleBridgeConfig(this)
         if (tsCfgNow.autoSyncEnabled &&
             TailscaleBridgeProtocol.normalizeHost(tsCfgNow.host).isNotEmpty() &&
@@ -1807,13 +1810,20 @@ class MainActivity : Activity() {
         fun savePcFunnelQuickConfig(host: String, port: Int, token: String, autoSync: Boolean) {
             main.post {
                 val cur = YumaoPrefs.tailscaleBridgeConfig(this@MainActivity)
-                val cleanToken = token.trim().ifBlank { cur.authToken }
-                val cleanHost = TailscaleBridgeProtocol.normalizeHost(host)
+                val parsed = TailscaleBridgeProtocol.parseQuickPairingInput(
+                    raw = if (token.contains("http") || token.contains("主机") || token.contains("Token") || token.contains("：") || token.contains(":")) token else "",
+                    fallbackHost = host.ifBlank { cur.host },
+                    fallbackPort = port,
+                )
+                val cleanHost = if (parsed.matchedTriadOrUrl) parsed.host else TailscaleBridgeProtocol.normalizeHost(host)
+                val cleanPort = if (parsed.matchedTriadOrUrl) parsed.port else port.coerceIn(1, 65535)
+                val cleanToken = (if (parsed.matchedTriadOrUrl) parsed.token else token.trim()).ifBlank { cur.authToken }
+                val effectiveAuto = if (parsed.matchedTriadOrUrl) true else autoSync
                 val next = cur.copy(
                     host = cleanHost,
-                    obsidianBridgePort = port.coerceIn(1, 65535),
+                    obsidianBridgePort = cleanPort,
                     authToken = cleanToken,
-                    autoSyncEnabled = autoSync,
+                    autoSyncEnabled = effectiveAuto,
                 )
                 YumaoPrefs.saveTailscaleBridgeConfig(this@MainActivity, next)
                 Toast.makeText(this@MainActivity, "✓ 已保存电脑中枢配置 ($cleanHost:${next.obsidianBridgePort})，正在同步…", Toast.LENGTH_SHORT).show()

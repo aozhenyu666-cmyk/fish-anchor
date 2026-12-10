@@ -109,6 +109,24 @@ object TailscaleBridgeClient {
         syncToObsidianPcAsync(app) { _, _ -> }
     }
 
+    @Volatile private var lastResumeSyncAttemptMs: Long = 0L
+
+    fun syncIfStaleOnResume(
+        context: Context,
+        minGapMs: Long = 25_000L,
+        onSynced: (() -> Unit)? = null,
+    ) {
+        val app = context.applicationContext ?: context
+        val cfg = YumaoPrefs.tailscaleBridgeConfig(app)
+        if (!cfg.autoSyncEnabled || TailscaleBridgeProtocol.normalizeHost(cfg.host).isEmpty()) return
+        val now = System.currentTimeMillis()
+        if ((now - lastResumeSyncAttemptMs) < minGapMs) return
+        lastResumeSyncAttemptMs = now
+        syncToObsidianPcAsync(app) { ok, _ ->
+            if (ok) onSynced?.invoke()
+        }
+    }
+
     fun syncToObsidianPcAsync(
         context: Context,
         onDone: (ok: Boolean, msg: String) -> Unit,

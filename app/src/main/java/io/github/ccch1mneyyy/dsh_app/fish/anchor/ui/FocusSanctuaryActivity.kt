@@ -181,6 +181,9 @@ class FocusSanctuaryActivity : Activity() {
         WindowOverlayGuard.dismissGuardLockOverlays()
         mainHandler.removeCallbacks(tickerRunnable)
         mainHandler.post(tickerRunnable)
+        io.github.ccch1mneyyy.dsh_app.fish.anchor.service.TailscaleBridgeClient.syncIfStaleOnResume(this) {
+            mainHandler.post { pushStateAsync(shuffle = false) }
+        }
     }
 
     override fun onPause() {

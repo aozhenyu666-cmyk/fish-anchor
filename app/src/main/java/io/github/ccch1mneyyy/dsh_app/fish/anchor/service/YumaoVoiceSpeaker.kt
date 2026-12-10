@@ -28,11 +28,13 @@ object YumaoVoiceSpeaker {
     @Volatile private var ready = false
     @Volatile private var initializing = false
     @Volatile private var pendingUtterance = ""
+    @Volatile private var pendingAcousticWake = false
 
     fun speak(
         context: Context,
         text: String,
         forceEvenIfQuiet: Boolean = false,
+        isAcousticWake: Boolean = false,
     ) {
         val clean = text.trim()
         if (clean.isEmpty()) return
@@ -46,10 +48,11 @@ object YumaoVoiceSpeaker {
         main.post {
             val engine = tts
             if (engine != null && ready) {
-                speakNow(engine, clean)
+                speakNow(engine, clean, isAcousticWake)
                 return@post
             }
             pendingUtterance = clean
+            pendingAcousticWake = isAcousticWake
             if (!initializing && engine == null) {
                 initializing = true
                 runCatching {
@@ -62,9 +65,11 @@ object YumaoVoiceSpeaker {
                                 created.setSpeechRate(1.04f)
                                 ready = true
                                 val pending = pendingUtterance
+                                val wake = pendingAcousticWake
                                 pendingUtterance = ""
+                                pendingAcousticWake = false
                                 if (pending.isNotBlank()) {
-                                    speakNow(created, pending)
+                                    speakNow(created, pending, wake)
                                 }
                             } else {
                                 ready = false
@@ -133,9 +138,15 @@ object YumaoVoiceSpeaker {
         if (verdict.allowSpeak) {
             YumaoPrefs.recordAcousticSpeakTimestamp(app, kind.code, now)
             TelemetryBlackbox.recordEvent(app, "acoustic_bridge_${kind.code}")
-            speak(app, verdict.spokenDirective, forceEvenIfQuiet = true)
+            if (verdict.skipCode.isNotBlank()) {
+                TelemetryBlackbox.recordEvent(app, verdict.skipCode)
+            }
+            speak(app, verdict.spokenDirective, forceEvenIfQuiet = true, isAcousticWake = true)
         } else {
             TelemetryBlackbox.recordEvent(app, "acoustic_bridge_blocked")
+            if (verdict.skipCode.isNotBlank()) {
+                TelemetryBlackbox.recordEvent(app, verdict.skipCode)
+            }
         }
         return verdict
     }
@@ -162,12 +173,20 @@ object YumaoVoiceSpeaker {
         }
     }
 
-    private fun speakNow(engine: TextToSpeech, text: String) {
+    private fun speakNow(engine: TextToSpeech, text: String, isAcousticWake: Boolean = false) {
         runCatching {
             val params = Bundle().apply {
                 putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC)
             }
-            engine.speak(text, TextToSpeech.QUEUE_FLUSH, params, "yumao_${System.currentTimeMillis()}")
+            val now = System.currentTimeMillis()
+            val mode = if (isAcousticWake) {
+                // 180ms 静音前置稳定手机端音频通路与 Gemini Live VAD，降低硬件 AEC 吞掉开头几字的概率
+                engine.playSilentUtterance(180L, TextToSpeech.QUEUE_FLUSH, "yumao_pre_$now")
+                TextToSpeech.QUEUE_ADD
+            } else {
+                TextToSpeech.QUEUE_FLUSH
+            }
+            engine.speak(text, mode, params, "yumao_$now")
         }
     }
 }
