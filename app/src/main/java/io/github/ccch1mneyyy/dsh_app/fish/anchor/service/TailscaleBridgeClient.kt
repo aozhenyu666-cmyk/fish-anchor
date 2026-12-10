@@ -5,10 +5,14 @@ import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ActionBrickTemplate
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorJson
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchOutcome
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LifeLedgerModels
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PlanSliceRow
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TailscaleBridgeConfig
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TailscaleBridgeProtocol
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.WorkProfile
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
 import java.io.BufferedReader
@@ -228,7 +232,68 @@ object TailscaleBridgeClient {
                         YumaoPrefs.savePcActivitySnapshot(app, pc)
                         pcNote = "PC 正事 ${pc.workMinutes.toInt()}m/娱乐 ${pc.entertainmentMinutes.toInt()}m"
                     }
+                    YumaoPrefs.setLastDeepTutorOnline(app, inbound.deepTutorOnline)
+
+                    var sliceAdded = 0
+                    if (inbound.planSlices.isNotEmpty()) {
+                        val existing = db.listPlanSlices(day)
+                        val replaceAll = inbound.planSlices.any { it.replaceToday }
+                        val baseList = if (replaceAll) emptyList() else existing
+                        val baseOrder = (baseList.maxOfOrNull { it.orderIndex } ?: -1) + 1
+                        val newRows = inbound.planSlices.mapIndexed { idx, sl ->
+                            PlanSliceRow(
+                                id = "sl_pc_${now.toString(36)}_$idx",
+                                day = day,
+                                title = sl.title,
+                                durationMin = sl.durationMin,
+                                workProfileCode = WorkProfile.GENERAL_STUDY.code,
+                                status = "open",
+                                orderIndex = baseOrder + idx,
+                                createdAt = now + idx,
+                            )
+                        }
+                        db.replaceTodaySlices((baseList + newRows).mapIndexed { i, r -> r.copy(orderIndex = i) }, day)
+                        val newAnchor = inbound.planSlices.firstOrNull { it.focusAnchor12.isNotBlank() }?.focusAnchor12
+                            ?: inbound.planSlices.first().title.take(12)
+                        YumaoPrefs.setPinnedFocusAnchor12(app, newAnchor)
+                        sliceAdded = newRows.size
+                    }
+
+                    var passNote: String? = null
+                    val bp = inbound.breakPass
+                    if (bp != null) {
+                        YumaoPrefs.setMandatoryTakeoverPending(app, false)
+                        YumaoPrefs.clearEscalationState(app, now)
+                        MicroBlockService.stop(app)
+                        if (bp.appQuery.equals("ALL_EVENING", ignoreCase = true) || bp.appQuery == "*") {
+                            val until = now + bp.minutes * 60_000L
+                            YumaoPrefs.setTempUnfreezeUntilWallMs(app, until)
+                            YumaoPrefs.setActiveBreakDeclaration(app, "*", "晚间整块无罪放风", bp.reason, now)
+                            YumaoPrefs.setActivePassType(app, "entertainment")
+                            RefreezeAlarmReceiver.scheduleRefreezeAlarm(app, until)
+                            EntertainmentFreezeController.tempUnfreezeForMinutes(app, bp.minutes, bp.reason)
+                            passNote = "已全放行 ${bp.minutes}m"
+                        } else {
+                            val matchedPkg = matchBlacklistPkg(app, bp.appQuery)
+                            if (matchedPkg.isNotEmpty()) {
+                                EntertainmentFreezeController.grantTimedPassForApp(
+                                    app, matchedPkg, bp.appQuery, bp.minutes, "entertainment", bp.reason,
+                                )
+                                passNote = "已单放行 ${bp.appQuery} ${bp.minutes}m"
+                            } else {
+                                val until = now + bp.minutes * 60_000L
+                                YumaoPrefs.setTempUnfreezeUntilWallMs(app, until)
+                                YumaoPrefs.setActiveBreakDeclaration(app, "*", bp.appQuery, bp.reason, now)
+                                RefreezeAlarmReceiver.scheduleRefreezeAlarm(app, until)
+                                EntertainmentFreezeController.tempUnfreezeForMinutes(app, bp.minutes, bp.reason)
+                                passNote = "已全放行 ${bp.minutes}m"
+                            }
+                        }
+                    }
+
                     val extras = listOfNotNull(
+                        if (sliceAdded > 0) "收到 $sliceAdded 条切片" else null,
+                        passNote,
                         if (pushAdded > 0) "带回 $pushAdded 张活弹窗" else null,
                         if (quizAdded > 0) "导入 $quizAdded 道同步题" else null,
                         pcNote,
@@ -251,7 +316,7 @@ object TailscaleBridgeClient {
         val app = context.applicationContext ?: context
         val cfg = YumaoPrefs.tailscaleBridgeConfig(app)
         val url = TailscaleBridgeProtocol.deepTutorWebUrl(cfg)
-        if (url.isEmpty()) return false to "请先填写电脑 Tailscale IP 或局域网地址"
+        if (url.isEmpty()) return false to "请先填写电脑 Funnel 域名、Tailscale IP 或局域网地址"
         return runCatching {
             val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -261,6 +326,46 @@ object TailscaleBridgeClient {
         }.getOrElse { t ->
             false to "打开失败：${t.message}"
         }
+    }
+
+    fun openPcDashboardInBrowser(context: Context): Pair<Boolean, String> {
+        val app = context.applicationContext ?: context
+        val cfg = YumaoPrefs.tailscaleBridgeConfig(app)
+        val url = TailscaleBridgeProtocol.pcDashboardUrl(cfg)
+        if (url.isEmpty()) return false to "请先配置电脑 Funnel 域名或 IP"
+        return runCatching {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            app.startActivity(intent)
+            true to "正在打开 PC 瓷釉协同驾驶舱"
+        }.getOrElse { t ->
+            false to "打开失败：${t.message}"
+        }
+    }
+
+    private fun matchBlacklistPkg(app: Context, query: String): String {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) return ""
+        val bl = YumaoPrefs.blacklistPackages(app)
+        bl.firstOrNull { it.equals(q, ignoreCase = true) }?.let { return it }
+        if (q.contains("b站") || q.contains("哔哩") || q.contains("bili")) {
+            bl.firstOrNull { it.contains("bili", ignoreCase = true) }?.let { return it }
+            return "tv.danmaku.bili"
+        }
+        if (q.contains("抖音") || q.contains("douyin")) {
+            bl.firstOrNull { it.contains("aweme", ignoreCase = true) }?.let { return it }
+            return "com.ss.android.ugc.aweme"
+        }
+        val pm = app.packageManager
+        for (pkg in bl) {
+            val lbl = runCatching {
+                @Suppress("DEPRECATION")
+                pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString().lowercase()
+            }.getOrDefault("")
+            if (lbl.contains(q) || pkg.lowercase().contains(q)) return pkg
+        }
+        return ""
     }
 
     private fun probeHttp(urlStr: String): Pair<Boolean, Int?> {

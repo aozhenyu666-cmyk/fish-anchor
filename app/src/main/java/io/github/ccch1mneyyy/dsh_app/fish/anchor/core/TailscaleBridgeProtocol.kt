@@ -22,11 +22,27 @@ data class PcActivitySnapshot(
     val updatedAtUtcMs: Long,
 )
 
+data class InboundPlanSlice(
+    val title: String,
+    val durationMin: Int,
+    val replaceToday: Boolean = false,
+    val focusAnchor12: String = "",
+)
+
+data class InboundBreakPass(
+    val appQuery: String,
+    val minutes: Int,
+    val reason: String,
+)
+
 data class InboundSyncPayload(
     val queuedPushes: List<QueuedAiPush>,
     val quizItems: List<OfflineSeedBank.SeedQuestion>,
     val serverMessage: String,
     val pcActivity: PcActivitySnapshot? = null,
+    val planSlices: List<InboundPlanSlice> = emptyList(),
+    val breakPass: InboundBreakPass? = null,
+    val deepTutorOnline: Boolean = false,
 )
 
 /**
@@ -67,17 +83,44 @@ object TailscaleBridgeProtocol {
 
     fun deepTutorWebUrl(cfg: TailscaleBridgeConfig): String {
         val h = normalizeHost(cfg.host)
-        return if (h.isEmpty()) "" else "http://$h:${cfg.deepTutorWebPort.coerceIn(1, 65535)}/"
+        if (h.isEmpty()) return ""
+        val port = cfg.deepTutorWebPort.coerceIn(1, 65535)
+        return if (h.endsWith(".ts.net", ignoreCase = true) && cfg.obsidianBridgePort == 443) {
+            "https://$h:$port/"
+        } else {
+            "http://$h:$port/"
+        }
     }
 
     fun obsidianHealthUrl(cfg: TailscaleBridgeConfig): String {
         val h = normalizeHost(cfg.host)
-        return if (h.isEmpty()) "" else "http://$h:${cfg.obsidianBridgePort.coerceIn(1, 65535)}/health"
+        if (h.isEmpty()) return ""
+        return if (cfg.obsidianBridgePort == 443) {
+            "https://$h/health"
+        } else {
+            "http://$h:${cfg.obsidianBridgePort.coerceIn(1, 65535)}/health"
+        }
     }
 
     fun obsidianSyncUrl(cfg: TailscaleBridgeConfig): String {
         val h = normalizeHost(cfg.host)
-        return if (h.isEmpty()) "" else "http://$h:${cfg.obsidianBridgePort.coerceIn(1, 65535)}/api/sync"
+        if (h.isEmpty()) return ""
+        return if (cfg.obsidianBridgePort == 443) {
+            "https://$h/api/sync"
+        } else {
+            "http://$h:${cfg.obsidianBridgePort.coerceIn(1, 65535)}/api/sync"
+        }
+    }
+
+    fun pcDashboardUrl(cfg: TailscaleBridgeConfig): String {
+        val h = normalizeHost(cfg.host)
+        if (h.isEmpty()) return ""
+        return if (cfg.obsidianBridgePort == 443) {
+            val tok = cfg.authToken.trim()
+            if (tok.isNotEmpty()) "https://$h/ui/$tok" else "https://$h/ui"
+        } else {
+            "http://$h:${cfg.obsidianBridgePort.coerceIn(1, 65535)}/ui"
+        }
     }
 
     fun buildObsidianDailyNoteMarkdown(
@@ -181,11 +224,33 @@ $memBlock
                 updatedAtUtcMs = (pcMap["updatedAtUtcMs"] as? Number)?.toLong() ?: nowWallMs,
             )
         } else null
+        val planSlices = ArrayList<InboundPlanSlice>()
+        (root["plan_slices"] as? List<*>)?.forEach { item ->
+            val m = item as? Map<*, *> ?: return@forEach
+            val title = (m["title"] as? String).orEmpty().trim().take(60)
+            if (title.isNotEmpty()) {
+                val mins = ((m["durationMin"] as? Number)?.toInt() ?: 15).coerceIn(5, 60)
+                val rep = (m["replaceToday"] as? Boolean) ?: false
+                val anchor = (m["focusAnchor12"] as? String).orEmpty().trim().take(12)
+                planSlices.add(InboundPlanSlice(title, mins, rep, anchor))
+            }
+        }
+        val bpMap = root["break_pass"] as? Map<*, *>
+        val breakPass = if (bpMap != null) {
+            val mins = ((bpMap["minutes"] as? Number)?.toInt() ?: 45).coerceIn(10, 60)
+            val appQ = (bpMap["appQuery"] as? String).orEmpty().ifBlank { "ALL_EVENING" }
+            val rsn = (bpMap["reason"] as? String).orEmpty().ifBlank { "Gemini 对账批准 · 晚间整块无罪放风窗" }
+            InboundBreakPass(appQuery = appQ, minutes = mins, reason = rsn)
+        } else null
+        val dtOnline = (root["deeptutor_online"] as? Boolean) ?: false
         return InboundSyncPayload(
             queuedPushes = pushes.take(GeminiBridgeParser.MAX_QUEUED_PUSHES),
             quizItems = quizzes.take(20),
             serverMessage = serverMsg,
             pcActivity = pcActivity,
+            planSlices = planSlices.take(12),
+            breakPass = breakPass,
+            deepTutorOnline = dtOnline,
         )
     }
 

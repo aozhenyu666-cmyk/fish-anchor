@@ -41,6 +41,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.GeminiLiveProbe
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.MicroBlockService
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.RefreezeAlarmReceiver
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.ScreenshotHandoffHelper
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.TailscaleBridgeClient
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.UsageStatsCollector
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoApiAgent
 import java.util.concurrent.Executors
@@ -396,6 +397,7 @@ class FocusSanctuaryActivity : Activity() {
                             mapOf("code" to it.code, "title" to it.title, "badge" to it.badge)
                         },
                         "dueSpacedRecallId" to (dueRecall?.id.orEmpty()),
+                        "pcBridgeReady" to io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TailscaleBridgeProtocol.normalizeHost(YumaoPrefs.tailscaleBridgeConfig(app).host).isNotEmpty(),
                         "usageStatsGranted" to usageGranted,
                         "activeChallengeTainted" to (chState?.status == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ChallengeCodeStatus.TAINTED),
                         "challengeOffenderPkg" to (chState?.taintOffenderPkg.orEmpty()),
@@ -1016,6 +1018,20 @@ class FocusSanctuaryActivity : Activity() {
         fun openUsageAccess() {
             mainHandler.post {
                 UsageStatsCollector.openUsageAccessSettings(this@FocusSanctuaryActivity)
+            }
+        }
+
+        @JavascriptInterface
+        fun syncPcHubNow() {
+            mainHandler.post {
+                Toast.makeText(this@FocusSanctuaryActivity, "正在同步电脑指令与题库…", Toast.LENGTH_SHORT).show()
+                TailscaleBridgeClient.syncToObsidianPcAsync(this@FocusSanctuaryActivity) { _, msg ->
+                    mainHandler.post {
+                        Toast.makeText(this@FocusSanctuaryActivity, msg, Toast.LENGTH_LONG).show()
+                        lastPushedHash = 0
+                        pushStateAsync(shuffle = false)
+                    }
+                }
             }
         }
 

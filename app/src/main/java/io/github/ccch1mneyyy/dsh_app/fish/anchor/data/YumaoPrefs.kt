@@ -1872,4 +1872,34 @@ object YumaoPrefs {
             .putString("v20_dept_slots_json", AnchorJson.encode(next))
             .apply()
     }
+
+    // ==================== V21.0 Cross-Device Funnel Sync, Simple Flow & Evening Break ====================
+
+    fun lastDeepTutorOnline(context: Context): Boolean =
+        prefs(context).getBoolean("v21_last_deeptutor_online", false)
+
+    fun setLastDeepTutorOnline(context: Context, online: Boolean) {
+        prefs(context).edit().putBoolean("v21_last_deeptutor_online", online).apply()
+    }
+
+    fun simpleFlowModeEnabled(context: Context): Boolean =
+        prefs(context).getBoolean("v21_simple_flow_mode", false)
+
+    fun setSimpleFlowModeEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean("v21_simple_flow_mode", enabled).apply()
+    }
+
+    fun eveningGuiltFreeClaimedDay(context: Context): String =
+        prefs(context).getString("v21_evening_claimed_day", "").orEmpty()
+
+    fun setEveningGuiltFreeClaimedDay(context: Context, dayKey: String) {
+        prefs(context).edit().putString("v21_evening_claimed_day", dayKey.trim()).apply()
+    }
+
+    fun eveningGuiltFreeTargetSlots(context: Context): Int =
+        prefs(context).getInt("v21_evening_target_slots", 6).coerceIn(4, 12)
+
+    fun setEveningGuiltFreeTargetSlots(context: Context, slots: Int) {
+        prefs(context).edit().putInt("v21_evening_target_slots", slots.coerceIn(4, 12)).apply()
+    }
 }

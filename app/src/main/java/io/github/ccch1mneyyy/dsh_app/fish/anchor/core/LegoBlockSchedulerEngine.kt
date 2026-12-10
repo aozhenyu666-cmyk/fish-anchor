@@ -29,6 +29,16 @@ enum class DailySlotTier(val slots: Int, val label: String, val defaultStep: Int
     SPRINT_25(25, "满贯冲刺 25槽·6.25h", 3),
 }
 
+data class EveningBreakWindowVerdict(
+    val canClaim: Boolean,
+    val claimedToday: Boolean,
+    val verifiedSlots: Int,
+    val targetSlots: Int,
+    val grantMinutes: Int,
+    val badge: String,
+    val reason: String,
+)
+
 data class VaultSlotGateVerdict(
     val verifiedSlotsToday: Int,
     val dailyTargetSlots: Int,
@@ -323,6 +333,65 @@ $queueText
                 profileCode = m["profileCode"]?.toString()?.ifBlank { WorkProfile.GENERAL_STUDY.code } ?: WorkProfile.GENERAL_STUDY.code,
                 proofHint = m["proofHint"]?.toString()?.ifBlank { "交现场实拍或1句结论" } ?: "交现场实拍或1句结论",
                 isCustom = true,
+            )
+        }
+    }
+
+    /**
+     * V21.0 Dual-Track Evening Guilt-Free Release Window:
+     * Replaces painful 10m daytime micro-teasers with a clean 45m guilt-free evening block
+     * once the daily baseline slots (default 6) are verified and evening threshold (20:30+) or +2 surplus is reached.
+     */
+    fun evaluateEveningGuiltFreeWindow(
+        verifiedSlotsToday: Int,
+        hourOfDay: Int,
+        minuteOfHour: Int,
+        targetSlots: Int = 6,
+        alreadyClaimedToday: Boolean = false,
+        grantMinutes: Int = 45,
+    ): EveningBreakWindowVerdict {
+        val safeTarget = targetSlots.coerceIn(4, 12)
+        val safeVerified = verifiedSlotsToday.coerceAtLeast(0)
+        val safeGrant = grantMinutes.coerceIn(15, 60)
+        val isEveningTime = (hourOfDay > 20) || (hourOfDay == 20 && minuteOfHour >= 30)
+        val isSurplusFastTrack = safeVerified >= safeTarget + 2
+
+        return when {
+            alreadyClaimedToday -> EveningBreakWindowVerdict(
+                canClaim = false,
+                claimedToday = true,
+                verifiedSlots = safeVerified,
+                targetSlots = safeTarget,
+                grantMinutes = safeGrant,
+                badge = "今晚整块已领",
+                reason = "今日 ${safeGrant}m 晚间无罪放风已使用完毕，安心收尾准备明日第 1 步。",
+            )
+            safeVerified < safeTarget -> EveningBreakWindowVerdict(
+                canClaim = false,
+                claimedToday = false,
+                verifiedSlots = safeVerified,
+                targetSlots = safeTarget,
+                grantMinutes = safeGrant,
+                badge = "差 ${safeTarget - safeVerified} 槽享整块 ${safeGrant}m",
+                reason = "告别白天 10m 焦虑撕扯：交满 ${safeTarget} 槽保底（还差 ${safeTarget - safeVerified} 槽）并在 20:30 后即可一次性整块无罪解冻 ${safeGrant}m。",
+            )
+            !isEveningTime && !isSurplusFastTrack -> EveningBreakWindowVerdict(
+                canClaim = false,
+                claimedToday = false,
+                verifiedSlots = safeVerified,
+                targetSlots = safeTarget,
+                grantMinutes = safeGrant,
+                badge = "20:30 开启整块窗",
+                reason = "保底 ${safeVerified}/${safeTarget} 槽已达标！晚 20:30 开启 ${safeGrant}m 无罪整块放风（或再交 2 槽立即直通）。",
+            )
+            else -> EveningBreakWindowVerdict(
+                canClaim = true,
+                claimedToday = false,
+                verifiedSlots = safeVerified,
+                targetSlots = safeTarget,
+                grantMinutes = safeGrant,
+                badge = "可领 ${safeGrant}m 整块放风",
+                reason = "已过审 ${safeVerified}/${safeTarget} 槽！立即一键全解冻黑名单 ${safeGrant} 分钟、关闭所有打断弹窗，到期自动复冻。",
             )
         }
     }

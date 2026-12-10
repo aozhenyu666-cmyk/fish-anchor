@@ -99,6 +99,7 @@ class AnchorGuardianService : Service() {
     }
 
     @Volatile private var lastShizukuTelemetryCheckMs: Long = 0L
+    @Volatile private var lastPcAutoSyncWallMs: Long = 0L
 
     private fun runLiveHeartbeatTickInner(now: Long) {
         ArbiterRuntimeCache.refreshIfStaleSync(this, now)
@@ -231,6 +232,14 @@ class AnchorGuardianService : Service() {
                 UsageStatsCollector.refreshAsyncIfStale(this@AnchorGuardianService, maxAgeMs = 120_000L)
                 val tickNow = System.currentTimeMillis()
                 runProactiveDepartmentCheck(tickNow)
+                val tsCfg = YumaoPrefs.tailscaleBridgeConfig(this@AnchorGuardianService)
+                if (tsCfg.autoSyncEnabled &&
+                    io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TailscaleBridgeProtocol.normalizeHost(tsCfg.host).isNotEmpty() &&
+                    (tickNow - lastPcAutoSyncWallMs) >= 120_000L
+                ) {
+                    lastPcAutoSyncWallMs = tickNow
+                    TailscaleBridgeClient.syncToObsidianPcAsync(this@AnchorGuardianService) { _, _ -> }
+                }
                 if (tickNow - lastShizukuTelemetryCheckMs >= 30 * 60_000L) {
                     lastShizukuTelemetryCheckMs = tickNow
                     val (shzOk, _) = EntertainmentFreezeController.isShizukuReady()

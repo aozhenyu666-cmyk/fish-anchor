@@ -765,6 +765,9 @@
     }
   }
 
+  window.onSyncPcHubNow = function () {
+    if (bridge() && bridge().syncPcHubNow) bridge().syncPcHubNow();
+  };
   window.onOpenUsageAccess = function () {
     if (bridge() && bridge().openUsageAccess) bridge().openUsageAccess();
   };

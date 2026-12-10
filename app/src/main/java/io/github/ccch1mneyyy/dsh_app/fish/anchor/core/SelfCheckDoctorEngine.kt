@@ -81,7 +81,7 @@ object SelfCheckDoctorEngine {
         val tsLabel = fmt.format(Date(s.nowWallMs))
 
         // 1. Version & Build Identity
-        val vOk = s.versionName.startsWith("20.") || s.versionName.startsWith("19.") || s.versionName.startsWith("18.") || s.versionName.startsWith("13.")
+        val vOk = s.versionName.startsWith("21.") || s.versionName.startsWith("20.") || s.versionName.startsWith("19.") || s.versionName.startsWith("18.") || s.versionName.startsWith("13.")
         items += SelfCheckItem(
             id = "version",
             title = "1. 版本与构建身份",

@@ -63,6 +63,8 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MultiHorizonDagEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NegotiationRequest
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveEscalatorEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SelfCheckReport
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TailscaleBridgeConfig
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TailscaleBridgeProtocol
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.WorkProfile
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
@@ -81,6 +83,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.RefreezeAlarmReceiver
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.RuntimeSelfCheckRunner
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.ScreenshotHandoffHelper
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.ShizukuProbeClient
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.TailscaleBridgeClient
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.TelemetryBlackbox
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.UsageStatsCollector
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoApiAgent
@@ -242,6 +245,15 @@ class MainActivity : Activity() {
         pushStateToWebView(force = true)
         UsageStatsCollector.refreshAsyncIfStale(this, maxAgeMs = 30_000L) {
             main.post { pushStateToWebView(force = true) }
+        }
+        val tsCfgNow = YumaoPrefs.tailscaleBridgeConfig(this)
+        if (tsCfgNow.autoSyncEnabled &&
+            TailscaleBridgeProtocol.normalizeHost(tsCfgNow.host).isNotEmpty() &&
+            (System.currentTimeMillis() - YumaoPrefs.lastBridgeSyncWallMs(this)) >= 90_000L
+        ) {
+            TailscaleBridgeClient.syncToObsidianPcAsync(this) { ok, _ ->
+                if (ok) main.post { pushStateToWebView(force = true) }
+            }
         }
         TelemetryBlackbox.pushTodayToGitHubAsync(this, force = false)
         main.removeCallbacks(telemetryTicker)
@@ -675,7 +687,41 @@ class MainActivity : Activity() {
 
         val (telEventsToday, telCrashesToday) = TelemetryBlackbox.getTodayQuickSummarySync(this)
         val telToken = YumaoPrefs.telemetryGithubToken(this)
+        val bjCal = java.util.Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai")).apply { timeInMillis = now }
+        val logicalDayKey = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayLifecycleEngine.logicalDayKey(now)
+        val eveningBreakVerdict = LegoBlockSchedulerEngine.evaluateEveningGuiltFreeWindow(
+            verifiedSlotsToday = vTotal,
+            hourOfDay = bjCal.get(java.util.Calendar.HOUR_OF_DAY),
+            minuteOfHour = bjCal.get(java.util.Calendar.MINUTE),
+            targetSlots = YumaoPrefs.eveningGuiltFreeTargetSlots(this),
+            alreadyClaimedToday = YumaoPrefs.eveningGuiltFreeClaimedDay(this) == logicalDayKey,
+        )
+        val tsCfg = YumaoPrefs.tailscaleBridgeConfig(this)
+        val pcSnap = YumaoPrefs.lastPcActivitySnapshot(this)
         val state = linkedMapOf<String, Any?>(
+            "simpleFlowMode" to YumaoPrefs.simpleFlowModeEnabled(this),
+            "eveningBreak" to linkedMapOf(
+                "canClaim" to eveningBreakVerdict.canClaim,
+                "claimedToday" to eveningBreakVerdict.claimedToday,
+                "verifiedSlots" to eveningBreakVerdict.verifiedSlots,
+                "targetSlots" to eveningBreakVerdict.targetSlots,
+                "grantMinutes" to eveningBreakVerdict.grantMinutes,
+                "badge" to eveningBreakVerdict.badge,
+                "reason" to eveningBreakVerdict.reason,
+            ),
+            "pcBridge" to linkedMapOf(
+                "host" to tsCfg.host,
+                "bridgePort" to tsCfg.obsidianBridgePort,
+                "deepTutorWebPort" to tsCfg.deepTutorWebPort,
+                "tokenSet" to tsCfg.authToken.isNotBlank(),
+                "autoSync" to tsCfg.autoSyncEnabled,
+                "deepTutorOnline" to YumaoPrefs.lastDeepTutorOnline(this),
+                "lastSyncStatus" to YumaoPrefs.lastBridgeSyncStatus(this),
+                "pcWorkMin" to (pcSnap?.workMinutes?.toInt() ?: 0),
+                "pcEntMin" to (pcSnap?.entertainmentMinutes?.toInt() ?: 0),
+                "pcActiveApp" to (pcSnap?.activeApp.orEmpty()),
+                "dashboardUrl" to TailscaleBridgeProtocol.pcDashboardUrl(tsCfg),
+            ),
             "telemetry" to linkedMapOf(
                 "enabled" to YumaoPrefs.telemetryAutoPushEnabled(this),
                 "repo" to YumaoPrefs.telemetryGithubRepo(this),
@@ -1758,6 +1804,29 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
+        fun savePcFunnelQuickConfig(host: String, port: Int, token: String, autoSync: Boolean) {
+            main.post {
+                val cur = YumaoPrefs.tailscaleBridgeConfig(this@MainActivity)
+                val cleanToken = token.trim().ifBlank { cur.authToken }
+                val cleanHost = TailscaleBridgeProtocol.normalizeHost(host)
+                val next = cur.copy(
+                    host = cleanHost,
+                    obsidianBridgePort = port.coerceIn(1, 65535),
+                    authToken = cleanToken,
+                    autoSyncEnabled = autoSync,
+                )
+                YumaoPrefs.saveTailscaleBridgeConfig(this@MainActivity, next)
+                Toast.makeText(this@MainActivity, "✓ 已保存电脑中枢配置 ($cleanHost:${next.obsidianBridgePort})，正在同步…", Toast.LENGTH_SHORT).show()
+                TailscaleBridgeClient.syncToObsidianPcAsync(this@MainActivity) { _, msg ->
+                    main.post {
+                        Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+                        pushStateToWebView(force = true)
+                    }
+                }
+            }
+        }
+
+        @JavascriptInterface
         fun savePortalHorizonEdit(jsonStr: String) {
             main.post {
                 val m = runCatching { AnchorJson.parse(jsonStr) as? Map<*, *> }.getOrNull() ?: return@post
@@ -2298,6 +2367,73 @@ class MainActivity : Activity() {
             "jumpUsageAccess" -> {
                 UsageStatsCollector.openUsageAccessSettings(this)
             }
+            "syncPcHubNow" -> {
+                Toast.makeText(this, "正在双向同步电脑 BrainOS / 领下发指令…", Toast.LENGTH_SHORT).show()
+                TailscaleBridgeClient.syncToObsidianPcAsync(this) { _, msg ->
+                    main.post {
+                        Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+                        pushStateToWebView(force = true)
+                    }
+                }
+            }
+            "openDeepTutorNow" -> {
+                val (ok, msg) = TailscaleBridgeClient.openDeepTutorInBrowser(this)
+                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                if (!ok) handleNativeAction("openToolHub")
+            }
+            "openPcDashboardNow" -> {
+                val (_, msg) = TailscaleBridgeClient.openPcDashboardInBrowser(this)
+                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+            }
+            "toggleSimpleFlowMode" -> {
+                val next = !YumaoPrefs.simpleFlowModeEnabled(this)
+                YumaoPrefs.setSimpleFlowModeEnabled(this, next)
+                Toast.makeText(
+                    this,
+                    if (next) "✓ 已开启极简日常流（仅留焦点计时 + 今日3块 + 电脑同步）" else "已切回完整驾驶舱视图",
+                    Toast.LENGTH_SHORT,
+                ).show()
+                pushStateToWebView(force = true)
+            }
+            "claimEveningGuiltFreeBreak" -> {
+                val now = System.currentTimeMillis()
+                val db = YumaoDb.get(this)
+                val day = YumaoDb.todayKey(now)
+                val vTotal = db.countTodayVerificationUnits(day).first
+                val bjCal = java.util.Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai")).apply { timeInMillis = now }
+                val logicalDay = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayLifecycleEngine.logicalDayKey(now)
+                val verdict = LegoBlockSchedulerEngine.evaluateEveningGuiltFreeWindow(
+                    verifiedSlotsToday = vTotal,
+                    hourOfDay = bjCal.get(java.util.Calendar.HOUR_OF_DAY),
+                    minuteOfHour = bjCal.get(java.util.Calendar.MINUTE),
+                    targetSlots = YumaoPrefs.eveningGuiltFreeTargetSlots(this),
+                    alreadyClaimedToday = YumaoPrefs.eveningGuiltFreeClaimedDay(this) == logicalDay,
+                )
+                if (!verdict.canClaim) {
+                    Toast.makeText(this, verdict.reason, Toast.LENGTH_LONG).show()
+                } else {
+                    val mins = verdict.grantMinutes
+                    val until = now + mins * 60_000L
+                    YumaoPrefs.setEveningGuiltFreeClaimedDay(this, logicalDay)
+                    YumaoPrefs.setMandatoryTakeoverPending(this, false)
+                    YumaoPrefs.clearEscalationState(this, now)
+                    MicroBlockService.stop(this)
+                    YumaoPrefs.setTempUnfreezeUntilWallMs(this, until)
+                    YumaoPrefs.setActiveBreakDeclaration(this, "*", "晚间整块无罪放风", "今日保底达标 · 整块放风 ${mins}m", now)
+                    YumaoPrefs.setActivePassType(this, "entertainment")
+                    RefreezeAlarmReceiver.scheduleRefreezeAlarm(this, until)
+                    EntertainmentFreezeController.tempUnfreezeForMinutes(this, mins, "晚间整块无罪放风窗") { _, _ -> }
+                    db.logDispatchEvent(
+                        channel = "evening_break",
+                        target = "晚间整块无罪放风 ${mins}m",
+                        outcome = DispatchOutcome.COMPLETED,
+                        durationSec = mins * 60,
+                        verdictText = "保底 ${verdict.verifiedSlots}/${verdict.targetSlots} 槽达标，一次性解锁全应用 ${mins}m",
+                    )
+                    Toast.makeText(this, "🎉 已领取今晚 ${mins}m 无罪整块放风！全部娱乐已解冻、到点自动收回", Toast.LENGTH_LONG).show()
+                    pushStateToWebView(force = true)
+                }
+            }
         }
     }
 
@@ -2648,7 +2784,7 @@ class MainActivity : Activity() {
     private fun showSelfCheckDiagnosticSheet(pingApi: Boolean) {
         val dp = { v: Int -> ClaudeTheme.dp(this, v) }
         var latestReport: SelfCheckReport? = null
-        ClaudeTheme.makeBottomSheetDialog(this, "语锚 v20.0 · 全链路真机自检仪", "自动核查底层状态与 Live 真实硬件信号") { col, dialog ->
+        ClaudeTheme.makeBottomSheetDialog(this, "语锚 v21.0 · 全链路真机自检仪", "自动核查底层状态与 Live 真实硬件信号") { col, dialog ->
             val summaryTv = ClaudeTheme.makePillBadge(this, false, "正在探测内核与硬件信号…", ClaudeTheme.sapphire())
             col.addView(summaryTv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) })
 

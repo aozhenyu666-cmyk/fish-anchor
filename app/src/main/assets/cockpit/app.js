@@ -493,7 +493,24 @@
     html.push(renderChronoCaliperHtml(s));
     html.push("</section>");
 
-    // 3. v9 2x2 White Porcelain Bento Matrix (gap: 14px)
+    // 2.5. V21 Cross-Device BrainOS / DeepTutor / Evening Guilt-Free / Simple Flow Bar
+    var pb = s.pcBridge || {};
+    var eb = s.eveningBreak || {};
+    html.push('<section class="porcelain-card" style="padding:12px 14px;">');
+    html.push('<div class="row-between"><span class="tile-title" style="font-size:14px;">全端协同中枢 · BrainOS + DeepTutor</span><span class="pill ' + (pb.deepTutorOnline ? "pill-sage" : "pill-neutral") + '">' + (pb.deepTutorOnline ? "DeepTutor 在线" : "PC按需同步") + "</span></div>");
+    html.push('<p class="hero-sub" style="margin-top:4px;">PC 正事 ' + (pb.pcWorkMin || 0) + "m / 红区 " + (pb.pcEntMin || 0) + "m" + (pb.pcActiveApp ? (" (" + esc(pb.pcActiveApp) + ")") : "") + " ｜ " + esc(eb.badge || "整块放风待解锁") + "</p>");
+    html.push('<div class="chip-group" style="margin-top:8px;">');
+    html.push('<button type="button" class="btn btn-obsidian btn-sm" data-act="syncPcHubNow">同步电脑指令</button>');
+    html.push('<button type="button" class="btn btn-sapphire btn-sm" data-act="openDeepTutorNow">开 DeepTutor</button>');
+    html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="openPcBridgeModal">配中枢</button>');
+    html.push('<button type="button" class="btn btn-sm ' + (s.simpleFlowMode ? "btn-sage" : "btn-porcelain") + '" data-act="toggleSimpleFlowMode">' + (s.simpleFlowMode ? "极简流:开" : "极简流") + "</button>");
+    html.push("</div>");
+    if (eb.canClaim) {
+      html.push('<div style="margin-top:8px;"><button type="button" class="btn btn-sage btn-sm btn-full" data-act="claimEveningGuiltFreeBreak">🎉 领取今晚 ' + (eb.grantMinutes || 45) + "m 整块无罪放风（全解冻+停打断）</button></div>");
+    }
+    html.push("</section>");
+
+    // 3. v9 2x2 White Porcelain Bento Matrix (folded cleanly when simpleFlowMode is ON)
     var vg = s.vaultGate || {};
     var vDone = vg.verifiedSlotsToday || 0;
     var vTarget = vg.dailyTargetSlots || s.dailyTargetSlots || 16;
@@ -510,12 +527,14 @@
     html.push(renderFluidTankHtml(s, vDone, vTarget));
     html.push("</article>");
 
-    // Tile 2: 10m Mechanical Tri-Latch Card
-    html.push('<article class="tile-card" data-act="openVerify">');
-    html.push('<div class="row-between"><span class="tile-title">10m 三槽硬验收</span><span class="pill pill-amber">物理锁扣</span></div>');
-    html.push('<div><div class="tile-metric">' + latchCount + '<small>/3 槽就绪</small></div><div class="tile-sub">9m时间墙 · 20m图戳 · DS审</div></div>');
-    html.push(renderTriLatchHtml(s));
-    html.push("</article>");
+    if (!s.simpleFlowMode) {
+      // Tile 2: 10m Mechanical Tri-Latch Card
+      html.push('<article class="tile-card" data-act="openVerify">');
+      html.push('<div class="row-between"><span class="tile-title">10m 三槽硬验收</span><span class="pill pill-amber">物理锁扣</span></div>');
+      html.push('<div><div class="tile-metric">' + latchCount + '<small>/3 槽就绪</small></div><div class="tile-sub">9m时间墙 · 20m图戳 · DS审</div></div>');
+      html.push(renderTriLatchHtml(s));
+      html.push("</article>");
+    }
 
     // Tile 3: Lego Blocks + 4-Layer Horizon Convergence
     html.push('<article class="tile-card">');
@@ -527,16 +546,18 @@
     html.push("</div>");
     html.push("</article>");
 
-    // Tile 4: 4 Native Overlay Live Triggers (v9 Control Bench)
-    html.push('<article class="tile-card">');
-    html.push('<div class="row-between"><span class="tile-title">4 原生浮层实景直控</span><span class="pill pill-neutral">Native</span></div>');
-    html.push('<div class="micro-grid">');
-    html.push('<button type="button" class="micro-chip" data-act="toggleCapsuleNow">随行胶囊</button>');
-    html.push('<button type="button" class="micro-chip warn" data-act="drillCatchBackRing">8s抓回环</button>');
-    html.push('<button type="button" class="micro-chip" data-act="drillFrictionGate">刚需连击</button>');
-    html.push('<button type="button" class="micro-chip" style="color:#2F5AF6;" data-act="openSanctuaryNow">全屏圣殿</button>');
-    html.push("</div>");
-    html.push("</article>");
+    if (!s.simpleFlowMode) {
+      // Tile 4: 4 Native Overlay Live Triggers (v9 Control Bench)
+      html.push('<article class="tile-card">');
+      html.push('<div class="row-between"><span class="tile-title">4 原生浮层实景直控</span><span class="pill pill-neutral">Native</span></div>');
+      html.push('<div class="micro-grid">');
+      html.push('<button type="button" class="micro-chip" data-act="toggleCapsuleNow">随行胶囊</button>');
+      html.push('<button type="button" class="micro-chip warn" data-act="drillCatchBackRing">8s抓回环</button>');
+      html.push('<button type="button" class="micro-chip" data-act="drillFrictionGate">刚需连击</button>');
+      html.push('<button type="button" class="micro-chip" style="color:#2F5AF6;" data-act="openSanctuaryNow">全屏圣殿</button>');
+      html.push("</div>");
+      html.push("</article>");
+    }
 
     html.push("</section>");
 
@@ -1350,11 +1371,16 @@
   // ==================== V18 WebView Spring Sheets ====================
   function openVaultWithdrawSheet(s) {
     var vg = s.vaultGate || {};
+    var eb = s.eveningBreak || {};
     var tq = s.liveTextQuota || {};
     var bl = s.blacklistApps || [];
     var html = [];
     html.push('<h2 class="sheet-title">阶梯验收金库 · ' + esc(vg.statusBadge || "验收锁") + "</h2>");
     html.push('<p class="sheet-sub">已验 ' + (vg.verifiedSlotsToday || 0) + "/" + (vg.dailyTargetSlots || 16) + " 槽（每" + (vg.slotsPerPass || 3) + "槽解 1 券）｜存款余 " + (s.breakBankMin || 0) + "m</p>");
+    html.push('<div class="well-box" style="margin-top:8px;"><div class="well-text"><div class="well-title">🌙 晚间整块 45m 无罪放风窗 · ' + esc(eb.badge || "待达标") + '</div><div class="well-sub">' + esc(eb.reason || "白天专注积累保底槽数，晚间一键整块无罪痛快玩。") + "</div></div></div>");
+    if (eb.canClaim) {
+      html.push('<div style="margin-top:8px;"><button type="button" class="btn btn-sage btn-full" id="vw-claim-evening">领取今晚 ' + (eb.grantMinutes || 45) + "m 整块无罪放风（全解冻+停打断）</button></div>");
+    }
     html.push(renderFluidTankHtml(s, vg.verifiedSlotsToday || 0, vg.dailyTargetSlots || 16));
     html.push('<div class="well-box" style="margin-top:10px;"><div class="well-text"><div class="well-title">2:1 伴航换文字额度</div><div class="well-sub">今日已获 ' + (tq.earnedMin || 0) + "m · 已用 " + (tq.usedMin || 0) + "m · 剩余 " + (tq.remainingMin || 0) + "m</div></div></div>");
     if (!vg.canWithdraw) {
@@ -1372,6 +1398,8 @@
     }
     openSheet(html.join(""));
     setTimeout(function () {
+      var ev = document.getElementById("vw-claim-evening");
+      if (ev) ev.addEventListener("click", function () { closeSheet(); callNative("performAction", "claimEveningGuiltFreeBreak"); });
       var vb = document.getElementById("vw-go-verify");
       if (vb) vb.addEventListener("click", function () { closeSheet(); callNative("performAction", "openVerify"); });
       document.querySelectorAll(".vw-app-btn").forEach(function (btn) {
@@ -1384,9 +1412,40 @@
     }, 40);
   }
 
+  function openPcBridgeModal() {
+    var pb = (lastState && lastState.pcBridge) || {};
+    var html = [];
+    html.push('<h2 class="sheet-title">配置全端中枢 · BrainOS + DeepTutor</h2>');
+    html.push('<p class="sheet-sub">推荐使用 Tailscale Funnel 公网域名 + 443 端口：外出走 4G/5G 无需手机开 Tailscale 也能直收 Gemini 下发切片、题库和放风券！</p>');
+    html.push('<label class="field-label">电脑 Funnel 域名 或 Tailscale IP</label>');
+    html.push('<input id="pc-host-in" class="field-input" value="' + esc(pb.host || "laptop-hanac4q6.tailc51dda.ts.net") + '" placeholder="laptop-hanac4q6.tailc51dda.ts.net 或 100.77.226.124" />');
+    html.push('<label class="field-label">同步端口（Funnel 公网走 443，私网直连走 8765）</label>');
+    html.push('<input id="pc-port-in" type="number" class="field-input" value="' + esc(pb.bridgePort || 443) + '" />');
+    html.push('<label class="field-label">X-Yumao-Token 密钥（D:\\code\\brain-mcp\\secret.key）' + (pb.tokenSet ? " [已存密钥，留空不改]" : "") + '</label>');
+    html.push('<input id="pc-tok-in" type="password" class="field-input" placeholder="粘贴 secret.key 密钥" />');
+    html.push('<div style="margin-top:10px;"><label style="font-size:12.5px;font-weight:700;display:flex;align-items:center;gap:6px;"><input id="pc-auto-in" type="checkbox" ' + (pb.autoSync !== false ? "checked" : "") + ' /> 开启 2 分钟静默双向同步（自动接收 Gemini 切片/放风/题库）</label></div>');
+    html.push('<div class="btn-row" style="margin-top:14px;"><button type="button" class="btn btn-obsidian" id="pc-save-btn">保存并立即同步</button><button type="button" class="btn btn-sapphire" id="pc-open-dash">打开 PC 驾驶舱</button></div>');
+    openSheet(html.join(""));
+    setTimeout(function () {
+      var sv = document.getElementById("pc-save-btn");
+      if (sv) {
+        sv.addEventListener("click", function () {
+          var h = (document.getElementById("pc-host-in").value || "").trim();
+          var p = parseInt(document.getElementById("pc-port-in").value || "443", 10) || 443;
+          var t = (document.getElementById("pc-tok-in").value || "").trim();
+          var a = !!(document.getElementById("pc-auto-in").checked);
+          closeSheet();
+          callNative("savePcFunnelQuickConfig", h, p, t, a);
+        });
+      }
+      var od = document.getElementById("pc-open-dash");
+      if (od) od.addEventListener("click", function () { closeSheet(); callNative("performAction", "openPcDashboardNow"); });
+    }, 40);
+  }
+
   function openSelfCheckSheet() {
     var html = [];
-    html.push('<h2 class="sheet-title">语锚 v20.0 · 全链路真机自检仪</h2>');
+    html.push('<h2 class="sheet-title">语锚 v21.0 · 全链路真机自检仪</h2>');
     html.push('<p class="sheet-sub" id="sc-summary">正在异步探查底层硬件信号与权限状态...</p>');
     html.push('<div id="sc-list" class="list-col"><div class="list-item"><div class="list-item-main"><div class="list-item-title">探针运行中</div><div class="list-item-sub">预计耗时 &lt; 1 秒</div></div></div></div>');
     html.push('<div style="margin-top:12px;"><button type="button" class="btn btn-obsidian btn-full" id="sc-copy-btn">复制完整诊断报告 (.md)</button></div>');
@@ -2139,6 +2198,9 @@
       case "openSmartImport":
         openSmartImportModal();
         return;
+      case "openPcBridgeModal":
+        openPcBridgeModal();
+        return;
       case "openAddFragment":
         openAddFragmentModal();
         return;
@@ -2284,6 +2346,11 @@
       case "openApiMistakeCritique":
       case "clearTaintedChallenge":
       case "jumpUsageAccess":
+      case "syncPcHubNow":
+      case "openDeepTutorNow":
+      case "openPcDashboardNow":
+      case "toggleSimpleFlowMode":
+      case "claimEveningGuiltFreeBreak":
         closeSheet();
         callNative("performAction", act);
         return;
