@@ -35,6 +35,19 @@ data class InboundBreakPass(
     val reason: String,
 )
 
+data class InboundVerdictAck(
+    val passed: Boolean,
+    val reason: String,
+    val awardVerifySlot: Boolean,
+    val bonusBankMin: Int,
+    val nextAnchor12: String = "",
+)
+
+data class InboundForceTakeover(
+    val reason: String,
+    val anchor12: String = "",
+)
+
 data class InboundSyncPayload(
     val queuedPushes: List<QueuedAiPush>,
     val quizItems: List<OfflineSeedBank.SeedQuestion>,
@@ -44,6 +57,8 @@ data class InboundSyncPayload(
     val breakPass: InboundBreakPass? = null,
     val deepTutorOnline: Boolean = false,
     val vaultBriefLine: String = "",
+    val verdictAcks: List<InboundVerdictAck> = emptyList(),
+    val forceTakeover: InboundForceTakeover? = null,
 )
 
 data class ParsedPairingConfig(
@@ -296,6 +311,32 @@ $memBlock
         val dtOnline = (root["deeptutor_online"] as? Boolean) ?: false
         val vbMap = root["vault_brief"] as? Map<*, *>
         val vaultBriefLine = (vbMap?.get("brief_line") as? String).orEmpty().trim().take(260)
+        val verdictAcks = ArrayList<InboundVerdictAck>()
+        (root["verdict_acks"] as? List<*>)?.forEach { item ->
+            val m = item as? Map<*, *> ?: return@forEach
+            val passed = (m["passed"] as? Boolean) ?: false
+            val rsn = (m["reason"] as? String).orEmpty().trim().ifBlank {
+                if (passed) "Gemini @BrainOS 远程硬验收通过" else "Gemini @BrainOS 审核未通过"
+            }
+            val award = (m["awardVerifySlot"] as? Boolean) ?: passed
+            val bonus = ((m["bonusBankMin"] as? Number)?.toInt() ?: (if (passed && award) 4 else 0)).coerceIn(0, 15)
+            val next12 = (m["nextAnchor12"] as? String).orEmpty().trim().take(12)
+            verdictAcks.add(
+                InboundVerdictAck(
+                    passed = passed,
+                    reason = rsn.take(120),
+                    awardVerifySlot = award,
+                    bonusBankMin = bonus,
+                    nextAnchor12 = next12,
+                ),
+            )
+        }
+        val ftMap = root["force_takeover"] as? Map<*, *>
+        val forceTakeover = if (ftMap != null) {
+            val rsn = (ftMap["reason"] as? String).orEmpty().trim().ifBlank { "Gemini @BrainOS 远程拉回桌前" }
+            val a12 = (ftMap["anchor12"] as? String).orEmpty().trim().take(12)
+            InboundForceTakeover(reason = rsn.take(80), anchor12 = a12)
+        } else null
         return InboundSyncPayload(
             queuedPushes = pushes.take(GeminiBridgeParser.MAX_QUEUED_PUSHES),
             quizItems = quizzes.take(20),
@@ -305,6 +346,8 @@ $memBlock
             breakPass = breakPass,
             deepTutorOnline = dtOnline,
             vaultBriefLine = vaultBriefLine,
+            verdictAcks = verdictAcks.take(8),
+            forceTakeover = forceTakeover,
         )
     }
 

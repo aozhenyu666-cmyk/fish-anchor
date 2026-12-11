@@ -71,6 +71,10 @@ object ProtectedAppPolicy {
 
     val MEDIA_AND_VERIFY_PACKAGES: Set<String> = setOf(
         "com.vivo.camera",
+        "com.iqoo.camera",
+        "com.vivo.camera.watermark",
+        "com.vivo.ai.vision",
+        "com.vivo.vision",
         "com.android.camera",
         "com.android.camera2",
         "com.huawei.camera",

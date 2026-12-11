@@ -51,6 +51,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchOutcome
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.FeaturePushStage
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiBridgeParser
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiDispatchOrder
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiTriggerScenario
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HardVerificationEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HorizonMilestoneNode
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HorizonTrackItem
@@ -1538,6 +1539,16 @@ class MainActivity : Activity() {
                 val kind = ContextRouterKind.fromCode(routerCode)
                 val attachImg = kind == ContextRouterKind.VERIFY_15M
                 val (_, msg) = GeminiLiveProbe.dispatchToGeminiViaRouter(this@MainActivity, kind, attachLatestScreenshot = attachImg)
+                Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+            }
+        }
+
+        @JavascriptInterface
+        fun fireBrainOsTrigger(scenarioCode: String) {
+            main.post {
+                val sc = GeminiTriggerScenario.fromCode(scenarioCode)
+                val attachImg = sc == GeminiTriggerScenario.REMOTE_VERIFY_PHOTO
+                val (_, msg) = GeminiLiveProbe.launchBrainOsTrigger(this@MainActivity, sc.code, attachLatestPhoto = attachImg)
                 Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
             }
         }

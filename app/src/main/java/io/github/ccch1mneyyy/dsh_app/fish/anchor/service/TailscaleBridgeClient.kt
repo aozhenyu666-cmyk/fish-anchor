@@ -15,12 +15,15 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TailscaleBridgeProtocol
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.WorkProfile
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.overlay.WindowOverlayGuard
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
@@ -321,9 +324,116 @@ object TailscaleBridgeClient {
                         }
                     }
 
+                    var verdictNote: String? = null
+                    if (inbound.verdictAcks.isNotEmpty()) {
+                        val shanghaiCal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai")).apply {
+                            timeInMillis = now
+                        }
+                        val period = if (shanghaiCal.get(Calendar.HOUR_OF_DAY) < 14) "am" else "pm"
+                        var passedSlots = 0
+                        inbound.verdictAcks.forEach { ack ->
+                            if (ack.passed && ack.awardVerifySlot) {
+                                passedSlots += 1
+                                db.recordVerificationUnit(
+                                    period = period,
+                                    noteText = "[@BrainOS 远程硬验收] ${ack.reason}",
+                                    screenshotUri = "",
+                                    screenshotHash = "mcp_${now.toString(36)}_$passedSlots",
+                                    unitMinutes = 10,
+                                    bankAwardMin = ack.bonusBankMin,
+                                    nowWallMs = now,
+                                )
+                                if (ack.bonusBankMin > 0) {
+                                    YumaoPrefs.addBreakBankMinutes(app, ack.bonusBankMin)
+                                    YumaoPrefs.addTodayEarnedTokenMin(app, day, ack.bonusBankMin)
+                                }
+                                YumaoPrefs.advanceActiveHorizonSlots(app, deltaSlots = 1, newBreakpoint10s = ack.reason.take(48))
+                                val activeSliceId = YumaoPrefs.activeFocusSliceId(app)
+                                if (activeSliceId.isNotBlank()) {
+                                    db.markPlanSliceDone(activeSliceId, true)
+                                    YumaoPrefs.setActiveFocusSliceId(app, "")
+                                    YumaoPrefs.setActiveFocusSliceStarNodeId(app, "")
+                                } else {
+                                    db.listTodaySlices(day).firstOrNull { it.status == "open" }?.let {
+                                        db.markPlanSliceDone(it.id, true)
+                                    }
+                                }
+                                MicroBlockService.stop(app)
+                                if (ack.nextAnchor12.isNotBlank()) {
+                                    YumaoPrefs.setPinnedFocusAnchor12(app, ack.nextAnchor12)
+                                }
+                                YumaoPrefs.setMandatoryTakeoverPending(app, false)
+                                YumaoPrefs.clearEscalationState(app, now)
+                                RefreezeAlarmReceiver.cancelEscalationTick(app)
+                                ArbiterRuntimeCache.invalidateAndRefreshAsync(app)
+                                db.logDispatchEvent(
+                                    channel = "gemini_mcp_remote_verify",
+                                    target = ack.reason.take(36),
+                                    outcome = DispatchOutcome.COMPLETED,
+                                    durationSec = 600,
+                                    bankDeltaMin = ack.bonusBankMin,
+                                    verdictText = ack.reason,
+                                    nowWallMs = now,
+                                )
+                                WindowOverlayGuard.showOrUpdateCapsule(app)
+                                RefreezeAlarmReceiver.postNotification(
+                                    app,
+                                    9220,
+                                    "✅ Gemini @BrainOS 远程硬验收通关！",
+                                    "+1 验收槽 +${ack.bonusBankMin}m 放风存款 · ${ack.reason}",
+                                )
+                            } else if (!ack.passed) {
+                                db.logDispatchEvent(
+                                    channel = "gemini_mcp_remote_verify",
+                                    target = ack.reason.take(36),
+                                    outcome = DispatchOutcome.PENALIZED,
+                                    durationSec = 0,
+                                    bankDeltaMin = 0,
+                                    verdictText = ack.reason,
+                                    nowWallMs = now,
+                                )
+                                RefreezeAlarmReceiver.postNotification(
+                                    app,
+                                    9221,
+                                    "❌ Gemini @BrainOS 验收打回",
+                                    ack.reason,
+                                )
+                            }
+                        }
+                        if (passedSlots > 0) {
+                            verdictNote = "远程过关 $passedSlots 槽"
+                        }
+                    }
+
+                    val ft = inbound.forceTakeover
+                    var takeoverNote: String? = null
+                    if (ft != null) {
+                        if (ft.anchor12.isNotBlank()) {
+                            YumaoPrefs.setPinnedFocusAnchor12(app, ft.anchor12)
+                        }
+                        YumaoPrefs.setMandatoryTakeoverPending(app, true)
+                        db.logDispatchEvent(
+                            channel = "gemini_mcp_force_takeover",
+                            target = ft.reason.take(36),
+                            outcome = DispatchOutcome.LOCKED_IN,
+                            durationSec = 0,
+                            bankDeltaMin = 0,
+                            verdictText = ft.reason,
+                            nowWallMs = now,
+                        )
+                        FocusSanctuaryActivity.launchMandatoryTakeover(
+                            app,
+                            stageLevel = 2,
+                            reason = "Gemini @BrainOS 远程拉回：${ft.reason}",
+                        )
+                        takeoverNote = "已远程拉回圣殿"
+                    }
+
                     val extras = listOfNotNull(
                         if (sliceAdded > 0) "收到 $sliceAdded 条切片" else null,
                         passNote,
+                        verdictNote,
+                        takeoverNote,
                         if (pushAdded > 0) "带回 $pushAdded 张活弹窗" else null,
                         if (quizAdded > 0) "导入 $quizAdded 道同步题" else null,
                         pcNote,
@@ -461,7 +571,7 @@ object TailscaleBridgeClient {
                                 val line = br.readLine() ?: break
                                 if (line.startsWith("event:")) {
                                     eventType = line.removePrefix("event:").trim()
-                                } else if (line.startsWith("data:") && eventType == "outbound_ready") {
+                                } else if (line.startsWith("data:") && (eventType == "outbound_ready" || eventType == "vault_updated")) {
                                     syncToObsidianPcAsync(app) { _, _ -> }
                                 } else if (line.isEmpty()) {
                                     eventType = ""

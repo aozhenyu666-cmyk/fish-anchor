@@ -333,7 +333,7 @@
     var k = s.kinetics || {};
     var pct = k.quotaFluidPct != null ? k.quotaFluidPct : Math.min(100, Math.round(((vDone || 0) * 100) / Math.max(1, vTarget || 16)));
     var tq = s.liveTextQuota || {};
-    return '<div class="fluid-tank"><div class="fluid-fill" style="width:' + pct + '%"><div class="fluid-wave"></div></div><div class="fluid-label"><span>蓄能 ' + pct + '% · 文本额 ' + (tq.remainingMin || 0) + 'm</span><span>余额 ' + (s.breakBankMin || 0) + 'm</span></div></div>';
+    return '<div class="fluid-tank"><div class="fluid-fill" style="width:' + pct + '%"><div class="fluid-wave"></div></div><div class="fluid-label"><span>蓄能 ' + pct + '% · 文' + (tq.remainingMin || 0) + 'm</span><span>余' + (s.breakBankMin || 0) + 'm</span></div></div>';
   }
 
   function renderRealHourly24hHtml(s) {
@@ -503,9 +503,10 @@
       html.push('<section class="porcelain-card" style="padding:11px 14px;">');
       html.push('<div class="row-between"><span class="tile-title" style="font-size:13.5px;">双端协同 · ' + (pb.deepTutorOnline ? "DeepTutor在线" : "PC连线就绪") + '</span><span class="sub" style="margin:0;">PC正事 ' + (pb.pcWorkMin || 0) + 'm / 红区 ' + (pb.pcEntMin || 0) + 'm</span></div>');
       html.push('<div class="chip-group" style="margin-top:8px;">');
+      html.push('<button type="button" class="btn btn-sapphire btn-sm" data-act="openBrainOsTriggersSheet">@BrainOS 触发</button>');
       html.push('<button type="button" class="btn btn-obsidian btn-sm" data-act="syncPcHubNow">同步电脑</button>');
       html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="openPcBridgeModal">配中枢</button>');
-      html.push('<button type="button" class="btn btn-sapphire btn-sm" data-act="openAiCoachStudio">AI 参谋</button>');
+      html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="openAiCoachStudio">AI 参谋</button>');
       html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="openQuizStudio">题库工坊</button>');
       html.push('<button type="button" class="btn btn-sage btn-sm" data-act="toggleSimpleFlowMode">极简首屏:开</button>');
       html.push("</div>");
@@ -1291,59 +1292,109 @@
     return html.join("");
   }
 
-  // ==================== Subpage 4: Super Dispatcher & DeepSeek Engine ====================
+  // ==================== Subpage 4: Low-Frequency 4-Group Storage Drawer & @BrainOS Dispatcher ====================
+  var BRAINOS_TRIGGERS = [
+    ["morning_open", "1. 晨间/换挡点火", "注入双端用时+逾期账本，让 Gemini 直接调 brain_dispatch_phone 下发前2块切片"],
+    ["remote_verify_photo", "2. 拍图免回执硬验收", "自动挂近20m书桌图+挑战码，让 Gemini 审完直调 brain_verdict_and_pass 秒过 +4m"],
+    ["thinking_wargame", "3. 深度谋划与沙盘推演", "先查旧账底数与卡脖子变量，结论调 brain_write_obsidian 写入待审区"],
+    ["mistake_drill", "4. 错题/薄弱点炼题灌库", "出3道变式题+15m切片，调 brain_push_drills 秒推手机题库"],
+    ["four_dept_inbox", "5. 四部门清淤入 Obsidian", "压碎碎念与72h急办为物理首步并写回四部门流水账"],
+    ["evening_verdict", "6. 晚间对账与放风裁决", "拉齐双端整天实测，达标直批 45m 双端无罪放风"],
+  ];
+
+  function openBrainOsTriggersSheet() {
+    var html = [];
+    html.push('<h2 class="sheet-title">@BrainOS 优质信息注入触发器</h2>');
+    html.push('<p class="sheet-sub">Gemini 的唯一短板是不能主动，但它是你最强的思维与事件总触发器。选 1 项即打包真实双端现场+MCP工具指令直投 Gemini。</p>');
+    html.push('<div class="list-col">');
+    BRAINOS_TRIGGERS.forEach(function (item) {
+      html.push('<div class="list-item" data-act="fireBrainOsTrigger" data-val="' + item[0] + '"><div class="list-item-main"><div class="list-item-title">' + item[1] + '</div><div class="list-item-sub">' + item[2] + '</div></div><span class="pill pill-sapphire">注入</span></div>');
+    });
+    html.push("</div>");
+    html.push('<div class="chip-group" style="margin-top:12px;"><button type="button" class="btn btn-obsidian btn-sm" data-act="openSmartImport">3秒智能导入回复</button><button type="button" class="btn btn-porcelain btn-sm" data-act="goDispatcher">进低频收纳盒 ›</button></div>');
+    openSheet(html.join(""));
+  }
+
   function renderDispatcherSubpage(s) {
     var html = [];
-    html.push(renderSubpageBar("超级调度台 & DeepSeek 引擎", "多模态参谋 + 本地纪委"));
+    html.push(renderSubpageBar("低频收纳盒 & @BrainOS 调度总台", "4组分类收纳"));
 
-    var ds = s.deepSeek || {};
-    var dsPillCls = ds.circuitOpenRemSec > 0 ? "pill-vermilion" : (ds.configured ? "pill-sage" : "pill-amber");
-    var dsPillTxt = ds.circuitOpenRemSec > 0
-      ? ("熔断余" + ds.circuitOpenRemSec + "s")
-      : (ds.configured ? (ds.model || "deepseek-chat") : "未填 Key (离线中)");
-    html.push('<section class="porcelain-card">');
-    html.push('<div class="row-between"><span class="tile-title" style="font-size:15.5px;">DeepSeek 官方参谋引擎</span><span class="pill ' + dsPillCls + '">' + esc(dsPillTxt) + "</span></div>");
-    html.push('<p class="hero-sub" style="margin-top:5px;">' + (ds.configured ? ("今日 " + (ds.callsToday || 0) + "/" + (ds.dailyCap || 80) + " 次 · 约 " + esc(ds.estCostText || "¥0.000") + " · 上次 " + (ds.lastLatencyMs || 0) + "ms · 图像理解=" + (ds.visionEnabled ? "开" : "关")) : "填入 DeepSeek 官方 Key 即可开启 1 句话破冰降阶、免口令编译、多模态图审与周基准率铺排（无放水权）") + "</p>");
-    html.push('<div class="chip-group" style="margin-top:10px;"><button type="button" class="btn btn-obsidian btn-sm" data-act="openDeepSeekConfigModal">' + (ds.configured ? "修改 DS 配置" : "填入 DeepSeek Key") + '</button><button type="button" class="btn btn-sapphire btn-sm" data-act="testDeepSeekNow">测活延迟</button></div>');
-    html.push("</section>");
+    // Group 1 (Default open): @BrainOS 6 Super Triggers
+    html.push('<details class="fold-day" open>');
+    html.push('<summary><span>1. @BrainOS 6 大超级触发器</span><span class="pill pill-sapphire">闭环核心</span></summary>');
+    html.push('<div style="margin-top:10px;">');
+    html.push('<div class="row-between"><span class="hero-sub" style="margin:0;">自带双端实测+90s免误拦；Gemini 调 MCP 工具自动回写。</span><button type="button" class="btn btn-sapphire btn-sm" data-act="openSmartImport">3秒导入</button></div>');
+    html.push('<div class="list-col" style="margin-top:10px;">');
+    BRAINOS_TRIGGERS.forEach(function (item) {
+      html.push('<div class="list-item" data-act="fireBrainOsTrigger" data-val="' + item[0] + '"><div class="list-item-main"><div class="list-item-title">' + item[1] + '</div><div class="list-item-sub">' + item[2] + '</div></div><span class="pill pill-obsidian">出发</span></div>');
+    });
+    html.push("</div>");
+    html.push("</div>");
+    html.push("</details>");
 
-    html.push('<section class="porcelain-card">');
-    html.push('<div class="row-between"><span class="tile-title" style="font-size:15.5px;">快速开机与总闸</span>' + (s.activePassInfo ? '<button type="button" class="btn btn-vermilion btn-sm" data-act="revokeActivePassNow">吊销放风</button>' : '<span class="pill pill-neutral">当前无临时放风</span>') + "</div>");
+    // Group 2: Long-term Planning, Lego & Quick Focus Switch
+    html.push('<details class="fold-day">');
+    html.push('<summary><span>2. 长期规划、积木与快速开机总闸</span><span class="pill pill-neutral">' + (s.activePassInfo ? "放风生效中" : "切片/四层") + "</span></summary>");
+    html.push('<div style="margin-top:10px;">');
     if (s.activePassInfo) {
-      html.push('<p class="hero-sub" style="color:#D65A38;margin-top:4px;">生效中通行证：' + esc(s.activePassInfo) + "</p>");
+      html.push('<div class="row-between" style="margin-bottom:8px;"><span class="hero-sub" style="color:#D65A38;margin:0;">生效中：' + esc(s.activePassInfo) + '</span><button type="button" class="btn btn-vermilion btn-sm" data-act="revokeActivePassNow">吊销放风</button></div>');
     }
-    html.push('<div class="chip-group" style="margin-top:10px;">');
+    html.push('<div class="chip-group">');
     html.push('<button type="button" class="btn btn-obsidian btn-sm" data-act="startSlice10">10m 破冰</button>');
     html.push('<button type="button" class="btn btn-obsidian btn-sm" data-act="startSlice15">15m 标准</button>');
     html.push('<button type="button" class="btn btn-sapphire btn-sm" data-act="startSlice25">25m 深潜</button>');
     html.push('<button type="button" class="btn btn-sage btn-sm" data-act="startSlice45">45m 大块</button>');
     html.push("</div>");
-    html.push("</section>");
+    html.push('<div class="micro-grid" style="margin-top:10px;">');
+    html.push('<button type="button" class="micro-chip" data-act="goLego">积木工坊</button>');
+    html.push('<button type="button" class="micro-chip" data-act="goHorizon">年-月-周-日四层</button>');
+    html.push('<button type="button" class="micro-chip" data-act="openBreakWithdrawSheet">验收金库提现</button>');
+    html.push('<button type="button" class="micro-chip" data-act="openSanctuaryNow">全屏时之轮圣殿</button>');
+    html.push("</div>");
+    html.push("</div>");
+    html.push("</details>");
 
-    html.push('<section class="porcelain-card">');
-    html.push('<div class="row-between"><span class="tile-title" style="font-size:15.5px;">Gemini 5 大定向触发器</span><button type="button" class="btn btn-sapphire btn-sm" data-act="openSmartImport">3秒智能导入</button></div>');
-    html.push('<p class="hero-sub" style="margin-top:4px;">每次自带紧凑现场快照并开 90s 免误拦窗；聊完切回自动抓取。</p>');
-    html.push('<div class="list-col" style="margin-top:10px;">');
-    [
-      ["schedule", "1. 统筹排班单", "带当前积木缺口与四栏耗时定 2-3h 接力"],
-      ["verify_15m", "2. 15m 带挑战码图审验收单", "自动挂最近20m截图 + K-XXXX 防伪挑战码"],
-      ["campaign_hill", "3. 长期山丘破盲区砍范围单", "带 10s 断点与近7天真实槽速做减法"],
-      ["inbox_clear", "4. 碎碎念清淤与 72h 排雷单", "归并杂念到长期轨并吐出 2m 排雷首步"],
-      ["behavior_audit", "5. 4栏实测与空聊审计单", "对比 AI 与净产出，裁决是否收紧或调松槽数"],
-    ].forEach(function (item) {
-      html.push('<div class="list-item" data-act="fireRouter" data-val="' + item[0] + '"><div class="list-item-main"><div class="list-item-title">' + item[1] + '</div><div class="list-item-sub">' + item[2] + '</div></div><span class="pill pill-obsidian">出发</span></div>');
+    // Group 3: 4 Departments, Obsidian & Folded History
+    html.push('<details class="fold-day">');
+    html.push('<summary><span>3. 四大部门、Obsidian 与历史账</span><span class="pill pill-sage">双端档案</span></summary>');
+    html.push('<div class="micro-grid" style="margin-top:10px;">');
+    html.push('<button type="button" class="micro-chip" data-act="goDepartments">四大部门工作台</button>');
+    html.push('<button type="button" class="micro-chip" data-act="goHistory">分类按日折叠账</button>');
+    html.push('<button type="button" class="micro-chip" data-act="openPcDashboardNow">打开 PC 驾驶舱</button>');
+    html.push('<button type="button" class="micro-chip" data-act="openDeepTutorNow">打开 DeepTutor</button>');
+    html.push('<button type="button" class="micro-chip" data-act="syncObsidianNow">导出本地 Obsidian</button>');
+    html.push('<button type="button" class="micro-chip" data-act="bindObsidianFolder">绑定 Obsidian 目录</button>');
+    html.push("</div>");
+    html.push("</details>");
+
+    // Group 4: DeepSeek/API, Native Overlay Drills & Self-Check
+    var ds = s.deepSeek || {};
+    var dsPillTxt = ds.circuitOpenRemSec > 0
+      ? ("熔断余" + ds.circuitOpenRemSec + "s")
+      : (ds.configured ? (ds.model || "deepseek-chat") : "未填 Key");
+    html.push('<details class="fold-day">');
+    html.push('<summary><span>4. DeepSeek 引擎、实景演练与防线自检</span><span class="pill pill-neutral">' + esc(dsPillTxt) + "</span></summary>");
+    html.push('<div style="margin-top:10px;">');
+    html.push('<p class="hero-sub" style="margin:0 0 8px;">' + (ds.configured ? ("今日 " + (ds.callsToday || 0) + "/" + (ds.dailyCap || 80) + " 次 · 约 " + esc(ds.estCostText || "¥0.000") + " · 上次 " + (ds.lastLatencyMs || 0) + "ms") : "可配置 DeepSeek 或本机 Agent2API 中继 Key，开启免口令编译与图审（无放水权）") + "</p>");
+    html.push('<div class="chip-group">');
+    html.push('<button type="button" class="btn btn-obsidian btn-sm" data-act="openDeepSeekConfigModal">' + (ds.configured ? "修改 DS 配置" : "填入 DeepSeek Key") + '</button>');
+    html.push('<button type="button" class="btn btn-sapphire btn-sm" data-act="testDeepSeekNow">测活延迟</button>');
+    html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="openSelfCheck">一键自检中心</button>');
+    html.push("</div>");
+    html.push('<div class="micro-grid" style="margin-top:10px;">');
+    html.push('<button type="button" class="micro-chip" data-act="toggleCapsuleNow">随行悬浮胶囊</button>');
+    html.push('<button type="button" class="micro-chip warn" data-act="drillCatchBackRing">8s抓回环演练</button>');
+    html.push('<button type="button" class="micro-chip" data-act="drillFrictionGate">刚需连击演练</button>');
+    html.push('<button type="button" class="micro-chip" data-act="openToolHub">更多系统与题库</button>');
+    html.push("</div>");
+    html.push('<p class="hero-sub" style="margin-top:10px;">离线 5 大定向模板（无脑@BrainOS离线备选）：</p>');
+    html.push('<div class="chip-group" style="margin-top:6px;">');
+    [["schedule", "排班单"], ["verify_15m", "15m图审"], ["campaign_hill", "砍范围"], ["inbox_clear", "清淤72h"], ["behavior_audit", "4栏审计"]].forEach(function (pair) {
+      html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="fireRouter" data-val="' + pair[0] + '">' + pair[1] + "</button>");
     });
     html.push("</div>");
-    html.push("</section>");
-
-    html.push('<section class="porcelain-card">');
-    html.push('<div class="micro-grid">');
-    html.push('<button type="button" class="micro-chip" data-act="goLego">积木工坊</button>');
-    html.push('<button type="button" class="micro-chip" data-act="goHorizon">四层收敛</button>');
-    html.push('<button type="button" class="micro-chip" data-act="goDepartments">四大部门</button>');
-    html.push('<button type="button" class="micro-chip" data-act="goHistory">分类折叠历史</button>');
     html.push("</div>");
-    html.push("</section>");
+    html.push("</details>");
 
     return html.join("");
   }
@@ -2300,6 +2351,13 @@
         return;
       case "fireRouter":
         callNative("fireGeminiRouter", val);
+        return;
+      case "openBrainOsTriggersSheet":
+        openBrainOsTriggersSheet();
+        return;
+      case "fireBrainOsTrigger":
+        closeSheet();
+        callNative("fireBrainOsTrigger", val || "morning_open");
         return;
       case "completeRealTask":
         callNative("completeRealTask72h", id);

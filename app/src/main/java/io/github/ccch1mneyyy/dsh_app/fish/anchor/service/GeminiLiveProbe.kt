@@ -10,6 +10,9 @@ import android.net.NetworkCapabilities
 import android.os.Build
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiLiveDetector
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiLiveReport
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiTriggerContext
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiTriggerPacketEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiTriggerScenario
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiUsageSnapshot
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PackageProbeInfo
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
@@ -382,6 +385,93 @@ object GeminiLiveProbe {
                 extraNote = combinedNote,
             ),
         )
+    }
+
+    fun buildBrainOsTriggerPacketSync(
+        context: Context,
+        scenario: GeminiTriggerScenario,
+        userDraftNote: String = "",
+        challengeCode: String = "",
+        proofSpec: String = "",
+        nowMs: Long = System.currentTimeMillis(),
+    ): String {
+        val app = context.applicationContext ?: context
+        val db = YumaoDb.get(app)
+        val logicalDay = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayLifecycleEngine.logicalDayKey(nowMs)
+        val phase = resolveCurrentDayPhase(app, nowMs)
+        val camp = db.activeCampaign()
+        val usage = db.summarizeDays(1).firstOrNull()
+        val liveMin = YumaoPrefs.todayLiveOnlineSec(app) / 60
+        val verifiedCount = db.countTodayVerificationUnits().first
+        val targetSlots = YumaoPrefs.dailyTargetSlots(app)
+        val anchor12 = YumaoPrefs.pinnedFocusAnchor12(app).ifBlank { camp.tomorrowFirstStep.take(12) }.ifBlank { "待定" }
+        val openSlices = db.listTodaySlices().filter { it.status != "done" }
+            .take(3).joinToString(" | ") { "${it.title}(${it.durationMin}m)" }
+        val urgent72h = db.listOpenRealTasks(4).joinToString(" | ") { "${it.title}(${it.dueLabel})" }
+        val frags = db.listMemories(kindFilter = "fragment", limit = 4)
+            .filterNot { it.resolved }.joinToString(" | ") { it.content.take(28) }
+        val pc = YumaoPrefs.lastPcActivitySnapshot(app)
+        val pcLine = if (pc != null && (pc.dayKey == logicalDay || (nowMs - pc.updatedAtUtcMs) in 0L..(6 * 3_600_000L))) {
+            "正事${pc.workMinutes.toInt()}m/娱乐${pc.entertainmentMinutes.toInt()}m (${pc.activeApp.ifBlank { "待机" }})"
+        } else ""
+        val activeCh = YumaoPrefs.activeChallengeState(app)?.code.orEmpty()
+        val finalCode = challengeCode.ifBlank { activeCh }
+        return GeminiTriggerPacketEngine.buildPacket(
+            scenario = scenario,
+            ctx = GeminiTriggerContext(
+                logicalDay = logicalDay,
+                phaseLabel = phase.label,
+                energyLabel = camp.energyMode.label,
+                studyMin = usage?.studyMin ?: 0,
+                aiMin = usage?.aiMin ?: 0,
+                liveMin = liveMin,
+                greyMin = usage?.effectiveGreyZoneMin ?: 0,
+                entMin = usage?.entertainmentMin ?: 0,
+                verifiedSlots = verifiedCount,
+                targetSlots = targetSlots,
+                breakBankMin = YumaoPrefs.breakBankBalanceMin(app),
+                anchor12 = anchor12,
+                openSlicesSummary = openSlices,
+                urgent72hSummary = urgent72h,
+                fragmentSummary = frags,
+                pcUsageSummary = pcLine,
+                pcVaultBrief = YumaoPrefs.lastPcVaultBrief(app),
+                challengeCode = finalCode,
+                userDraftNote = userDraftNote,
+                proofSpec = proofSpec,
+            ),
+        )
+    }
+
+    fun launchBrainOsTrigger(
+        context: Context,
+        scenarioCode: String,
+        extraNote: String = "",
+        attachLatestPhoto: Boolean = false,
+    ): Pair<Boolean, String> {
+        val app = context.applicationContext ?: context
+        val sc = GeminiTriggerScenario.fromCode(scenarioCode)
+        val packet = buildBrainOsTriggerPacketSync(app, sc, userDraftNote = extraNote)
+        val cm = app.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        cm?.setPrimaryClip(android.content.ClipData.newPlainText("语锚@BrainOS触发包", packet))
+        YumaoPrefs.setLastPendingGeminiBrief(app, packet)
+        YumaoPrefs.armTextBriefGraceWindow(app, 90)
+        YumaoPrefs.armConnectingProtectWindow(app, 30)
+
+        if (attachLatestPhoto) {
+            val imageUri = ScreenshotHandoffHelper.queryLatestFreshImage(app)?.uri
+            return ScreenshotHandoffHelper.sendToGeminiMultimodal(app, packet, imageUri)
+        }
+        val pm = app.packageManager
+        val intent = pm.getLaunchIntentForPackage(ProtectedAppPolicy.GEMINI_PACKAGE)
+            ?: pm.getLaunchIntentForPackage(ProtectedAppPolicy.GOOGLE_LIVE_HOST_PACKAGE)
+        return if (intent != null) {
+            intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            runCatching { app.startActivity(intent) }
+            true to "已注入 @BrainOS「${sc.label}」信息包到剪贴板，请在 Gemini 直接粘贴发送"
+        } else {
+            false to "已复制 @BrainOS「${sc.label}」信息包到剪贴板，但未检测到 Gemini App"
+        }
     }
 
     fun dispatchToGeminiViaRouter(

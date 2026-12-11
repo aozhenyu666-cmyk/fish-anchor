@@ -2,6 +2,7 @@ package io.github.ccch1mneyyy.dsh_app.fish.anchor.ui
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -33,6 +34,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ChallengeTaintEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchOutcome
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiReceiptValidationResult
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiSkillFirmware
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiTriggerScenario
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HardVerificationEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LedgerCategory
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LedgerEntryType
@@ -45,6 +47,8 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.overlay.WindowOverlayGuard
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorA11yService
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorLiveSignalSensor
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.GeminiLiveProbe
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.LifeLedgerExporter
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.MicroBlockService
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.ScreenshotHandoffHelper
@@ -568,20 +572,25 @@ class VerificationSubmitActivity : Activity() {
         )
         val geminiRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         geminiRow.addView(
-            ClaudeTheme.makeStoneButton(this, false, "直投 Gemini 严审").apply {
+            ClaudeTheme.makeStoneButton(this, false, "@BrainOS 拍图远程审").apply {
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
                 setOnClickListener {
+                    val focusAnchor = intent.getStringExtra(EXTRA_PREFILL_NOTE).orEmpty()
+                        .ifBlank { YumaoPrefs.pinnedFocusAnchor12(this@VerificationSubmitActivity) }
+                        .ifBlank { "10m硬核聚焦" }
                     val ch = YumaoPrefs.activeChallengeState(this@VerificationSubmitActivity)
                         ?: ChallengeTaintEngine.issueChallengeCode(
                             sliceId = activeSliceId.ifBlank { "manual" },
                             sliceTitle = focusAnchor,
                         ).also { YumaoPrefs.setActiveChallengeState(this@VerificationSubmitActivity, it) }
-                    val brief = GeminiSkillFirmware.buildStrictVerifierWithChallengePrompt(
-                        challengeCode = ch.code,
-                        focusAnchor12 = focusAnchor,
-                        proofSpec = activeSliceProofSpec,
+                    val brief = GeminiLiveProbe.buildBrainOsTriggerPacketSync(
+                        context = this@VerificationSubmitActivity,
+                        scenario = GeminiTriggerScenario.REMOTE_VERIFY_PHOTO,
                         userDraftNote = bodyEt.text.toString().trim(),
+                        challengeCode = ch.code,
+                        proofSpec = activeSliceProofSpec.ifBlank { taskTemplate.guidance },
                     )
+                    YumaoPrefs.armTextBriefGraceWindow(this@VerificationSubmitActivity, 90)
                     val targetUri = pickedUri ?: ScreenshotHandoffHelper.queryLatestFreshImage(this@VerificationSubmitActivity)?.uri
                     val (_, msg) = ScreenshotHandoffHelper.sendToGeminiMultimodal(
                         this@VerificationSubmitActivity,
@@ -648,12 +657,22 @@ class VerificationSubmitActivity : Activity() {
     }
 
     private fun launchInAppCameraCapture() {
+        val hw = AnchorLiveSignalSensor.collectCachedFast(this)
+        if (hw.cameraBusy || hw.effectiveCamera) {
+            Toast.makeText(
+                this,
+                "检测到 Gemini Live 正在占用摄像头硬件，请先关闭 Live 画面再拍照或改用「抓近20m截图」",
+                Toast.LENGTH_LONG,
+            ).show()
+        }
+        WindowOverlayGuard.dismissCapsule()
         val outUri = ScreenshotHandoffHelper.createCameraCaptureUri(this)
         pendingCameraUri = outUri
         YumaoPrefs.armConnectingProtectWindow(this, 45)
         val camIntent = Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
             if (outUri != null) {
                 putExtra(MediaStore.EXTRA_OUTPUT, outUri)
+                clipData = ClipData.newRawUri("yumao_proof", outUri)
                 addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
         }
