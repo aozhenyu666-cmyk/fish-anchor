@@ -361,7 +361,8 @@ object GeminiLiveProbe {
                 LifeLedgerExporter.buildVaultDatabaseSnapshotSync(app),
             )
         }.getOrDefault("")
-        val combinedNote = listOf(handoffPrefix, extraNote).filter { it.isNotBlank() }.joinToString("\n")
+        val pcVaultBrief = YumaoPrefs.lastPcVaultBrief(app).take(160)
+        val combinedNote = listOf(handoffPrefix, pcVaultBrief, extraNote).filter { it.isNotBlank() }.joinToString("\n")
         return io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RelayQueueAndNegotiator.buildTargetedBrief(
             kind = kind,
             s = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TargetedBriefSnapshot(

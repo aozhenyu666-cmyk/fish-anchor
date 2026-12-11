@@ -1890,10 +1890,17 @@ object YumaoPrefs {
     }
 
     fun simpleFlowModeEnabled(context: Context): Boolean =
-        prefs(context).getBoolean("v21_simple_flow_mode", false)
+        prefs(context).getBoolean("v21_simple_flow_mode", true)
 
     fun setSimpleFlowModeEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean("v21_simple_flow_mode", enabled).apply()
+    }
+
+    fun lastPcVaultBrief(context: Context): String =
+        prefs(context).getString("v21_pc_vault_brief", "").orEmpty()
+
+    fun setLastPcVaultBrief(context: Context, text: String) {
+        prefs(context).edit().putString("v21_pc_vault_brief", text.trim().take(420)).apply()
     }
 
     fun eveningGuiltFreeClaimedDay(context: Context): String =

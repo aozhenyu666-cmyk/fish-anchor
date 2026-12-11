@@ -260,6 +260,9 @@ object TailscaleBridgeClient {
                         pcNote = "PC 正事 ${pc.workMinutes.toInt()}m/娱乐 ${pc.entertainmentMinutes.toInt()}m"
                     }
                     YumaoPrefs.setLastDeepTutorOnline(app, inbound.deepTutorOnline)
+                    if (inbound.vaultBriefLine.isNotBlank()) {
+                        YumaoPrefs.setLastPcVaultBrief(app, inbound.vaultBriefLine)
+                    }
 
                     var sliceAdded = 0
                     if (inbound.planSlices.isNotEmpty()) {
@@ -410,5 +413,77 @@ object TailscaleBridgeClient {
             val ms = (System.currentTimeMillis() - start).toInt().coerceAtLeast(1)
             (code in 100..499) to ms
         }.getOrDefault(false to null)
+    }
+
+    @Volatile private var sseRunning = false
+    @Volatile private var sseEndpointKey = ""
+
+    /**
+     * ntfy-style lightweight SSE listener so PC pushes/slices/drills wake phone within ~1s.
+     */
+    fun ensureSseStreamRunning(context: Context) {
+        val app = context.applicationContext ?: context
+        val cfg = YumaoPrefs.tailscaleBridgeConfig(app)
+        val url = TailscaleBridgeProtocol.obsidianStreamUrl(cfg)
+        val tok = cfg.authToken.trim()
+        if (url.isEmpty() || tok.isEmpty()) return
+        val key = "$url|$tok"
+        if (sseRunning && sseEndpointKey == key) return
+        sseEndpointKey = key
+        if (sseRunning) return
+        sseRunning = true
+        Thread({
+            var backoffMs = 5_000L
+            while (sseRunning) {
+                val curCfg = YumaoPrefs.tailscaleBridgeConfig(app)
+                val curUrl = TailscaleBridgeProtocol.obsidianStreamUrl(curCfg)
+                val curTok = curCfg.authToken.trim()
+                if (curUrl.isEmpty() || curTok.isEmpty()) {
+                    sseRunning = false
+                    break
+                }
+                sseEndpointKey = "$curUrl|$curTok"
+                var conn: HttpURLConnection? = null
+                try {
+                    conn = (URL(curUrl).openConnection() as HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        connectTimeout = 5_000
+                        readTimeout = 35_000
+                        setRequestProperty("Accept", "text/event-stream")
+                        setRequestProperty("X-Yumao-Token", curTok)
+                    }
+                    val code = conn.responseCode
+                    if (code in 200..299) {
+                        backoffMs = 5_000L
+                        BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { br ->
+                            var eventType = ""
+                            while (sseRunning) {
+                                val line = br.readLine() ?: break
+                                if (line.startsWith("event:")) {
+                                    eventType = line.removePrefix("event:").trim()
+                                } else if (line.startsWith("data:") && eventType == "outbound_ready") {
+                                    syncToObsidianPcAsync(app) { _, _ -> }
+                                } else if (line.isEmpty()) {
+                                    eventType = ""
+                                }
+                            }
+                        }
+                    }
+                } catch (_: Throwable) {
+                    // Reconnect silently with capped backoff
+                } finally {
+                    runCatching { conn?.disconnect() }
+                }
+                try {
+                    Thread.sleep(backoffMs)
+                } catch (_: InterruptedException) {
+                    break
+                }
+                backoffMs = (backoffMs * 2L).coerceAtMost(60_000L)
+            }
+        }, "YumaoSseListener").apply {
+            isDaemon = true
+            start()
+        }
     }
 }

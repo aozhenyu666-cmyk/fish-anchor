@@ -97,6 +97,7 @@ class MicroBlockService : Service() {
         }
         main.removeCallbacks(ticker)
         main.post(ticker)
+        TailscaleBridgeClient.ensureSseStreamRunning(this)
         return START_STICKY
     }
 

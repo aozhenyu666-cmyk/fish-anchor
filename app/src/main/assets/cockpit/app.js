@@ -493,24 +493,40 @@
     html.push(renderChronoCaliperHtml(s));
     html.push("</section>");
 
-    // 2.5. V21 Cross-Device BrainOS / DeepTutor / Evening Guilt-Free / Simple Flow Bar
+    // 2.5. V21/V21.3 Cross-Device BrainOS / DeepTutor / Minimal Home Bar
     var pb = s.pcBridge || {};
     var eb = s.eveningBreak || {};
-    html.push('<section class="porcelain-card" style="padding:12px 14px;">');
-    html.push('<div class="row-between"><span class="tile-title" style="font-size:14px;">全端协同中枢 · BrainOS + DeepTutor</span><span class="pill ' + (pb.deepTutorOnline ? "pill-sage" : "pill-neutral") + '">' + (pb.deepTutorOnline ? "DeepTutor 在线" : "PC按需同步") + "</span></div>");
-    html.push('<p class="hero-sub" style="margin-top:4px;">PC 正事 ' + (pb.pcWorkMin || 0) + "m / 红区 " + (pb.pcEntMin || 0) + "m" + (pb.pcActiveApp ? (" (" + esc(pb.pcActiveApp) + ")") : "") + " ｜ " + esc(eb.badge || "整块放风待解锁") + "</p>");
-    html.push('<div class="chip-group" style="margin-top:8px;">');
-    html.push('<button type="button" class="btn btn-obsidian btn-sm" data-act="syncPcHubNow">同步电脑指令</button>');
-    html.push('<button type="button" class="btn btn-sapphire btn-sm" data-act="openDeepTutorNow">开 DeepTutor</button>');
-    html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="openPcBridgeModal">配中枢</button>');
-    html.push('<button type="button" class="btn btn-sm ' + (s.simpleFlowMode ? "btn-sage" : "btn-porcelain") + '" data-act="toggleSimpleFlowMode">' + (s.simpleFlowMode ? "极简流:开" : "极简流") + "</button>");
-    html.push("</div>");
-    if (eb.canClaim) {
-      html.push('<div style="margin-top:8px;"><button type="button" class="btn btn-sage btn-sm btn-full" data-act="claimEveningGuiltFreeBreak">🎉 领取今晚 ' + (eb.grantMinutes || 45) + "m 整块无罪放风（全解冻+停打断）</button></div>");
+    if (s.simpleFlowMode) {
+      html.push('<section class="porcelain-card" style="padding:11px 14px;">');
+      html.push('<div class="row-between"><span class="tile-title" style="font-size:13.5px;">双端协同 · ' + (pb.deepTutorOnline ? "DeepTutor在线" : "PC连线就绪") + '</span><span class="sub" style="margin:0;">PC正事 ' + (pb.pcWorkMin || 0) + 'm / 红区 ' + (pb.pcEntMin || 0) + 'm</span></div>');
+      html.push('<div class="chip-group" style="margin-top:8px;">');
+      html.push('<button type="button" class="btn btn-obsidian btn-sm" data-act="syncPcHubNow">同步电脑</button>');
+      html.push('<button type="button" class="btn btn-sapphire btn-sm" data-act="openAiCoachStudio">AI 参谋</button>');
+      html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="openQuizStudio">题库工坊</button>');
+      html.push('<button type="button" class="btn btn-sage btn-sm" data-act="toggleSimpleFlowMode">极简首屏:开</button>');
+      html.push("</div>");
+      if (eb.canClaim) {
+        html.push('<div style="margin-top:8px;"><button type="button" class="btn btn-sage btn-sm btn-full" data-act="claimEveningGuiltFreeBreak">🎉 领取今晚 ' + (eb.grantMinutes || 45) + "m 整块无罪放风（全解冻+停打断）</button></div>");
+      }
+      html.push("</section>");
+    } else {
+      html.push('<section class="porcelain-card" style="padding:12px 14px;">');
+      html.push('<div class="row-between"><span class="tile-title" style="font-size:14px;">全端协同中枢 · BrainOS + DeepTutor</span><span class="pill ' + (pb.deepTutorOnline ? "pill-sage" : "pill-neutral") + '">' + (pb.deepTutorOnline ? "DeepTutor 在线" : "PC按需同步") + "</span></div>");
+      html.push('<p class="hero-sub" style="margin-top:4px;">PC 正事 ' + (pb.pcWorkMin || 0) + "m / 红区 " + (pb.pcEntMin || 0) + "m" + (pb.pcActiveApp ? (" (" + esc(pb.pcActiveApp) + ")") : "") + " ｜ " + esc(eb.badge || "整块放风待解锁") + "</p>");
+      html.push('<div class="chip-group" style="margin-top:8px;">');
+      html.push('<button type="button" class="btn btn-obsidian btn-sm" data-act="syncPcHubNow">同步电脑指令</button>');
+      html.push('<button type="button" class="btn btn-sapphire btn-sm" data-act="openAiCoachStudio">AI 参谋</button>');
+      html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="openDeepTutorNow">开 DeepTutor</button>');
+      html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="openPcBridgeModal">配中枢</button>');
+      html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="toggleSimpleFlowMode">极简流:关</button>');
+      html.push("</div>");
+      if (eb.canClaim) {
+        html.push('<div style="margin-top:8px;"><button type="button" class="btn btn-sage btn-sm btn-full" data-act="claimEveningGuiltFreeBreak">🎉 领取今晚 ' + (eb.grantMinutes || 45) + "m 整块无罪放风（全解冻+停打断）</button></div>");
+      }
+      html.push("</section>");
     }
-    html.push("</section>");
 
-    // 3. v9 2x2 White Porcelain Bento Matrix (folded cleanly when simpleFlowMode is ON)
+    // 3. v9/V21.3 White Porcelain Bento Matrix (minimal 2-card mode by default; full tools live in Sanctuary + cmd-orb)
     var vg = s.vaultGate || {};
     var vDone = vg.verifiedSlotsToday || 0;
     var vTarget = vg.dailyTargetSlots || s.dailyTargetSlots || 16;
@@ -527,27 +543,32 @@
     html.push(renderFluidTankHtml(s, vDone, vTarget));
     html.push("</article>");
 
-    if (!s.simpleFlowMode) {
-      // Tile 2: 10m Mechanical Tri-Latch Card
+    if (s.simpleFlowMode) {
+      // Minimal Mode Tile 2: Direct Sanctuary Launcher (preserves all low-frequency cards via random surfacing)
+      html.push('<article class="tile-card" data-act="openSanctuaryNow">');
+      html.push('<div class="row-between"><span class="tile-title">时之轮 · 主动防遗忘</span><span class="pill pill-sapphire">随机抽喂</span></div>');
+      html.push('<div class="tile-sub" style="min-height:38px;">低频工具已从首屏收起；由时之轮随机抛出（或点右下指令球直达），当前待跑 ' + openSlices.length + " 块。</div>");
+      html.push('<div class="micro-grid"><button type="button" class="micro-chip" style="color:#2F5AF6;" data-act="openSanctuaryNow">进全屏圣殿</button><button type="button" class="micro-chip" data-act="goLego">待跑积木</button></div>');
+      html.push("</article>");
+    } else {
+      // Full Mode Tile 2: 10m Mechanical Tri-Latch Card
       html.push('<article class="tile-card" data-act="openVerify">');
       html.push('<div class="row-between"><span class="tile-title">10m 三槽硬验收</span><span class="pill pill-amber">物理锁扣</span></div>');
       html.push('<div><div class="tile-metric">' + latchCount + '<small>/3 槽就绪</small></div><div class="tile-sub">9m时间墙 · 20m图戳 · DS审</div></div>');
       html.push(renderTriLatchHtml(s));
       html.push("</article>");
-    }
 
-    // Tile 3: Lego Blocks + 4-Layer Horizon Convergence
-    html.push('<article class="tile-card">');
-    html.push('<div class="row-between"><span class="tile-title">积木与四层规划</span><span class="pill pill-sage">待跑 ' + openSlices.length + "</span></div>");
-    html.push('<div class="tile-sub" style="min-height:34px;">' + esc(hwModel.focusOneThing || nextSliceTitle || "设定本周唯一头等大事与今日积木") + "</div>");
-    html.push('<div class="micro-grid">');
-    html.push('<button type="button" class="micro-chip" data-act="goLego">积木排班</button>');
-    html.push('<button type="button" class="micro-chip" data-act="goHorizon">四层收敛</button>');
-    html.push("</div>");
-    html.push("</article>");
+      // Full Mode Tile 3: Lego Blocks + 4-Layer Horizon Convergence
+      html.push('<article class="tile-card">');
+      html.push('<div class="row-between"><span class="tile-title">积木与四层规划</span><span class="pill pill-sage">待跑 ' + openSlices.length + "</span></div>");
+      html.push('<div class="tile-sub" style="min-height:34px;">' + esc(hwModel.focusOneThing || nextSliceTitle || "设定本周唯一头等大事与今日积木") + "</div>");
+      html.push('<div class="micro-grid">');
+      html.push('<button type="button" class="micro-chip" data-act="goLego">积木排班</button>');
+      html.push('<button type="button" class="micro-chip" data-act="goHorizon">四层收敛</button>');
+      html.push("</div>");
+      html.push("</article>");
 
-    if (!s.simpleFlowMode) {
-      // Tile 4: 4 Native Overlay Live Triggers (v9 Control Bench)
+      // Full Mode Tile 4: 4 Native Overlay Live Triggers (v9 Control Bench)
       html.push('<article class="tile-card">');
       html.push('<div class="row-between"><span class="tile-title">4 原生浮层实景直控</span><span class="pill pill-neutral">Native</span></div>');
       html.push('<div class="micro-grid">');
@@ -2344,6 +2365,7 @@
       case "toggleAcousticIndoorOnly":
       case "importQuizDoc":
       case "openQuizStudio":
+      case "openAiCoachStudio":
       case "openApiMistakeCritique":
       case "clearTaintedChallenge":
       case "jumpUsageAccess":

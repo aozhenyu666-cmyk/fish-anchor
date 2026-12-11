@@ -110,7 +110,7 @@
     if (msgs.length === 0) {
       stream.innerHTML =
         '<div class="msg-card assistant">' +
-        '<div class="msg-meta"><span>RikkaHub 风格 · 本地参谋工作室</span><span>就绪</span></div>' +
+        '<div class="msg-meta"><span>语锚内置 AI 参谋工作室</span><span>就绪</span></div>' +
         '<div class="msg-body">可直接切换模型与人格预设，支持 <code>Markdown</code>、公式排版、思考链折叠与一键挂载 24h 用时/最新拍照，每条回复都能直接切成今日 10m 积木或写入 Obsidian。</div>' +
         '</div>';
       return;
@@ -128,6 +128,7 @@
       if (!isUser && (m.content || '').length >= 16) {
         parts.push('<div class="msg-actions">');
         parts.push('<button type="button" class="act-mini primary" onclick="msgToSlices(' + idx + ')">+ 切入今日 10m 队列</button>');
+        parts.push('<button type="button" class="act-mini" onclick="msgToMistake(' + idx + ')">+ 存错题卡</button>');
         parts.push('<button type="button" class="act-mini" onclick="msgToDeadline(' + idx + ')">+ 挂 72h 死线</button>');
         parts.push('<button type="button" class="act-mini" onclick="msgToObsidian(' + idx + ')">+ 存 Obsidian</button>');
         parts.push('<button type="button" class="act-mini" onclick="copyMsg(' + idx + ')">复制</button>');
@@ -202,6 +203,12 @@
     var m = state.messages[idx];
     if (m && bridge() && bridge().saveMessageToObsidian) {
       bridge().saveMessageToObsidian(m.content || '');
+    }
+  };
+  window.msgToMistake = function (idx) {
+    var m = state.messages[idx];
+    if (m && bridge() && bridge().saveMessageAsMistakeCard) {
+      bridge().saveMessageAsMistakeCard(m.content || '');
     }
   };
   window.copyMsg = function (idx) {
@@ -281,7 +288,7 @@
     var bodyEl = document.getElementById('sheetBody');
     var bd = document.getElementById('sheetBackdrop');
     if (!bd || !bodyEl) return;
-    if (titleEl) titleEl.textContent = 'RikkaHub 多提供商 API 工作室';
+    if (titleEl) titleEl.textContent = '语锚 AI 模型与反代配置';
 
     var presetsHtml = (state.presets || []).map(function (p, i) {
       return '<button type="button" class="q-chip" onclick="applyPreset(' + i + ')">' + esc(p.name) + '</button>';
@@ -289,6 +296,7 @@
 
     bodyEl.innerHTML =
       '<p style="font-size:12px;color:#525E72;margin-top:0;">探活状态：<strong>' + esc(state.probeNote || '未测试') + '</strong></p>' +
+      '<button type="button" class="btn-block blue" style="margin-bottom:10px;" onclick="applyPcAgent2ApiRelayNow()">⚡ 一键接入电脑 Agent2API (:3065) 熔断网关</button>' +
       '<div class="preset-strip">' + presetsHtml + '</div>' +
       '<label class="field-label">Base URL（支持裸反代域名，自动补 /v1）</label>' +
       '<input id="apiBaseIn" class="field-input" value="' + esc(state.baseUrl || '') + '" placeholder="例如 https://api.xxx.com 或 .../v1" />' +
@@ -324,7 +332,7 @@
       '<input id="visModelIn" class="field-input" value="' + esc(state.visionModel || '') + '" placeholder="如 glm-4v-flash / qwen-vl-plus" />' +
       '<button type="button" class="btn-block blue" onclick="saveVisionConfig()">保存视觉专审通道</button>' +
       '<hr style="border:none;border-top:1px dashed #D7DFE9;margin:14px 0 10px;" />' +
-      '<div style="font-size:12.5px;font-weight:800;color:#111622;margin-bottom:6px;">模型参数设置 (RikkaHub 同款微调)</div>' +
+      '<div style="font-size:12.5px;font-weight:800;color:#111622;margin-bottom:6px;">模型参数微调</div>' +
       '<label class="field-label">Temperature 温度 (0.0 – 1.5)</label>' +
       '<input id="paramTempIn" type="number" step="0.05" min="0" max="1.5" class="field-input" value="' + esc(state.temperature != null ? state.temperature : 0.65) + '" />' +
       '<label class="field-label">上下文窗口条数 (4 – 32)</label>' +
@@ -337,6 +345,13 @@
   window.openQuizStudioFromAi = function () {
     window.closeSheet();
     if (bridge() && bridge().openQuizStudioPage) bridge().openQuizStudioPage();
+  };
+
+  window.applyPcAgent2ApiRelayNow = function () {
+    if (bridge() && bridge().applyPcAgent2ApiRelayPreset) {
+      showToast('正在一键接入电脑 Agent2API 熔断网关...');
+      bridge().applyPcAgent2ApiRelayPreset();
+    }
   };
 
   window.saveModelParamsNow = function () {

@@ -21,6 +21,8 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ContextRouterKind
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiSkillFirmware
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiSkillKind
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PlanSliceRow
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.QuizDocumentParserEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TailscaleBridgeProtocol
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TelemetryBlackboxEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
@@ -294,6 +296,45 @@ class ApiCoachActivity : Activity() {
         }
 
         @JavascriptInterface
+        fun applyPcAgent2ApiRelayPreset() {
+            val app = applicationContext ?: this@ApiCoachActivity
+            val cfg = YumaoPrefs.tailscaleBridgeConfig(app)
+            val host = TailscaleBridgeProtocol.normalizeHost(cfg.host)
+            val tok = cfg.authToken.trim()
+            if (host.isEmpty() || tok.isEmpty()) {
+                main.post {
+                    Toast.makeText(this@ApiCoachActivity, "请先在主台「配中枢」粘贴配对三元组（主机与Token）", Toast.LENGTH_LONG).show()
+                }
+                return
+            }
+            val relayBase = if (cfg.obsidianBridgePort == 443 || host.endsWith(".ts.net", ignoreCase = true)) {
+                "https://$host/api/ai"
+            } else {
+                "http://$host:${cfg.obsidianBridgePort.coerceIn(1, 65535)}/api/ai"
+            }
+            YumaoPrefs.saveApiConfig(app, relayBase, tok, "gemini-3-flash")
+            YumaoPrefs.setApiFallbackModel(app, "glm-5-turbo")
+            pushStateAsync()
+            YumaoApiAgent.fetchModelsAsync(app, relayBase, tok) { ok, list, _ ->
+                if (ok && list.isNotEmpty()) {
+                    fetchedModels = list
+                    val json = AnchorJson.encode(list)
+                    main.post {
+                        if (webReady && !isDestroyed) {
+                            webView.evaluateJavascript("window.onModelsFetched($json)", null)
+                        }
+                    }
+                }
+                YumaoApiAgent.testApiConnectionAsync(app) { _, _, detail ->
+                    main.post {
+                        Toast.makeText(this@ApiCoachActivity, "已接电脑 Agent2API 熔断网关 ($detail)", Toast.LENGTH_LONG).show()
+                        pushStateAsync()
+                    }
+                }
+            }
+        }
+
+        @JavascriptInterface
         fun saveVisionConfig(baseUrl: String, apiKey: String, model: String) {
             val app = applicationContext ?: this@ApiCoachActivity
             YumaoPrefs.setApiVisionBaseUrl(app, baseUrl)
@@ -384,9 +425,35 @@ class ApiCoachActivity : Activity() {
         fun saveMessageToObsidian(rawContent: String) {
             val app = applicationContext ?: this@ApiCoachActivity
             bgExec.execute {
-                YumaoDb.get(app).saveMemory("ai_studio_note", "RikkaHub 工作室沉淀", rawContent.take(1500))
+                YumaoDb.get(app).saveMemory("ai_studio_note", "AI 参谋工作室沉淀", rawContent.take(1500))
                 LifeLedgerExporter.autoExportTodayAsync(app) { status ->
                     main.post { Toast.makeText(this@ApiCoachActivity, "✓ 已存 Obsidian：$status", Toast.LENGTH_SHORT).show() }
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun saveMessageAsMistakeCard(rawContent: String) {
+            val app = applicationContext ?: this@ApiCoachActivity
+            val clean = rawContent.trim()
+            if (clean.length < 10) return
+            bgExec.execute {
+                val parsed = QuizDocumentParserEngine.parseRawText(clean, "AI参谋错题提炼")
+                val cards = if (parsed.questions.isNotEmpty()) {
+                    parsed.questions
+                } else {
+                    QuizDocumentParserEngine.parseMistakeNoteBlocks("错题归纳：$clean", "AI参谋错题提炼")
+                }
+                if (cards.isNotEmpty()) {
+                    YumaoDb.get(app).upsertQuizQuestions("AI参谋错题提炼", cards)
+                }
+                val count = cards.size
+                main.post {
+                    Toast.makeText(
+                        this@ApiCoachActivity,
+                        if (count > 0) "✓ 已生成 $count 张错题卡写入题库工坊" else "未能提取有效错题内容（至少12字）",
+                        Toast.LENGTH_SHORT,
+                    ).show()
                 }
             }
         }

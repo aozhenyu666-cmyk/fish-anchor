@@ -249,6 +249,7 @@ class MainActivity : Activity() {
         TailscaleBridgeClient.syncIfStaleOnResume(this) {
             main.post { pushStateToWebView(force = true) }
         }
+        TailscaleBridgeClient.ensureSseStreamRunning(this)
         val tsCfgNow = YumaoPrefs.tailscaleBridgeConfig(this)
         if (tsCfgNow.autoSyncEnabled &&
             TailscaleBridgeProtocol.normalizeHost(tsCfgNow.host).isNotEmpty() &&
@@ -2320,6 +2321,9 @@ class MainActivity : Activity() {
             }
             "openQuizStudio" -> {
                 startActivity(Intent(this, QuizStudioActivity::class.java))
+            }
+            "openAiCoachStudio" -> {
+                startActivity(Intent(this, ApiCoachActivity::class.java))
             }
             "openApiMistakeCritique" -> {
                 val q = runCatching { YumaoDb.get(this).pickNextQuizQuestion(emptySet()) }.getOrNull()

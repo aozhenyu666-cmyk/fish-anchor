@@ -43,6 +43,7 @@ data class InboundSyncPayload(
     val planSlices: List<InboundPlanSlice> = emptyList(),
     val breakPass: InboundBreakPass? = null,
     val deepTutorOnline: Boolean = false,
+    val vaultBriefLine: String = "",
 )
 
 data class ParsedPairingConfig(
@@ -149,6 +150,16 @@ object TailscaleBridgeProtocol {
             "https://$h/api/sync"
         } else {
             "http://$h:${cfg.obsidianBridgePort.coerceIn(1, 65535)}/api/sync"
+        }
+    }
+
+    fun obsidianStreamUrl(cfg: TailscaleBridgeConfig): String {
+        val h = normalizeHost(cfg.host)
+        if (h.isEmpty()) return ""
+        return if (cfg.obsidianBridgePort == 443) {
+            "https://$h/api/stream"
+        } else {
+            "http://$h:${cfg.obsidianBridgePort.coerceIn(1, 65535)}/api/stream"
         }
     }
 
@@ -283,6 +294,8 @@ $memBlock
             InboundBreakPass(appQuery = appQ, minutes = mins, reason = rsn)
         } else null
         val dtOnline = (root["deeptutor_online"] as? Boolean) ?: false
+        val vbMap = root["vault_brief"] as? Map<*, *>
+        val vaultBriefLine = (vbMap?.get("brief_line") as? String).orEmpty().trim().take(260)
         return InboundSyncPayload(
             queuedPushes = pushes.take(GeminiBridgeParser.MAX_QUEUED_PUSHES),
             quizItems = quizzes.take(20),
@@ -291,6 +304,7 @@ $memBlock
             planSlices = planSlices.take(12),
             breakPass = breakPass,
             deepTutorOnline = dtOnline,
+            vaultBriefLine = vaultBriefLine,
         )
     }
 
