@@ -1811,8 +1811,13 @@ class MainActivity : Activity() {
         fun savePcFunnelQuickConfig(host: String, port: Int, token: String, autoSync: Boolean) {
             main.post {
                 val cur = YumaoPrefs.tailscaleBridgeConfig(this@MainActivity)
+                val rawPaste = when {
+                    token.contains("http") || token.contains("主机") || token.contains("Token") || token.contains("：") || token.contains(":") -> token
+                    host.contains("http") || host.contains("/mcp/") || host.contains("/ui/") -> host
+                    else -> ""
+                }
                 val parsed = TailscaleBridgeProtocol.parseQuickPairingInput(
-                    raw = if (token.contains("http") || token.contains("主机") || token.contains("Token") || token.contains("：") || token.contains(":")) token else "",
+                    raw = rawPaste,
                     fallbackHost = host.ifBlank { cur.host },
                     fallbackPort = port,
                 )
@@ -1827,6 +1832,7 @@ class MainActivity : Activity() {
                     autoSyncEnabled = effectiveAuto,
                 )
                 YumaoPrefs.saveTailscaleBridgeConfig(this@MainActivity, next)
+                TailscaleBridgeClient.ensureSseStreamRunning(this@MainActivity)
                 Toast.makeText(this@MainActivity, "✓ 已保存电脑中枢配置 ($cleanHost:${next.obsidianBridgePort})，正在同步…", Toast.LENGTH_SHORT).show()
                 TailscaleBridgeClient.syncToObsidianPcAsync(this@MainActivity) { _, msg ->
                     main.post {

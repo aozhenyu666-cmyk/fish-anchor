@@ -71,6 +71,10 @@ class V213MinimalHomeSseAndRelayTest {
         val cockpitJs = File(root, "app/src/main/assets/cockpit/app.js").readText()
         assertTrue(cockpitJs.contains("时之轮 · 主动防遗忘"))
         assertTrue(cockpitJs.contains("openAiCoachStudio"))
+        assertTrue(
+            "callNative must forward multi-arg pairing calls up to arguments[4]",
+            cockpitJs.contains("arguments[4]") && cockpitJs.contains("openPcBridgeModal"),
+        )
 
         // Verify Sanctuary keeps low-frequency modules alive as random spotlight candidates
         val cards = SanctuaryWheelEngine.buildCandidateCards(

@@ -147,11 +147,14 @@
     return window.YumaoBridge || null;
   }
 
-  function callNative(method, arg) {
+  function callNative(method) {
     var b = bridge();
     if (!b || typeof b[method] !== "function") return null;
-    if (arg === undefined) return b[method]();
-    return b[method](String(arg));
+    if (arguments.length <= 1 || arguments[1] === undefined) return b[method]();
+    if (arguments.length === 2) return b[method](String(arguments[1]));
+    if (arguments.length === 3) return b[method](arguments[1], arguments[2]);
+    if (arguments.length === 4) return b[method](arguments[1], arguments[2], arguments[3]);
+    return b[method](arguments[1], arguments[2], arguments[3], arguments[4]);
   }
 
   function esc(str) {
@@ -501,6 +504,7 @@
       html.push('<div class="row-between"><span class="tile-title" style="font-size:13.5px;">双端协同 · ' + (pb.deepTutorOnline ? "DeepTutor在线" : "PC连线就绪") + '</span><span class="sub" style="margin:0;">PC正事 ' + (pb.pcWorkMin || 0) + 'm / 红区 ' + (pb.pcEntMin || 0) + 'm</span></div>');
       html.push('<div class="chip-group" style="margin-top:8px;">');
       html.push('<button type="button" class="btn btn-obsidian btn-sm" data-act="syncPcHubNow">同步电脑</button>');
+      html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="openPcBridgeModal">配中枢</button>');
       html.push('<button type="button" class="btn btn-sapphire btn-sm" data-act="openAiCoachStudio">AI 参谋</button>');
       html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="openQuizStudio">题库工坊</button>');
       html.push('<button type="button" class="btn btn-sage btn-sm" data-act="toggleSimpleFlowMode">极简首屏:开</button>');
@@ -548,7 +552,7 @@
       html.push('<article class="tile-card" data-act="openSanctuaryNow">');
       html.push('<div class="row-between"><span class="tile-title">时之轮 · 主动防遗忘</span><span class="pill pill-sapphire">随机抽喂</span></div>');
       html.push('<div class="tile-sub" style="min-height:38px;">低频工具已从首屏收起；由时之轮随机抛出（或点右下指令球直达），当前待跑 ' + openSlices.length + " 块。</div>");
-      html.push('<div class="micro-grid"><button type="button" class="micro-chip" style="color:#2F5AF6;" data-act="openSanctuaryNow">进全屏圣殿</button><button type="button" class="micro-chip" data-act="goLego">待跑积木</button></div>');
+      html.push('<div class="micro-grid"><button type="button" class="micro-chip" style="color:#2F5AF6;" data-act="openSanctuaryNow">进圣殿</button><button type="button" class="micro-chip" data-act="goLego">看积木</button></div>');
       html.push("</article>");
     } else {
       // Full Mode Tile 2: 10m Mechanical Tri-Latch Card
@@ -2370,6 +2374,13 @@
       case "clearTaintedChallenge":
       case "jumpUsageAccess":
       case "syncPcHubNow":
+        closeSheet();
+        if (!lastState || !lastState.pcBridge || !lastState.pcBridge.host || !lastState.pcBridge.tokenSet) {
+          openPcBridgeModal();
+        } else {
+          callNative("performAction", act);
+        }
+        return;
       case "openDeepTutorNow":
       case "openPcDashboardNow":
       case "toggleSimpleFlowMode":
