@@ -2316,19 +2316,10 @@ class MainActivity : Activity() {
                 }
             }
             "importQuizDoc" -> {
-                runCatching {
-                    val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                        addCategory(Intent.CATEGORY_OPENABLE)
-                        type = "*/*"
-                        putExtra(
-                            Intent.EXTRA_MIME_TYPES,
-                            arrayOf("application/pdf", "text/plain", "text/markdown", "application/json"),
-                        )
-                    }
-                    startActivityForResult(i, REQ_PICK_QUIZ_FILE)
-                }.onFailure {
-                    Toast.makeText(this, "无法打开系统文件选择器：${it.message}", Toast.LENGTH_SHORT).show()
-                }
+                startActivity(Intent(this, QuizStudioActivity::class.java))
+            }
+            "openQuizStudio" -> {
+                startActivity(Intent(this, QuizStudioActivity::class.java))
             }
             "openApiMistakeCritique" -> {
                 val q = runCatching { YumaoDb.get(this).pickNextQuizQuestion(emptySet()) }.getOrNull()

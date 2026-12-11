@@ -11,8 +11,12 @@ import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.DocumentsContract
 import android.provider.MediaStore
+import android.text.Editable
+import android.text.TextWatcher
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -66,6 +70,7 @@ class VerificationSubmitActivity : Activity() {
     private var pickedModifiedWallMs: Long = 0L
     private var pickedVisualQuality: VisualProofQualityResult? = null
     private var pendingCameraUri: Uri? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var selectedCategory: LedgerCategory = LedgerCategory.STUDY
     private var selectedStarId: String = ""
     private var promptSeed: Int = 0
@@ -230,36 +235,28 @@ class VerificationSubmitActivity : Activity() {
             )
         }
 
-        // Task-Aware Low-Friction Template Guidance Box
+        // Unified Sharp Task Target + 3 Anti-Bluff Hard Gates (eliminates redundant wordy boxes)
         val tplBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable().apply {
                 cornerRadius = dp(14).toFloat()
                 setColor(Color.parseColor("#EEF4FF"))
             }
-            setPadding(dp(12), dp(9), dp(12), dp(9))
+            setPadding(dp(12), dp(10), dp(12), dp(10))
         }
-        tplBox.addView(ClaudeTheme.makeEyebrow(this, false, "按任务分流 · ${taskTemplate.badge}｜原定标准：${activeSliceProofSpec.take(26)}"))
-        tplBox.addView(ClaudeTheme.makeBodyText(this, false, taskTemplate.guidance, 12.5f))
+        tplBox.addView(ClaudeTheme.makeEyebrow(this, false, "此刻唯一靶标 · ${activeSliceProofSpec.take(26)} (${taskTemplate.badge})"))
+        tplBox.addView(
+            ClaudeTheme.makeBodyText(
+                this,
+                false,
+                "硬门槛三选一：① 写出具体页码/题号/公式/错因（禁「已完成/和AI交流」空话）；② 页内直拍草稿纸（仅需 ≥4 字）；③ 核销 Gemini 挑战码 $chosenQuestion",
+                12.5f,
+            ),
+        )
         card.addView(
             tplBox,
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = dp(10)
-            },
-        )
-
-        // Top Guiding Question Banner
-        val qBox = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = ClaudeTheme.mistTintedDrawable(this@VerificationSubmitActivity, 14)
-            setPadding(dp(12), dp(10), dp(12), dp(10))
-        }
-        qBox.addView(ClaudeTheme.makeEyebrow(this, false, "提示问题（顺着写 1 段真实进度即可）"))
-        qBox.addView(ClaudeTheme.makeBodyText(this, false, chosenQuestion, 14f))
-        card.addView(
-            qBox,
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = dp(12)
             },
         )
 
@@ -320,8 +317,8 @@ class VerificationSubmitActivity : Activity() {
             },
         )
 
-        // Single Low-Friction Anti-Paste Input Box (Doubao voice dictation preserved)
-        bodyEt = ClaudeTheme.makeNoPasteEditText(this, false, "写 1 段话（禁粘贴 · 可直接用豆包语音口述 ≥10字；附图仅需 ≥4字）").apply {
+        // Single Low-Friction Anti-Paste Input Box (Doubao voice dictation preserved + 260ms debounced local hint)
+        bodyEt = ClaudeTheme.makeNoPasteEditText(this, false, "写明页码/题号/算式/错因（支持豆包语音 · ≥10字；附图仅需 ≥4字）").apply {
             minLines = 3
             val prefill = intent?.getStringExtra(EXTRA_PREFILL_NOTE).orEmpty().trim()
             if (prefill.isNotEmpty()) setText(prefill)
@@ -329,9 +326,46 @@ class VerificationSubmitActivity : Activity() {
         card.addView(
             bodyEt,
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = dp(10)
+                bottomMargin = dp(6)
             },
         )
+        val liveBluffTv = ClaudeTheme.makeMutedText(this, false, "待填硬事实：含数字/页码/题型或直拍草稿纸即可通关", 11.5f).apply {
+            setPadding(dp(2), 0, dp(2), dp(8))
+        }
+        card.addView(liveBluffTv)
+        var bluffDebounceRun: Runnable? = null
+        bodyEt.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) {
+                val txt = s?.toString().orEmpty().trim()
+                bluffDebounceRun?.let { mainHandler.removeCallbacks(it) }
+                val r = Runnable {
+                    if (isDestroyed || isFinishing) return@Runnable
+                    if (txt.isEmpty()) {
+                        liveBluffTv.text = "待填硬事实：含数字/页码/题型或直拍草稿纸即可通关"
+                        liveBluffTv.setTextColor(ClaudeTheme.inkMuted(false))
+                    } else if (pickedSha256.isNotEmpty() && txt.length >= 4) {
+                        liveBluffTv.text = "✓ 已附清晰图 + 简述 (${txt.length}字)"
+                        liveBluffTv.setTextColor(ClaudeTheme.signalAccent())
+                    } else {
+                        val err = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AntiFluffValidator.detectVerificationBluff(txt)
+                        if (err != null) {
+                            liveBluffTv.text = "会被拦截：$err"
+                            liveBluffTv.setTextColor(ClaudeTheme.vermilion())
+                        } else if (txt.length < 10) {
+                            liveBluffTv.text = "已含硬事实，再补到 ${txt.length}/10 字即可"
+                            liveBluffTv.setTextColor(ClaudeTheme.warnAmber())
+                        } else {
+                            liveBluffTv.text = "✓ 本地硬事实检查达标 (${txt.length}字)"
+                            liveBluffTv.setTextColor(ClaudeTheme.signalAccent())
+                        }
+                    }
+                }
+                bluffDebounceRun = r
+                mainHandler.postDelayed(r, 260L)
+            }
+        })
 
         // Inline Hidden Random Audit Reveal Container
         auditCol = LinearLayout(this).apply {
@@ -879,14 +913,13 @@ class VerificationSubmitActivity : Activity() {
             feedbackTv.visibility = View.VISIBLE
             feedbackTv.setTextColor(ClaudeTheme.inkBody(false))
             feedbackTv.text = if (hasPic) "视觉/多模态反套话严审中 (≤8s)..." else "反套话严格核验中 (≤8s)..."
-            val usageBrief = UsageStatsCollector.collectRecentDaysSync(this, daysBack = 0)?.toBriefLine().orEmpty()
             val picUsable = hasPic && (pickedVisualQuality?.usable != false)
             YumaoApiAgent.verifyMultimodalSubmissionAsync(
                 context = this,
                 noteText = bodyClean,
                 imageUri = pickedUri,
                 proofSpec = activeSliceProofSpec,
-                recent10mUsageSummary = usageBrief,
+                recent10mUsageSummary = "",
                 recentVerifiedNotes = recentNotes.take(2),
                 visualSignalHint = pickedVisualQuality?.qualityLabel.orEmpty(),
                 hasLocalVerifiedImage = picUsable,

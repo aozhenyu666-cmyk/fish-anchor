@@ -192,12 +192,21 @@ object TailscaleBridgeClient {
             val nightShield = phase == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayPhase.BEDTIME_SHIELD
             val focusRunning = YumaoPrefs.microBlockEndWallMs(app) > now
 
+            val handoffMd = runCatching {
+                val snap = LifeLedgerExporter.buildVaultDatabaseSnapshotSync(app)
+                io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ObsidianVaultDatabaseEngine
+                    .buildVaultDatabaseFiles(snap)
+                    .firstOrNull { it.fileName == "最新交接卡.md" }
+                    ?.markdown.orEmpty()
+            }.getOrDefault("")
+
             val payload = AnchorJson.encode(
                 linkedMapOf<String, Any?>(
                     "day" to day,
                     "logical_day" to logicalDay,
                     "filename" to "Yumao_Sync_$day.md",
                     "markdown" to md,
+                    "session_handoff_md" to handoffMd,
                     "break_bank_min" to bankMin,
                     "core_invested_min" to (todaySum?.coreInvestedMin ?: 0),
                     "day_phase" to phase.label,

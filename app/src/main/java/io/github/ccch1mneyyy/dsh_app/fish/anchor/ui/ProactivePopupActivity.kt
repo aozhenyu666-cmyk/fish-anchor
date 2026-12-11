@@ -461,13 +461,22 @@ class ProactivePopupActivity : Activity() {
             setPadding(dp(4), 0, dp(4), dp(8))
         }
         box.addView(readinessTv)
+        var pendingHintRun: Runnable? = null
         inputEt.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
             override fun afterTextChanged(s: Editable?) {
-                val (ready, hint) = AntiFluffValidator.liveReadinessHint(s?.toString().orEmpty(), card.minChars)
-                readinessTv.text = if (ready) "● $hint" else "○ $hint"
-                readinessTv.setTextColor(if (ready) ClaudeTheme.okGreen() else ClaudeTheme.inkMuted(dark))
+                val txt = s?.toString().orEmpty()
+                pendingHintRun?.let { main.removeCallbacks(it) }
+                val r = Runnable {
+                    if (!isDestroyed && !isFinishing) {
+                        val (ready, hint) = AntiFluffValidator.liveReadinessHint(txt, card.minChars)
+                        readinessTv.text = if (ready) "● $hint" else "○ $hint"
+                        readinessTv.setTextColor(if (ready) ClaudeTheme.okGreen() else ClaudeTheme.inkMuted(dark))
+                    }
+                }
+                pendingHintRun = r
+                main.postDelayed(r, 260L)
             }
         })
         box.addView(feedbackTv)

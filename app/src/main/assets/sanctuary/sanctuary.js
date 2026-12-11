@@ -373,12 +373,18 @@
       else pauseBtn.classList.remove('hidden');
     }
 
+    var returnBtn = document.getElementById('returnCockpitBtn');
+    if (returnBtn) {
+      if (state.mandatoryTakeover) returnBtn.classList.add('hidden');
+      else returnBtn.classList.remove('hidden');
+    }
+
     var banner = document.getElementById('takeoverBanner');
     var reasonEl = document.getElementById('takeoverReason');
     if (banner && reasonEl) {
       if (state.mandatoryTakeover || state.blockedPkg) {
         banner.classList.remove('hidden');
-        reasonEl.textContent = state.takeoverReason || '已拦截越界尝试，点右侧或圆盘中心开转 10m 解除。';
+        reasonEl.textContent = (state.takeoverReason || '已拦截越界尝试') + ' · 未完成前屏蔽「进主台 / 多击暂停」，任选下方 1 项即放行。';
       } else {
         banner.classList.add('hidden');
       }
@@ -610,6 +616,18 @@
       bridge().quickReleaseTakeover(mins);
     } else if (bridge() && bridge().executeSpotlightAction) {
       bridge().executeSpotlightAction('wheel_ignite', mins, '');
+    }
+  };
+  window.onOpenQuizStudioFromSanctuary = function () {
+    if (bridge() && bridge().openQuizStudioFromSanctuary) {
+      bridge().openQuizStudioFromSanctuary();
+    } else {
+      window.selectModuleKind('one_quiz_spark');
+    }
+  };
+  window.onQuickPlanCobuildFromTakeover = function () {
+    if (bridge() && bridge().executeSpotlightAction) {
+      bridge().executeSpotlightAction('gemini_plan_cobuild', state.selectedMinutes || 15, '');
     }
   };
   window.onQuickStartSlice = function (sliceId) {

@@ -182,6 +182,19 @@ object HardVerificationEngine {
             )
         }
 
+        if (!input.hasScreenshot) {
+            val bluffReason = AntiFluffValidator.detectVerificationBluff(input.bodyText)
+            if (bluffReason != null) {
+                return OneBoxVerificationResult(
+                    passed = false,
+                    needsRandomAudit = false,
+                    auditPrompt = "",
+                    bonusBankMin = 0,
+                    reason = bluffReason,
+                )
+            }
+        }
+
         if (input.hasScreenshot) {
             val sha = input.screenshotSha256.trim()
             if (sha.isNotEmpty() && input.recentSha256s.any { it.equals(sha, ignoreCase = true) }) {

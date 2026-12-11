@@ -23,12 +23,12 @@
 
     <!-- Mandatory Takeover Banner (shown when S1/S2/S3 not cleared) -->
     <section id="takeoverBanner" class="takeover-banner hidden">
-      <div class="takeover-row">
-        <div class="takeover-copy">
-          <div class="takeover-title">主动强接管待解除 · 不可划走绕过</div>
-          <div id="takeoverReason" class="takeover-reason">直接点右侧红钮或圆盘中心开转 10m 即可立刻解除接管。</div>
-        </div>
-        <button id="takeoverQuickBtn" class="takeover-cta" type="button" onclick="onQuickReleaseTakeover()">立刻 10m 解除</button>
+      <div class="takeover-title">主动强接管待解除 · 三选一物理起手即可放行</div>
+      <div id="takeoverReason" class="takeover-reason">触发原因加载中；未完成前隐藏回主台，选下方任一动作立即解除接管。</div>
+      <div class="takeover-actions-row">
+        <button id="takeoverQuickBtn" class="takeover-cta" type="button" onclick="onQuickReleaseTakeover()">立刻开转 10m</button>
+        <button class="takeover-cta ghost" type="button" onclick="onOpenQuizStudioFromSanctuary()">去题库工坊刷1题</button>
+        <button class="takeover-cta ghost" type="button" onclick="onQuickPlanCobuildFromTakeover()">让Gemini排3块</button>
       </div>
     </section>
 
@@ -66,7 +66,7 @@
           <div class="eyebrow">WHEEL OF TIME · 时之轮正向总入口</div>
           <div id="focusAnchorLabel" class="focus-anchor">12字焦点加载中...</div>
         </div>
-        <button class="chip-btn" type="button" onclick="onReturnCockpit()">进主台</button>
+        <button id="returnCockpitBtn" class="chip-btn" type="button" onclick="onReturnCockpit()">进主台</button>
       </div>
 
       <div class="wheel-canvas-wrap">

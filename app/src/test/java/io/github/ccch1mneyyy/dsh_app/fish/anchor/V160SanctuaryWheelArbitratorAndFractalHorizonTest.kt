@@ -165,7 +165,8 @@ class V160SanctuaryWheelArbitratorAndFractalHorizonTest {
         assertTrue(sensorKt.contains("collectCachedFast"))
 
         val widgetKt = File(root, "app/src/main/java/io/github/ccch1mneyyy/dsh_app/fish/anchor/ui/PorcelainAtelierWidgets.kt").readText()
-        assertTrue("NoPasteEditText 应放行 <12 字中文短词组零剪贴板读取", widgetKt.contains("insertLen < 12"))
+        assertFalse("NoPasteEditText 严禁在输入期同步读剪贴板拖慢豆包输入法", widgetKt.contains("primaryClip"))
+        assertTrue("NoPasteEditText 仍需保留系统粘贴菜单拦截", widgetKt.contains("onTextContextMenuItem"))
 
         val manifest = File(root, "app/src/main/AndroidManifest.xml").readText()
         assertTrue(manifest.contains("FocusSanctuaryActivity"))

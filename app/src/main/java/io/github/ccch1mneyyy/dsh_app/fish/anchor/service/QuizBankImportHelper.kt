@@ -31,16 +31,7 @@ object QuizBankImportHelper {
         val app = context.applicationContext ?: context
         exec.execute {
             val outcome = runCatching {
-                val fileName = resolveDisplayName(app, uri)
-                val mime = app.contentResolver.getType(uri).orEmpty().lowercase()
-                val isPdf = mime.contains("pdf") || fileName.endsWith(".pdf", ignoreCase = true)
-                val bankTitle = fileName.substringBeforeLast('.').ifBlank { "导入题库" }.take(20)
-
-                val extractedText = if (isPdf) {
-                    extractPdfText(app, uri)
-                } else {
-                    app.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-                }
+                val (bankTitle, extractedText, isPdf) = readDocumentTextSync(app, uri)
                 if (extractedText.isBlank()) {
                     return@runCatching 0 to if (isPdf) {
                         "该 PDF 未提取到可选文字（可能是纯扫描图片版，可用相册截图或交电脑端 DeepTutor OCR）"
@@ -75,12 +66,26 @@ object QuizBankImportHelper {
                     return@runCatching localParsed.questions.size to
                         "✓ 已导入 ${localParsed.questions.size} 道题到「${localParsed.bankName}」"
                 }
-                0 to "未能识别标准选择题或 Q:/A: 问答对（已提取 ${extractedText.length} 字；配置 API Key 可自动清洗复杂 PDF）"
+                0 to "未能识别标准题型（${localParsed.diagnostic}；已提取 ${extractedText.length} 字；配置 API Key 可智能清洗）"
             }.getOrElse { t ->
                 0 to "导入失败：${t.message?.take(60) ?: t.javaClass.simpleName}"
             }
             onDone(outcome.first, outcome.second)
         }
+    }
+
+    fun readDocumentTextSync(context: Context, uri: Uri): Triple<String, String, Boolean> {
+        val app = context.applicationContext ?: context
+        val fileName = resolveDisplayName(app, uri)
+        val mime = app.contentResolver.getType(uri).orEmpty().lowercase()
+        val isPdf = mime.contains("pdf") || fileName.endsWith(".pdf", ignoreCase = true)
+        val bankTitle = fileName.substringBeforeLast('.').ifBlank { "导入题库" }.take(24)
+        val extractedText = if (isPdf) {
+            extractPdfText(app, uri)
+        } else {
+            app.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+        }
+        return Triple(bankTitle, extractedText, isPdf)
     }
 
     private fun extractPdfText(app: Context, uri: Uri): String {

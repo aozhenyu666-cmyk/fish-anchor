@@ -6,20 +6,22 @@ data class QuizImportOutcome(
     val bankName: String,
     val questions: List<SeedQuestion>,
     val skippedCount: Int,
+    val diagnostic: String = "",
 )
 
 /**
  * Pure Kotlin local question-bank importer supporting:
  * 1) JSON arrays or `{"名称": "...", "题目": [...]}` objects (supporting Chinese & English field names).
- * 2) Plain text numbered multiple-choice blocks with either inline answers (`答案：B`) or trailing `参考答案：1.A 2.B ...`.
+ * 2) Plain text numbered multiple-choice blocks (supports `1.`/`1、`/(1)/第1题 with zero or more spaces,
+ *    `(A)`/`A.`/`A、` options, `[答案]B`/`答案是B`/(B) inline & trailing answer keys).
  */
 object LocalQuizImporter {
     private val FENCE_RE = Regex("```(?:json)?\\s*([\\s\\S]*?)\\s*```", RegexOption.IGNORE_CASE)
     private val FULLWIDTH_ALPHA_RE = Regex("[Ａ-Ｈ]")
 
     fun importQuestions(rawText: String, defaultBankName: String = "用户导入题库"): QuizImportOutcome {
-        val text = rawText.trim()
-        if (text.isEmpty()) return QuizImportOutcome(defaultBankName, emptyList(), 0)
+        val text = rawText.replace("\uFEFF", "").replace("\r\n", "\n").trim()
+        if (text.isEmpty()) return QuizImportOutcome(defaultBankName, emptyList(), 0, "输入文本为空")
 
         val jsonCandidate = FENCE_RE.find(text)?.groupValues?.get(1)?.trim()
             ?: text.takeIf { it.startsWith("{") || it.startsWith("[") }
@@ -71,7 +73,7 @@ object LocalQuizImporter {
                 ),
             )
         }
-        return QuizImportOutcome(bankName, out, skipped)
+        return QuizImportOutcome(bankName, out, skipped, "JSON识别 ${out.size} 题，跳过 $skipped 条")
     }
 
     private fun extractOptionsFromMap(m: Map<*, *>): List<String> {
@@ -95,25 +97,37 @@ object LocalQuizImporter {
     }
 
     private fun parsePlainTextBank(raw: String, bankName: String): QuizImportOutcome {
+        val cleanRaw = raw.lines().joinToString("\n") { ln ->
+            ln.trim()
+                .replace(Regex("^#{1,4}\\s+"), "")
+                .replace("**", "")
+        }
         val trailingAnswers = HashMap<Int, String>()
-        val answerSectionIdx = raw.indexOf("参考答案")
+        val answerSectionIdx = listOf("参考答案", "答案汇总", "【参考答案】")
+            .map { cleanRaw.indexOf(it) }
+            .filter { it > 0 }
+            .minOrNull() ?: -1
         val questionBody = if (answerSectionIdx > 0) {
-            val tail = raw.substring(answerSectionIdx)
-            Regex("(\\d{1,4})\\s*[.、:：\\s]\\s*([A-Ha-h])").findAll(tail).forEach { m ->
+            val tail = cleanRaw.substring(answerSectionIdx)
+            Regex("(\\d{1,4})\\s*[.、:：)）\\s]\\s*([A-Ha-h])").findAll(tail).forEach { m ->
                 val num = m.groupValues[1].toIntOrNull()
                 if (num != null) trailingAnswers[num] = m.groupValues[2].uppercase()
             }
-            raw.substring(0, answerSectionIdx)
-        } else raw
+            cleanRaw.substring(0, answerSectionIdx)
+        } else cleanRaw
 
-        val startRe = Regex("(?m)^\\s*(\\d{1,4})[.、．)\\）]\\s+(.+)$")
+        // Supports `1. `, `1.`, `1、`, `1）`, `(1)`, `（1）`, `【1】`, `第1题` with zero or more spaces
+        val startRe = Regex("(?m)^\\s*(?:【(\\d{1,3})】|[\\(（](\\d{1,3})[\\)）]|第(\\d{1,3})题|(\\d{1,3})[、．)）]|(\\d{1,3})\\.(?!\\d))\\s*(.+)$")
         val matches = startRe.findAll(questionBody).toList()
-        if (matches.isEmpty()) return QuizImportOutcome(bankName, emptyList(), 0)
+        if (matches.isEmpty()) return QuizImportOutcome(bankName, emptyList(), 0, "未匹配到题号格式（1. / 1、 / 第1题 / (1)）")
 
         val out = ArrayList<SeedQuestion>()
         var skipped = 0
         for (i in matches.indices) {
-            val num = matches[i].groupValues[1].toIntOrNull() ?: continue
+            val numStr = listOf(1, 2, 3, 4, 5).firstNotNullOfOrNull { g ->
+                matches[i].groupValues.getOrNull(g)?.takeIf { it.isNotEmpty() }
+            }
+            val num = numStr?.toIntOrNull() ?: continue
             val blockStart = matches[i].range.first
             val blockEnd = if (i + 1 < matches.size) matches[i + 1].range.first else questionBody.length
             val block = questionBody.substring(blockStart, blockEnd).trim()
@@ -121,9 +135,10 @@ object LocalQuizImporter {
             val lines = block.lines().map { it.trim() }.filter { it.isNotEmpty() }
             if (lines.isEmpty()) { skipped++; continue }
 
-            val optRe = Regex("^([A-Da-d])\\s*[.、．:：)\\）]\\s*(.+)$")
-            val inlineAnsRe = Regex("(?:答案|正确答案)\\s*[:：]?\\s*([A-Da-d])")
-            val inlineAnaRe = Regex("(?:解析|解释)\\s*[:：]\\s*(.+)$")
+            val optRe = Regex("^(?:[(（]([A-Ha-h])[)）]|([A-Ha-h])[.、．:：)\\）])\\s*(.+)$")
+            val inlineAnsRe = Regex("(?:[【\\[](?:正确)?答案[】\\]]|(?:正确)?答案|Answer|选)\\s*[:：是]?\\s*([A-Ha-h])", RegexOption.IGNORE_CASE)
+            val inlineAnaRe = Regex("(?:【?(?:解析|解释|错因|分析)】?)\\s*[:：]?\\s*(.+)$")
+            val stemParenAnsRe = Regex("[（(]\\s*([A-Ha-h])\\s*[）)]\\s*$")
 
             val stemLines = ArrayList<String>()
             val opts = ArrayList<String>()
@@ -131,25 +146,34 @@ object LocalQuizImporter {
             var analysis = ""
 
             for ((idx, line) in lines.withIndex()) {
-                val firstStem = if (idx == 0) line.replace(Regex("^\\d{1,4}[.、．)\\）]\\s+"), "") else line
-                val ansMatch = inlineAnsRe.find(firstStem)
-                if (ansMatch != null && opts.size >= 2) {
+                val cleanLine = if (idx == 0) {
+                    line.replace(Regex("^(?:【\\d{1,3}】|[\\(（]\\d{1,3}[\\)）]|第\\d{1,3}题|\\d{1,3}[.、．)）])\\s*"), "")
+                } else {
+                    line
+                }
+                val ansMatch = inlineAnsRe.find(cleanLine)
+                if (ansMatch != null && (opts.size >= 2 || cleanLine.startsWith("答案") || cleanLine.startsWith("【答案") || cleanLine.startsWith("[答案") || cleanLine.startsWith("正确"))) {
                     inlineAns = ansMatch.groupValues[1].uppercase()
-                    val anaMatch = inlineAnaRe.find(firstStem)
+                    val anaMatch = inlineAnaRe.find(cleanLine)
                     if (anaMatch != null) analysis = anaMatch.groupValues[1].trim()
                     continue
                 }
-                val optMatch = optRe.matchEntire(firstStem)
+                val optMatch = optRe.matchEntire(cleanLine)
                 if (optMatch != null) {
-                    opts.add(optMatch.groupValues[2].trim())
+                    opts.add(optMatch.groupValues[3].trim())
                 } else {
-                    val sameLineOpts = splitSameLineOptions(firstStem)
+                    val sameLineOpts = splitSameLineOptions(cleanLine)
                     if (sameLineOpts.size >= 2) {
                         opts.addAll(sameLineOpts)
                     } else if (opts.isEmpty()) {
-                        stemLines.add(firstStem)
+                        val embeddedAns = inlineAnsRe.find(cleanLine)?.groupValues?.get(1)
+                            ?: stemParenAnsRe.find(cleanLine)?.groupValues?.get(1)
+                        if (embeddedAns != null && inlineAns.isEmpty()) {
+                            inlineAns = embeddedAns.uppercase()
+                        }
+                        stemLines.add(cleanLine)
                     } else {
-                        val anaMatch = inlineAnaRe.find(firstStem)
+                        val anaMatch = inlineAnaRe.find(cleanLine)
                         if (anaMatch != null) analysis = anaMatch.groupValues[1].trim()
                     }
                 }
@@ -172,17 +196,22 @@ object LocalQuizImporter {
                 )
             }
         }
-        return QuizImportOutcome(bankName, out, skipped)
+        return QuizImportOutcome(
+            bankName = bankName,
+            questions = out,
+            skippedCount = skipped,
+            diagnostic = "题号匹配 ${matches.size} 块 · 成功 ${out.size} 题 · 跳过 $skipped 块（缺选项或答案）",
+        )
     }
 
     private fun splitSameLineOptions(line: String): List<String> {
-        val parts = Regex("(?=[A-D][.、．])").split(line).map { it.trim() }.filter { it.isNotEmpty() }
-        if (parts.size < 2 || !Regex("^[A-D][.、．]").containsMatchIn(parts.first())) return emptyList()
+        val parts = Regex("(?=(?:^|\\s)[\\(（]?[A-Ha-h][\\)）.、．])").split(line).map { it.trim() }.filter { it.isNotEmpty() }
+        if (parts.size < 2 || !Regex("^[\\(（]?[A-Ha-h][\\)）.、．]").containsMatchIn(parts.first())) return emptyList()
         return parts.map { stripOptionPrefix(it) }.filter { it.isNotEmpty() }
     }
 
     private fun stripOptionPrefix(s: String): String =
-        s.replace(Regex("^[A-Ha-h][.、．:：)\\）]\\s*"), "").trim()
+        s.replace(Regex("^[\\(（]?[A-Ha-h][\\)）.、．:：]\\s*"), "").trim()
 
     private fun normalizeAnswerLetter(raw: String): String {
         val mapped = FULLWIDTH_ALPHA_RE.replace(raw.trim()) { m ->

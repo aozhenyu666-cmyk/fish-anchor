@@ -76,6 +76,9 @@ class ApiCoachActivity : Activity() {
             loadUrl("file:///android_asset/aicoach/index.html")
         }
         setContentView(webView)
+        if (fetchedModels.isEmpty()) {
+            fetchedModels = YumaoPrefs.cachedModelList(this)
+        }
         handleIncomingMistakeCritique(intent)
     }
 
@@ -148,6 +151,7 @@ class ApiCoachActivity : Activity() {
                     "keyMask" to TelemetryBlackboxEngine.maskToken(key),
                     "baseUrl" to YumaoPrefs.apiBaseUrl(app),
                     "model" to YumaoPrefs.apiModel(app),
+                    "fallbackModel" to YumaoPrefs.apiFallbackModel(app),
                     "visionBaseUrl" to YumaoPrefs.apiVisionBaseUrl(app),
                     "visionKeyMask" to if (vKey.isNotBlank()) TelemetryBlackboxEngine.maskToken(vKey) else "",
                     "visionModel" to YumaoPrefs.apiVisionModel(app),
@@ -264,6 +268,28 @@ class ApiCoachActivity : Activity() {
                     Toast.makeText(this@ApiCoachActivity, detail, Toast.LENGTH_LONG).show()
                     pushStateAsync()
                 }
+            }
+        }
+
+        @JavascriptInterface
+        fun saveFallbackModel(model: String) {
+            val app = applicationContext ?: this@ApiCoachActivity
+            YumaoPrefs.setApiFallbackModel(app, model)
+            main.post {
+                val clean = model.trim()
+                Toast.makeText(
+                    this@ApiCoachActivity,
+                    if (clean.isNotEmpty()) "✓ 备用模型已设为：$clean" else "已清空备用模型",
+                    Toast.LENGTH_SHORT,
+                ).show()
+                pushStateAsync()
+            }
+        }
+
+        @JavascriptInterface
+        fun openQuizStudioPage() {
+            main.post {
+                startActivity(Intent(this@ApiCoachActivity, QuizStudioActivity::class.java))
             }
         }
 

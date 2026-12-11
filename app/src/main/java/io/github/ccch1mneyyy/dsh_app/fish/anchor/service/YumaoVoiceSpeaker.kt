@@ -180,10 +180,12 @@ object YumaoVoiceSpeaker {
             }
             val now = System.currentTimeMillis()
             val mode = if (isAcousticWake) {
-                // 180ms 静音前置稳定手机端音频通路与 Gemini Live VAD，降低硬件 AEC 吞掉开头几字的概率
+                // 0.90f 稍慢清晰吐字 + 180ms 静音前置，减轻手机端 DSP 回声消除吞掉开头音节
+                engine.setSpeechRate(0.90f)
                 engine.playSilentUtterance(180L, TextToSpeech.QUEUE_FLUSH, "yumao_pre_$now")
                 TextToSpeech.QUEUE_ADD
             } else {
+                engine.setSpeechRate(1.04f)
                 TextToSpeech.QUEUE_FLUSH
             }
             engine.speak(text, mode, params, "yumao_$now")

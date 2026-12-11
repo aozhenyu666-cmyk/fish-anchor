@@ -145,9 +145,15 @@ object GeminiLiveProbe {
         } else ""
         val extraTelemetryRow = if (telemetryLine.isNotBlank()) "\n• 📱 手机节律：$telemetryLine" else ""
         val liveAuditRow = if (liveAudit.isNotBlank()) "\n• 🛡️ 伴航异动：$liveAudit" else ""
+        val handoffPrefix = runCatching {
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ObsidianVaultDatabaseEngine.buildCompactGeminiHandoffPrefix(
+                LifeLedgerExporter.buildVaultDatabaseSnapshotSync(app),
+            )
+        }.getOrDefault("")
+        val handoffRow = if (handoffPrefix.isNotBlank()) "\n• 🗂️ $handoffPrefix" else ""
         return """
-【语锚 V12 调度现场 ($logicalDay · ${phase.label} · ${camp.energyMode.label})】
-• 客观4栏用时：学习${studyMin}m | Gemini共脑${aiMin}m(Live${liveMin}m) | 灰区${greyMin}m | 娱乐${entMin}m | 放风余${YumaoPrefs.breakBankBalanceMin(app)}m$extraTelemetryRow$liveAuditRow$pcLine
+【语锚 V21 调度现场 ($logicalDay · ${phase.label} · ${camp.energyMode.label})】
+• 客观4栏用时：学习${studyMin}m | Gemini共脑${aiMin}m(Live${liveMin}m) | 灰区${greyMin}m | 娱乐${entMin}m | 放风余${YumaoPrefs.breakBankBalanceMin(app)}m$extraTelemetryRow$liveAuditRow$pcLine$handoffRow
 • 当前12字焦点：$anchor ｜ 明早默认起手：${camp.tomorrowFirstStep.ifBlank { "待定" }}
 • 上几棒决定：$recentDecisions
 • 本次诉求场景：$scenarioLine
@@ -350,6 +356,12 @@ object GeminiLiveProbe {
             completedWorkMin = (usage?.studyMin ?: 0) + (db.countTodayVerificationUnits().first * 10),
             continuousGeminiChatMin = contChatMin,
         )
+        val handoffPrefix = runCatching {
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ObsidianVaultDatabaseEngine.buildCompactGeminiHandoffPrefix(
+                LifeLedgerExporter.buildVaultDatabaseSnapshotSync(app),
+            )
+        }.getOrDefault("")
+        val combinedNote = listOf(handoffPrefix, extraNote).filter { it.isNotBlank() }.joinToString("\n")
         return io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RelayQueueAndNegotiator.buildTargetedBrief(
             kind = kind,
             s = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TargetedBriefSnapshot(
@@ -366,7 +378,7 @@ object GeminiLiveProbe {
                 breakBankMin = YumaoPrefs.breakBankBalanceMin(app),
                 pcSnapshotLine = pcLine,
                 aiChatAudit = aiChatAudit,
-                extraNote = extraNote,
+                extraNote = combinedNote,
             ),
         )
     }

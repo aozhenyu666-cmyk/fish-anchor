@@ -263,6 +263,13 @@ object YumaoPrefs {
         prefs(context).getString("api_model", "deepseek-chat").orEmpty()
             .ifBlank { "deepseek-chat" }
 
+    fun apiFallbackModel(context: Context): String =
+        prefs(context).getString("api_fallback_model", "").orEmpty().trim()
+
+    fun setApiFallbackModel(context: Context, model: String) {
+        prefs(context).edit().putString("api_fallback_model", model.trim()).apply()
+    }
+
     fun saveApiConfig(context: Context, baseUrl: String, apiKey: String, model: String) {
         prefs(context).edit()
             .putString("api_base_url", baseUrl.trim().ifBlank { "https://api.deepseek.com/v1" })
@@ -278,7 +285,7 @@ object YumaoPrefs {
     }
 
     fun setCachedModelList(context: Context, models: List<String>) {
-        prefs(context).edit().putString("cached_models_json", AnchorJson.encode(models.take(150))).apply()
+        prefs(context).edit().putString("cached_models_json", AnchorJson.encode(models.take(400))).apply()
     }
 
     // Eye-care theme preference (`follow_system` | `sage_paper` | `eucalyptus` | `charcoal_dark`)

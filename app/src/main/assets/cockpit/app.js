@@ -862,7 +862,7 @@
     html.push('<button type="button" class="micro-chip" data-act="toggleEnforceStudy">穿透学习：' + (s.enforceOverStudy ? "开" : "关") + "</button>");
     html.push('<button type="button" class="micro-chip" data-act="toggleAcousticBridge">声学桥外放：' + (s.acousticBridgeEnabled !== false ? "开" : "关") + "</button>");
     html.push('<button type="button" class="micro-chip" data-act="toggleAcousticIndoorOnly">仅居家Wi-Fi外放：' + (s.acousticIndoorOnly !== false ? "开" : "关") + "</button>");
-    html.push('<button type="button" class="micro-chip" data-act="importQuizDoc">导入 PDF/TXT 题库 (' + (s.quizBankCount || 0) + "题)</button>");
+    html.push('<button type="button" class="micro-chip" data-act="openQuizStudio">题库与错题工坊 (' + (s.quizBankCount || 0) + "题)</button>");
     html.push('<button type="button" class="micro-chip" data-act="openApiMistakeCritique">API 错题深度追问</button>');
     html.push('<button type="button" class="micro-chip warn" data-act="drillAcousticBridge">实测声学喊Live</button>');
     html.push('<button type="button" class="micro-chip warn" data-act="drillLiveGate">演练Live门禁</button>');
@@ -2343,6 +2343,7 @@
       case "openToolHub":
       case "toggleAcousticIndoorOnly":
       case "importQuizDoc":
+      case "openQuizStudio":
       case "openApiMistakeCritique":
       case "clearTaintedChallenge":
       case "jumpUsageAccess":

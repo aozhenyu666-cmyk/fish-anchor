@@ -202,6 +202,8 @@ class FocusSanctuaryActivity : Activity() {
         super.onDestroy()
     }
 
+    @Volatile private var userShuffleRequested = false
+
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
         if (mandatoryTakeover && YumaoPrefs.mandatoryTakeoverPending(this)) {
@@ -302,10 +304,12 @@ class FocusSanctuaryActivity : Activity() {
                                 todayJournalSummary = dayJournal?.summaryLine.orEmpty(),
                                 forceKindCode = effectiveForce,
                                 dueSpacedRecall = dueRecall,
+                                userRequestedShuffle = shuffle && userShuffleRequested,
                             ),
                         )
-                        if (forcedCardCode.isNotEmpty() && shuffle) {
+                        if (shuffle) {
                             forcedCardCode = ""
+                            userShuffleRequested = false
                         }
                         YumaoPrefs.pushRecentSanctuaryCardCode(app, picked.kind.code)
                         currentCard = picked
@@ -544,6 +548,7 @@ class FocusSanctuaryActivity : Activity() {
         fun shuffleCard() {
             notifyUserInteraction()
             forcedCardCode = ""
+            userShuffleRequested = true
             lastPushedHash = 0
             pushStateAsync(shuffle = true)
         }
@@ -551,6 +556,7 @@ class FocusSanctuaryActivity : Activity() {
         @JavascriptInterface
         fun selectCardKind(kindCode: String) {
             forcedCardCode = kindCode.trim()
+            userShuffleRequested = false
             lastPushedHash = 0
             pushStateAsync(shuffle = true)
         }
@@ -909,6 +915,20 @@ class FocusSanctuaryActivity : Activity() {
         fun openVerifyScreen() {
             mainHandler.post {
                 runCatching { startActivity(Intent(this@FocusSanctuaryActivity, VerificationSubmitActivity::class.java)) }
+            }
+        }
+
+        @JavascriptInterface
+        fun openQuizStudioFromSanctuary() {
+            notifyUserInteraction()
+            mainHandler.post {
+                runCatching {
+                    startActivity(
+                        Intent(this@FocusSanctuaryActivity, QuizStudioActivity::class.java).apply {
+                            putExtra(QuizStudioActivity.EXTRA_MISTAKES_ONLY, false)
+                        },
+                    )
+                }
             }
         }
 

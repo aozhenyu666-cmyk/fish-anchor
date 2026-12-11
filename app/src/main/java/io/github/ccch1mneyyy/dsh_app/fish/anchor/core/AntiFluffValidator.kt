@@ -35,6 +35,34 @@ object AntiFluffValidator {
         "避免走神", "好好看书", "多做题", "多复习", "继续加油", "保持专注",
         "管住自己", "不能拖延", "先这样", "下次一定", "好好准备", "努力备考",
     )
+    private val VERIFY_GENERIC_BLUFF_RE = Regex(
+        "(?:任务完成|已完成|做好了准备|已经做好了|和AI|跟AI|与AI|进行交流|交流和倾诉|倾诉|汇报情况|学习结束|完成打卡|准备开始|开始学习|准备就绪|状态不错)",
+        RegexOption.IGNORE_CASE,
+    )
+
+    /**
+     * V21.2 Hard-fact anti-bluff detector for 10m verification & API-crash fallback:
+     * Rejects empty meta-claims ("任务完成，我已经做好了和 AI 进行交流和倾诉的内容。") when they lack
+     * any concrete page number, question count, formula/subject anchor, or physical output action.
+     */
+    fun detectVerificationBluff(rawInput: String): String? {
+        val raw = rawInput.trim()
+        if (raw.isEmpty()) return "禁止交白卷：请写出具体页码、题号、公式或错因。"
+        val normalized = STRIP_NOISE_RE.replace(raw, "")
+        if (normalized in FLUFF_PHRASES || normalized in ABSTRACT_SLOGAN_PHRASES) {
+            return "拦截空话口号（「$normalized」不算有效验收）：请写明刚才做对/做错的具体细节。"
+        }
+        val hasFact = CONCRETE_FACT_ANCHOR_RE.containsMatchIn(raw)
+        if (!hasFact) {
+            val hint = if (VERIFY_GENERIC_BLUFF_RE.containsMatchIn(raw)) {
+                "拦截「交流/已完成」空洞套话：请写明具体页码/题号/公式/错因（如「资料分析P14第3题」或「简历第2段改完」）或直接拍草稿纸！"
+            } else {
+                "缺少硬事实锚点：请补至少 1 个数字、页码、题型或实物动作（如「P14前5题」「基期公式」「投了3岗」），或页内直拍。"
+            }
+            return hint
+        }
+        return null
+    }
 
     fun validate(
         rawInput: String,

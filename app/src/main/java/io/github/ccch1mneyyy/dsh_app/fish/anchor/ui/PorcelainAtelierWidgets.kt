@@ -35,53 +35,17 @@ import kotlin.math.sin
  * - Blocks `ACTION_PASTE` & clipboard paste insertion (>= 6 chars matching ClipboardManager).
  * - Preserves 100% compatibility with Doubao IME continuous voice dictation (speech text is NOT on clipboard).
  */
+/**
+ * V21.2 Zero-Lag No-Paste EditText:
+ * - Preserves manual voice/typing smoothness on OriginOS / Doubao IME by NEVER querying `ClipboardManager`
+ *   synchronously during `afterTextChanged`.
+ * - Still hard-blocks system paste & plain-text paste actions via `onTextContextMenuItem`.
+ */
 class NoPasteEditText(context: Context) : EditText(context) {
-    private var suppressWatcher = false
     private var lastClipboardWarnMs = 0L
-    private var lastClipboardCheckMs = 0L
 
     init {
         isLongClickable = true
-        addTextChangedListener(object : TextWatcher {
-            private var prevText = ""
-            private var insertStart = 0
-            private var insertLen = 0
-
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {
-                if (!suppressWatcher) {
-                    prevText = s?.toString().orEmpty()
-                    insertStart = start
-                    insertLen = after
-                }
-            }
-
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
-
-            override fun afterTextChanged(s: Editable?) {
-                // V16.0.0 零卡顿防打断：正常拼音/豆包语音/短词组(<12字)绝对零 Binder 读取剪贴板，且 1.5s 节流
-                if (suppressWatcher || s == null || insertLen < 12) return
-                val now = System.currentTimeMillis()
-                if (now - lastClipboardCheckMs < 1_500L) return
-                lastClipboardCheckMs = now
-
-                val inserted = runCatching {
-                    val end = (insertStart + insertLen).coerceAtMost(s.length)
-                    if (insertStart in 0..end) s.substring(insertStart, end) else ""
-                }.getOrDefault("")
-                if (inserted.length < 12) return
-                val clipText = runCatching {
-                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                    cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
-                }.getOrNull()
-                if (ChallengeTaintEngine.detectClipboardPaste(inserted, clipText)) {
-                    suppressWatcher = true
-                    setText(prevText)
-                    setSelection(prevText.length.coerceAtLeast(0))
-                    suppressWatcher = false
-                    notifyPasteBlocked()
-                }
-            }
-        })
     }
 
     override fun onTextContextMenuItem(id: Int): Boolean {

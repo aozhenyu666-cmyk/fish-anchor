@@ -443,16 +443,14 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
             val db = YumaoDb.get(app)
             db.cleanupLegacyPollutedFragmentsAndColdLogs(keepDays = 30)
             db.archiveExpiredOpenSlices(logicalDay)
-            // Preserve yesterday's tomorrowFirstStep as today's pinned 12-char focus anchor seed if none pinned
-            if (YumaoPrefs.pinnedFocusAnchor12(app).isBlank()) {
-                val camp = db.activeCampaign()
-                if (camp.tomorrowFirstStep.isNotBlank()) {
-                    YumaoPrefs.setPinnedFocusAnchor12(
-                        app,
-                        io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EmergencyPolicyAndReports.buildShortAnchor12(camp.tomorrowFirstStep),
-                    )
-                }
+            // V21.2 fix: 跨越 04:00 逻辑日时强制用昨日预设的 tomorrowFirstStep 替换今日 12 字焦点（无预设则清空，不再永久残留昨天旧任务）
+            val camp = db.activeCampaign()
+            val nextSeed = if (camp.tomorrowFirstStep.isNotBlank()) {
+                io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EmergencyPolicyAndReports.buildShortAnchor12(camp.tomorrowFirstStep)
+            } else {
+                ""
             }
+            YumaoPrefs.setPinnedFocusAnchor12(app, nextSeed)
             YumaoPrefs.setActiveDynamicContractJson(app, "")
         }
 

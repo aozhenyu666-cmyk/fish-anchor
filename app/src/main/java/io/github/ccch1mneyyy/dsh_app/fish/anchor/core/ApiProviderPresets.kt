@@ -60,24 +60,78 @@ object ApiProviderPresets {
         findByBaseUrl(baseUrl)?.suggestedModels
             ?: PRESETS.flatMap { it.suggestedModels }.distinct()
 
-    fun buildModelsEndpoint(baseUrl: String): String {
+    fun normalizeVersionedBaseUrl(baseUrl: String): String {
         var clean = baseUrl.trim().trimEnd('/')
-        if (clean.isEmpty()) return "https://api.deepseek.com/v1/models"
+        if (clean.isEmpty()) return "https://api.deepseek.com/v1"
         if (clean.endsWith("/chat/completions")) {
             clean = clean.removeSuffix("/chat/completions").trimEnd('/')
         }
-        return if (clean.endsWith("/models")) clean else "$clean/models"
+        if (clean.endsWith("/models")) {
+            clean = clean.removeSuffix("/models").trimEnd('/')
+        }
+        val low = clean.lowercase()
+        val hasVersionSegment = Regex("/v\\d+(beta)?(/|$)|/openai(/|$)|/paas/|/compatible-mode/").containsMatchIn(low)
+        return if (hasVersionSegment) clean else "$clean/v1"
+    }
+
+    fun buildChatCompletionsEndpoint(baseUrl: String): String {
+        val clean = baseUrl.trim().trimEnd('/')
+        if (clean.endsWith("/chat/completions")) return clean
+        return "${normalizeVersionedBaseUrl(clean)}/chat/completions"
+    }
+
+    fun buildModelsEndpoint(baseUrl: String): String {
+        val clean = baseUrl.trim().trimEnd('/')
+        if (clean.endsWith("/models")) return clean
+        return "${normalizeVersionedBaseUrl(clean)}/models"
     }
 
     fun parseModelsListResponse(rawJson: String): List<String> {
-        val m = runCatching { AnchorJson.parse(rawJson) as? Map<*, *> }.getOrNull() ?: return emptyList()
-        val data = m["data"] as? List<*> ?: return emptyList()
-        return data.asSequence()
-            .mapNotNull { elem -> ((elem as? Map<*, *>)?.get("id") as? String)?.trim() }
-            .filter { it.isNotEmpty() }
-            .distinct()
-            .sorted()
-            .take(150)
-            .toList()
+        val parsed = runCatching { AnchorJson.parse(rawJson) }.getOrNull() ?: return emptyList()
+        val extracted = ArrayList<String>()
+        when (parsed) {
+            is Map<*, *> -> {
+                (parsed["data"] as? List<*>)?.forEach { elem ->
+                    ((elem as? Map<*, *>)?.get("id") ?: (elem as? Map<*, *>)?.get("name") ?: elem as? String)
+                        ?.toString()?.trim()?.removePrefix("models/")?.takeIf { it.isNotEmpty() }?.let(extracted::add)
+                }
+                (parsed["models"] as? List<*>)?.forEach { elem ->
+                    val rawName = when (elem) {
+                        is Map<*, *> -> (elem["id"] ?: elem["name"])?.toString()
+                        else -> elem?.toString()
+                    }
+                    rawName?.trim()?.removePrefix("models/")?.takeIf { it.isNotEmpty() }?.let(extracted::add)
+                }
+            }
+            is List<*> -> {
+                parsed.forEach { elem ->
+                    val rawName = when (elem) {
+                        is Map<*, *> -> (elem["id"] ?: elem["name"])?.toString()
+                        else -> elem?.toString()
+                    }
+                    rawName?.trim()?.removePrefix("models/")?.takeIf { it.isNotEmpty() }?.let(extracted::add)
+                }
+            }
+        }
+        return extracted.distinct()
+            .sortedWith(compareBy<String>({ modelPriorityRank(it) }, { it.lowercase() }))
+            .take(400)
+    }
+
+    private fun modelPriorityRank(id: String): Int {
+        val low = id.lowercase()
+        if (low.contains("embed") || low.contains("whisper") || low.contains("tts") ||
+            low.contains("dall-e") || low.contains("moderation") || low.contains("rerank") ||
+            low.contains("audio") || low.contains("realtime") || low.contains("imagen")
+        ) {
+            return 2
+        }
+        if (low.contains("gemini") || low.contains("deepseek") || low.contains("claude") ||
+            low.contains("gpt-4") || low.contains("gpt-5") || low.contains("qwen") ||
+            low.contains("glm") || low.startsWith("o1") || low.startsWith("o3") || low.startsWith("o4")
+        ) {
+            return 0
+        }
+        return 1
     }
 }

@@ -80,18 +80,39 @@ object YumaoApiAgent {
         }
         val baseUrl = YumaoPrefs.apiBaseUrl(app)
         val model = YumaoPrefs.apiModel(app)
+        val fallbackModel = YumaoPrefs.apiFallbackModel(app)
         exec.execute {
             val t0 = System.currentTimeMillis()
-            val (ok, raw, err) = callChatCompletions(
+            var usedModel = model
+            var (ok, raw, err) = callChatCompletions(
                 baseUrl = baseUrl,
                 apiKey = key,
                 model = model,
                 messages = listOf(mapOf("role" to "user", "content" to "只回复OK")),
             )
+            if (!ok && fallbackModel.isNotBlank() && fallbackModel != model) {
+                val fb = callChatCompletions(
+                    baseUrl = baseUrl,
+                    apiKey = key,
+                    model = fallbackModel,
+                    messages = listOf(mapOf("role" to "user", "content" to "只回复OK")),
+                )
+                if (fb.first) {
+                    ok = true
+                    raw = fb.second
+                    err = ""
+                    usedModel = fallbackModel
+                }
+            }
             val rtt = (System.currentTimeMillis() - t0).toInt().coerceAtLeast(1)
             lastApiProbeOk = ok
             lastApiProbeLatencyMs = if (ok) rtt else null
-            lastApiProbeNote = if (ok) "连通成功 · ${rtt}ms (${model}) · 回执:${raw.take(16)}" else "失败(${rtt}ms): $err"
+            lastApiProbeNote = if (ok) {
+                val fbTag = if (usedModel != model) " · 已自动切备用" else ""
+                "连通成功 · ${rtt}ms ($usedModel$fbTag) · 回执:${raw.take(16)}"
+            } else {
+                "失败(${rtt}ms): $err"
+            }
             onResult(ok, rtt, lastApiProbeNote)
         }
     }
@@ -146,13 +167,35 @@ object YumaoApiAgent {
                     add(mapOf("role" to "system", "content" to sysPrompt))
                     addAll(history)
                 }
-                val (ok1, raw1, err1) = callChatCompletions(
-                    baseUrl = YumaoPrefs.apiBaseUrl(app),
+                val primaryModel = YumaoPrefs.apiModel(app)
+                val fallbackModel = YumaoPrefs.apiFallbackModel(app)
+                val chatBaseUrl = YumaoPrefs.apiBaseUrl(app)
+                val temp = YumaoPrefs.apiTemperature(app).toDouble()
+                var usedModel = primaryModel
+                var (ok1, raw1, err1) = callChatCompletions(
+                    baseUrl = chatBaseUrl,
                     apiKey = apiKey,
-                    model = YumaoPrefs.apiModel(app),
+                    model = primaryModel,
                     messages = messages1,
-                    temperature = YumaoPrefs.apiTemperature(app).toDouble(),
+                    temperature = temp,
                 )
+                if (!ok1 && fallbackModel.isNotBlank() && fallbackModel != primaryModel) {
+                    val fbRes = callChatCompletions(
+                        baseUrl = chatBaseUrl,
+                        apiKey = apiKey,
+                        model = fallbackModel,
+                        messages = messages1,
+                        temperature = temp,
+                    )
+                    if (fbRes.first) {
+                        ok1 = true
+                        raw1 = fbRes.second
+                        err1 = ""
+                        usedModel = fallbackModel
+                        lastApiProbeOk = true
+                        lastApiProbeNote = "主模型异常，已自动切备用($fallbackModel)"
+                    }
+                }
                 if (!ok1) {
                     db.appendChatMessage(
                         role = "assistant",
@@ -185,9 +228,9 @@ object YumaoApiAgent {
                         )
                     }
                     val (ok2, raw2, _) = callChatCompletions(
-                        baseUrl = YumaoPrefs.apiBaseUrl(app),
+                        baseUrl = chatBaseUrl,
                         apiKey = apiKey,
-                        model = YumaoPrefs.apiModel(app),
+                        model = usedModel,
                         messages = messages2,
                     )
                     finalDec = if (ok2) {
@@ -625,9 +668,7 @@ object YumaoApiAgent {
         messages: List<Map<String, String>>,
         temperature: Double = 0.35,
     ): Triple<Boolean, String, String> {
-        var cleanBase = baseUrl.trim().trimEnd('/')
-        if (cleanBase.isEmpty()) cleanBase = "https://api.deepseek.com/v1"
-        val endpoint = if (cleanBase.endsWith("/chat/completions")) cleanBase else "$cleanBase/chat/completions"
+        val endpoint = ApiProviderPresets.buildChatCompletionsEndpoint(baseUrl)
 
         return runCatching {
             val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
@@ -1028,20 +1069,21 @@ object YumaoApiAgent {
         )
         if (!allowed) return Triple(false, "", guardReason) to false
 
-        var cleanBase = if (dedicatedVisionReady) {
-            YumaoPrefs.apiVisionBaseUrl(app).trim().trimEnd('/')
+        val rawBase = if (dedicatedVisionReady) {
+            YumaoPrefs.apiVisionBaseUrl(app)
         } else {
-            YumaoPrefs.apiBaseUrl(app).trim().trimEnd('/')
+            YumaoPrefs.apiBaseUrl(app)
         }
-        if (cleanBase.isEmpty()) cleanBase = "https://api.deepseek.com/v1"
-        val endpoint = if (cleanBase.endsWith("/chat/completions")) cleanBase else "$cleanBase/chat/completions"
-        val modelName = when {
+        val endpoint = ApiProviderPresets.buildChatCompletionsEndpoint(rawBase)
+        val primaryModel = when {
             dedicatedVisionReady -> YumaoPrefs.apiVisionModel(app)
             useReasoner -> "deepseek-reasoner"
             else -> YumaoPrefs.apiModel(app).trim().ifBlank { "deepseek-chat" }
         }
+        val fallbackModel = if (dedicatedVisionReady) "" else YumaoPrefs.apiFallbackModel(app)
+        var activeModelName = primaryModel
 
-        fun doHttp(withImage: Boolean): Pair<Int, String> {
+        fun doHttp(targetModel: String, withImage: Boolean): Pair<Int, String> {
             val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = 5_000
@@ -1059,13 +1101,13 @@ object YumaoApiAgent {
                 userText
             }
             val body = linkedMapOf<String, Any?>(
-                "model" to modelName,
+                "model" to targetModel,
                 "messages" to listOf(
                     mapOf("role" to "system", "content" to systemStaticPrompt),
                     mapOf("role" to "user", "content" to userContent),
                 ),
             )
-            if (!useReasoner && !modelName.contains("reasoner", ignoreCase = true)) {
+            if (!useReasoner && !targetModel.contains("reasoner", ignoreCase = true)) {
                 body["response_format"] = mapOf("type" to "json_object")
                 body["temperature"] = 0.25
                 body["max_tokens"] = maxTokens
@@ -1081,19 +1123,40 @@ object YumaoApiAgent {
         var actuallyUsedVision = false
         val attempt = runCatching {
             val tryImg = imageBase64Jpeg != null && YumaoPrefs.apiVisionEnabled(app)
-            var (code, raw) = doHttp(tryImg)
+            var (code, raw) = doHttp(primaryModel, tryImg)
             if (tryImg && code in 200..299) {
                 actuallyUsedVision = true
             } else if (tryImg && (code == 400 || code == 422)) {
-                val retry = doHttp(false)
+                val retry = doHttp(primaryModel, false)
                 code = retry.first
                 raw = retry.second
                 actuallyUsedVision = false
             }
+            if (code !in 200..299 && fallbackModel.isNotBlank() && fallbackModel != primaryModel) {
+                val fb = doHttp(fallbackModel, false)
+                if (fb.first in 200..299) {
+                    code = fb.first
+                    raw = fb.second
+                    actuallyUsedVision = false
+                    activeModelName = fallbackModel
+                }
+            }
             Triple(code, raw, "")
         }.getOrElse { t ->
-            YumaoPrefs.recordApiFailure(app, System.currentTimeMillis())
-            return Triple(false, "", "${t.javaClass.simpleName}: ${t.message}") to false
+            if (fallbackModel.isNotBlank() && fallbackModel != primaryModel) {
+                val fbAttempt = runCatching { doHttp(fallbackModel, false) }.getOrNull()
+                if (fbAttempt != null && fbAttempt.first in 200..299) {
+                    activeModelName = fallbackModel
+                    actuallyUsedVision = false
+                    Triple(fbAttempt.first, fbAttempt.second, "")
+                } else {
+                    YumaoPrefs.recordApiFailure(app, System.currentTimeMillis())
+                    return Triple(false, "", "${t.javaClass.simpleName}: ${t.message}") to false
+                }
+            } else {
+                YumaoPrefs.recordApiFailure(app, System.currentTimeMillis())
+                return Triple(false, "", "${t.javaClass.simpleName}: ${t.message}") to false
+            }
         }
 
         val rtt = (System.currentTimeMillis() - t0).toInt().coerceAtLeast(1)
@@ -1114,7 +1177,7 @@ object YumaoApiAgent {
         YumaoPrefs.recordApiCallUsage(app, today, rtt, estCost)
         lastApiProbeOk = true
         lastApiProbeLatencyMs = rtt
-        lastApiProbeNote = "DS在岗 · ${rtt}ms ($modelName)"
+        lastApiProbeNote = "DS在岗 · ${rtt}ms ($activeModelName)"
         return Triple(true, content, "") to actuallyUsedVision
     }
 
@@ -1216,18 +1279,20 @@ object YumaoApiAgent {
     ) {
         val app = context.applicationContext ?: context
         val clean = noteText.trim()
+        val hasLocalConcreteFact = clean.length >= 16 &&
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AntiFluffValidator.detectVerificationBluff(clean) == null
         val hasAnyKey = YumaoPrefs.apiKey(app).isNotBlank() ||
             (YumaoPrefs.apiVisionBaseUrl(app).isNotBlank() && YumaoPrefs.apiVisionApiKey(app).isNotBlank())
         if (!hasAnyKey) {
-            if (hasLocalVerifiedImage || clean.length >= 18) {
-                onResult(MultimodalVerifyOutcome(true, 80, "离线纹理/长句通道已核销", "", null, false, false))
+            if (hasLocalVerifiedImage || hasLocalConcreteFact) {
+                onResult(MultimodalVerifyOutcome(true, 80, "离线纹理/硬事实通道已核销", "", null, false, false))
             } else {
                 onResult(
                     MultimodalVerifyOutcome(
                         passed = false,
                         score = 0,
-                        critique = "未配置 API Key 且本地证据偏弱",
-                        followUpQuestion = "请页内直拍清晰书桌/草稿图，或把具体题号/算式/卡点写满 ≥18 字",
+                        critique = "未配置 API Key 且缺少具体页码/题号/草稿图",
+                        followUpQuestion = "禁止用「完成/交流」套话过关：请页内直拍书桌草稿图，或写明具体题号/页码/错因（≥16字）",
                         sparkQuiz = null,
                         visionUsed = false,
                         fromApi = false,
@@ -1237,6 +1302,9 @@ object YumaoApiAgent {
             return
         }
         fastExec.execute {
+            val resolvedUsageSummary = recent10mUsageSummary.ifBlank {
+                UsageStatsCollector.collectRecentDaysSync(app, daysBack = 0)?.toBriefLine().orEmpty()
+            }
             val imgB64 = encodeUriToJpegBase64(app, imageUri)
             val recentBlock = recentVerifiedNotes.take(2)
                 .mapIndexed { idx, txt -> "${idx + 1}) ${txt.take(48)}" }
@@ -1245,7 +1313,7 @@ object YumaoApiAgent {
             val userPrompt = buildString {
                 append("此刻任务=").append(YumaoPrefs.pinnedFocusAnchor12(app))
                 if (proofSpec.isNotBlank()) append("\n切片原定验收标准(proofSpec)=").append(proofSpec.take(60))
-                if (recent10mUsageSummary.isNotBlank()) append("\n近10m客观行为与App用时=").append(recent10mUsageSummary.take(120))
+                if (resolvedUsageSummary.isNotBlank()) append("\n近10m客观行为与App用时=").append(resolvedUsageSummary.take(120))
                 append("\n今日前序已交记录(严禁复读雷同)=").append(recentBlock)
                 if (visualSignalHint.isNotBlank()) append("\n本地图像纹理检测=").append(visualSignalHint)
                 append("\n用户口述/总结=").append(clean)
@@ -1261,15 +1329,15 @@ object YumaoApiAgent {
             )
             val (ok, raw, err) = resTriple
             if (!ok) {
-                if (hasLocalVerifiedImage || clean.length >= 18) {
-                    onResult(MultimodalVerifyOutcome(true, 76, "API暂不可用(${err.take(18)})，凭本地清晰纹理/长句放行", "", null, false, false))
+                if (hasLocalVerifiedImage || hasLocalConcreteFact) {
+                    onResult(MultimodalVerifyOutcome(true, 76, "API暂不可用(${err.take(18)})，凭本地清晰纹理/硬事实放行", "", null, false, false))
                 } else {
                     onResult(
                         MultimodalVerifyOutcome(
                             passed = false,
                             score = 0,
-                            critique = "API 暂不可用（${err.take(20)}）且文字/图片证据不足",
-                            followUpQuestion = "请补拍清晰草稿图或补充具体题号/算式/卡点至 ≥18 字",
+                            critique = "API 异常(${err.take(20)})且本地检测为模糊套话，拒绝盲放行",
+                            followUpQuestion = "反代未通时不可用空话混过：请补拍清晰草稿图，或写明具体页码/算式/错因（≥16字）",
                             sparkQuiz = null,
                             visionUsed = false,
                             fromApi = false,
@@ -1280,15 +1348,15 @@ object YumaoApiAgent {
             }
             val parsed = DeepSeekCounselEngine.parseMultimodalVerifyOutcome(raw, actuallyUsedVision, System.currentTimeMillis())
             if (parsed == null) {
-                if (hasLocalVerifiedImage || clean.length >= 18) {
-                    onResult(MultimodalVerifyOutcome(true, 78, "本地证据有效（返回解析降级放行）", "", null, false, false))
+                if (hasLocalVerifiedImage || hasLocalConcreteFact) {
+                    onResult(MultimodalVerifyOutcome(true, 78, "本地硬事实有效（返回解析降级放行）", "", null, false, false))
                 } else {
                     onResult(
                         MultimodalVerifyOutcome(
                             passed = false,
                             score = 0,
-                            critique = "模型返回异常且本地证据偏少",
-                            followUpQuestion = "请补拍清晰草稿图或补充具体题号/算式/卡点至 ≥18 字",
+                            critique = "模型返回异常且本地检测缺少具体数字/页码/错因",
+                            followUpQuestion = "请补拍清晰草稿图或补充具体题号/算式/卡点（≥16字）",
                             sparkQuiz = null,
                             visionUsed = false,
                             fromApi = false,

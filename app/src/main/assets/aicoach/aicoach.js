@@ -3,6 +3,7 @@
     configured: false,
     baseUrl: '',
     model: 'deepseek-chat',
+    fallbackModel: '',
     keyMask: '',
     temperature: 0.65,
     maxContextMsgs: 12,
@@ -218,6 +219,63 @@
     if (e && e.target && e.target.id === 'sheetBackdrop') window.closeSheet();
   };
 
+  var modelFilterQuery = '';
+  var modelPageIndex = 0;
+  var MODEL_PAGE_SIZE = 12;
+
+  function getFilteredModels() {
+    var src = (state.fetchedModels && state.fetchedModels.length > 0)
+      ? state.fetchedModels
+      : ['deepseek-chat', 'deepseek-reasoner', 'gemini-2.5-flash', 'gpt-4o-mini'];
+    var q = (modelFilterQuery || '').trim().toLowerCase();
+    if (!q) return src;
+    return src.filter(function (m) { return String(m).toLowerCase().indexOf(q) >= 0; });
+  }
+
+  function renderModelPickerBody() {
+    var box = document.getElementById('modelPickerList');
+    var pageInfo = document.getElementById('modelPageInfo');
+    if (!box) return;
+    var list = getFilteredModels();
+    var totalPages = Math.max(1, Math.ceil(list.length / MODEL_PAGE_SIZE));
+    if (modelPageIndex >= totalPages) modelPageIndex = totalPages - 1;
+    if (modelPageIndex < 0) modelPageIndex = 0;
+    var slice = list.slice(modelPageIndex * MODEL_PAGE_SIZE, (modelPageIndex + 1) * MODEL_PAGE_SIZE);
+    if (pageInfo) {
+      pageInfo.textContent = '第 ' + (modelPageIndex + 1) + '/' + totalPages + ' 页 · 共 ' + list.length + ' 个模型';
+    }
+    if (!slice.length) {
+      box.innerHTML = '<div style="font-size:12px;color:#525E72;padding:6px 0;">未匹配到模型，请清空搜索词或重新拉取 /models</div>';
+      return;
+    }
+    box.innerHTML = slice.map(function (m) {
+      var safeM = esc(m);
+      return '<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 8px;border:1px solid #E5EAF2;border-radius:10px;background:#F8FAFC;margin-bottom:6px;">' +
+        '<span style="font-size:12px;font-weight:700;color:#111622;word-break:break-all;flex:1;">' + safeM + '</span>' +
+        '<button type="button" class="q-chip" onclick="pickModel(\'' + safeM + '\')">设为主</button>' +
+        '<button type="button" class="q-chip" onclick="pickFallbackModel(\'' + safeM + '\')">设为备</button>' +
+        '</div>';
+    }).join('');
+  }
+
+  window.onModelSearchInput = function (val) {
+    modelFilterQuery = val || '';
+    modelPageIndex = 0;
+    renderModelPickerBody();
+  };
+  window.prevModelPage = function () {
+    if (modelPageIndex > 0) { modelPageIndex -= 1; renderModelPickerBody(); }
+  };
+  window.nextModelPage = function () {
+    var totalPages = Math.max(1, Math.ceil(getFilteredModels().length / MODEL_PAGE_SIZE));
+    if (modelPageIndex + 1 < totalPages) { modelPageIndex += 1; renderModelPickerBody(); }
+  };
+  window.pickFallbackModel = function (mName) {
+    var fb = document.getElementById('apiFallbackIn');
+    if (fb) fb.value = mName;
+    if (bridge() && bridge().saveFallbackModel) bridge().saveFallbackModel(mName);
+  };
+
   window.openApiDrawer = function () {
     var titleEl = document.getElementById('sheetTitle');
     var bodyEl = document.getElementById('sheetBody');
@@ -228,25 +286,29 @@
     var presetsHtml = (state.presets || []).map(function (p, i) {
       return '<button type="button" class="q-chip" onclick="applyPreset(' + i + ')">' + esc(p.name) + '</button>';
     }).join('');
-    var modelsList = (state.fetchedModels && state.fetchedModels.length > 0)
-      ? state.fetchedModels
-      : ['deepseek-chat', 'deepseek-reasoner', 'gemini-2.5-flash', 'gpt-4o-mini'];
-    var modelChips = modelsList.slice(0, 12).map(function (m) {
-      return '<button type="button" class="q-chip" onclick="pickModel(\'' + esc(m) + '\')">' + esc(m) + '</button>';
-    }).join('');
 
     bodyEl.innerHTML =
       '<p style="font-size:12px;color:#525E72;margin-top:0;">探活状态：<strong>' + esc(state.probeNote || '未测试') + '</strong></p>' +
       '<div class="preset-strip">' + presetsHtml + '</div>' +
-      '<label class="field-label">Base URL</label>' +
-      '<input id="apiBaseIn" class="field-input" value="' + esc(state.baseUrl || '') + '" placeholder="OpenAI 兼容接口地址" />' +
+      '<label class="field-label">Base URL（支持裸反代域名，自动补 /v1）</label>' +
+      '<input id="apiBaseIn" class="field-input" value="' + esc(state.baseUrl || '') + '" placeholder="例如 https://api.xxx.com 或 .../v1" />' +
       '<label class="field-label">API Key (' + (state.configured ? ('已存 ' + esc(state.keyMask || '****')) : '未配置') + ')</label>' +
       '<input id="apiKeyIn" type="password" class="field-input" placeholder="粘贴 sk-... (留空保留当前 Key)" />' +
-      '<label class="field-label">模型名称</label>' +
+      '<label class="field-label">主模型名称</label>' +
       '<input id="apiModelIn" class="field-input" value="' + esc(state.model || 'deepseek-chat') + '" />' +
-      '<div class="preset-strip" style="margin-top:8px;">' + modelChips + '</div>' +
-      '<button type="button" class="btn-block blue" onclick="fetchModelsNow()">拉取服务端可用 /models 列表</button>' +
-      '<button type="button" class="btn-block dark" onclick="saveAndTestApi()">保存配置并实测连通 + 延迟</button>' +
+      '<label class="field-label">备用模型（主模型崩溃/超时自动切换）</label>' +
+      '<input id="apiFallbackIn" class="field-input" value="' + esc(state.fallbackModel || '') + '" placeholder="选填：如 gpt-4o-mini / gemini-2.5-flash" />' +
+      '<button type="button" class="btn-block blue" style="margin-top:8px;" onclick="fetchModelsNow()">拉取服务端可用 /models 列表</button>' +
+      '<label class="field-label" style="margin-top:10px;">模型检索与分页选择</label>' +
+      '<input id="modelSearchIn" class="field-input" value="' + esc(modelFilterQuery) + '" placeholder="输入关键词过滤（如 gemini / deepseek / flash）" oninput="onModelSearchInput(this.value)" />' +
+      '<div style="display:flex;align-items:center;justify-content:space-between;margin:8px 0 6px;">' +
+      '<button type="button" class="q-chip" onclick="prevModelPage()">上一页</button>' +
+      '<span id="modelPageInfo" style="font-size:11.5px;color:#525E72;font-weight:700;"></span>' +
+      '<button type="button" class="q-chip" onclick="nextModelPage()">下一页</button>' +
+      '</div>' +
+      '<div id="modelPickerList" style="max-height:220px;overflow-y:auto;"></div>' +
+      '<button type="button" class="btn-block dark" onclick="saveAndTestApi()">保存主/备配置并实测连通 + 延迟</button>' +
+      '<button type="button" class="btn-block" style="margin-top:8px;background:#EEF4FF;color:#2F5AF6;" onclick="openQuizStudioFromAi()">进入独立题库与错题工坊 ›</button>' +
       '<hr style="border:none;border-top:1px dashed #D7DFE9;margin:14px 0 10px;" />' +
       '<div style="font-size:12.5px;font-weight:800;color:#111622;margin-bottom:6px;">视觉专审通道（选填 · 专用于验收台真看草稿图）</div>' +
       '<div class="preset-strip">' +
@@ -269,6 +331,12 @@
       '<input id="paramCtxIn" type="number" step="1" min="4" max="32" class="field-input" value="' + esc(state.maxContextMsgs != null ? state.maxContextMsgs : 12) + '" />' +
       '<button type="button" class="btn-block dark" onclick="saveModelParamsNow()">保存模型参数</button>';
     bd.classList.remove('hidden');
+    renderModelPickerBody();
+  };
+
+  window.openQuizStudioFromAi = function () {
+    window.closeSheet();
+    if (bridge() && bridge().openQuizStudioPage) bridge().openQuizStudioPage();
   };
 
   window.saveModelParamsNow = function () {
@@ -324,6 +392,10 @@
     var b = (document.getElementById('apiBaseIn').value || '').trim();
     var k = (document.getElementById('apiKeyIn').value || '').trim();
     var m = (document.getElementById('apiModelIn').value || '').trim();
+    var fb = (document.getElementById('apiFallbackIn') && document.getElementById('apiFallbackIn').value || '').trim();
+    if (bridge() && bridge().saveFallbackModel) {
+      bridge().saveFallbackModel(fb);
+    }
     if (bridge() && bridge().saveAndTestApi) {
       bridge().saveAndTestApi(b, k, m);
       window.closeSheet();
@@ -361,9 +433,10 @@
   window.onModelsFetched = function (list) {
     if (Array.isArray(list) && list.length > 0) {
       state.fetchedModels = list;
+      modelPageIndex = 0;
       showToast('已拉取 ' + list.length + ' 个可用模型');
       if (!document.getElementById('sheetBackdrop').classList.contains('hidden')) {
-        window.openApiDrawer();
+        renderModelPickerBody();
       }
     }
   };

@@ -77,6 +77,7 @@ data class SanctuaryWheelContext(
     val todayJournalSummary: String = "",
     val forceKindCode: String = "",
     val dueSpacedRecall: SpacedRecallItem? = null,
+    val userRequestedShuffle: Boolean = false,
 )
 
 object SanctuaryWheelEngine {
@@ -276,7 +277,8 @@ object SanctuaryWheelEngine {
         val recentSet = ctx.recentCardCodes.takeLast(2).toSet()
         val freshPool = candidates.filterNot { it.kind.code in recentSet }.ifEmpty { candidates }
 
-        if (ctx.openSliceCount == 0 &&
+        if (!ctx.userRequestedShuffle &&
+            ctx.openSliceCount == 0 &&
             ctx.todayCompletedSlices == 0 &&
             !ctx.hasPendingHarvestOrCompiled &&
             SanctuaryCardKind.GEMINI_PLAN_COBUILD.code !in recentSet

@@ -88,6 +88,64 @@ object LifeLedgerExporter {
         )
     }
 
+    fun buildVaultDatabaseSnapshotSync(context: Context): io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ObsidianDatabaseSnapshot {
+        val app = context.applicationContext ?: context
+        val db = YumaoDb.get(app)
+        val now = System.currentTimeMillis()
+        val day = YumaoDb.todayKey(now)
+        val iso = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("Asia/Shanghai")
+        }.format(Date(now))
+        val c = db.activeCampaign()
+        val todaySum = db.summarizeDays(1).firstOrNull()
+        val stars = db.listStarNodes().filter { it.ringLayer >= 1 }.map {
+            "${it.title} (${it.status.label} · 实证 ${it.verifiedCount} 次)"
+        }
+        val slices = db.listTodaySlices(day).filter { it.status != "done" }.map { "${it.title} (${it.durationMin}m)" }
+        val urgent = db.listOpenRealTasks(10).map { "[${it.dueLabel}] ${it.title}｜首步:${it.firstStep}" }
+        val frags = db.listMemories(kindFilter = "fragment", limit = 15).filterNot { it.resolved }.map { "${it.day} · ${it.title}：${it.content.take(100)}" }
+        val decs = YumaoPrefs.recentGeminiDecisionSummaries(app)
+        val strategyNotes = db.listMemories(limit = 10).filter { it.kind == "ai_studio_note" || it.kind == "review" }
+            .map { "${it.day} · [${it.title}] ${it.content.take(120)}" }
+        val (mistakes, _) = db.listQuizQuestionsPaged(mistakesOnly = true, offset = 0, limit = 20)
+        val mistakeLines = mistakes.map { "[${it.bankName}·错${it.wrongCount}次] ${it.stem.take(60)}｜答案:${it.answer}｜${it.analysis.take(80)}" }
+        val pc = YumaoPrefs.lastPcActivitySnapshot(app)
+        val pcLine = if (pc != null && (pc.dayKey == day || (now - pc.updatedAtUtcMs) in 0L..(6 * 3_600_000L))) {
+            "正事 ${pc.workMinutes.toInt()}m / 娱乐 ${pc.entertainmentMinutes.toInt()}m / 拦截 ${pc.blocksTriggered} 次"
+        } else ""
+        val todayLocal = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HierarchicalHorizonEngine.parseDayOrToday(day)
+        val wkKey = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HierarchicalHorizonEngine.isoWeekKey(todayLocal)
+        val weekOneThing = YumaoPrefs.weekPlanFor(app, wkKey)?.focusOneThing.orEmpty()
+        return io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ObsidianDatabaseSnapshot(
+            day = day,
+            updatedIso = iso,
+            campaignName = c.name,
+            parentGoal = c.parentGoal,
+            deadlineDate = c.deadlineDate,
+            task3dTitle = c.task3dTitle,
+            tomorrowFirstStep = c.tomorrowFirstStep,
+            energyModeLabel = c.energyMode.label,
+            weekOneThing = weekOneThing,
+            focusAnchor12 = YumaoPrefs.pinnedFocusAnchor12(app),
+            studyMin = todaySum?.studyMin ?: 0,
+            aiMin = todaySum?.aiMin ?: 0,
+            greyMin = todaySum?.effectiveGreyZoneMin ?: 0,
+            entMin = todaySum?.entertainmentMin ?: 0,
+            liveMin = YumaoPrefs.todayLiveOnlineSec(app) / 60,
+            verifiedSlots = db.countTodayVerificationUnits(day).first,
+            targetSlots = YumaoPrefs.dailyTargetSlots(app),
+            breakBankMin = YumaoPrefs.breakBankBalanceMin(app),
+            starSummaries = stars,
+            openSlices = slices,
+            urgentRealTasks = urgent,
+            fragments = frags,
+            recentDecisions = decs,
+            strategyNotes = strategyNotes,
+            mistakeItems = mistakeLines,
+            pcSummaryLine = pcLine,
+        )
+    }
+
     fun autoExportTodayAsync(
         context: Context,
         forceSyncPc: Boolean = false,
@@ -97,6 +155,8 @@ object LifeLedgerExporter {
         exec.execute {
             val (day, md) = buildTodayMarkdownSync(app)
             val fourVaultFiles = buildFourVaultFilesSync(app)
+            val structuredFiles = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ObsidianVaultDatabaseEngine
+                .buildVaultDatabaseFiles(buildVaultDatabaseSnapshotSync(app))
             val hhmm = SimpleDateFormat("HH:mm", Locale.US).apply {
                 timeZone = TimeZone.getTimeZone("Asia/Shanghai")
             }.format(Date())
@@ -108,7 +168,11 @@ object LifeLedgerExporter {
                 fourVaultFiles.forEach { (fname, body) ->
                     writeMarkdownToSafTree(app, tree, "Yumao_Ledger", fname, body)
                 }
-                "$dailyRes +4主档"
+                writeMarkdownToSafPath(app, tree, listOf("语锚数据库", "每日报告"), "${day}_每日报告.md", md)
+                structuredFiles.forEach { sf ->
+                    writeMarkdownToSafPath(app, tree, sf.subDirs, sf.fileName, sf.markdown)
+                }
+                "$dailyRes +4主档+中文4部门交接库"
             } else {
                 "本地目录未绑定"
             }
@@ -135,18 +199,28 @@ object LifeLedgerExporter {
         subFolderName: String,
         fileName: String,
         content: String,
+    ): String = writeMarkdownToSafPath(app, treeUri, listOf(subFolderName), fileName, content)
+
+    private fun writeMarkdownToSafPath(
+        app: Context,
+        treeUri: Uri,
+        subDirs: List<String>,
+        fileName: String,
+        content: String,
     ): String = runCatching {
         val resolver = app.contentResolver
         val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
-        val rootDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, rootDocId)
-        val subFolderUri = findOrCreateChild(resolver, treeUri, rootDocUri, DocumentsContract.Document.MIME_TYPE_DIR, subFolderName)
-            ?: return "目录创建失败"
-        val mdUri = findOrCreateChild(resolver, treeUri, subFolderUri, "text/markdown", fileName)
-            ?: return "文件创建失败"
+        var curDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, rootDocId)
+        for (dir in subDirs) {
+            curDocUri = findOrCreateChild(resolver, treeUri, curDocUri, DocumentsContract.Document.MIME_TYPE_DIR, dir)
+                ?: return "目录创建失败($dir)"
+        }
+        val mdUri = findOrCreateChild(resolver, treeUri, curDocUri, "text/markdown", fileName)
+            ?: return "文件创建失败($fileName)"
         resolver.openOutputStream(mdUri, "wt")?.use { os ->
             OutputStreamWriter(os, Charsets.UTF_8).use { w -> w.write(content) }
         } ?: return "写入流打开失败"
-        "已写入 $subFolderName/$fileName"
+        "已写入 ${subDirs.joinToString("/")}/$fileName"
     }.getOrElse { t ->
         "写入异常: ${t.message?.take(36) ?: t.javaClass.simpleName}"
     }

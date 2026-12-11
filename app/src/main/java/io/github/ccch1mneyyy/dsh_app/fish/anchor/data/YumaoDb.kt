@@ -1001,6 +1001,115 @@ class YumaoDb private constructor(context: Context) : SQLiteOpenHelper(context, 
         }
     }
 
+    data class QuizBankSummary(
+        val bankName: String,
+        val totalCount: Int,
+        val mistakeCount: Int,
+    )
+
+    data class QuizManageRow(
+        val id: String,
+        val bankName: String,
+        val topic: String,
+        val stem: String,
+        val options: List<String>,
+        val answer: String,
+        val analysis: String,
+        val wrongCount: Int,
+    )
+
+    fun listQuizBanksSummary(): List<QuizBankSummary> {
+        val out = ArrayList<QuizBankSummary>()
+        readableDatabase.rawQuery(
+            "SELECT bank_name, COUNT(*), SUM(CASE WHEN wrong_count > 0 THEN 1 ELSE 0 END) FROM quiz_questions GROUP BY bank_name ORDER BY COUNT(*) DESC",
+            null,
+        ).use { c ->
+            while (c.moveToNext()) {
+                out.add(
+                    QuizBankSummary(
+                        bankName = c.getString(0).orEmpty(),
+                        totalCount = c.getInt(1),
+                        mistakeCount = c.getInt(2),
+                    ),
+                )
+            }
+        }
+        return out
+    }
+
+    fun listQuizQuestionsPaged(
+        bankFilter: String = "",
+        mistakesOnly: Boolean = false,
+        query: String = "",
+        offset: Int = 0,
+        limit: Int = 10,
+    ): Pair<List<QuizManageRow>, Int> {
+        val whereParts = ArrayList<String>()
+        val args = ArrayList<String>()
+        if (bankFilter.isNotBlank()) {
+            whereParts.add("bank_name = ?")
+            args.add(bankFilter.trim())
+        }
+        if (mistakesOnly) {
+            whereParts.add("wrong_count > 0")
+        }
+        val cleanQ = query.trim()
+        if (cleanQ.isNotEmpty()) {
+            whereParts.add("(stem LIKE ? OR topic LIKE ? OR analysis LIKE ?)")
+            args.add("%$cleanQ%")
+            args.add("%$cleanQ%")
+            args.add("%$cleanQ%")
+        }
+        val whereClause = if (whereParts.isEmpty()) "" else "WHERE ${whereParts.joinToString(" AND ")}"
+        val total = readableDatabase.rawQuery(
+            "SELECT COUNT(*) FROM quiz_questions $whereClause",
+            args.toTypedArray(),
+        ).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
+
+        val out = ArrayList<QuizManageRow>()
+        val listArgs = ArrayList(args).apply {
+            add(limit.coerceIn(1, 40).toString())
+            add(offset.coerceAtLeast(0).toString())
+        }
+        readableDatabase.rawQuery(
+            "SELECT id, bank_name, topic, stem, options_json, answer, analysis, wrong_count FROM quiz_questions $whereClause ORDER BY wrong_count DESC, last_seen_at DESC LIMIT ? OFFSET ?",
+            listArgs.toTypedArray(),
+        ).use { c ->
+            while (c.moveToNext()) {
+                val opts = (runCatching { AnchorJson.parse(c.getString(4)) as? List<*> }.getOrNull() ?: emptyList<Any?>())
+                    .mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.isNotEmpty() } }
+                out.add(
+                    QuizManageRow(
+                        id = c.getString(0),
+                        bankName = c.getString(1).orEmpty(),
+                        topic = c.getString(2).orEmpty(),
+                        stem = c.getString(3).orEmpty(),
+                        options = opts,
+                        answer = c.getString(5).orEmpty(),
+                        analysis = c.getString(6).orEmpty(),
+                        wrongCount = c.getInt(7),
+                    ),
+                )
+            }
+        }
+        return out to total
+    }
+
+    fun resetQuizWrongCount(id: String) {
+        writableDatabase.execSQL(
+            "UPDATE quiz_questions SET wrong_count = 0, last_seen_at = ? WHERE id = ?",
+            arrayOf<Any>(System.currentTimeMillis(), id),
+        )
+    }
+
+    fun deleteQuizQuestion(id: String) {
+        writableDatabase.delete("quiz_questions", "id = ?", arrayOf(id))
+    }
+
+    fun deleteQuizBank(bankName: String) {
+        writableDatabase.delete("quiz_questions", "bank_name = ?", arrayOf(bankName))
+    }
+
     fun exportObsidianMarkdown(day: String = todayKey()): String {
         val c = activeCampaign()
         val apps = listDayAppUsage(day)
