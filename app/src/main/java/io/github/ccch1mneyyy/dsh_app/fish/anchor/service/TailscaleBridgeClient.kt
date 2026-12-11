@@ -527,6 +527,27 @@ object TailscaleBridgeClient {
 
     @Volatile private var sseRunning = false
     @Volatile private var sseEndpointKey = ""
+    @Volatile private var sseThread: Thread? = null
+    @Volatile private var sseConnected = false
+    @Volatile private var sseLastConnectedWallMs = 0L
+
+    fun isSseConnected(): Boolean = sseConnected
+
+    fun lastSseConnectedWallMs(): Long = sseLastConnectedWallMs
+
+    /**
+     * Immediately interrupts any SSE reconnect backoff sleep (without killing the loop)
+     * and triggers a fast PC sync when network connectivity returns or user resumes.
+     */
+    fun wakeSseAndSync(context: Context) {
+        val app = context.applicationContext ?: context
+        if (!sseRunning) {
+            ensureSseStreamRunning(app)
+        } else if (!sseConnected) {
+            runCatching { sseThread?.interrupt() }
+        }
+        syncIfStaleOnResume(app, minGapMs = 8_000L)
+    }
 
     /**
      * ntfy-style lightweight SSE listener so PC pushes/slices/drills wake phone within ~1s.
@@ -538,17 +559,18 @@ object TailscaleBridgeClient {
         val tok = cfg.authToken.trim()
         if (url.isEmpty() || tok.isEmpty()) return
         val key = "$url|$tok"
-        if (sseRunning && sseEndpointKey == key) return
+        if (sseRunning && sseEndpointKey == key && sseThread?.isAlive == true) return
         sseEndpointKey = key
-        if (sseRunning) return
+        if (sseRunning && sseThread?.isAlive == true) return
         sseRunning = true
-        Thread({
+        val th = Thread({
             var backoffMs = 5_000L
             while (sseRunning) {
                 val curCfg = YumaoPrefs.tailscaleBridgeConfig(app)
                 val curUrl = TailscaleBridgeProtocol.obsidianStreamUrl(curCfg)
                 val curTok = curCfg.authToken.trim()
                 if (curUrl.isEmpty() || curTok.isEmpty()) {
+                    sseConnected = false
                     sseRunning = false
                     break
                 }
@@ -565,6 +587,8 @@ object TailscaleBridgeClient {
                     val code = conn.responseCode
                     if (code in 200..299) {
                         backoffMs = 5_000L
+                        sseConnected = true
+                        sseLastConnectedWallMs = System.currentTimeMillis()
                         BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { br ->
                             var eventType = ""
                             while (sseRunning) {
@@ -582,18 +606,25 @@ object TailscaleBridgeClient {
                 } catch (_: Throwable) {
                     // Reconnect silently with capped backoff
                 } finally {
+                    sseConnected = false
                     runCatching { conn?.disconnect() }
                 }
+                if (!sseRunning) break
                 try {
                     Thread.sleep(backoffMs)
+                    backoffMs = (backoffMs * 2L).coerceAtMost(60_000L)
                 } catch (_: InterruptedException) {
-                    break
+                    // Interrupted while still running means wakeSseAndSync() requested immediate reconnect
+                    Thread.interrupted()
+                    if (!sseRunning) break
+                    backoffMs = 3_000L
                 }
-                backoffMs = (backoffMs * 2L).coerceAtMost(60_000L)
             }
+            sseConnected = false
         }, "YumaoSseListener").apply {
             isDaemon = true
             start()
         }
+        sseThread = th
     }
 }

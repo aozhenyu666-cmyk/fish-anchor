@@ -849,6 +849,30 @@
     }
     html.push("</section>");
 
+    // Card 0.2: V22.1 Dual-Device Stability & Auto-Start Shield
+    var stab = s.stability || {};
+    var stabItems = Array.isArray(stab.items) ? stab.items : [];
+    var stabReady = Number(stab.readyCount || 0);
+    var stabTotal = Number(stab.totalCount || 6);
+    var stabAllOk = stabTotal > 0 && stabReady >= stabTotal;
+    html.push('<section class="porcelain-card">');
+    html.push('<div class="row-between"><span class="tile-title" style="font-size:16px;">双端稳固与自启动护盾</span><span class="pill ' + (stabAllOk ? "pill-sage" : "pill-amber") + '">' + stabReady + "/" + stabTotal + " · " + esc(stab.statusLabel || "检测中") + "</span></div>");
+    html.push('<p class="hero-sub" style="margin-top:6px;">防 OriginOS 后台查杀、支持划掉自复活与断网秒重连；建议下面 6 项全绿。</p>');
+    if (stabItems.length) {
+      html.push('<div class="micro-grid" style="margin-top:10px;">');
+      stabItems.forEach(function (it) {
+        html.push('<div class="well-box" style="padding:8px 10px;"><div class="well-text"><div class="well-title" style="font-size:12.5px;">' + (it.ok ? "✓ " : "! ") + esc(it.label) + '</div><div class="well-sub" style="font-size:11px;">' + (it.ok ? "已稳固" : esc(it.fixHint)) + "</div></div></div>");
+      });
+      html.push("</div>");
+    }
+    html.push('<div class="chip-group" style="margin-top:12px;">');
+    html.push('<button type="button" class="btn btn-obsidian btn-sm" data-act="requestBatteryOptimizationWhitelist">忽略电池优化</button>');
+    html.push('<button type="button" class="btn btn-sapphire btn-sm" data-act="openOemAutostartSettings">iQOO自启动/高耗电</button>');
+    html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="openExactAlarmSettings">精确闹钟</button>');
+    html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="grantA11ySelfHeal">全权防杀固化</button>');
+    html.push("</div>");
+    html.push("</section>");
+
     // Card 0.5: V18.1 7-Day Private GitHub Telemetry Blackbox
     var tel = s.telemetry || {};
     html.push('<section class="porcelain-card">');
@@ -2443,6 +2467,9 @@
       case "openPcDashboardNow":
       case "toggleSimpleFlowMode":
       case "claimEveningGuiltFreeBreak":
+      case "requestBatteryOptimizationWhitelist":
+      case "openOemAutostartSettings":
+      case "openExactAlarmSettings":
         closeSheet();
         callNative("performAction", act);
         return;

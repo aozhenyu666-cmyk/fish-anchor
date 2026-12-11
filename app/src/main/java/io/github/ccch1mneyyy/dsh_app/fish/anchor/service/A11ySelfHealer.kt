@@ -35,6 +35,10 @@ object A11ySelfHealer {
     fun buildPermanentSelfHealGrantScript(pkgName: String): String = buildString {
         append("pm grant $pkgName android.permission.WRITE_SECURE_SETTINGS >/dev/null 2>&1 || true; ")
         append("cmd appops set $pkgName ACCESS_RESTRICTED_SETTINGS allow >/dev/null 2>&1 || true; ")
+        append("cmd appops set $pkgName RUN_IN_BACKGROUND allow >/dev/null 2>&1 || true; ")
+        append("cmd appops set $pkgName RUN_ANY_IN_BACKGROUND allow >/dev/null 2>&1 || true; ")
+        append("cmd appops set $pkgName SYSTEM_ALERT_WINDOW allow >/dev/null 2>&1 || true; ")
+        append("cmd appops set $pkgName SCHEDULE_EXACT_ALARM allow >/dev/null 2>&1 || true; ")
         append("dumpsys deviceidle whitelist +$pkgName >/dev/null 2>&1 || true; ")
         append("am set-standby-bucket $pkgName active >/dev/null 2>&1 || true; ")
         append("echo SELF_HEAL_GRANT_OK")

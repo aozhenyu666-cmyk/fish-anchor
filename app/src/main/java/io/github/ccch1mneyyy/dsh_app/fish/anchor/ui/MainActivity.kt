@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
@@ -64,6 +65,8 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MultiHorizonDagEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NegotiationRequest
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveEscalatorEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SelfCheckReport
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.StabilityCheckInput
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.StabilityHealthEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TailscaleBridgeConfig
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TailscaleBridgeProtocol
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.WorkProfile
@@ -703,6 +706,29 @@ class MainActivity : Activity() {
         )
         val tsCfg = YumaoPrefs.tailscaleBridgeConfig(this)
         val pcSnap = YumaoPrefs.lastPcActivitySnapshot(this)
+        val pmSys = getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val batteryIgnored = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            runCatching { pmSys?.isIgnoringBatteryOptimizations(packageName) == true }.getOrDefault(false)
+        } else {
+            true
+        }
+        val exactAlarmReady = RefreezeAlarmReceiver.canScheduleExactAlarms(this)
+        val guardianAlive = AnchorGuardianService.isRunning()
+        val a11yAliveNow = (AnchorA11yService.instance != null)
+        val offlineHealReady = A11ySelfHealer.hasOfflineSecureWritePermission(this)
+        val lastSyncMs = YumaoPrefs.lastBridgeSyncWallMs(this)
+        val sseLiveOrRecent = TailscaleBridgeClient.isSseConnected() ||
+            (lastSyncMs > 0L && (now - lastSyncMs) < 15 * 60_000L)
+        val stabilityReport = StabilityHealthEngine.evaluate(
+            StabilityCheckInput(
+                batteryOptimizationIgnored = batteryIgnored,
+                exactAlarmGranted = exactAlarmReady,
+                guardianServiceRunning = guardianAlive,
+                a11yAlive = a11yAliveNow,
+                a11yOfflineSelfHealReady = offlineHealReady,
+                sseOrRecentPcSyncOk = sseLiveOrRecent,
+            ),
+        )
         val state = linkedMapOf<String, Any?>(
             "simpleFlowMode" to YumaoPrefs.simpleFlowModeEnabled(this),
             "eveningBreak" to linkedMapOf(
@@ -807,6 +833,22 @@ class MainActivity : Activity() {
             "enforceOverWeChat" to YumaoPrefs.liveGuardEnforceWeChat(this),
             "enforceOverStudy" to YumaoPrefs.liveGuardEnforceStudy(this),
             "fastTestEnabled" to YumaoPrefs.fastTestEscalationEnabled(this),
+            "guardianRunning" to guardianAlive,
+            "sseConnected" to TailscaleBridgeClient.isSseConnected(),
+            "stability" to linkedMapOf(
+                "readyCount" to stabilityReport.readyCount,
+                "totalCount" to stabilityReport.totalCount,
+                "scorePct" to stabilityReport.scorePct,
+                "statusLabel" to stabilityReport.statusLabel,
+                "items" to stabilityReport.items.map { item ->
+                    linkedMapOf(
+                        "key" to item.key,
+                        "label" to item.label,
+                        "ok" to item.ok,
+                        "fixHint" to item.fixHint,
+                    )
+                },
+            ),
             "a11yReady" to AnchorA11yService.isEnabledInSettings(this),
             "a11yServiceAlive" to (AnchorA11yService.instance != null),
             "a11yOfflinePermReady" to A11ySelfHealer.hasOfflineSecureWritePermission(this),
@@ -2307,6 +2349,58 @@ class MainActivity : Activity() {
                 startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
             }
             "jumpNotif" -> runCatching { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+            "requestBatteryOptimizationWhitelist" -> {
+                val okDirect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    runCatching {
+                        startActivity(
+                            Intent(
+                                Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                Uri.parse("package:$packageName"),
+                            ),
+                        )
+                    }.isSuccess
+                } else {
+                    false
+                }
+                if (!okDirect) {
+                    val okList = runCatching {
+                        startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                    }.isSuccess
+                    if (!okList) {
+                        RefreezeAlarmReceiver.openAppDetailsSettings(this)
+                    }
+                    Toast.makeText(this, "请将「语锚」设为无限制/允许后台高耗电", Toast.LENGTH_LONG).show()
+                }
+            }
+            "openOemAutostartSettings" -> {
+                val candidates = listOf(
+                    ComponentName("com.iqoo.powersaving", "com.iqoo.powersaving.PowerSavingManagerActivity"),
+                    ComponentName("com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.BgStartUpManagerActivity"),
+                    ComponentName("com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.PurviewTabActivity"),
+                    ComponentName("com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.BgStartUpManager"),
+                )
+                var launched = false
+                for (cn in candidates) {
+                    if (runCatching {
+                            startActivity(Intent().setComponent(cn).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        }.isSuccess
+                    ) {
+                        launched = true
+                        break
+                    }
+                }
+                if (!launched) {
+                    RefreezeAlarmReceiver.openAppDetailsSettings(this)
+                    Toast.makeText(this, "请在应用详情 -> 耗电/权限中开启「自启动 + 允许后台高耗电 + 锁后台」", Toast.LENGTH_LONG).show()
+                }
+            }
+            "openExactAlarmSettings" -> {
+                if (Build.VERSION.SDK_INT >= 31) {
+                    RefreezeAlarmReceiver.openExactAlarmSettings(this)
+                } else {
+                    RefreezeAlarmReceiver.openAppDetailsSettings(this)
+                }
+            }
             "toggleWartime" -> {
                 val now = System.currentTimeMillis()
                 val active = YumaoPrefs.isForceStudyOverrideActive(this, now)

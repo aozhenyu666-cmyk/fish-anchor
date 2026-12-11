@@ -220,7 +220,10 @@
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
+                <action android:name="android.intent.action.USER_UNLOCKED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_GUARDIAN_REVIVE" />
                 <action android:name="io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_REFREEZE_ALARM" />
                 <action android:name="io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_NIGHT_REMINDER" />
                 <action android:name="io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_MICRO_BLOCK_DONE" />

@@ -12,6 +12,8 @@ import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -50,6 +52,15 @@ class AnchorGuardianService : Service() {
     }
     private val checkInFlight = AtomicBoolean(false)
     private var receiverRegistered = false
+    private var networkCallbackRegistered = false
+
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            if (YumaoPrefs.guardianEnabled(this@AnchorGuardianService)) {
+                TailscaleBridgeClient.wakeSseAndSync(this@AnchorGuardianService)
+            }
+        }
+    }
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent?) {
@@ -232,6 +243,7 @@ class AnchorGuardianService : Service() {
                 UsageStatsCollector.refreshAsyncIfStale(this@AnchorGuardianService, maxAgeMs = 120_000L)
                 val tickNow = System.currentTimeMillis()
                 runProactiveDepartmentCheck(tickNow)
+                TailscaleBridgeClient.ensureSseStreamRunning(this@AnchorGuardianService)
                 val tsCfg = YumaoPrefs.tailscaleBridgeConfig(this@AnchorGuardianService)
                 if (tsCfg.autoSyncEnabled &&
                     io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TailscaleBridgeProtocol.normalizeHost(tsCfg.host).isNotEmpty() &&
@@ -276,6 +288,11 @@ class AnchorGuardianService : Service() {
             }
             receiverRegistered = true
         }
+        runCatching {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            cm?.registerDefaultNetworkCallback(networkCallback)
+            networkCallbackRegistered = (cm != null)
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -298,10 +315,19 @@ class AnchorGuardianService : Service() {
         RefreezeAlarmReceiver.performLogicalRolloverIfNeeded(this)
         RefreezeAlarmReceiver.scheduleNextDayPhaseAlarm(this)
         RefreezeAlarmReceiver.scheduleNextDayWatchdogTick(this)
+        TailscaleBridgeClient.ensureSseStreamRunning(this)
         if (YumaoPrefs.floatingCapsuleEnabled(this)) {
             WindowOverlayGuard.showOrUpdateCapsule(this)
         }
         return START_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        if (YumaoPrefs.guardianEnabled(this)) {
+            TelemetryBlackbox.recordEvent(this, "guardian_task_removed_revive")
+            RefreezeAlarmReceiver.scheduleGuardianRevive(this, 3_500L)
+        }
+        super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {
@@ -311,6 +337,13 @@ class AnchorGuardianService : Service() {
         if (receiverRegistered) {
             runCatching { unregisterReceiver(screenReceiver) }
             receiverRegistered = false
+        }
+        if (networkCallbackRegistered) {
+            runCatching {
+                val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                cm?.unregisterNetworkCallback(networkCallback)
+            }
+            networkCallbackRegistered = false
         }
         bgExec.shutdownNow()
         super.onDestroy()

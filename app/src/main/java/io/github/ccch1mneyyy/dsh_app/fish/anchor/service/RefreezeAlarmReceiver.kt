@@ -14,6 +14,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.os.UserManager
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -310,14 +311,18 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                 if (YumaoPrefs.guardianEnabled(app) && !AnchorGuardianService.isRunning()) {
                     AnchorGuardianService.startIfEnabled(app)
                 }
-                if (YumaoPrefs.a11yGuardEnabled(app) && !AnchorA11yService.isEnabledInSettings(app)) {
-                    postNotification(
-                        app,
-                        7208,
-                        "⚠️ 语锚无障碍服务已被系统关闭",
-                        "OriginOS 后台限制可能关闭了无障碍权限；点此重新开启以恢复豆包免锁与随行视界保护。",
-                    )
+                if (YumaoPrefs.a11yGuardEnabled(app) && AnchorA11yService.instance == null) {
+                    A11ySelfHealer.attemptAutoHealIfCooledDown(app, now)
+                    if (!AnchorA11yService.isEnabledInSettings(app)) {
+                        postNotification(
+                            app,
+                            7208,
+                            "⚠️ 语锚无障碍服务已被系统关闭",
+                            "OriginOS 后台限制可能关闭了无障碍权限；点此重新开启以恢复豆包免锁与随行视界保护。",
+                        )
+                    }
                 }
+                TailscaleBridgeClient.ensureSseStreamRunning(app)
                 scheduleNextDayWatchdogTick(app, now)
             }
             ACTION_ESCALATION_TICK -> {
@@ -391,9 +396,22 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                     }
                 }
             }
+            ACTION_GUARDIAN_REVIVE -> {
+                val now = System.currentTimeMillis()
+                if (isDeviceUserUnlocked(app) && YumaoPrefs.guardianEnabled(app)) {
+                    AnchorGuardianService.startIfEnabled(app)
+                    A11ySelfHealer.attemptAutoHealIfCooledDown(app, now)
+                    TailscaleBridgeClient.ensureSseStreamRunning(app)
+                }
+            }
             Intent.ACTION_BOOT_COMPLETED,
             Intent.ACTION_LOCKED_BOOT_COMPLETED,
+            Intent.ACTION_USER_UNLOCKED,
+            ACTION_QUICKBOOT_POWERON,
             Intent.ACTION_MY_PACKAGE_REPLACED -> {
+                if (!isDeviceUserUnlocked(app)) {
+                    return
+                }
                 val now = System.currentTimeMillis()
                 performLogicalRolloverIfNeeded(app, now)
                 EntertainmentFreezeController.checkAndEnforceOverdueRefreeze(app)
@@ -404,6 +422,9 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                 scheduleNextDayPhaseAlarm(app, now)
                 scheduleNextDayWatchdogTick(app, now)
                 AnchorGuardianService.startIfEnabled(app)
+                A11ySelfHealer.attemptAutoHealIfCooledDown(app, now)
+                TailscaleBridgeClient.ensureSseStreamRunning(app)
+                TailscaleBridgeClient.autoSyncIfEnabled(app)
             }
         }
     }
@@ -418,6 +439,8 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
         const val ACTION_DAY_WATCHDOG_TICK = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_DAY_WATCHDOG_TICK"
         const val ACTION_ESCALATION_TICK = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_ESCALATION_TICK"
         const val ACTION_STILL_WORKING_CHECK = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_STILL_WORKING_CHECK"
+        const val ACTION_GUARDIAN_REVIVE = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_GUARDIAN_REVIVE"
+        const val ACTION_QUICKBOOT_POWERON = "android.intent.action.QUICKBOOT_POWERON"
 
         private const val CHANNEL_ID = "yumao_v7_alerts"
         private const val REQ_REFREEZE = 7101
@@ -429,6 +452,13 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
         private const val REQ_DAY_WATCHDOG = 7107
         private const val REQ_ESCALATION_TICK = 7108
         private const val REQ_STILL_WORKING = 7109
+        private const val REQ_GUARDIAN_REVIVE = 7110
+
+        fun isDeviceUserUnlocked(context: Context): Boolean {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return true
+            val um = context.getSystemService(Context.USER_SERVICE) as? UserManager ?: return true
+            return runCatching { um.isUserUnlocked }.getOrDefault(true)
+        }
         private const val NOTIF_REFREEZE_ID = 7201
         private const val NOTIF_NIGHT_ID = 7202
         private const val NOTIF_MICRO_DONE_ID = 7203
@@ -490,9 +520,25 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
 
         fun scheduleNextDayWatchdogTick(context: Context, nowMs: Long = System.currentTimeMillis()) {
             val app = context.applicationContext ?: context
-            val targetWall = nowMs + 2 * 3600_000L
+            val targetWall = nowMs + 30 * 60_000L
             val am = app.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
             val pi = pendingIntentFor(app, ACTION_DAY_WATCHDOG_TICK, REQ_DAY_WATCHDOG)
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && canScheduleExactAlarms(app)) {
+                    am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, targetWall, pi)
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, targetWall, pi)
+                } else {
+                    am.set(AlarmManager.RTC_WAKEUP, targetWall, pi)
+                }
+            }
+        }
+
+        fun scheduleGuardianRevive(context: Context, delayMs: Long = 3_500L) {
+            val app = context.applicationContext ?: context
+            val targetWall = System.currentTimeMillis() + delayMs.coerceIn(1_500L, 30_000L)
+            val am = app.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+            val pi = pendingIntentFor(app, ACTION_GUARDIAN_REVIVE, REQ_GUARDIAN_REVIVE)
             runCatching {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && canScheduleExactAlarms(app)) {
                     am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, targetWall, pi)
