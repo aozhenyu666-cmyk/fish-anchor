@@ -15,6 +15,7 @@
         <span id="livePillText">Gemini Live 检测中</span>
       </button>
       <div class="top-actions">
+        <button id="headsetBriefBtn" class="ghost-mini-btn" type="button" onclick="onToggleHeadsetBriefing()">耳机复盘</button>
         <button id="pcSyncTopBtn" class="ghost-mini-btn" type="button" onclick="onSyncPcHubNow()">同步电脑</button>
         <span id="modeBadge" class="mode-badge">柔和试做</span>
         <button id="trialPauseBtn" class="ghost-mini-btn" type="button" onclick="onTapTrialPause()">多击暂停15m</button>
@@ -86,16 +87,17 @@
       </div>
     </section>
 
-    <!-- 10-Module Quick Capsule Switcher + Random Roll -->
-    <div id="moduleStrip" class="module-strip"></div>
-
-    <!-- Random Editable & Result Spotlight Card with V17 2px Compiler Telemetry Scanline -->
+    <!-- Grouped 4-Group Tool Drawer Replaces Noisy Single-Line Strip -->
     <section class="spotlight-card porcelain-card" id="spotlightCard">
       <div id="compilerPulseBar" class="compiler-pulse hidden"></div>
       <div class="spotlight-head">
         <span id="cardBadge" class="card-badge">转动时之轮</span>
-        <button id="shuffleCardBtn" class="shuffle-btn" type="button" onclick="onShuffleSpotlight()">随机抽一张</button>
+        <div class="spotlight-head-actions">
+          <button id="shuffleCardBtn" class="shuffle-btn" type="button" onclick="onShuffleSpotlight()">换一张</button>
+          <button id="toolsDrawerBtn" class="shuffle-btn" type="button" onclick="onToggleToolDrawer()">全部工具 ▾</button>
+        </div>
       </div>
+      <div id="toolDrawerPanel" class="tool-drawer-panel hidden"></div>
       <div id="cardTitle" class="card-title">拨动时之轮 · 先转 10 分钟</div>
       <div id="cardSubtitle" class="card-subtitle">先物理启动 10 分钟，绝不在静止期消耗意志力。</div>
 

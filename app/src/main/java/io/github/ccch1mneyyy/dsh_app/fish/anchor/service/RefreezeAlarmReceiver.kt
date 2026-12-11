@@ -121,20 +121,23 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                 cancelSessionCheckpointAlarm(app)
                 app.stopService(Intent(app, MicroBlockService::class.java))
                 val reward = if (dur >= 40) BreakBankPolicy.REWARD_SESSION_45_MIN else BreakBankPolicy.REWARD_MICRO_15_20_MIN
-                val newBal = if (wasActive) YumaoPrefs.addBreakBankMinutes(app, reward) else YumaoPrefs.breakBankBalanceMin(app)
                 if (wasActive) {
+                    YumaoPrefs.setPendingVerifyRequired(app, true)
+                    YumaoPrefs.setPendingVerifyRewardMin(app, reward)
                     YumaoDb.get(app).logDispatchEvent(
                         channel = "focus_lock",
                         target = "${dur}m · $label",
                         outcome = DispatchOutcome.COMPLETED,
                         durationSec = dur * 60,
-                        bankDeltaMin = reward,
-                        verdictText = "到点闹钟结算 +${reward}m",
+                        bankDeltaMin = 0,
+                        verdictText = "到点待硬验收（核销后发放 +${reward}m）",
                     )
                 }
+                val newBal = YumaoPrefs.breakBankBalanceMin(app)
                 val pm = app.getSystemService(Context.POWER_SERVICE) as? PowerManager
                 val interactive = pm?.isInteractive ?: true
                 triggerGentleChimeAndVibrate(app)
+                YumaoVoiceSpeaker.triggerAlertFeedback(app, longArrayOf(0L, 240L, 90L, 240L), toneLevel = 2)
                 val verifyIntent = Intent(app, io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.VerificationSubmitActivity::class.java).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 }
@@ -143,8 +146,8 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                         .onFailure {
                             postPopupNotification(
                                 app,
-                                "⏰ 15m 切片到点：$label（+${reward}m）",
-                                "立刻交 1 张截图或 1 句进展完成硬验收。",
+                                "⏰ 切片到点待硬验收：$label",
+                                "完成硬验收后发放 +${reward}m 存款（当前余 ${newBal}m）。",
                                 verifyIntent,
                             )
                         }
@@ -154,8 +157,8 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                     }
                     postPopupNotification(
                         app,
-                        "⏰ 催命哨到点：$label（+${reward}m 存款）",
-                        "点击全屏进入 15m 硬验收或领放风（余 ${newBal}m）。",
+                        "⏰ 催命哨到点待核销：$label",
+                        "点击全屏完成硬验收后领取 +${reward}m 存款（当前余 ${newBal}m）。",
                         verifyIntent,
                     )
                 }

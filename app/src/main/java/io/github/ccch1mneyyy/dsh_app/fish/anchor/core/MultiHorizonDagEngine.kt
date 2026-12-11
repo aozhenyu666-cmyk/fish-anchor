@@ -97,6 +97,12 @@ data class HorizonCalendarSummary(
     val recent28dSlots: List<Int>,
 )
 
+data class GitHubHeatmapCell(
+    val dayKey: String,
+    val slots: Int,
+    val level: Int, // 0..4
+)
+
 object MultiHorizonDagEngine {
 
     fun defaultYearVisions(yearStr: String = "2026"): List<YearVisionGoal> = listOf(
@@ -572,5 +578,122 @@ object MultiHorizonDagEngine {
             )
         }
         return list.ifEmpty { defaultTracks(fallbackToday) }
+    }
+
+    /**
+     * V22.2 GitHub-style 12-week contribution heatmap grid (Monday-to-Sunday columns x N weeks).
+     */
+    fun buildGitHubContributionGrid(
+        dailySlotCounts: Map<String, Int>,
+        todayDateStr: String,
+        weeks: Int = 12,
+    ): List<GitHubHeatmapCell> {
+        val safeWeeks = weeks.coerceIn(4, 26)
+        val today = runCatching { LocalDate.parse(todayDateStr) }.getOrElse { LocalDate.now() }
+        val thisMonday = today.with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY))
+        val gridStart = thisMonday.minusWeeks((safeWeeks - 1).toLong())
+        val totalDays = safeWeeks * 7
+        val out = ArrayList<GitHubHeatmapCell>(totalDays)
+        for (i in 0 until totalDays) {
+            val d = gridStart.plusDays(i.toLong())
+            val key = d.toString()
+            val c = (dailySlotCounts[key] ?: 0).coerceAtLeast(0)
+            val lvl = when {
+                c <= 0 -> 0
+                c <= 2 -> 1
+                c <= 5 -> 2
+                c <= 9 -> 3
+                else -> 4
+            }
+            out += GitHubHeatmapCell(dayKey = key, slots = c, level = lvl)
+        }
+        return out
+    }
+
+    fun addMilestoneToTrack(
+        tracks: List<HorizonTrackItem>,
+        trackId: String,
+        title: String,
+        targetSlots: Int,
+        newId: String = "ms_${System.currentTimeMillis().toString(36)}",
+    ): List<HorizonTrackItem> {
+        val cleanTitle = title.trim().take(48)
+        if (cleanTitle.isEmpty()) return tracks
+        val safeSlots = targetSlots.coerceIn(1, 300)
+        return tracks.map { t ->
+            if (t.id != trackId) t
+            else {
+                val nextNodes = recomputeDagStatuses(
+                    t.milestones + HorizonMilestoneNode(id = newId, title = cleanTitle, targetSlots = safeSlots, completedSlots = 0),
+                )
+                val sumTarget = nextNodes.sumOf { it.targetSlots }.coerceAtLeast(1)
+                val sumDone = nextNodes.sumOf { it.completedSlots }.coerceIn(0, sumTarget)
+                t.copy(totalTargetSlots = sumTarget, completedSlots = sumDone, milestones = nextNodes)
+            }
+        }
+    }
+
+    fun updateMilestoneInTrack(
+        tracks: List<HorizonTrackItem>,
+        trackId: String,
+        milestoneId: String,
+        newTitle: String? = null,
+        newTargetSlots: Int? = null,
+        deltaDoneSlots: Int = 0,
+    ): List<HorizonTrackItem> = tracks.map { t ->
+        if (t.id != trackId) t
+        else {
+            val updated = t.milestones.map { m ->
+                if (m.id != milestoneId) m
+                else {
+                    val nextTitle = newTitle?.trim()?.take(48)?.ifBlank { m.title } ?: m.title
+                    val nextTarget = (newTargetSlots ?: m.targetSlots).coerceIn(1, 300)
+                    val nextDone = (m.completedSlots + deltaDoneSlots).coerceIn(0, nextTarget)
+                    m.copy(title = nextTitle, targetSlots = nextTarget, completedSlots = nextDone)
+                }
+            }
+            val nextNodes = recomputeDagStatuses(updated)
+            val sumTarget = nextNodes.sumOf { it.targetSlots }.coerceAtLeast(1)
+            val sumDone = nextNodes.sumOf { it.completedSlots }.coerceIn(0, sumTarget)
+            t.copy(totalTargetSlots = sumTarget, completedSlots = sumDone, milestones = nextNodes)
+        }
+    }
+
+    fun deleteMilestoneFromTrack(
+        tracks: List<HorizonTrackItem>,
+        trackId: String,
+        milestoneId: String,
+    ): List<HorizonTrackItem> = tracks.map { t ->
+        if (t.id != trackId) t
+        else {
+            val filtered = t.milestones.filterNot { it.id == milestoneId }
+            if (filtered.isEmpty()) t
+            else {
+                val nextNodes = recomputeDagStatuses(filtered)
+                val sumTarget = nextNodes.sumOf { it.targetSlots }.coerceAtLeast(1)
+                val sumDone = nextNodes.sumOf { it.completedSlots }.coerceIn(0, sumTarget)
+                t.copy(totalTargetSlots = sumTarget, completedSlots = sumDone, milestones = nextNodes)
+            }
+        }
+    }
+
+    fun moveMilestoneInTrack(
+        tracks: List<HorizonTrackItem>,
+        trackId: String,
+        milestoneId: String,
+        direction: Int, // -1 = up, +1 = down
+    ): List<HorizonTrackItem> = tracks.map { t ->
+        if (t.id != trackId) t
+        else {
+            val mutable = t.milestones.toMutableList()
+            val idx = mutable.indexOfFirst { it.id == milestoneId }
+            if (idx < 0) return@map t
+            val swapIdx = (idx + if (direction < 0) -1 else 1)
+            if (swapIdx !in mutable.indices) return@map t
+            val tmp = mutable[idx]
+            mutable[idx] = mutable[swapIdx]
+            mutable[swapIdx] = tmp
+            t.copy(milestones = recomputeDagStatuses(mutable))
+        }
     }
 }

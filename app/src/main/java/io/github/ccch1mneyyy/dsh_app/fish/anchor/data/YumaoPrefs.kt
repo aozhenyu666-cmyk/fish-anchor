@@ -1916,4 +1916,41 @@ object YumaoPrefs {
     fun setEveningGuiltFreeTargetSlots(context: Context, slots: Int) {
         prefs(context).edit().putInt("v21_evening_target_slots", slots.coerceIn(4, 12)).apply()
     }
+
+    // ==================== V22.2 Strict Verification, Escalation Audio & Cognitive Warmup ====================
+
+    fun pendingVerifyRequired(context: Context): Boolean =
+        prefs(context).getBoolean("v222_pending_verify_required", false)
+
+    fun setPendingVerifyRequired(context: Context, required: Boolean) {
+        prefs(context).edit().putBoolean("v222_pending_verify_required", required).apply()
+    }
+
+    fun pendingVerifyRewardMin(context: Context): Int =
+        prefs(context).getInt("v222_pending_verify_reward_min", 0).coerceIn(0, 30)
+
+    fun setPendingVerifyRewardMin(context: Context, mins: Int) {
+        prefs(context).edit().putInt("v222_pending_verify_reward_min", mins.coerceIn(0, 30)).apply()
+    }
+
+    fun consecutiveVerifyFailCount(context: Context): Int =
+        prefs(context).getInt("v222_consecutive_verify_fails", 0).coerceAtLeast(0)
+
+    fun setConsecutiveVerifyFailCount(context: Context, count: Int) {
+        prefs(context).edit().putInt("v222_consecutive_verify_fails", count.coerceAtLeast(0)).apply()
+    }
+
+    fun lastWarmupDoneDay(context: Context): String =
+        prefs(context).getString("v222_last_warmup_day", "").orEmpty()
+
+    fun setLastWarmupDoneDay(context: Context, dayKey: String) {
+        prefs(context).edit().putString("v222_last_warmup_day", dayKey.trim()).apply()
+    }
+
+    fun headsetPrivateCoachEnabled(context: Context): Boolean =
+        prefs(context).getBoolean("v222_headset_private_coach", true)
+
+    fun setHeadsetPrivateCoachEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean("v222_headset_private_coach", enabled).apply()
+    }
 }

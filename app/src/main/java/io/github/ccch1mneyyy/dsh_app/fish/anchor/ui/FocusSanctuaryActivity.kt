@@ -17,11 +17,13 @@ import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import android.widget.Toast
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorJson
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.CognitiveWarmupEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayJournalNote
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DeepSeekCounselEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchOutcome
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiBridgeParser
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HierarchicalHorizonEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HeadsetMistakeSnippet
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LegalNegotiationOp
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LegoBlockSchedulerEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NegotiationRequest
@@ -29,9 +31,11 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.OfflineSeedBank
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RelayQueueAndNegotiator
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryCardKind
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryEnforcementMode
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuarySpotlightCard
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryWheelContext
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryWheelEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.StrictEnforcementEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.WeekPlanRecord
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
@@ -75,8 +79,8 @@ class FocusSanctuaryActivity : Activity() {
     @Volatile private var lastPushedHash = 0
     @Volatile private var lastTelemetryExposedCode = ""
     @Volatile private var lastUserInteractionWallMs = System.currentTimeMillis()
-    @Volatile private var acoustic45FiredThisStall = false
-    @Volatile private var haptic90FiredThisStall = false
+    @Volatile private var lastFiredStallTier = 0
+    @Volatile private var warmupOffset = 0
 
     private val tickerRunnable = object : Runnable {
         override fun run() {
@@ -86,26 +90,63 @@ class FocusSanctuaryActivity : Activity() {
                 val microRunning = YumaoPrefs.microBlockEndWallMs(app) > now
                 if (!microRunning) {
                     val stallSec = ((now - lastUserInteractionWallMs) / 1000L).toInt().coerceAtLeast(0)
-                    if (stallSec >= 45 && !acoustic45FiredThisStall) {
-                        acoustic45FiredThisStall = true
-                        val noPlan = runCatching { YumaoDb.get(app).listTodaySlices().none { it.status != "done" } }.getOrDefault(false)
-                        val cue = if (noPlan) {
-                            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AcousticCueKind.MORNING_NO_PLAN
-                        } else {
-                            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AcousticCueKind.POPUP_STALL_45S
-                        }
-                        io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoVoiceSpeaker.speakAcousticToGeminiLive(app, cue)
-                    }
-                    if (stallSec >= 90 && !haptic90FiredThisStall) {
-                        haptic90FiredThisStall = true
-                        runCatching {
-                            val vib = getSystemService(Context.VIBRATOR_SERVICE) as? android.os.Vibrator
-                            vib?.vibrate(android.os.VibrationEffect.createOneShot(260L, android.os.VibrationEffect.DEFAULT_AMPLITUDE))
+                    val strictOrMandatory = mandatoryTakeover || YumaoPrefs.sanctuaryMode(app) == SanctuaryEnforcementMode.STRICT_PORTAL
+                    val tier = StrictEnforcementEngine.evaluateStallTier(stallSec, strictOrMandatory)
+                    if (tier > lastFiredStallTier) {
+                        lastFiredStallTier = tier
+                        when (tier) {
+                            1 -> io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoVoiceSpeaker.triggerAlertFeedback(
+                                app,
+                                longArrayOf(0L, 140L),
+                                toneLevel = 1,
+                            )
+                            2 -> {
+                                io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoVoiceSpeaker.triggerAlertFeedback(
+                                    app,
+                                    longArrayOf(0L, 220L, 90L, 220L),
+                                    toneLevel = 2,
+                                )
+                                if (io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoVoiceSpeaker.isHeadsetConnected(app)) {
+                                    io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoVoiceSpeaker.speakPrivateHeadsetCoach(
+                                        app,
+                                        "圣殿静止六十秒，请立即选一块积木或做一题思维热身打破发呆。",
+                                    )
+                                } else {
+                                    val noPlan = runCatching { YumaoDb.get(app).listTodaySlices().none { it.status != "done" } }.getOrDefault(false)
+                                    val cue = if (noPlan) {
+                                        io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AcousticCueKind.MORNING_NO_PLAN
+                                    } else {
+                                        io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AcousticCueKind.POPUP_STALL_45S
+                                    }
+                                    io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoVoiceSpeaker.speakAcousticToGeminiLive(app, cue)
+                                }
+                            }
+                            3 -> {
+                                io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoVoiceSpeaker.triggerAlertFeedback(
+                                    app,
+                                    longArrayOf(0L, 360L, 100L, 360L, 100L, 360L),
+                                    toneLevel = 3,
+                                )
+                                val newBal = YumaoPrefs.addBreakBankMinutes(app, -2)
+                                YumaoDb.get(app).saveMemory(
+                                    kind = "system_audit",
+                                    title = "⚠️ 圣殿僵持超 120s 声震扣款 -2m",
+                                    content = "强制切回前额叶思维热身卡（余额 ${newBal}m）。",
+                                )
+                                io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoVoiceSpeaker.speakPrivateHeadsetCoach(
+                                    app,
+                                    "已僵持两分钟，扣减两分钟存款，先完成眼前一题思维热身再出发。",
+                                    forceSpeakerIfStrict = true,
+                                )
+                                forcedCardCode = SanctuaryCardKind.COGNITIVE_WARMUP.code
+                                lastPushedHash = 0
+                                pushStateAsync(shuffle = true)
+                            }
                         }
                     }
                 }
                 pushStateAsync(shuffle = false)
-                mainHandler.postDelayed(this, 1_500L)
+                mainHandler.postDelayed(this, 2_000L)
             }
         }
     }
@@ -167,16 +208,14 @@ class FocusSanctuaryActivity : Activity() {
         blockedPkg = src.getStringExtra(EXTRA_BLOCKED_PKG).orEmpty()
         forcedCardCode = src.getStringExtra(EXTRA_FORCE_CARD_CODE).orEmpty().trim()
         lastUserInteractionWallMs = System.currentTimeMillis()
-        acoustic45FiredThisStall = false
-        haptic90FiredThisStall = false
+        lastFiredStallTier = 0
     }
 
     override fun onResume() {
         super.onResume()
         isShowing = true
         lastUserInteractionWallMs = System.currentTimeMillis()
-        acoustic45FiredThisStall = false
-        haptic90FiredThisStall = false
+        lastFiredStallTier = 0
         AnchorA11yService.sanctuaryResumed = true
         WindowOverlayGuard.dismissGuardLockOverlays()
         mainHandler.removeCallbacks(tickerRunnable)
@@ -269,6 +308,8 @@ class FocusSanctuaryActivity : Activity() {
                         now,
                     )
 
+                    val warmupItem = CognitiveWarmupEngine.pickDailyWarmup(todayKey, warmupOffset)
+                    val warmupDone = YumaoPrefs.lastWarmupDoneDay(app) == todayKey
                     val effectiveForce = if (shuffle) forcedCardCode else ""
                     val card = if (shuffle || currentCard == null) {
                         val picked = SanctuaryWheelEngine.pickNextSpotlightCard(
@@ -305,6 +346,8 @@ class FocusSanctuaryActivity : Activity() {
                                 forceKindCode = effectiveForce,
                                 dueSpacedRecall = dueRecall,
                                 userRequestedShuffle = shuffle && userShuffleRequested,
+                                warmupCase = warmupItem,
+                                warmupDoneToday = warmupDone,
                             ),
                         )
                         if (shuffle) {
@@ -398,8 +441,19 @@ class FocusSanctuaryActivity : Activity() {
                             "summary" to harvestSummary,
                         ),
                         "moduleKinds" to SanctuaryCardKind.entries.map {
-                            mapOf("code" to it.code, "label" to it.badge)
+                            mapOf("code" to it.code, "label" to it.badge, "group" to it.groupCode)
                         },
+                        "warmupCase" to mapOf(
+                            "id" to warmupItem.id,
+                            "domainBadge" to warmupItem.domainBadge,
+                            "scenario" to warmupItem.scenario,
+                            "question" to warmupItem.question,
+                            "choices" to warmupItem.choices,
+                            "correctIndex" to warmupItem.correctIndex,
+                            "causalPrompt" to warmupItem.causalPrompt,
+                            "doneToday" to warmupDone,
+                        ),
+                        "headsetConnected" to io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoVoiceSpeaker.isHeadsetConnected(app),
                         "geminiSkills" to io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiSkillKind.entries.map {
                             mapOf("code" to it.code, "title" to it.title, "badge" to it.badge)
                         },
@@ -418,7 +472,10 @@ class FocusSanctuaryActivity : Activity() {
                                 "explain" to q.analysis,
                             )
                         },
-                        "popupStallSec" to ((now - lastUserInteractionWallMs) / 1000L).toInt().coerceAtLeast(0),
+                        "stallTier" to StrictEnforcementEngine.evaluateStallTier(
+                            ((now - lastUserInteractionWallMs) / 1000L).toInt().coerceAtLeast(0),
+                            mandatoryTakeover || YumaoPrefs.sanctuaryMode(app) == SanctuaryEnforcementMode.STRICT_PORTAL,
+                        ),
                     )
                     val json = AnchorJson.encode(payload)
                     val h = json.hashCode()
@@ -510,8 +567,110 @@ class FocusSanctuaryActivity : Activity() {
         @JavascriptInterface
         fun notifyUserInteraction() {
             lastUserInteractionWallMs = System.currentTimeMillis()
-            acoustic45FiredThisStall = false
-            haptic90FiredThisStall = false
+            lastFiredStallTier = 0
+        }
+
+        @JavascriptInterface
+        fun submitWarmupCase(chosenIndex: Int, reasonText: String) {
+            notifyUserInteraction()
+            val app = applicationContext ?: this@FocusSanctuaryActivity
+            bgExec.execute {
+                runCatching {
+                    val today = YumaoDb.todayKey()
+                    val caseItem = CognitiveWarmupEngine.pickDailyWarmup(today, warmupOffset)
+                    val verdict = CognitiveWarmupEngine.evaluateWarmupSubmission(caseItem, chosenIndex, reasonText)
+                    if (verdict.accepted) {
+                        YumaoPrefs.setLastWarmupDoneDay(app, today)
+                        if (verdict.bonusBankMin > 0) {
+                            YumaoPrefs.addBreakBankMinutes(app, verdict.bonusBankMin)
+                        }
+                        YumaoDb.get(app).logDispatchEvent(
+                            channel = "cognitive_warmup",
+                            target = caseItem.domainBadge,
+                            outcome = DispatchOutcome.COMPLETED,
+                            durationSec = 60,
+                            bankDeltaMin = verdict.bonusBankMin,
+                            verdictText = "前额叶热身通关：${reasonText.take(40)}",
+                        )
+                        warmupOffset += 1
+                    } else {
+                        io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoVoiceSpeaker.triggerAlertFeedback(
+                            app,
+                            longArrayOf(0L, 120L, 60L, 120L),
+                            toneLevel = 1,
+                        )
+                    }
+                    val json = AnchorJson.encode(
+                        linkedMapOf(
+                            "accepted" to verdict.accepted,
+                            "isChoiceCorrect" to verdict.isChoiceCorrect,
+                            "bonusBankMin" to verdict.bonusBankMin,
+                            "feedbackHeadline" to verdict.feedbackHeadline,
+                            "breakdownText" to verdict.breakdownText,
+                            "geminiFollowUpBrief" to verdict.geminiFollowUpBrief,
+                        ),
+                    )
+                    mainHandler.post {
+                        if (webReady && !isDestroyed) {
+                            webView.evaluateJavascript("window.onWarmupResult($json)", null)
+                        }
+                        if (verdict.accepted) {
+                            lastPushedHash = 0
+                            pushStateAsync(shuffle = false)
+                        }
+                    }
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun sendWarmupToGemini(briefText: String) {
+            notifyUserInteraction()
+            val app = applicationContext ?: this@FocusSanctuaryActivity
+            mainHandler.post {
+                YumaoPrefs.armTextBriefGraceWindow(app, 90)
+                val (_, msg) = GeminiLiveProbe.copyContextAndLaunchGemini(app, extraScenario = briefText)
+                Toast.makeText(this@FocusSanctuaryActivity, "已把热身推演题带给 Gemini：$msg", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        @JavascriptInterface
+        fun playHeadsetBriefing() {
+            notifyUserInteraction()
+            val app = applicationContext ?: this@FocusSanctuaryActivity
+            bgExec.execute {
+                runCatching {
+                    val db = YumaoDb.get(app)
+                    val today = YumaoDb.todayKey()
+                    val usage = db.summarizeDays(3).firstOrNull { it.day == today }
+                    val realTasks = db.listOpenRealTasks(4).map { "[${it.dueLabel}] ${it.title}" }
+                    val wrongList = db.listQuizQuestionsPaged(mistakesOnly = true, offset = 0, limit = 2).first
+                        .map { q -> HeadsetMistakeSnippet(q.topic, q.stem, q.answer, q.analysis) }
+                    val segs = CognitiveWarmupEngine.buildHeadsetAudioBriefingScript(
+                        studyMin = usage?.studyMin ?: 0,
+                        aiMin = usage?.aiMin ?: 0,
+                        greyMin = usage?.effectiveGreyZoneMin ?: 0,
+                        entMin = usage?.entertainmentMin ?: 0,
+                        verifiedSlots = db.countTodayVerificationUnits(today).first,
+                        targetSlots = YumaoPrefs.dailyTargetSlots(app),
+                        openRealTasks = realTasks,
+                        recentMistakes = wrongList,
+                        tomorrowFirst10s = YumaoPrefs.lastTomorrowFirst10s(app),
+                    )
+                    io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoVoiceSpeaker.speakBriefingSegments(app, segs)
+                    mainHandler.post {
+                        Toast.makeText(this@FocusSanctuaryActivity, "🎧 已开启耳机私密复盘 + 错题抽考电台（再点「静音」可停）", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun stopHeadsetBriefing() {
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoVoiceSpeaker.stop()
+            mainHandler.post {
+                Toast.makeText(this@FocusSanctuaryActivity, "已静音停止语音播报", Toast.LENGTH_SHORT).show()
+            }
         }
 
         @JavascriptInterface
@@ -672,25 +831,49 @@ class FocusSanctuaryActivity : Activity() {
         fun quickReleaseTakeover(minutes: Int) {
             val app = applicationContext ?: this@FocusSanctuaryActivity
             val cleanMin = minutes.coerceIn(5, 30)
-            val anchor = YumaoPrefs.pinnedFocusAnchor12(app).ifBlank { "时之轮启动专注" }
             val now = System.currentTimeMillis()
-            io.github.ccch1mneyyy.dsh_app.fish.anchor.service.TelemetryBlackbox.recordEvent(app, "sanctuary_action_quick_release")
             notifyUserInteraction()
             bgExec.execute {
                 runCatching {
+                    val db = YumaoDb.get(app)
+                    val openSlices = db.listTodaySlices().filter { it.status != "done" }
+                    val rawAnchor = YumaoPrefs.pinnedFocusAnchor12(app)
+                    val validation = StrictEnforcementEngine.validateConcretePlanAnchor(
+                        rawAnchor = rawAnchor,
+                        openSliceTitles = openSlices.map { it.title },
+                    )
+                    val strictOrMandatory = mandatoryTakeover ||
+                        YumaoPrefs.mandatoryTakeoverPending(app) ||
+                        YumaoPrefs.sanctuaryMode(app) == SanctuaryEnforcementMode.STRICT_PORTAL
+                    if (strictOrMandatory && !validation.valid) {
+                        io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoVoiceSpeaker.triggerAlertFeedback(
+                            app,
+                            longArrayOf(0L, 140L, 60L, 140L),
+                            toneLevel = 1,
+                        )
+                        forcedCardCode = if (openSlices.isEmpty()) SanctuaryCardKind.LEGO_QUEUE_EDIT.code else SanctuaryCardKind.COGNITIVE_WARMUP.code
+                        mainHandler.post {
+                            Toast.makeText(this@FocusSanctuaryActivity, validation.reason, Toast.LENGTH_LONG).show()
+                            lastPushedHash = 0
+                            pushStateAsync(shuffle = true)
+                        }
+                        return@runCatching
+                    }
+                    val anchor = validation.normalizedAnchor.ifBlank { openSlices.firstOrNull()?.title.orEmpty() }.ifBlank { "10m 专心起手" }
+                    io.github.ccch1mneyyy.dsh_app.fish.anchor.service.TelemetryBlackbox.recordEvent(app, "sanctuary_action_quick_release")
                     YumaoPrefs.setMandatoryTakeoverPending(app, false)
                     YumaoPrefs.setUnansweredPopupStreak(app, 0)
                     YumaoPrefs.clearEscalationState(app, now)
                     RefreezeAlarmReceiver.cancelEscalationTick(app)
                     mandatoryTakeover = false
                     blockedPkg = ""
-                    YumaoDb.get(app).logDispatchEvent(
+                    db.logDispatchEvent(
                         channel = "sanctuary_wheel",
                         target = "quick_release (${cleanMin}m)",
                         outcome = DispatchOutcome.COMPLETED,
                         durationSec = 10,
                         bankDeltaMin = 0,
-                        verdictText = "一键解除强接管并启动 ${cleanMin}m：$anchor",
+                        verdictText = "锚定「$anchor」并解除强接管启动 ${cleanMin}m",
                         nowWallMs = now,
                     )
                     mainHandler.post {
@@ -1089,6 +1272,17 @@ class FocusSanctuaryActivity : Activity() {
         fun launchSafeApp(pkg: String) {
             mainHandler.post {
                 val target = pkg.trim()
+                if (mandatoryTakeover && YumaoPrefs.mandatoryTakeoverPending(this@FocusSanctuaryActivity) &&
+                    target !in ProtectedAppPolicy.GEMINI_PACKAGES && target != packageName
+                ) {
+                    io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoVoiceSpeaker.triggerAlertFeedback(
+                        this@FocusSanctuaryActivity,
+                        longArrayOf(0L, 120L, 60L, 120L),
+                        toneLevel = 1,
+                    )
+                    Toast.makeText(this@FocusSanctuaryActivity, "强接管未解除：请先选积木/热身并点圆心开跑，暂不可外跳 App", Toast.LENGTH_LONG).show()
+                    return@post
+                }
                 if (target == "__manage_whitelist__") {
                     if (mandatoryTakeover && YumaoPrefs.mandatoryTakeoverPending(this@FocusSanctuaryActivity)) {
                         Toast.makeText(this@FocusSanctuaryActivity, "请先点圆盘中心开跑 10m 解除接管", Toast.LENGTH_SHORT).show()

@@ -9,6 +9,12 @@
   var portalDurationMin = 15;
   var portalEnergySelected = 3;
   var portalQuizSolved = false;
+  var portalDrawerOpen = false;
+  var briefingPlaying = false;
+  var portalWarmupChoice = -1;
+  var portalWarmupResult = null;
+  var cachedFetchedModels = [];
+  var modelFilterText = "";
   var pendingRenderAfterInput = false;
   var lastRenderedDigest = "";
   var isCompilingDs = false;
@@ -496,9 +502,20 @@
     html.push(renderChronoCaliperHtml(s));
     html.push("</section>");
 
-    // 2.5. V21/V21.3 Cross-Device BrainOS / DeepTutor / Minimal Home Bar
+    // 2.5. V21/V22.2 Cross-Device BrainOS / DeepTutor / Headset Briefing / Bedtime Lock
     var pb = s.pcBridge || {};
     var eb = s.eveningBreak || {};
+    var tomorrowSet = !!((s.deepSeek && s.deepSeek.lastTomorrow10s) || (s.sanctuaryPortal && s.sanctuaryPortal.tomorrowFirst10s));
+    if (s.pendingVerifyRequired) {
+      html.push('<section class="porcelain-card" style="padding:11px 14px;background:#FFF3F2;border-color:rgba(200,62,55,0.4);">');
+      html.push('<div class="row-between"><span class="tile-title" style="font-size:13.5px;color:#C83E37;">上一块切片到点待硬核销</span><button type="button" class="btn btn-vermilion btn-sm" data-act="openVerify">立即交图验收</button></div>');
+      html.push('</section>');
+    }
+    if ((s.bjHour || 0) >= 21 && !tomorrowSet) {
+      html.push('<section class="porcelain-card" style="padding:11px 14px;background:#F4F1FE;border-color:#DDD6FE;">');
+      html.push('<div class="row-between"><span class="tile-title" style="font-size:13.5px;color:#4C1D95;">睡前锁明早第 1 步（破明日浑噩）</span><button type="button" class="btn btn-obsidian btn-sm" data-act="openLockTomorrowModal">10秒锁定</button></div>');
+      html.push('</section>');
+    }
     if (s.simpleFlowMode) {
       html.push('<section class="porcelain-card" style="padding:11px 14px;">');
       html.push('<div class="row-between"><span class="tile-title" style="font-size:13.5px;">双端协同 · ' + (pb.deepTutorOnline ? "DeepTutor在线" : "PC连线就绪") + '</span><span class="sub" style="margin:0;">PC正事 ' + (pb.pcWorkMin || 0) + 'm / 红区 ' + (pb.pcEntMin || 0) + 'm</span></div>');
@@ -506,6 +523,7 @@
       html.push('<button type="button" class="btn btn-sapphire btn-sm" data-act="openBrainOsTriggersSheet">@BrainOS 触发</button>');
       html.push('<button type="button" class="btn btn-obsidian btn-sm" data-act="syncPcHubNow">同步电脑</button>');
       html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="openPcBridgeModal">配中枢</button>');
+      html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="toggleHeadsetBriefing">' + (briefingPlaying ? "静音停止" : "耳机复盘") + '</button>');
       html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="openAiCoachStudio">AI 参谋</button>');
       html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="openQuizStudio">题库工坊</button>');
       html.push('<button type="button" class="btn btn-sage btn-sm" data-act="toggleSimpleFlowMode">极简首屏:开</button>');
@@ -520,6 +538,7 @@
       html.push('<p class="hero-sub" style="margin-top:4px;">PC 正事 ' + (pb.pcWorkMin || 0) + "m / 红区 " + (pb.pcEntMin || 0) + "m" + (pb.pcActiveApp ? (" (" + esc(pb.pcActiveApp) + ")") : "") + " ｜ " + esc(eb.badge || "整块放风待解锁") + "</p>");
       html.push('<div class="chip-group" style="margin-top:8px;">');
       html.push('<button type="button" class="btn btn-obsidian btn-sm" data-act="syncPcHubNow">同步电脑指令</button>');
+      html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="toggleHeadsetBriefing">' + (briefingPlaying ? "静音停止" : "耳机复盘") + '</button>');
       html.push('<button type="button" class="btn btn-sapphire btn-sm" data-act="openAiCoachStudio">AI 参谋</button>');
       html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="openDeepTutorNow">开 DeepTutor</button>');
       html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="openPcBridgeModal">配中枢</button>');
@@ -592,53 +611,68 @@
     return html.join("");
   }
 
-  // ==================== V18 New Nav Tab 2: Random Editable / Result Portal Hub ====================
+  // ==================== V22.2 Nav Tab 2: Zero-Jitter Grouped Porcelain Portal Hub ====================
   function renderPortalTab(s) {
     var html = [];
     var portal = s.sanctuaryPortal || {};
     var card = portal.card || {};
     var kinds = portal.moduleKinds || [
-      { code: "wheel_ignite", label: "转动时之轮" },
-      { code: "lego_queue_edit", label: "积木排班直编" },
-      { code: "horizon_edit", label: "周日规划直编" },
-      { code: "verify_result_check", label: "验收结果与三锁" },
-      { code: "four_bucket_result", label: "四栏实测结果" },
-      { code: "day_journal_result", label: "复盘与精力打分" },
-      { code: "gemini_harvest_exec", label: "外脑收割直执" },
-      { code: "one_thought_harvest", label: "碎碎念与72h" },
-      { code: "one_quiz_spark", label: "一题破冰" },
-      { code: "gemini_live_bridge", label: "Live 伴航点火" },
-      { code: "low_resistance_reset", label: "10s 止损断点" },
+      { code: "wheel_ignite", label: "转动时之轮", group: "ignite" },
+      { code: "cognitive_warmup", label: "思维热身推演", group: "mind" },
+      { code: "lego_queue_edit", label: "积木排班直编", group: "plan" },
+      { code: "horizon_edit", label: "周日规划直编", group: "plan" },
+      { code: "verify_result_check", label: "验收结果与三锁", group: "audit" },
+      { code: "four_bucket_result", label: "四栏实测结果", group: "audit" },
+      { code: "day_journal_result", label: "复盘与精力打分", group: "audit" },
+      { code: "gemini_harvest_exec", label: "外脑收割直执", group: "plan" },
+      { code: "gemini_plan_cobuild", label: "强制共建计划", group: "plan" },
+      { code: "spaced_recall_audit", label: "2h回马枪复核", group: "mind" },
+      { code: "one_thought_harvest", label: "碎碎念与72h", group: "mind" },
+      { code: "one_quiz_spark", label: "一题破冰", group: "mind" },
+      { code: "gemini_live_bridge", label: "Live 伴航点火", group: "ignite" },
+      { code: "low_resistance_reset", label: "10s 止损断点", group: "ignite" },
     ];
 
-    // Header Card: Random Roll + Full-Screen Portal Entry + Duration Picker
+    // Header Card: Compact Focus Anchor + Headset Briefing + Duration Picker
     html.push('<section class="porcelain-card">');
-    html.push('<div class="row-between"><span class="pill pill-sapphire">导航栏主圣殿 · 随机管理与结果</span><button type="button" class="btn btn-porcelain btn-sm" data-act="openSanctuaryNow">全屏圣殿</button></div>');
+    html.push('<div class="row-between"><span class="pill pill-sapphire">圣殿中枢 · 主台稳态版</span><div class="btn-row"><button type="button" class="btn btn-porcelain btn-sm" data-act="toggleHeadsetBriefing">' + (briefingPlaying ? "静音停止" : "耳机复盘") + '</button><button type="button" class="btn btn-porcelain btn-sm" data-act="openSanctuaryNow">全屏圣殿</button></div></div>');
     html.push('<h1 class="hero-title" style="font-size:18px;margin-top:8px;">' + esc(s.anchor12) + "</h1>");
-    html.push('<p class="hero-sub">随机抽取 1 张可执行卡片直接修改计划、记分或核对结果，免除在多级页面迷路。</p>');
     html.push('<div class="chip-group" style="margin-top:10px;">');
     [10, 15, 20, 25].forEach(function (m) {
       var cls = portalDurationMin === m ? "btn-obsidian" : "btn-porcelain";
       html.push('<button type="button" class="btn btn-sm ' + cls + '" data-act="setPortalDuration" data-val="' + m + '">' + m + "m</button>");
     });
-    html.push('<button type="button" class="btn btn-sapphire btn-sm" style="margin-left:auto;" data-act="shufflePortalCard">随机抽下一张</button>');
+    html.push('<button type="button" class="btn btn-sapphire btn-sm" style="margin-left:auto;" data-act="shufflePortalCard">换一张</button>');
     html.push("</div>");
     html.push("</section>");
 
-    // Horizontal 10+ Module Switcher Strip
-    html.push('<div class="portal-strip">');
-    kinds.forEach(function (mk) {
-      var activeCls = (card.kind === mk.code) ? "active" : "";
-      html.push('<button type="button" class="portal-chip ' + activeCls + '" data-act="selectPortalCard" data-val="' + esc(mk.code) + '">' + esc(mk.label) + "</button>");
-    });
-    html.push("</div>");
+    // Spotlight Interactive Editable / Result Card (No auto-bouncing animation, Grouped 4-Tile Tool Drawer)
+    html.push('<section class="porcelain-card">');
+    html.push('<div class="row-between"><span class="pill pill-obsidian">' + esc(card.badge || "随机任务") + '</span><div class="btn-row"><span style="font-size:11.5px;color:#5A6478;align-self:center;">今日 ' + (s.verificationsDone || 0) + "/" + (s.dailyTargetSlots || 16) + ' 槽</span><button type="button" class="btn btn-porcelain btn-sm" data-act="togglePortalDrawer">' + (portalDrawerOpen ? "收起工具 ▴" : "全部工具 ▾") + "</button></div></div>");
 
-    // Spotlight Interactive Editable / Result Card
-    html.push('<section class="porcelain-card spring-unfold">');
-    html.push('<div class="row-between"><span class="pill pill-obsidian">' + esc(card.badge || "随机任务") + '</span><span style="font-size:11.5px;color:#5A6478;">今日已验 ' + (s.verificationsDone || 0) + "/" + (s.dailyTargetSlots || 16) + " 槽</span></div>");
+    if (portalDrawerOpen) {
+      var groups = [
+        { key: "ignite", label: "起手点火 · 回到桌面前" },
+        { key: "mind", label: "思维热身 · 错题与念头" },
+        { key: "plan", label: "规划排班 · 积木与外脑" },
+        { key: "audit", label: "验收审计 · 账本与复盘" },
+      ];
+      html.push('<div class="tool-drawer-panel">');
+      groups.forEach(function (g) {
+        var items = kinds.filter(function (k) { return (k.group || "ignite") === g.key; });
+        if (!items.length) return;
+        html.push('<div><div class="tool-group-title">' + esc(g.label) + '</div><div class="tool-tile-grid">');
+        items.forEach(function (mk) {
+          html.push('<button type="button" class="tool-tile-btn' + (card.kind === mk.code ? " active" : "") + '" data-act="selectPortalCard" data-val="' + esc(mk.code) + '">' + esc(mk.label) + "</button>");
+        });
+        html.push("</div></div>");
+      });
+      html.push("</div>");
+    }
+
     html.push('<div class="hero-title" style="font-size:17px;margin-top:8px;">' + esc(card.title || "") + "</div>");
     var cKind = card.kind || "wheel_ignite";
-    if (cKind === "one_quiz_spark") {
+    if (cKind === "one_quiz_spark" || cKind === "cognitive_warmup") {
       html.push('<div class="quiz-stem-box" style="margin-top:8px;">' + esc(card.subtitle || "") + "</div>");
     } else {
       html.push('<p class="hero-sub" style="margin-bottom:10px;">' + esc(card.subtitle || "") + "</p>");
@@ -709,6 +743,29 @@
       });
       html.push("</div>");
       html.push('<div id="pt-quiz-fb" class="quiz-stem-box" style="margin-top:8px;max-height:140px;font-size:12.5px;">点选上方完整选项后显示详细解析</div>');
+    } else if (cKind === "cognitive_warmup") {
+      var wChoices = Array.isArray(card.quizChoices) ? card.quizChoices : [];
+      var wLetters = ["A", "B", "C", "D"];
+      html.push('<div class="list-col">');
+      wChoices.forEach(function (ch, idx) {
+        var btnCls = "btn-porcelain";
+        if (portalWarmupResult && portalWarmupResult.accepted) {
+          if (idx === card.quizCorrectIndex) btnCls = "btn-sage";
+          else if (idx === portalWarmupChoice) btnCls = "btn-vermilion";
+        } else if (idx === portalWarmupChoice) {
+          btnCls = "btn-sapphire";
+        }
+        html.push('<button type="button" class="btn ' + btnCls + ' quiz-option-btn" data-act="pickPortalWarmupChoice" data-val="' + idx + '"><span class="quiz-opt-badge">' + (wLetters[idx] || (idx + 1)) + '</span><span style="flex:1;">' + esc(ch) + "</span></button>");
+      });
+      html.push("</div>");
+      html.push('<input id="pt-warmup-reason" class="field-input" style="margin-top:8px;" maxlength="120" placeholder="' + esc(card.quizPrompt || "写出1句因果依据（支持豆包语音，≥6字）") + '" />');
+      if (portalWarmupResult && portalWarmupResult.accepted) {
+        html.push('<div class="warmup-breakdown"><strong>' + esc(portalWarmupResult.feedbackHeadline || "") + "</strong><br/>" + esc(portalWarmupResult.breakdownText || "") + "</div>");
+        if (portalWarmupResult.geminiFollowUpBrief) {
+          html.push('<div style="margin-top:8px;"><button type="button" class="btn btn-sapphire btn-full" data-act="sendPortalWarmupGemini">发给 @BrainOS Gemini 乒乓追问 1 轮</button></div>');
+        }
+      }
+      html.push('<div style="margin-top:10px;"><button type="button" class="btn btn-obsidian btn-full" data-act="submitPortalWarmup">提交推演看第一性拆解</button></div>');
     } else if (cKind === "gemini_plan_cobuild") {
       html.push('<div class="list-col">');
       (s.geminiSkills || []).forEach(function (sk) {
@@ -1061,6 +1118,24 @@
     return out.join("");
   }
 
+  function renderGitHubHeatmap12wHtml(cells) {
+    if (!Array.isArray(cells) || cells.length === 0) return "";
+    var weeksCount = Math.floor(cells.length / 7);
+    var out = ['<div class="gh-grid-12w">'];
+    for (var w = 0; w < weeksCount; w++) {
+      out.push('<div class="gh-week-col">');
+      for (var d = 0; d < 7; d++) {
+        var c = cells[w * 7 + d] || {};
+        var lvl = c.level || 0;
+        out.push('<div class="gh-cell lvl-' + lvl + '" title="' + esc((c.day || "") + ": " + (c.slots || 0) + "槽") + '"></div>');
+      }
+      out.push("</div>");
+    }
+    out.push("</div>");
+    out.push('<div class="hour-axis-labels"><span>12周前</span><span>8周前</span><span>4周前</span><span>本周</span></div>');
+    return out.join("");
+  }
+
   function renderHorizonSubpage(s, forcedLevel) {
     var html = [];
     var cal = s.horizonCalendar || {};
@@ -1103,6 +1178,7 @@
       html.push('<div class="row-between"><span class="tile-title" style="font-size:16px;">' + esc(yrGoal.title) + '</span><button type="button" class="btn btn-porcelain btn-sm" data-act="editYearVisionModal">改年度目标</button></div>');
       html.push('<p class="hero-sub" style="margin-top:4px;">年度实做：' + ySlots + " / " + yTarget + " 槽（" + yPct + "%）· 活跃 " + (yearM.activeDays || 0) + " 天</p>");
       html.push('<div class="bar-track" style="margin-top:8px;"><div class="bar-fill-cobalt" style="width:' + yPct + '%"></div></div>');
+      html.push(renderGitHubHeatmap12wHtml(cal.githubHeatmap12w || []));
       var mList = yearM.months || [];
       var mVals = mList.length ? mList.map(function (x) { return x.verifiedSlots || 0; }) : (cal.monthlySlots || []);
       var mLbls = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"];
@@ -1193,7 +1269,7 @@
       }
       html.push("</section>");
 
-      html.push('<section class="porcelain-card" style="padding:12px 14px;"><div class="row-between"><span class="tile-title" style="font-size:14.5px;">月度战役 · NextTodo 依赖链</span><button type="button" class="btn btn-sapphire btn-sm" data-act="openCreateTrackModal">+ 新建轨道</button></div></section>');
+      html.push('<section class="porcelain-card" style="padding:12px 14px;"><div class="row-between"><span class="tile-title" style="font-size:14.5px;">GitHub 式 12 周战力热力 × NextTodo 依赖链</span><button type="button" class="btn btn-sapphire btn-sm" data-act="openCreateTrackModal">+ 新建轨道</button></div>' + renderGitHubHeatmap12wHtml(cal.githubHeatmap12w || []) + "</section>");
       tracks.forEach(function (t) {
         var fc = t.forecast || {};
         var badgeCls = fc.statusCode === "on_track" || fc.statusCode === "done"
@@ -1207,12 +1283,13 @@
         if (t.milestones && t.milestones.length > 0) {
           html.push('<div class="dag-rail">');
           t.milestones.forEach(function (m) {
-            var stTag = m.status === "done" ? "[DONE]" : m.status === "ready" ? "[READY 当前步]" : "[WAITING]";
-            html.push('<div class="dag-node ' + esc(m.status) + '"><div class="row-between"><span style="font-size:12.5px;font-weight:700;">' + esc(m.title) + '</span><span style="font-size:11px;font-weight:700;">' + m.completedSlots + "/" + m.targetSlots + "槽 · " + stTag + "</span></div></div>");
+            var stTag = m.status === "done" ? "[DONE]" : m.status === "ready" ? "[READY]" : "[WAIT]";
+            html.push('<div class="dag-node ' + esc(m.status) + '"><div class="row-between"><span style="font-size:12.5px;font-weight:700;">' + esc(m.title) + '</span><span style="font-size:11px;font-weight:700;">' + m.completedSlots + "/" + m.targetSlots + "槽 " + stTag + '</span></div><div class="chip-group" style="margin-top:6px;"><button type="button" class="btn btn-porcelain btn-sm" data-act="advanceMilestoneSlot" data-id="' + esc(t.id) + '" data-val="' + esc(m.id) + '">+1槽</button><button type="button" class="btn btn-sapphire btn-sm" data-act="pushMilestoneToToday" data-val="' + esc(m.title) + '">推今日积木</button><button type="button" class="btn btn-porcelain btn-sm" data-act="editMilestoneModal" data-id="' + esc(t.id) + '" data-val="' + esc(m.id) + '">改</button><button type="button" class="btn btn-vermilion btn-sm" data-act="deleteMilestoneNode" data-id="' + esc(t.id) + '" data-val="' + esc(m.id) + '">删</button></div></div>');
           });
           html.push("</div>");
         }
-        html.push('<div class="chip-group" style="margin-top:12px;">');
+        html.push('<div class="chip-group" style="margin-top:10px;">');
+        html.push('<button type="button" class="btn btn-sapphire btn-sm" data-act="openAddMilestoneModal" data-id="' + esc(t.id) + '">+ 加子里程碑</button>');
         html.push('<button type="button" class="btn btn-obsidian btn-sm" data-act="advanceTrackSlot" data-id="' + esc(t.id) + '">+1 槽</button>');
         html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="shiftTrackDeadline7" data-id="' + esc(t.id) + '">死线+7天</button>');
         html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="trimTrackTarget10" data-id="' + esc(t.id) + '">总槽-10</button>');
@@ -1516,7 +1593,8 @@
     var pb = (lastState && lastState.pcBridge) || {};
     var html = [];
     html.push('<h2 class="sheet-title">配置全端中枢 · BrainOS + DeepTutor</h2>');
-    html.push('<p class="sheet-sub">推荐使用 Tailscale Funnel 公网域名 + 443 端口：外出走 4G/5G 无需手机开 Tailscale 也能直收 Gemini 下发切片、题库和放风券！</p>');
+    html.push('<p class="sheet-sub">电脑本机直开：<br/>• BrainOS 驾驶舱：127.0.0.1:8765/ui<br/>• DeepTutor 教材库：127.0.0.1:3782<br/>在电脑驾驶舱点「复制三元组说明」后回到手机点下方一键识别！</p>');
+    html.push('<button type="button" class="btn btn-sapphire btn-full" id="pc-clip-pair-btn" style="margin-bottom:10px;">📋 一键识别剪贴板三元组并首次同步</button>');
     html.push('<label class="field-label">电脑 Funnel 域名 或 Tailscale IP</label>');
     html.push('<input id="pc-host-in" class="field-input" value="' + esc(pb.host || "laptop-hanac4q6.tailc51dda.ts.net") + '" placeholder="laptop-hanac4q6.tailc51dda.ts.net 或 100.77.226.124" />');
     html.push('<label class="field-label">同步端口（Funnel 公网走 443，私网直连走 8765）</label>');
@@ -1527,6 +1605,8 @@
     html.push('<div class="btn-row" style="margin-top:14px;"><button type="button" class="btn btn-obsidian" id="pc-save-btn">保存并立即同步</button><button type="button" class="btn btn-sapphire" id="pc-open-dash">打开 PC 驾驶舱</button></div>');
     openSheet(html.join(""));
     setTimeout(function () {
+      var cp = document.getElementById("pc-clip-pair-btn");
+      if (cp) cp.addEventListener("click", function () { closeSheet(); callNative("pasteAndPairPcFromClipboard"); });
       var sv = document.getElementById("pc-save-btn");
       if (sv) {
         sv.addEventListener("click", function () {
@@ -2050,22 +2130,99 @@
     }, 40);
   }
 
+  function renderCockpitModelsHtml() {
+    var list = cachedFetchedModels && cachedFetchedModels.length ? cachedFetchedModels : ((lastState.deepSeek && lastState.deepSeek.cachedModels) || []);
+    if (!Array.isArray(list) || list.length === 0) {
+      return '<div class="sub" style="margin-top:6px;">点上方「拉取服务端 /models」或「一键接电脑 Agent2API」，即可点选模型免手输。</div>';
+    }
+    var q = (modelFilterText || "").toLowerCase();
+    var filtered = q ? list.filter(function (m) { return String(m).toLowerCase().indexOf(q) >= 0; }) : list;
+    var out = ['<div class="model-chip-list">'];
+    filtered.slice(0, 30).forEach(function (m) {
+      var safeM = esc(m);
+      out.push('<div class="model-chip-row"><span style="flex:1;overflow:hidden;text-overflow:ellipsis;">' + safeM + '</span><button type="button" class="btn btn-porcelain btn-sm" data-pick-primary="' + safeM + '">设主</button><button type="button" class="btn btn-porcelain btn-sm" data-pick-fallback="' + safeM + '">设备</button></div>');
+    });
+    out.push("</div>");
+    return out.join("");
+  }
+
+  window.onCockpitModelsFetched = function (list, note, ok) {
+    if (Array.isArray(list) && list.length > 0) cachedFetchedModels = list;
+    var wrap = document.getElementById("ds-models-wrap");
+    if (wrap) {
+      wrap.innerHTML = renderCockpitModelsHtml();
+      bindCockpitModelButtons(wrap);
+    }
+    var msgEl = document.getElementById("ds-models-status");
+    if (msgEl && note) msgEl.textContent = note;
+  };
+
+  function bindCockpitModelButtons(container) {
+    if (!container) return;
+    container.querySelectorAll("[data-pick-primary]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        var m = b.getAttribute("data-pick-primary") || "";
+        var el = document.getElementById("ds-model");
+        if (el) el.value = m;
+      });
+    });
+    container.querySelectorAll("[data-pick-fallback]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        var m = b.getAttribute("data-pick-fallback") || "";
+        var el = document.getElementById("ds-fallback-model");
+        if (el) el.value = m;
+      });
+    });
+  }
+
   function openDeepSeekConfigModal() {
     var ds = lastState.deepSeek || {};
     var vis = ds.visionEnabled !== false;
+    if (!cachedFetchedModels.length && Array.isArray(ds.cachedModels)) cachedFetchedModels = ds.cachedModels.slice();
     var html = [];
-    html.push('<h2 class="sheet-title">配置 DeepSeek 官方参谋引擎</h2>');
-    html.push('<p class="sheet-sub">宪法红线锁定：API 仅做降阶/编译/多模态审查，永无删黑名单与批放风权</p>');
+    html.push('<h2 class="sheet-title">配置 API 参谋与 /models 发现</h2>');
+    html.push('<p class="sheet-sub">推荐直接接入电脑 Agent2API 网关（55 模型免翻墙），或点下方自动拉取模型名单点选。</p>');
+    html.push('<button type="button" class="btn btn-sapphire btn-full" id="ds-relay-btn" style="margin-bottom:10px;">⚡ 一键接入电脑 Agent2API（自动拉 55+ 模型）</button>');
     html.push('<label class="field-label">API Base URL</label>');
     html.push('<input id="ds-url" class="field-input" value="' + esc(ds.baseUrl || "https://api.deepseek.com/v1") + '" />');
-    html.push('<label class="field-label">DeepSeek API Key（sk-... 留空不改动现有Key）</label>');
-    html.push('<input id="ds-key" type="password" class="field-input" placeholder="' + (ds.configured ? "已保存密钥（如需更换请粘贴新 sk-...）" : "粘贴你的 sk-... Key") + '" />');
+    html.push('<label class="field-label">API Key / X-Yumao-Token（留空不改动现有密钥）</label>');
+    html.push('<input id="ds-key" type="password" class="field-input" placeholder="' + (ds.configured ? "已保存密钥（如需更换请粘贴新 Key）" : "粘贴你的 API Key") + '" />');
     html.push('<label class="field-label">前台主力模型</label>');
     html.push('<input id="ds-model" class="field-input" value="' + esc(ds.model || "deepseek-chat") + '" />');
-    html.push('<div style="margin-top:10px;"><label style="font-size:12.5px;font-weight:700;display:flex;align-items:center;gap:6px;"><input id="ds-vision" type="checkbox" ' + (vis ? "checked" : "") + ' /> 开启 15m 截图图像理解 (image_url，失败自动退纯文本)</label></div>');
-    html.push('<div style="margin-top:14px;"><button type="button" class="btn btn-obsidian btn-full" id="ds-save-btn">保存并重置熔断</button></div>');
+    html.push('<label class="field-label">自动备切模型（主模型崩时秒切）</label>');
+    html.push('<input id="ds-fallback-model" class="field-input" value="' + esc(ds.fallbackModel || "") + '" placeholder="如 DeepSeek-V4-Pro / gemini-3.1-flash-lite" />');
+    html.push('<div class="btn-row" style="margin-top:8px;"><button type="button" class="btn btn-porcelain btn-sm" id="ds-fetch-models-btn">拉取可用 /models</button><button type="button" class="btn btn-porcelain btn-sm" id="ds-open-studio-btn">进 RikkaHub 工作室</button></div>');
+    html.push('<input id="ds-model-filter" class="field-input" style="margin-top:8px;" value="' + esc(modelFilterText) + '" placeholder="筛选模型（如 gemini / deepseek / flash）" />');
+    html.push('<div id="ds-models-status" class="sub" style="margin-top:4px;">' + esc(ds.lastProbeNote || "") + "</div>");
+    html.push('<div id="ds-models-wrap">' + renderCockpitModelsHtml() + "</div>");
+    html.push('<div style="margin-top:10px;"><label style="font-size:12.5px;font-weight:700;display:flex;align-items:center;gap:6px;"><input id="ds-vision" type="checkbox" ' + (vis ? "checked" : "") + ' /> 开启 10m 截图图像理解 (image_url，失败自动退纯文本)</label></div>');
+    html.push('<div style="margin-top:12px;"><button type="button" class="btn btn-obsidian btn-full" id="ds-save-btn">保存并重置熔断</button></div>');
     openSheet(html.join(""));
     setTimeout(function () {
+      var wrap = document.getElementById("ds-models-wrap");
+      bindCockpitModelButtons(wrap);
+      var rb = document.getElementById("ds-relay-btn");
+      if (rb) rb.addEventListener("click", function () {
+        var st = document.getElementById("ds-models-status");
+        if (st) st.textContent = "正在直连电脑 Agent2API 并拉取模型列表…";
+        callNative("applyPcAgent2ApiRelayFromCockpit");
+      });
+      var fbBtn = document.getElementById("ds-fetch-models-btn");
+      if (fbBtn) fbBtn.addEventListener("click", function () {
+        var u = (document.getElementById("ds-url").value || "").trim();
+        var k = (document.getElementById("ds-key").value || "").trim();
+        var st = document.getElementById("ds-models-status");
+        if (st) st.textContent = "正在请求 /models …";
+        callNative("fetchCockpitApiModels", u, k);
+      });
+      var stBtn = document.getElementById("ds-open-studio-btn");
+      if (stBtn) stBtn.addEventListener("click", function () { closeSheet(); callNative("performAction", "openAiCoachStudio"); });
+      var flt = document.getElementById("ds-model-filter");
+      if (flt) flt.addEventListener("input", function () {
+        modelFilterText = flt.value || "";
+        var w = document.getElementById("ds-models-wrap");
+        if (w) { w.innerHTML = renderCockpitModelsHtml(); bindCockpitModelButtons(w); }
+      });
       var btn = document.getElementById("ds-save-btn");
       if (btn) {
         btn.addEventListener("click", function () {
@@ -2073,11 +2230,73 @@
             baseUrl: (document.getElementById("ds-url").value || "").trim(),
             apiKey: (document.getElementById("ds-key").value || "").trim(),
             model: (document.getElementById("ds-model").value || "").trim(),
+            fallbackModel: (document.getElementById("ds-fallback-model").value || "").trim(),
             visionEnabled: !!(document.getElementById("ds-vision").checked),
           }));
           closeSheet();
         });
       }
+    }, 40);
+  }
+
+  function openLockTomorrowModal() {
+    var cur = (lastState.deepSeek && lastState.deepSeek.lastTomorrow10s) || "";
+    var html = [];
+    html.push('<h2 class="sheet-title">睡前锁明早第 1 步（破早起浑噩）</h2>');
+    html.push('<p class="sheet-sub">写精确到页码/文件/题型的 10 秒物理动作，明早一起床直接坐桌前动手。</p>');
+    html.push('<input id="tm-step-in" class="field-input" value="' + esc(cur) + '" maxlength="60" placeholder="例：坐桌前翻开资料分析P18做第1-5题" />');
+    html.push('<div style="margin-top:12px;"><button type="button" class="btn btn-obsidian btn-full" id="tm-save-btn">锁定明早第 1 步</button></div>');
+    openSheet(html.join(""));
+    setTimeout(function () {
+      var btn = document.getElementById("tm-save-btn");
+      if (btn) btn.addEventListener("click", function () {
+        var v = (document.getElementById("tm-step-in").value || "").trim();
+        closeSheet();
+        callNative("saveTomorrowFirst10sQuick", v);
+      });
+    }, 40);
+  }
+
+  function openAddMilestoneModal(trackId) {
+    var html = [];
+    html.push('<h2 class="sheet-title">新增轨道子里程碑</h2>');
+    html.push('<label class="field-label">里程碑名称</label>');
+    html.push('<input id="ms-add-title" class="field-input" maxlength="40" placeholder="例：④ 资料分析限时套卷 10 套" />');
+    html.push('<label class="field-label">预计所需 10m 槽位</label>');
+    html.push('<input id="ms-add-slots" type="number" class="field-input" value="20" />');
+    html.push('<div style="margin-top:12px;"><button type="button" class="btn btn-obsidian btn-full" id="ms-add-save">添加到依赖链</button></div>');
+    openSheet(html.join(""));
+    setTimeout(function () {
+      var b = document.getElementById("ms-add-save");
+      if (b) b.addEventListener("click", function () {
+        var t = (document.getElementById("ms-add-title").value || "").trim();
+        var s = parseInt(document.getElementById("ms-add-slots").value || "20", 10) || 20;
+        closeSheet();
+        callNative("addHorizonMilestone", trackId, t, s);
+      });
+    }, 40);
+  }
+
+  function openEditMilestoneModal(trackId, milestoneId) {
+    var tracks = lastState.horizonTracks || [];
+    var tr = tracks.filter(function (x) { return x.id === trackId; })[0] || {};
+    var ms = (tr.milestones || []).filter(function (m) { return m.id === milestoneId; })[0] || {};
+    var html = [];
+    html.push('<h2 class="sheet-title">修改子里程碑</h2>');
+    html.push('<label class="field-label">节点名称</label>');
+    html.push('<input id="ms-ed-title" class="field-input" value="' + esc(ms.title || "") + '" maxlength="40" />');
+    html.push('<label class="field-label">目标槽位数</label>');
+    html.push('<input id="ms-ed-slots" type="number" class="field-input" value="' + (ms.targetSlots || 20) + '" />');
+    html.push('<div style="margin-top:12px;"><button type="button" class="btn btn-obsidian btn-full" id="ms-ed-save">保存修改</button></div>');
+    openSheet(html.join(""));
+    setTimeout(function () {
+      var b = document.getElementById("ms-ed-save");
+      if (b) b.addEventListener("click", function () {
+        var t = (document.getElementById("ms-ed-title").value || "").trim();
+        var s = parseInt(document.getElementById("ms-ed-slots").value || "20", 10) || 20;
+        closeSheet();
+        callNative("updateHorizonMilestoneJson", JSON.stringify({ trackId: trackId, milestoneId: milestoneId, newTitle: t, targetSlots: s, deltaDone: 0 }));
+      });
     }, 40);
   }
 
@@ -2131,11 +2350,59 @@
         return;
       case "shufflePortalCard":
         portalQuizSolved = false;
+        portalWarmupChoice = -1;
+        portalWarmupResult = null;
         callNative("shufflePortalCard");
         return;
       case "selectPortalCard":
         portalQuizSolved = false;
+        portalDrawerOpen = false;
         callNative("selectPortalCard", val);
+        return;
+      case "togglePortalDrawer":
+        portalDrawerOpen = !portalDrawerOpen;
+        render();
+        return;
+      case "toggleHeadsetBriefing":
+        if (briefingPlaying) {
+          briefingPlaying = false;
+          callNative("stopHeadsetBriefingNow");
+        } else {
+          briefingPlaying = true;
+          callNative("playHeadsetBriefingNow");
+        }
+        render();
+        return;
+      case "openLockTomorrowModal":
+        openLockTomorrowModal();
+        return;
+      case "pickPortalWarmupChoice":
+        portalWarmupChoice = parseInt(val, 10) || 0;
+        render();
+        return;
+      case "submitPortalWarmup":
+        var wReasonEl = document.getElementById("pt-warmup-reason");
+        callNative("submitCognitiveWarmup", portalWarmupChoice, wReasonEl ? String(wReasonEl.value || "").trim() : "");
+        return;
+      case "sendPortalWarmupGemini":
+        if (portalWarmupResult && portalWarmupResult.geminiFollowUpBrief) {
+          callNative("sendWarmupToGemini", portalWarmupResult.geminiFollowUpBrief);
+        }
+        return;
+      case "openAddMilestoneModal":
+        openAddMilestoneModal(id);
+        return;
+      case "editMilestoneModal":
+        openEditMilestoneModal(id, val);
+        return;
+      case "advanceMilestoneSlot":
+        callNative("updateHorizonMilestoneJson", JSON.stringify({ trackId: id, milestoneId: val, deltaDone: 1 }));
+        return;
+      case "deleteMilestoneNode":
+        callNative("deleteHorizonMilestone", id, val);
+        return;
+      case "pushMilestoneToToday":
+        callNative("pushMilestoneToTodaySlice", val);
         return;
       case "setPortalDuration":
         portalDurationMin = parseInt(val, 10) || 15;
@@ -2455,14 +2722,6 @@
       case "openApiMistakeCritique":
       case "clearTaintedChallenge":
       case "jumpUsageAccess":
-      case "syncPcHubNow":
-        closeSheet();
-        if (!lastState || !lastState.pcBridge || !lastState.pcBridge.host || !lastState.pcBridge.tokenSet) {
-          openPcBridgeModal();
-        } else {
-          callNative("performAction", act);
-        }
-        return;
       case "openDeepTutorNow":
       case "openPcDashboardNow":
       case "toggleSimpleFlowMode":
@@ -2472,6 +2731,14 @@
       case "openExactAlarmSettings":
         closeSheet();
         callNative("performAction", act);
+        return;
+      case "syncPcHubNow":
+        closeSheet();
+        if (!lastState || !lastState.pcBridge || !lastState.pcBridge.host || !lastState.pcBridge.tokenSet) {
+          openPcBridgeModal();
+        } else {
+          callNative("performAction", act);
+        }
         return;
     }
   }
@@ -2567,6 +2834,35 @@
     }
   });
 
+  window.onCockpitWarmupResult = function (res) {
+    portalWarmupResult = res;
+    render();
+  };
+
+  function buildStructuralDigest(obj) {
+    try {
+      var clone = {};
+      Object.keys(obj).forEach(function (k) {
+        if (k === "focusRemainingSec" || k === "heroScore" || k === "liveTimerText" ||
+            k === "liveTotalMin" || k === "cooldownRemSec" || k === "pendingTierCooldownSec") {
+          return;
+        }
+        if (k === "kinetics" && obj.kinetics && typeof obj.kinetics === "object") {
+          clone.kinetics = {
+            latchTimeWallOk: obj.kinetics.latchTimeWallOk,
+            latchFreshPicOk: obj.kinetics.latchFreshPicOk,
+            latchDeepSeekReady: obj.kinetics.latchDeepSeekReady,
+          };
+          return;
+        }
+        clone[k] = obj[k];
+      });
+      return JSON.stringify(clone);
+    } catch (e) {
+      return "";
+    }
+  }
+
   window.renderState = function (incoming) {
     try {
       var parsed = typeof incoming === "string" ? JSON.parse(incoming) : incoming;
@@ -2574,16 +2870,17 @@
         isCompilingDs = false;
         var activeEl = document.activeElement;
         var isTyping = activeEl && (activeEl.tagName === "INPUT" || activeEl.tagName === "TEXTAREA" || activeEl.tagName === "SELECT");
-        var rawDigest = typeof incoming === "string" ? incoming : JSON.stringify(parsed);
+        var structDigest = buildStructuralDigest(parsed) || (typeof incoming === "string" ? incoming : JSON.stringify(parsed));
         lastState = parsed;
         if (isTyping || isSheetOpen()) {
           pendingRenderAfterInput = true;
           return;
         }
-        if (rawDigest === lastRenderedDigest) {
+        if (structDigest === lastRenderedDigest) {
+          stepLocalKinetics1s();
           return;
         }
-        lastRenderedDigest = rawDigest;
+        lastRenderedDigest = structDigest;
         render();
       }
     } catch (err) {

@@ -102,8 +102,15 @@ class QuizGateActivity : Activity() {
         renderCurrentState()
     }
 
+    override fun onStart() {
+        super.onStart()
+        io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorA11yService.verificationOrQuizShowing = true
+        io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorA11yService.ownUiResumed = true
+    }
+
     override fun onResume() {
         super.onResume()
+        io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorA11yService.verificationOrQuizShowing = true
         io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorA11yService.ownUiResumed = true
         if (currentQ == null) renderCurrentState()
     }
@@ -111,6 +118,11 @@ class QuizGateActivity : Activity() {
     override fun onPause() {
         io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorA11yService.ownUiResumed = false
         super.onPause()
+    }
+
+    override fun onStop() {
+        io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorA11yService.verificationOrQuizShowing = false
+        super.onStop()
     }
 
     override fun onDestroy() {

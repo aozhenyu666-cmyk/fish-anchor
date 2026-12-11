@@ -35,19 +35,20 @@
     journal: { energyScore: 3, summaryLine: '', tomorrowFirst10s: '' },
     pendingHarvest: { hasAny: false, hasCompiled: false, summary: '' },
     moduleKinds: [
-      { code: 'wheel_ignite', label: '转动时之轮' },
-      { code: 'lego_queue_edit', label: '积木排班直编' },
-      { code: 'horizon_edit', label: '周日规划直编' },
-      { code: 'verify_result_check', label: '验收结果与三锁' },
-      { code: 'four_bucket_result', label: '四栏实测结果' },
-      { code: 'day_journal_result', label: '复盘与精力打分' },
-      { code: 'gemini_harvest_exec', label: '外脑收割直执' },
-      { code: 'gemini_plan_cobuild', label: '强制共建计划' },
-      { code: 'spaced_recall_audit', label: '2h回马枪复核' },
-      { code: 'one_thought_harvest', label: '碎碎念与72h' },
-      { code: 'one_quiz_spark', label: '一题破冰' },
-      { code: 'gemini_live_bridge', label: 'Live 伴航点火' },
-      { code: 'low_resistance_reset', label: '10s 止损断点' },
+      { code: 'wheel_ignite', label: '转动时之轮', group: 'ignite' },
+      { code: 'cognitive_warmup', label: '思维热身推演', group: 'mind' },
+      { code: 'lego_queue_edit', label: '积木排班直编', group: 'plan' },
+      { code: 'horizon_edit', label: '周日规划直编', group: 'plan' },
+      { code: 'verify_result_check', label: '验收结果与三锁', group: 'audit' },
+      { code: 'four_bucket_result', label: '四栏实测结果', group: 'audit' },
+      { code: 'day_journal_result', label: '复盘与精力打分', group: 'audit' },
+      { code: 'gemini_harvest_exec', label: '外脑收割直执', group: 'plan' },
+      { code: 'gemini_plan_cobuild', label: '强制共建计划', group: 'plan' },
+      { code: 'spaced_recall_audit', label: '2h回马枪复核', group: 'mind' },
+      { code: 'one_thought_harvest', label: '碎碎念与72h', group: 'mind' },
+      { code: 'one_quiz_spark', label: '一题破冰', group: 'mind' },
+      { code: 'gemini_live_bridge', label: 'Live 伴航点火', group: 'ignite' },
+      { code: 'low_resistance_reset', label: '10s 止损断点', group: 'ignite' },
     ],
   };
 
@@ -60,6 +61,13 @@
   var selectedEnergy = 3;
   var pendingSwitchAction = null;
   var toastTimer = 0;
+  var toolDrawerOpen = false;
+  var briefingPlaying = false;
+  var warmupChosenIdx = -1;
+  var warmupLastResult = null;
+  var lastRenderedCardSig = '';
+  var lastAppsSig = '';
+  var lastDrawerSig = '';
 
   // Pause 5-tap progressive resistance state
   var pauseTimer = 0;
@@ -221,27 +229,56 @@
     animRaf = window.requestAnimationFrame(step);
   }
 
-  function renderModuleStrip(activeKind) {
-    var strip = document.getElementById('moduleStrip');
-    if (!strip) return;
-    strip.innerHTML = '';
-    (state.moduleKinds || []).forEach(function (mk) {
-      var btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'mod-chip' + (mk.code === activeKind ? ' active' : '');
-      btn.textContent = mk.label;
-      btn.onclick = function () {
-        if (bridge() && bridge().selectCardKind) {
-          bridge().selectCardKind(mk.code);
-        } else {
-          state.card.kind = mk.code;
-          state.card.badge = mk.label;
-          renderDom();
-        }
-      };
-      strip.appendChild(btn);
+  function renderToolDrawer(activeKind) {
+    var panel = document.getElementById('toolDrawerPanel');
+    var btn = document.getElementById('toolsDrawerBtn');
+    if (btn) btn.textContent = toolDrawerOpen ? '收起工具 ▴' : '全部工具 ▾';
+    if (!panel) return;
+    if (!toolDrawerOpen) {
+      panel.classList.add('hidden');
+      return;
+    }
+    panel.classList.remove('hidden');
+    var sig = activeKind + '|' + (state.moduleKinds || []).length;
+    if (sig === lastDrawerSig && panel.innerHTML) return;
+    lastDrawerSig = sig;
+    var groups = [
+      { key: 'ignite', label: '起手点火 · 回到桌面前' },
+      { key: 'mind', label: '思维热身 · 错题与念头' },
+      { key: 'plan', label: '规划排班 · 积木与外脑' },
+      { key: 'audit', label: '验收审计 · 账本与复盘' },
+    ];
+    var list = state.moduleKinds || [];
+    var parts = [];
+    groups.forEach(function (g) {
+      var items = list.filter(function (m) { return (m.group || 'ignite') === g.key; });
+      if (!items.length) return;
+      parts.push('<div><div class="tool-group-title">' + escapeHtml(g.label) + '</div><div class="tool-tile-grid">');
+      items.forEach(function (mk) {
+        parts.push('<button type="button" class="tool-tile-btn' + (mk.code === activeKind ? ' active' : '') + '" onclick="onPickDrawerCard(\'' + escapeHtml(mk.code) + '\')">' + escapeHtml(mk.label) + '</button>');
+      });
+      parts.push('</div></div>');
     });
+    panel.innerHTML = parts.join('');
   }
+
+  window.onToggleToolDrawer = function () {
+    toolDrawerOpen = !toolDrawerOpen;
+    lastDrawerSig = '';
+    renderToolDrawer((state.card && state.card.kind) || '');
+  };
+
+  window.onPickDrawerCard = function (code) {
+    toolDrawerOpen = false;
+    lastDrawerSig = '';
+    renderToolDrawer(code);
+    if (bridge() && bridge().selectCardKind) {
+      bridge().selectCardKind(code);
+    } else {
+      state.card.kind = code;
+      renderDom();
+    }
+  };
 
   function renderModuleCustomBody(card) {
     var box = document.getElementById('moduleCustomBody');
@@ -348,6 +385,31 @@
       return;
     }
 
+    if (kind === 'cognitive_warmup') {
+      box.classList.remove('hidden');
+      var choices = Array.isArray(card.quizChoices) ? card.quizChoices : [];
+      var h = [];
+      choices.forEach(function (ch, idx) {
+        var cls = 'quiz-choice';
+        if (warmupLastResult && warmupLastResult.accepted) {
+          if (idx === card.quizCorrectIndex) cls += ' correct';
+          else if (idx === warmupChosenIdx) cls += ' wrong';
+        } else if (idx === warmupChosenIdx) {
+          cls += ' correct';
+        }
+        h.push('<button type="button" class="' + cls + '" onclick="onPickWarmupChoice(' + idx + ')">' + String.fromCharCode(65 + idx) + '. ' + escapeHtml(ch) + '</button>');
+      });
+      h.push('<input id="warmupReasonIn" class="thought-input" type="text" maxlength="120" placeholder="' + escapeHtml(card.quizPrompt || '写1句因果依据（支持豆包语音，≥6字）') + '" />');
+      if (warmupLastResult && warmupLastResult.accepted) {
+        h.push('<div class="warmup-breakdown"><strong>' + escapeHtml(warmupLastResult.feedbackHeadline || '') + '</strong><br/>' + escapeHtml(warmupLastResult.breakdownText || '') + '</div>');
+        if (warmupLastResult.geminiFollowUpBrief) {
+          h.push('<button type="button" class="mini-pill-btn primary" style="padding:9px 12px;" onclick="onSendWarmupGemini()">发给 @BrainOS Gemini 乒乓追问 1 轮</button>');
+        }
+      }
+      box.innerHTML = h.join('');
+      return;
+    }
+
     box.classList.add('hidden');
     box.innerHTML = '';
   }
@@ -413,15 +475,19 @@
     var stallTitle = document.getElementById('stallTitle');
     var stallReason = document.getElementById('stallReason');
     if (stallBanner && stallTitle && stallReason) {
-      var stSec = state.popupStallSec || 0;
-      if (stSec >= 45 && state.microBlockRemainingSec <= 0) {
+      var tier = state.stallTier || 0;
+      if (tier >= 1 && state.microBlockRemainingSec <= 0) {
         stallBanner.classList.remove('hidden');
-        stallTitle.textContent = stSec >= 90
-          ? ('已卡死静止 ' + stSec + ' 秒 · 震动催办激活')
-          : ('弹窗静止 ' + stSec + ' 秒 · 声学桥呼唤外脑介入');
-        stallReason.textContent = stSec >= 90
-          ? '立刻点下方「10m 起手 / 一键生成 3 块计划」，或贴一下桌面 NFC 打卡消除静音僵持！'
-          : '若 Gemini Live 在线且未插耳机，语锚已语音播报请外脑点名叫醒你。';
+        if (tier >= 3) {
+          stallTitle.textContent = '僵持超 120 秒 · 声震扣款 -2m 并锁热身卡';
+          stallReason.textContent = '先选 1 题思维热身或 1 块具体积木，不要原地干瞪眼！';
+        } else if (tier === 2) {
+          stallTitle.textContent = '静止满 60 秒 · 强震+语音点名干预';
+          stallReason.textContent = state.headsetConnected ? '已通过耳机语音呼唤你破冰。' : '若 Gemini Live 在线且未插耳机，语锚已语音播报拉回。';
+        } else {
+          stallTitle.textContent = '静止满 30 秒 · 轻震破呆提醒';
+          stallReason.textContent = '别泛想大计划：直接选下面 1 块 10 分钟微动作开转。';
+        }
       } else {
         stallBanner.classList.add('hidden');
       }
@@ -453,93 +519,117 @@
     }
 
     var card = state.card || {};
-    renderModuleStrip(card.kind || '');
+    renderToolDrawer(card.kind || '');
 
-    var badgeEl = document.getElementById('cardBadge');
-    var titleEl = document.getElementById('cardTitle');
-    var subEl = document.getElementById('cardSubtitle');
-    var btnEl = document.getElementById('primaryActionBtn');
-    if (badgeEl) {
-      badgeEl.textContent = card.badge || '随机聚焦';
-      badgeEl.style.background = card.colorHex || '#2F5AF6';
-    }
-    if (titleEl) titleEl.textContent = card.title || '';
-    if (subEl) {
-      subEl.textContent = card.subtitle || '';
-      if (card.kind === 'one_quiz_spark' || card.kind === 'spaced_recall_audit') subEl.classList.add('quiz-scroll');
-      else subEl.classList.remove('quiz-scroll');
-    }
-    if (btnEl) btnEl.textContent = card.primaryActionLabel || ('转动开跑 ' + state.selectedMinutes + 'm');
+    var cardSig = [
+      card.kind || '',
+      card.title || '',
+      card.subtitle || '',
+      (card.quizChoices || []).join('|'),
+      (state.openSlices || []).map(function (x) { return x.id + ':' + x.title; }).join(','),
+      (state.realTasks || []).length,
+      JSON.stringify(state.latches || {}),
+      JSON.stringify(state.fourBuckets || {}),
+      (state.horizonEdit && state.horizonEdit.weekOneThing) || '',
+      (state.journal && state.journal.summaryLine) || '',
+      (state.pendingHarvest && state.pendingHarvest.summary) || '',
+    ].join('::');
 
-    var quizBox = document.getElementById('quizBox');
-    if (quizBox) {
-      var isQuizCard = card.kind === 'one_quiz_spark' || card.kind === 'spaced_recall_audit';
-      if (isQuizCard && Array.isArray(card.quizChoices) && card.quizChoices.length > 0) {
-        quizBox.classList.remove('hidden');
-        quizBox.innerHTML = '';
-        card.quizChoices.forEach(function (choice, idx) {
-          var b = document.createElement('button');
-          b.type = 'button';
-          b.className = 'quiz-choice';
-          b.textContent = String.fromCharCode(65 + idx) + '. ' + choice;
-          b.onclick = function () {
-            var ok = idx === card.quizCorrectIndex;
-            b.className = 'quiz-choice ' + (ok ? 'correct' : 'wrong');
-            if (card.kind === 'spaced_recall_audit') {
-              if (bridge() && bridge().recordSpacedRecallAnswer) {
-                bridge().recordSpacedRecallAnswer(state.dueSpacedRecallId || '', ok);
-              }
-              if (ok) {
-                quizSolved = true;
-                showToast('2h 回马枪复核过关！+2m 余额');
-              } else {
-                showToast(card.quizExplain ? '已记错待复考 · ' + card.quizExplain : '未答出：30 分钟后再次复核');
-              }
-            } else {
-              if (ok) {
-                quizSolved = true;
-                showToast('答对了！点下方按钮直接开转 ' + state.selectedMinutes + 'm');
-              } else {
-                showToast(card.quizExplain ? '解析：' + card.quizExplain : '再看一眼题目选项~');
-              }
-              if (bridge() && bridge().recordQuizAnswer) {
-                bridge().recordQuizAnswer(ok);
-              }
-            }
-          };
-          quizBox.appendChild(b);
-        });
-      } else {
-        quizBox.classList.add('hidden');
+    if (cardSig !== lastRenderedCardSig) {
+      lastRenderedCardSig = cardSig;
+      var badgeEl = document.getElementById('cardBadge');
+      var titleEl = document.getElementById('cardTitle');
+      var subEl = document.getElementById('cardSubtitle');
+      var btnEl = document.getElementById('primaryActionBtn');
+      if (badgeEl) {
+        badgeEl.textContent = card.badge || '随机聚焦';
+        badgeEl.style.background = card.colorHex || '#2F5AF6';
       }
-    }
+      if (titleEl) titleEl.textContent = card.title || '';
+      if (subEl) {
+        subEl.textContent = card.subtitle || '';
+        if (card.kind === 'one_quiz_spark' || card.kind === 'spaced_recall_audit' || card.kind === 'cognitive_warmup') {
+          subEl.classList.add('quiz-scroll');
+        } else {
+          subEl.classList.remove('quiz-scroll');
+        }
+      }
+      if (btnEl) btnEl.textContent = card.primaryActionLabel || ('转动开跑 ' + state.selectedMinutes + 'm');
 
-    var thoughtBox = document.getElementById('thoughtBox');
-    if (thoughtBox && !typingInInput) {
-      if (card.kind === 'one_thought_harvest') thoughtBox.classList.remove('hidden');
-      else thoughtBox.classList.add('hidden');
-    }
+      var quizBox = document.getElementById('quizBox');
+      if (quizBox) {
+        var isQuizCard = card.kind === 'one_quiz_spark' || card.kind === 'spaced_recall_audit';
+        if (isQuizCard && Array.isArray(card.quizChoices) && card.quizChoices.length > 0) {
+          quizBox.classList.remove('hidden');
+          quizBox.innerHTML = '';
+          card.quizChoices.forEach(function (choice, idx) {
+            var b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'quiz-choice';
+            b.textContent = String.fromCharCode(65 + idx) + '. ' + choice;
+            b.onclick = function () {
+              var ok = idx === card.quizCorrectIndex;
+              b.className = 'quiz-choice ' + (ok ? 'correct' : 'wrong');
+              if (card.kind === 'spaced_recall_audit') {
+                if (bridge() && bridge().recordSpacedRecallAnswer) {
+                  bridge().recordSpacedRecallAnswer(state.dueSpacedRecallId || '', ok);
+                }
+                if (ok) {
+                  quizSolved = true;
+                  showToast('2h 回马枪复核过关！+2m 余额');
+                } else {
+                  showToast(card.quizExplain ? '已记错待复考 · ' + card.quizExplain : '未答出：30 分钟后再次复核');
+                }
+              } else {
+                if (ok) {
+                  quizSolved = true;
+                  showToast('答对了！点下方按钮直接开转 ' + state.selectedMinutes + 'm');
+                } else {
+                  showToast(card.quizExplain ? '解析：' + card.quizExplain : '再看一眼题目选项~');
+                }
+                if (bridge() && bridge().recordQuizAnswer) {
+                  bridge().recordQuizAnswer(ok);
+                }
+              }
+            };
+            quizBox.appendChild(b);
+          });
+        } else {
+          quizBox.classList.add('hidden');
+        }
+      }
 
-    renderModuleCustomBody(card);
+      var thoughtBox = document.getElementById('thoughtBox');
+      if (thoughtBox && !typingInInput) {
+        if (card.kind === 'one_thought_harvest') thoughtBox.classList.remove('hidden');
+        else thoughtBox.classList.add('hidden');
+      }
+
+      renderModuleCustomBody(card);
+    }
 
     var bankStat = document.getElementById('bankStatText');
     if (bankStat) {
       bankStat.textContent = '放风 ' + (state.breakBankMin || 0) + 'm · 今日 ' + (state.todayCompletedSlices || 0) + '/' + (state.dailyTargetSlots || 25) + ' 槽';
     }
 
-    var grid = document.getElementById('safeAppGrid');
-    if (grid) {
-      grid.innerHTML = '';
-      (state.safeApps || []).forEach(function (item) {
-        var tile = document.createElement('button');
-        tile.type = 'button';
-        tile.className = 'app-tile';
-        tile.innerHTML = '<span class="app-tile-name">' + escapeHtml(item.label) + '</span><span class="app-tile-tag">' + escapeHtml(item.tag || '直通') + '</span>';
-        tile.onclick = function () {
-          if (bridge() && bridge().launchSafeApp) bridge().launchSafeApp(item.pkg || '');
-        };
-        grid.appendChild(tile);
-      });
+    var appsSig = (state.safeApps || []).map(function (x) { return (x.pkg || '') + ':' + (x.label || ''); }).join('|');
+    if (appsSig !== lastAppsSig) {
+      lastAppsSig = appsSig;
+      var grid = document.getElementById('safeAppGrid');
+      if (grid) {
+        grid.innerHTML = '';
+        (state.safeApps || []).forEach(function (item) {
+          var tile = document.createElement('button');
+          tile.type = 'button';
+          tile.className = 'app-tile';
+          tile.innerHTML = '<span class="app-tile-name">' + escapeHtml(item.label) + '</span><span class="app-tile-tag">' + escapeHtml(item.tag || '直通') + '</span>';
+          tile.onclick = function () {
+            if (bridge() && bridge().launchSafeApp) bridge().launchSafeApp(item.pkg || '');
+          };
+          grid.appendChild(tile);
+        });
+      }
     }
 
     scheduleDraw();
@@ -729,8 +819,47 @@
     showToast(res.reason || '已生成降阶方案');
   };
 
+  window.onToggleHeadsetBriefing = function () {
+    var btn = document.getElementById('headsetBriefBtn');
+    if (briefingPlaying) {
+      briefingPlaying = false;
+      if (btn) btn.textContent = '耳机复盘';
+      if (bridge() && bridge().stopHeadsetBriefing) bridge().stopHeadsetBriefing();
+    } else {
+      briefingPlaying = true;
+      if (btn) btn.textContent = '静音停止';
+      if (bridge() && bridge().playHeadsetBriefing) bridge().playHeadsetBriefing();
+    }
+  };
+
+  window.onPickWarmupChoice = function (idx) {
+    warmupChosenIdx = idx;
+    lastRenderedCardSig = '';
+    renderDom();
+  };
+
+  window.onWarmupResult = function (res) {
+    warmupLastResult = res;
+    if (res && !res.accepted) {
+      showToast(res.feedbackHeadline || '请补全推演依据');
+    } else if (res && res.accepted) {
+      showToast(res.feedbackHeadline || '热身推演过关');
+    }
+    lastRenderedCardSig = '';
+    renderDom();
+  };
+
+  window.onSendWarmupGemini = function () {
+    if (warmupLastResult && warmupLastResult.geminiFollowUpBrief && bridge() && bridge().sendWarmupToGemini) {
+      bridge().sendWarmupToGemini(warmupLastResult.geminiFollowUpBrief);
+    }
+  };
+
   window.onShuffleSpotlight = function () {
     quizSolved = false;
+    warmupChosenIdx = -1;
+    warmupLastResult = null;
+    lastRenderedCardSig = '';
     if (bridge() && bridge().shuffleCard) {
       bridge().shuffleCard();
     }
@@ -738,6 +867,14 @@
 
   window.onPrimaryCardAction = function () {
     var kind = (state.card && state.card.kind) || 'wheel_ignite';
+    if (kind === 'cognitive_warmup') {
+      var wIn = document.getElementById('warmupReasonIn');
+      var rText = wIn ? String(wIn.value || '').trim() : '';
+      if (bridge() && bridge().submitWarmupCase) {
+        bridge().submitWarmupCase(warmupChosenIdx, rText);
+      }
+      return;
+    }
     var thoughtInput = document.getElementById('thoughtInput');
     var noteText = thoughtInput ? String(thoughtInput.value || '').trim() : '';
     if (kind === 'one_thought_harvest' && noteText.length < 4) {

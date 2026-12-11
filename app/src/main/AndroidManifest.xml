@@ -131,6 +131,7 @@
         <activity
             android:name=".ui.VerificationSubmitActivity"
             android:exported="false"
+            android:launchMode="singleTop"
             android:windowSoftInputMode="adjustResize" />
 
         <activity

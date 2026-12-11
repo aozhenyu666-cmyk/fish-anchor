@@ -72,6 +72,7 @@ class AnchorA11yService : AccessibilityService() {
     @Volatile private var desktopEnteredWallMs: Long = 0L
     @Volatile private var lastFrictionShownPkg: String = ""
     @Volatile private var lastFrictionShownAtMs: Long = 0L
+    @Volatile private var lastWinChangedScanMs: Long = 0L
 
     private val arbiterWatchdog = object : Runnable {
         override fun run() {
@@ -142,30 +143,32 @@ class AnchorA11yService : AccessibilityService() {
         val pkg = event?.packageName?.toString()?.trim().orEmpty()
         val evtType = event?.eventType ?: 0
 
-        // Fast-drop non-Gemini/SystemUI TYPE_WINDOW_CONTENT_CHANGED (and TYPE_WINDOWS_CHANGED during IME lock) to kill lag
+        // V22.2 Ultra-fast U0 short-circuit: never scan signals, overlay, or binder IPC while user is typing in own screens
+        if (ownUiResumed || sanctuaryResumed || verificationOrQuizShowing || pkg == app.packageName) {
+            if (WindowOverlayGuard.isGuardLockShowing()) {
+                WindowOverlayGuard.dismissGuardLockOverlays()
+            }
+            return
+        }
+
+        // Fast-drop non-Gemini/SystemUI TYPE_WINDOW_CONTENT_CHANGED (and throttled TYPE_WINDOWS_CHANGED) to kill IME lag
         if (evtType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED &&
             pkg !in ProtectedAppPolicy.GEMINI_PACKAGES &&
             pkg != "com.android.systemui"
         ) {
             return
         }
-        if (evtType == AccessibilityEvent.TYPE_WINDOWS_CHANGED &&
-            pkg !in ProtectedAppPolicy.GEMINI_PACKAGES &&
-            WindowOverlayGuard.isGuardLockShowing()
-        ) {
-            return
+        val nowWall = System.currentTimeMillis()
+        if (evtType == AccessibilityEvent.TYPE_WINDOWS_CHANGED && pkg !in ProtectedAppPolicy.GEMINI_PACKAGES) {
+            if (WindowOverlayGuard.isGuardLockShowing()) return
+            if (nowWall - lastWinChangedScanMs < 350L) return
+            lastWinChangedScanMs = nowWall
         }
 
-        val nowWall = System.currentTimeMillis()
         EntertainmentFreezeController.checkAndEnforceOverdueRefreeze(app)
         refreshDynamicImesIfNeeded(app, force = false)
 
-        // Never let our own overlays overwrite latestFrontPackage when own Activity isn't resumed
-        if (pkg == app.packageName && !ownUiResumed && !sanctuaryResumed) {
-            return
-        }
-
-        // Ignore IME & SystemUI transient windows completely so they never spoof foreground or kill lock overlays
+        // Ignore IME & SystemUI transient windows completely so they never spoof foreground or freeze typing
         val winType = runCatching { event?.source?.window?.type }.getOrNull()
         val isHardwareTransientWindow = winType == AccessibilityWindowInfo.TYPE_INPUT_METHOD ||
             winType == AccessibilityWindowInfo.TYPE_SYSTEM ||
@@ -176,6 +179,9 @@ class AnchorA11yService : AccessibilityService() {
             pkg == "android" ||
             isDynamicImePackage(pkg) ||
             pkg in detectedOrganPackages
+        if (isHardwareTransientWindow || isDynamicImePackage(pkg)) {
+            return
+        }
 
         if (!isHardwareTransientWindow && !isTransientPkg &&
             (evtType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || evtType == AccessibilityEvent.TYPE_WINDOWS_CHANGED)
@@ -221,9 +227,15 @@ class AnchorA11yService : AccessibilityService() {
     }
 
     private fun evaluateAndEnforce(app: Context, nowWall: Long, fromWatchdog: Boolean) {
+        if (ownUiResumed || sanctuaryResumed || verificationOrQuizShowing) {
+            if (WindowOverlayGuard.isGuardLockShowing()) {
+                WindowOverlayGuard.dismissGuardLockOverlays()
+            }
+            return
+        }
         val front = latestFrontPackage ?: resolveTrueForegroundPackage(app) ?: return
 
-        if (!ownUiResumed && !fromWatchdog && (nowWall - lastArbiterEvalMs) < 220L && WindowOverlayGuard.isGuardLockShowing()) {
+        if (!fromWatchdog && (nowWall - lastArbiterEvalMs) < 220L && WindowOverlayGuard.isGuardLockShowing()) {
             return
         }
         lastArbiterEvalMs = nowWall
@@ -380,7 +392,7 @@ class AnchorA11yService : AccessibilityService() {
                 ownAppPackage = app.packageName,
                 ownUiResumed = ownUiResumed,
                 sanctuaryResumed = sanctuaryResumed || io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.isShowing,
-                verificationOrQuizShowing = false,
+                verificationOrQuizShowing = verificationOrQuizShowing,
                 isImePackage = isDynamicImePackage(front),
                 isSystemEssential = isSystemCoreOrPhone,
                 isHomeLauncher = isHomeLauncherNow,
@@ -1350,6 +1362,7 @@ class AnchorA11yService : AccessibilityService() {
         @Volatile var instance: AnchorA11yService? = null
         @Volatile var ownUiResumed: Boolean = false
         @Volatile var sanctuaryResumed: Boolean = false
+        @Volatile var verificationOrQuizShowing: Boolean = false
         @Volatile var latestFrontPackage: String? = null
         @Volatile var latestShareChipActive: Boolean = false
         @Volatile var latestGeminiFloatingLive: Boolean = false

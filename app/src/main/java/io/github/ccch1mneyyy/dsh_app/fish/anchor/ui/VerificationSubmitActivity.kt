@@ -40,6 +40,8 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LedgerCategory
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LedgerEntryType
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.OneBoxVerificationInput
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PorcelainTokens
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryEnforcementMode
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.StrictEnforcementEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.VerificationUpgradeEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.VerifyTaskTemplate
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.VisualProofQualityResult
@@ -54,10 +56,12 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.MicroBlockService
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.ScreenshotHandoffHelper
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.UsageStatsCollector
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoApiAgent
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoVoiceSpeaker
 import java.io.ByteArrayOutputStream
 import java.security.MessageDigest
 import java.util.Calendar
 import java.util.TimeZone
+import java.util.concurrent.Executors
 
 /**
  * V19.1 Porcelain Hard Verification Desk:
@@ -85,6 +89,10 @@ class VerificationSubmitActivity : Activity() {
     private var dsRejectCount: Int = 0
     private var geminiVerifiedReceipt: GeminiReceiptValidationResult? = null
     private var submittingAsync: Boolean = false
+    private var pickingImageAsync: Boolean = false
+    private val bgExec = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "YumaoVerifyBg").apply { isDaemon = true }
+    }
     private val starViews = ArrayList<Pair<String, TextView>>()
 
     private lateinit var latch1Tv: TextView
@@ -96,6 +104,7 @@ class VerificationSubmitActivity : Activity() {
     private lateinit var previewIv: ImageView
     private lateinit var picInfoTv: TextView
     private lateinit var feedbackTv: TextView
+    private lateinit var honestStopBtn: View
     private lateinit var stampBadge: TextView
     private val catViews = ArrayList<Pair<LedgerCategory, TextView>>()
 
@@ -128,7 +137,7 @@ class VerificationSubmitActivity : Activity() {
             setPadding(0, 0, 0, dp(12))
         }
         topBar.addView(
-            ClaudeTheme.makeGhostChip(this, false, "返回") { finish() },
+            ClaudeTheme.makeGhostChip(this, false, "返回") { handleBackAttempt() },
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 marginEnd = dp(10)
             },
@@ -416,6 +425,7 @@ class VerificationSubmitActivity : Activity() {
             ClaudeTheme.makeStoneButton(this, false, "抓近20m截图").apply {
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
                 setOnClickListener {
+                    if (pickingImageAsync) return@setOnClickListener
                     if (!ScreenshotHandoffHelper.hasImageReadPermission(this@VerificationSubmitActivity)) {
                         val perm = if (android.os.Build.VERSION.SDK_INT >= 33) {
                             android.Manifest.permission.READ_MEDIA_IMAGES
@@ -426,36 +436,49 @@ class VerificationSubmitActivity : Activity() {
                         Toast.makeText(this@VerificationSubmitActivity, "请先授予相册读取权限，或点左侧页内直拍", Toast.LENGTH_LONG).show()
                         return@setOnClickListener
                     }
-                    val fresh = ScreenshotHandoffHelper.queryLatestFreshImage(this@VerificationSubmitActivity)
-                    if (fresh == null) {
-                        Toast.makeText(this@VerificationSubmitActivity, "近 20 分钟内未发现新截图", Toast.LENGTH_SHORT).show()
-                        return@setOnClickListener
-                    }
-                    pickedUri = fresh.uri
-                    pickedSha256 = fresh.sha256
-                    pickedAHash = fresh.aHash
-                    pickedModifiedWallMs = fresh.modifiedWallMs
-                    pickedVisualQuality = fresh.visualQuality
-                    runCatching {
-                        contentResolver.openInputStream(fresh.uri)?.use { stream ->
-                            BitmapFactory.decodeStream(stream, null, BitmapFactory.Options().apply { inSampleSize = 4 })
+                    pickingImageAsync = true
+                    picInfoTv.text = "正在后台校验最近 20m 截图纹理…"
+                    picInfoTv.setTextColor(ClaudeTheme.inkMuted(false))
+                    bgExec.execute {
+                        val fresh = ScreenshotHandoffHelper.queryLatestFreshImage(this@VerificationSubmitActivity)
+                        val bmp = fresh?.let {
+                            runCatching {
+                                contentResolver.openInputStream(it.uri)?.use { stream ->
+                                    BitmapFactory.decodeStream(stream, null, BitmapFactory.Options().apply { inSampleSize = 4 })
+                                }
+                            }.getOrNull()
                         }
-                    }.getOrNull()?.let { bmp ->
-                        previewIv.setImageBitmap(bmp)
-                        previewIv.visibility = View.VISIBLE
+                        mainHandler.post {
+                            pickingImageAsync = false
+                            if (isDestroyed || isFinishing) return@post
+                            if (fresh == null) {
+                                picInfoTv.text = "近 20 分钟内未发现新截图"
+                                Toast.makeText(this@VerificationSubmitActivity, "近 20 分钟内未发现新截图", Toast.LENGTH_SHORT).show()
+                                return@post
+                            }
+                            pickedUri = fresh.uri
+                            pickedSha256 = fresh.sha256
+                            pickedAHash = fresh.aHash
+                            pickedModifiedWallMs = fresh.modifiedWallMs
+                            pickedVisualQuality = fresh.visualQuality
+                            if (bmp != null) {
+                                previewIv.setImageBitmap(bmp)
+                                previewIv.visibility = View.VISIBLE
+                            }
+                            auditCol.visibility = View.GONE
+                            val vq = fresh.visualQuality
+                            if (vq != null && !vq.usable) {
+                                picInfoTv.text = "纹理拦截：${vq.rejectReason}"
+                                picInfoTv.setTextColor(ClaudeTheme.vermilion())
+                            } else {
+                                val tag = vq?.qualityLabel ?: fresh.aHash.take(8)
+                                picInfoTv.text = "已抓最新图：${fresh.displayName} (${fresh.sizeKb}KB · $tag)"
+                                picInfoTv.setTextColor(ClaudeTheme.signalAccent())
+                            }
+                            refreshTriLatches()
+                            feedbackTv.visibility = View.GONE
+                        }
                     }
-                    auditCol.visibility = View.GONE
-                    val vq = fresh.visualQuality
-                    if (vq != null && !vq.usable) {
-                        picInfoTv.text = "纹理拦截：${vq.rejectReason}"
-                        picInfoTv.setTextColor(ClaudeTheme.vermilion())
-                    } else {
-                        val tag = vq?.qualityLabel ?: fresh.aHash.take(8)
-                        picInfoTv.text = "已抓最新图：${fresh.displayName} (${fresh.sizeKb}KB · $tag)"
-                        picInfoTv.setTextColor(ClaudeTheme.signalAccent())
-                    }
-                    refreshTriLatches()
-                    feedbackTv.visibility = View.GONE
                 }
             },
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(5) },
@@ -464,6 +487,7 @@ class VerificationSubmitActivity : Activity() {
             ClaudeTheme.makeStoneButton(this, false, "相册选图").apply {
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
                 setOnClickListener {
+                    YumaoPrefs.armConnectingProtectWindow(this@VerificationSubmitActivity, 45)
                     val pick = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                         addCategory(Intent.CATEGORY_OPENABLE)
                         type = "image/*"
@@ -575,6 +599,7 @@ class VerificationSubmitActivity : Activity() {
             ClaudeTheme.makeStoneButton(this, false, "@BrainOS 拍图远程审").apply {
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
                 setOnClickListener {
+                    YumaoPrefs.armConnectingProtectWindow(this@VerificationSubmitActivity, 60)
                     val focusAnchor = intent.getStringExtra(EXTRA_PREFILL_NOTE).orEmpty()
                         .ifBlank { YumaoPrefs.pinnedFocusAnchor12(this@VerificationSubmitActivity) }
                         .ifBlank { "10m硬核聚焦" }
@@ -610,6 +635,21 @@ class VerificationSubmitActivity : Activity() {
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
         )
         card.addView(geminiRow)
+
+        val needHonest = YumaoPrefs.consecutiveVerifyFailCount(this) >= 2 ||
+            (YumaoPrefs.pendingVerifyRequired(this) && YumaoPrefs.sanctuaryMode(this) == SanctuaryEnforcementMode.STRICT_PORTAL)
+        honestStopBtn = ClaudeTheme.makeGhostChip(this, false, "诚实止损归档（0奖励 · 记红账并重开 10m）") {
+            performHonestStopAndRestart()
+        }.apply {
+            visibility = if (needHonest) View.VISIBLE else View.GONE
+        }
+        card.addView(
+            honestStopBtn,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                topMargin = dp(8)
+            },
+        )
 
         root.addView(card)
         scroll.addView(root)
@@ -757,8 +797,15 @@ class VerificationSubmitActivity : Activity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        AnchorA11yService.verificationOrQuizShowing = true
+        AnchorA11yService.ownUiResumed = true
+    }
+
     override fun onResume() {
         super.onResume()
+        AnchorA11yService.verificationOrQuizShowing = true
         AnchorA11yService.ownUiResumed = true
         WindowOverlayGuard.dismissCapsule()
         WindowOverlayGuard.dismissInterceptOverlays()
@@ -773,45 +820,129 @@ class VerificationSubmitActivity : Activity() {
         super.onPause()
     }
 
+    override fun onStop() {
+        AnchorA11yService.verificationOrQuizShowing = false
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        AnchorA11yService.verificationOrQuizShowing = false
+        mainHandler.removeCallbacksAndMessages(null)
+        bgExec.shutdownNow()
+        super.onDestroy()
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        if (!handleBackAttempt()) return
+        super.onBackPressed()
+    }
+
+    private fun handleBackAttempt(): Boolean {
+        val strict = YumaoPrefs.sanctuaryMode(this) == SanctuaryEnforcementMode.STRICT_PORTAL
+        if (strict && YumaoPrefs.pendingVerifyRequired(this)) {
+            YumaoVoiceSpeaker.triggerAlertFeedback(this, longArrayOf(0L, 140L, 70L, 140L), toneLevel = 1)
+            honestStopBtn.visibility = View.VISIBLE
+            feedbackTv.visibility = View.VISIBLE
+            feedbackTv.setTextColor(ClaudeTheme.vermilion())
+            feedbackTv.text = "严格模式待核销：不可直接划走！请完成硬验收，或点底部「诚实止损归档」。"
+            Toast.makeText(this, "严格模式待核销：请交图/核销回执，或诚实止损", Toast.LENGTH_LONG).show()
+            return false
+        }
+        finish()
+        return true
+    }
+
+    private fun performHonestStopAndRestart() {
+        val now = System.currentTimeMillis()
+        val db = YumaoDb.get(this)
+        val curAnchor = YumaoPrefs.pinnedFocusAnchor12(this).ifBlank { "降阶 10m 起手" }
+        db.logDispatchEvent(
+            channel = "one_box_verify_10m",
+            target = "诚实止损归档 · ${curAnchor.take(18)}",
+            outcome = DispatchOutcome.PENALIZED,
+            durationSec = 0,
+            bankDeltaMin = 0,
+            verdictText = "放弃本轮空白核销（0 奖励）并切回 10m 重启",
+            nowWallMs = now,
+        )
+        YumaoPrefs.setPendingVerifyRequired(this, false)
+        YumaoPrefs.setPendingVerifyRewardMin(this, 0)
+        YumaoPrefs.setConsecutiveVerifyFailCount(this, 0)
+        YumaoPrefs.setActiveChallengeState(this, null)
+        YumaoPrefs.clearEscalationState(this, now)
+        MicroBlockService.stop(this)
+        Toast.makeText(this, "已记红账归档（0奖励），请重新设定具体 10m 动作！", Toast.LENGTH_LONG).show()
+        finish()
+    }
+
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (resultCode != RESULT_OK) return
         if (requestCode == REQ_CAPTURE_CAMERA) {
             val uri = pendingCameraUri ?: data?.data
-            if (uri != null) {
-                val handled = runCatching {
-                    val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return@runCatching false
-                    if (bytes.isEmpty()) return@runCatching false
-                    val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = 4 })
-                        ?: return@runCatching false
-                    val sha = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
-                    applyPickedImageBitmap(uri, bytes.size / 1024, sha, System.currentTimeMillis(), bmp, "页内直拍")
-                    true
-                }.getOrDefault(false)
-                if (handled) return
-            }
             @Suppress("DEPRECATION")
-            val thumb = data?.extras?.get("data") as? Bitmap ?: return
-            val baos = ByteArrayOutputStream()
-            thumb.compress(Bitmap.CompressFormat.JPEG, 90, baos)
-            val bytes = baos.toByteArray()
-            val sha = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
-            applyPickedImageBitmap(pendingCameraUri, (bytes.size / 1024).coerceAtLeast(1), sha, System.currentTimeMillis(), thumb, "页内直拍")
+            val thumb = data?.extras?.get("data") as? Bitmap
+            picInfoTv.text = "正在后台校验直拍照片清晰度与 SHA-256…"
+            picInfoTv.setTextColor(ClaudeTheme.inkMuted(false))
+            bgExec.execute {
+                var handled = false
+                if (uri != null) {
+                    handled = runCatching {
+                        val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return@runCatching false
+                        if (bytes.isEmpty()) return@runCatching false
+                        val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = 4 })
+                            ?: return@runCatching false
+                        val sha = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+                        val aHash = computeAHash(bmp)
+                        val vq = ScreenshotHandoffHelper.evaluateBitmapVisualQuality(bmp)
+                        mainHandler.post {
+                            if (!isDestroyed && !isFinishing) {
+                                applyPickedImageBitmap(uri, bytes.size / 1024, sha, System.currentTimeMillis(), bmp, "页内直拍", aHash, vq)
+                            }
+                        }
+                        true
+                    }.getOrDefault(false)
+                }
+                if (!handled && thumb != null) {
+                    val baos = ByteArrayOutputStream()
+                    thumb.compress(Bitmap.CompressFormat.JPEG, 90, baos)
+                    val bytes = baos.toByteArray()
+                    val sha = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+                    val aHash = computeAHash(thumb)
+                    val vq = ScreenshotHandoffHelper.evaluateBitmapVisualQuality(thumb)
+                    mainHandler.post {
+                        if (!isDestroyed && !isFinishing) {
+                            applyPickedImageBitmap(pendingCameraUri, (bytes.size / 1024).coerceAtLeast(1), sha, System.currentTimeMillis(), thumb, "页内直拍", aHash, vq)
+                        }
+                    }
+                }
+            }
             return
         }
         if (requestCode != REQ_PICK_IMAGE) return
         val uri = data?.data ?: return
-        runCatching {
-            val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return
-            val sha = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
-            val modifiedMs = runCatching {
-                contentResolver.query(uri, arrayOf(DocumentsContract.Document.COLUMN_LAST_MODIFIED), null, null, null)?.use { c ->
-                    if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else 0L
-                } ?: 0L
-            }.getOrDefault(0L)
-            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = 4 }) ?: return
-            applyPickedImageBitmap(uri, (bytes.size / 1024).coerceAtLeast(1), sha, modifiedMs, bmp, "相册选图")
+        picInfoTv.text = "正在后台解码图片与指纹校验…"
+        picInfoTv.setTextColor(ClaudeTheme.inkMuted(false))
+        bgExec.execute {
+            runCatching {
+                val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return@execute
+                val sha = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+                val modifiedMs = runCatching {
+                    contentResolver.query(uri, arrayOf(DocumentsContract.Document.COLUMN_LAST_MODIFIED), null, null, null)?.use { c ->
+                        if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else 0L
+                    } ?: 0L
+                }.getOrDefault(0L)
+                val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = 4 }) ?: return@execute
+                val aHash = computeAHash(bmp)
+                val vq = ScreenshotHandoffHelper.evaluateBitmapVisualQuality(bmp)
+                mainHandler.post {
+                    if (!isDestroyed && !isFinishing) {
+                        applyPickedImageBitmap(uri, (bytes.size / 1024).coerceAtLeast(1), sha, modifiedMs, bmp, "相册选图", aHash, vq)
+                    }
+                }
+            }
         }
     }
 
@@ -822,9 +953,11 @@ class VerificationSubmitActivity : Activity() {
         modifiedMs: Long,
         bmp: Bitmap,
         sourceTag: String,
+        precomputedAHash: String? = null,
+        precomputedVq: VisualProofQualityResult? = null,
     ) {
-        val aHash = computeAHash(bmp)
-        val vq = ScreenshotHandoffHelper.evaluateBitmapVisualQuality(bmp)
+        val aHash = precomputedAHash ?: computeAHash(bmp)
+        val vq = precomputedVq ?: ScreenshotHandoffHelper.evaluateBitmapVisualQuality(bmp)
         pickedUri = uri
         pickedSha256 = sha
         pickedAHash = aHash
@@ -869,18 +1002,25 @@ class VerificationSubmitActivity : Activity() {
             ?: starNodes.firstOrNull()?.id.orEmpty()
         val bodyClean = bodyEt.text.toString().trim()
         val geminiReceipt = geminiVerifiedReceipt
+        val hasPic = pickedSha256.isNotEmpty()
+        val strictModeNow = YumaoPrefs.sanctuaryMode(this) == SanctuaryEnforcementMode.STRICT_PORTAL
+        val prevFails = YumaoPrefs.consecutiveVerifyFailCount(this)
+        if (strictModeNow && prevFails >= 2 && !hasPic && geminiReceipt?.valid != true) {
+            val verdict = StrictEnforcementEngine.evaluateVerifyFailure(prevFails + 1, strictModeNow)
+            applyStrictFailureVerdict(verdict, "连续失败已锁纯文字通道：请点上方「页内直拍书桌」或核销 @BrainOS 严审回执。")
+            return
+        }
         if (dsRejectCount > 0 && geminiReceipt == null) {
             if (!VerificationUpgradeEngine.isSubstantiveFollowUpRevision(lastRejectedBodyText, bodyClean)) {
-                feedbackTv.visibility = View.VISIBLE
-                feedbackTv.setTextColor(ClaudeTheme.vermilion())
-                feedbackTv.text = "禁止原样连点白嫖：请按 DS 追问补充具体数字/公式/错因（新增 ≥6 字不同字符），或改交 Gemini 严审。"
-                MotionKit.shakeError(feedbackTv)
+                val nextFails = prevFails + 1
+                YumaoPrefs.setConsecutiveVerifyFailCount(this, nextFails)
+                val verdict = StrictEnforcementEngine.evaluateVerifyFailure(nextFails, strictModeNow)
+                applyStrictFailureVerdict(verdict, "禁止原样连点白嫖：请补充具体数字/公式/错因（新增 ≥6 字不同字符），或改交图/Gemini 严审。")
                 return
             }
         }
         val activeCh = YumaoPrefs.activeChallengeState(this)
         val recentNotes = db.listVerificationUnits(1, 8).map { it.noteText }
-        val hasPic = pickedSha256.isNotEmpty()
         val res = HardVerificationEngine.validateOneBox(
             OneBoxVerificationInput(
                 bodyText = bodyClean,
@@ -908,14 +1048,14 @@ class VerificationSubmitActivity : Activity() {
         )
 
         if (!res.passed) {
-            feedbackTv.visibility = View.VISIBLE
-            feedbackTv.setTextColor(ClaudeTheme.vermilion())
-            feedbackTv.text = res.reason
+            val nextFails = YumaoPrefs.consecutiveVerifyFailCount(this) + 1
+            YumaoPrefs.setConsecutiveVerifyFailCount(this, nextFails)
+            val verdict = StrictEnforcementEngine.evaluateVerifyFailure(nextFails, strictModeNow)
+            applyStrictFailureVerdict(verdict, res.reason)
             if (res.needsRandomAudit) {
                 auditCol.visibility = View.VISIBLE
                 auditEt.requestFocus()
             }
-            MotionKit.shakeError(feedbackTv)
             return
         }
 
@@ -948,14 +1088,14 @@ class VerificationSubmitActivity : Activity() {
                     if (!outcome.passed) {
                         dsRejectCount += 1
                         lastRejectedBodyText = bodyClean
-                        feedbackTv.visibility = View.VISIBLE
-                        feedbackTv.setTextColor(ClaudeTheme.vermilion())
+                        val nextFails = YumaoPrefs.consecutiveVerifyFailCount(this) + 1
+                        YumaoPrefs.setConsecutiveVerifyFailCount(this, nextFails)
+                        val verdict = StrictEnforcementEngine.evaluateVerifyFailure(nextFails, strictModeNow)
                         val q = outcome.followUpQuestion.ifBlank { "请补充 1 个刚才做题/实干的具体数字或公式细节" }
-                        feedbackTv.text = "严格审回 (${outcome.score}分)：${outcome.critique}\n追问：$q"
+                        applyStrictFailureVerdict(verdict, "严格审回 (${outcome.score}分)：${outcome.critique}\n追问：$q")
                         if (dsRejectCount >= 2) {
                             auditCol.visibility = View.VISIBLE
                         }
-                        MotionKit.shakeError(feedbackTv)
                     } else {
                         val tag = buildString {
                             if (outcome.fromApi) append(" · DS ${outcome.score}分")
@@ -1035,7 +1175,11 @@ class VerificationSubmitActivity : Activity() {
         io.github.ccch1mneyyy.dsh_app.fish.anchor.service.RefreezeAlarmReceiver.cancelEscalationTick(this)
 
         var challengeNote = ""
-        var actualAward = res.bonusBankMin
+        var actualAward = res.bonusBankMin + YumaoPrefs.pendingVerifyRewardMin(this)
+        YumaoPrefs.setPendingVerifyRequired(this, false)
+        YumaoPrefs.setPendingVerifyRewardMin(this, 0)
+        YumaoPrefs.setConsecutiveVerifyFailCount(this, 0)
+        YumaoVoiceSpeaker.triggerAlertFeedback(this, longArrayOf(0L, 65L, 45L, 85L), toneLevel = 1)
         val chState = YumaoPrefs.activeChallengeState(this)
         if (chState != null) {
             val burned = YumaoPrefs.burnedChallengeCodes(this)
@@ -1069,6 +1213,35 @@ class VerificationSubmitActivity : Activity() {
         Toast.makeText(this, "${res.reason}$challengeNote$dsTag（存款余 ${newBal}m）", Toast.LENGTH_LONG).show()
         setResult(RESULT_OK)
         bodyEt.postDelayed({ if (!isFinishing) finish() }, 550L)
+    }
+
+    private fun applyStrictFailureVerdict(
+        verdict: io.github.ccch1mneyyy.dsh_app.fish.anchor.core.VerifyFailureVerdict,
+        detailMsg: String,
+    ) {
+        YumaoVoiceSpeaker.triggerAlertFeedback(this, verdict.vibratePatternMs, verdict.toneLevel)
+        if (verdict.bankPenaltyMin > 0) {
+            val newBal = YumaoPrefs.addBreakBankMinutes(this, -verdict.bankPenaltyMin)
+            YumaoDb.get(this).saveMemory(
+                kind = "system_audit",
+                title = "⚠️ 连续 ${verdict.consecutiveFails} 次验收未过扣 -${verdict.bankPenaltyMin}m",
+                content = "$detailMsg（余额 ${newBal}m）",
+            )
+        }
+        if (verdict.allowHonestStop) {
+            honestStopBtn.visibility = View.VISIBLE
+        }
+        if (verdict.toneLevel >= 2) {
+            YumaoVoiceSpeaker.speakPrivateHeadsetCoach(
+                this,
+                "连续第 ${verdict.consecutiveFails} 次验收未通过，请直接拍草稿纸或点诚实止损重开十分钟。",
+                forceSpeakerIfStrict = YumaoPrefs.sanctuaryMode(this) == SanctuaryEnforcementMode.STRICT_PORTAL,
+            )
+        }
+        feedbackTv.visibility = View.VISIBLE
+        feedbackTv.setTextColor(ClaudeTheme.vermilion())
+        feedbackTv.text = "$detailMsg\n${verdict.bannerMessage}"
+        MotionKit.shakeError(feedbackTv)
     }
 
     companion object {

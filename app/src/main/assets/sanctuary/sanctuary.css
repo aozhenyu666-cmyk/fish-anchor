@@ -729,3 +729,61 @@ html, body {
   color: var(--cobalt);
   background: var(--card-soft);
 }
+
+.spotlight-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tool-drawer-panel {
+  margin-top: 10px;
+  background: var(--card-soft);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.tool-group-title {
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  margin-bottom: 5px;
+}
+
+.tool-tile-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.tool-tile-btn {
+  border: 1px solid var(--line);
+  background: #FFFFFF;
+  color: var(--ink);
+  border-radius: 11px;
+  padding: 8px 9px;
+  font-size: 12px;
+  font-weight: 700;
+  text-align: left;
+}
+
+.tool-tile-btn.active {
+  background: var(--ink);
+  color: #FFFFFF;
+  border-color: var(--ink);
+}
+
+.warmup-breakdown {
+  background: #F4F1FE;
+  border: 1px solid #DDD6FE;
+  border-radius: 12px;
+  padding: 10px 12px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: #3B2878;
+}

@@ -73,8 +73,15 @@ class QuizStudioActivity : Activity() {
         setContentView(webView)
     }
 
+    override fun onStart() {
+        super.onStart()
+        AnchorA11yService.verificationOrQuizShowing = true
+        AnchorA11yService.ownUiResumed = true
+    }
+
     override fun onResume() {
         super.onResume()
+        AnchorA11yService.verificationOrQuizShowing = true
         AnchorA11yService.ownUiResumed = true
         WindowOverlayGuard.dismissCapsule()
         pushStateAsync()
@@ -84,6 +91,11 @@ class QuizStudioActivity : Activity() {
         AnchorA11yService.ownUiResumed = false
         WindowOverlayGuard.showOrUpdateCapsule(this)
         super.onPause()
+    }
+
+    override fun onStop() {
+        AnchorA11yService.verificationOrQuizShowing = false
+        super.onStop()
     }
 
     override fun onDestroy() {

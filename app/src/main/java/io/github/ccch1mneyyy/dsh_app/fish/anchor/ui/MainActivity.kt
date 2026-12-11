@@ -470,6 +470,11 @@ class MainActivity : Activity() {
             slotsByDay = slotsByDayMap,
             annualTargetSlots = primaryAnnualTarget,
         )
+        val githubGrid12w = MultiHorizonDagEngine.buildGitHubContributionGrid(
+            dailySlotCounts = slotsByDayMap,
+            todayDateStr = todayKeyStr,
+            weeks = 12,
+        )
         val todayLocal = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HierarchicalHorizonEngine.parseDayOrToday(todayKeyStr)
         val curMonthKey = selectedHorizonMonth.ifBlank { todayKeyStr.take(7) }
         val curWeekKey = selectedHorizonWeek.ifBlank {
@@ -584,6 +589,9 @@ class MainActivity : Activity() {
             "monthlySlots" to calSummary.monthlySlots,
             "recent28dCells" to calSummary.recent28dCells.map { (d, lvl) -> linkedMapOf("day" to d, "level" to lvl) },
             "recent28dSlots" to calSummary.recent28dSlots,
+            "githubHeatmap12w" to githubGrid12w.map { c ->
+                linkedMapOf("day" to c.dayKey, "slots" to c.slots, "level" to c.level)
+            },
         )
 
         val real72h = db.listOpenRealTasks(10).map { rt ->
@@ -643,6 +651,8 @@ class MainActivity : Activity() {
         val primaryActiveTrack = rawTracks.firstOrNull { it.active } ?: rawTracks.firstOrNull()
         val shouldRecordPortalExposure = portalForceCardCode.isNotEmpty() || portalCurrentCard == null
         val targetKindCode = portalForceCardCode.ifBlank { portalCurrentCard?.kind?.code.orEmpty() }
+        val portalWarmupCase = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.CognitiveWarmupEngine.pickDailyWarmup(todayKeyStr)
+        val warmupDoneToday = YumaoPrefs.lastWarmupDoneDay(this) == todayKeyStr
         val portalCard = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryWheelEngine.pickNextSpotlightCard(
             io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryWheelContext(
                 focusAnchor12 = anchor12,
@@ -675,6 +685,8 @@ class MainActivity : Activity() {
                 todayEnergyScore = dayJournal.energyScore,
                 todayJournalSummary = dayJournal.summaryLine,
                 forceKindCode = targetKindCode,
+                warmupCase = portalWarmupCase,
+                warmupDoneToday = warmupDoneToday,
             ),
         )
         if (shouldRecordPortalExposure) {
@@ -731,6 +743,9 @@ class MainActivity : Activity() {
         )
         val state = linkedMapOf<String, Any?>(
             "simpleFlowMode" to YumaoPrefs.simpleFlowModeEnabled(this),
+            "bjHour" to bjCal.get(java.util.Calendar.HOUR_OF_DAY),
+            "pendingVerifyRequired" to YumaoPrefs.pendingVerifyRequired(this),
+            "warmupDoneToday" to warmupDoneToday,
             "eveningBreak" to linkedMapOf(
                 "canClaim" to eveningBreakVerdict.canClaim,
                 "claimedToday" to eveningBreakVerdict.claimedToday,
@@ -800,8 +815,17 @@ class MainActivity : Activity() {
                     "quizExplain" to portalCard.quizExplain,
                 ),
                 "moduleKinds" to io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryCardKind.entries.map {
-                    linkedMapOf("code" to it.code, "label" to it.badge)
+                    linkedMapOf("code" to it.code, "label" to it.badge, "group" to it.groupCode)
                 },
+                "warmupCase" to linkedMapOf(
+                    "id" to portalWarmupCase.id,
+                    "domainBadge" to portalWarmupCase.domainBadge,
+                    "scenario" to portalWarmupCase.scenario,
+                    "question" to portalWarmupCase.question,
+                    "choices" to portalWarmupCase.choices,
+                    "correctIndex" to portalWarmupCase.correctIndex,
+                    "causalPrompt" to portalWarmupCase.causalPrompt,
+                ),
                 "weekOneThing" to weekVm.focusOneThing,
                 "todayPlanNote" to weekVm.days.firstOrNull { it.dayKey == todayKeyStr }?.planNote.orEmpty(),
                 "breakpoint10s" to primaryActiveTrack?.lastBreakpoint10s.orEmpty(),
@@ -997,6 +1021,8 @@ class MainActivity : Activity() {
                 "configured" to dsKeySet,
                 "baseUrl" to YumaoPrefs.apiBaseUrl(this),
                 "model" to YumaoPrefs.apiModel(this),
+                "fallbackModel" to YumaoPrefs.apiFallbackModel(this),
+                "cachedModels" to YumaoPrefs.cachedModelList(this).take(80),
                 "visionEnabled" to YumaoPrefs.apiVisionEnabled(this),
                 "callsToday" to YumaoPrefs.apiDailyCallCount(this, todayKeyStr),
                 "dailyCap" to io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DeepSeekBudgetGuard.DEFAULT_DAILY_CAP,
@@ -1031,13 +1057,284 @@ class MainActivity : Activity() {
                 val url = (m["baseUrl"] as? String).orEmpty().trim().ifBlank { "https://api.deepseek.com/v1" }
                 val rawKey = (m["apiKey"] as? String).orEmpty().trim()
                 val model = (m["model"] as? String).orEmpty().trim().ifBlank { "deepseek-chat" }
+                val fallback = (m["fallbackModel"] as? String).orEmpty().trim()
                 val vision = (m["visionEnabled"] as? Boolean) ?: true
                 val finalKey = if (rawKey.isNotEmpty() && !rawKey.startsWith("***")) rawKey else YumaoPrefs.apiKey(this@MainActivity)
                 YumaoPrefs.saveApiConfig(this@MainActivity, url, finalKey, model)
+                if (m.containsKey("fallbackModel")) {
+                    YumaoPrefs.setApiFallbackModel(this@MainActivity, fallback)
+                }
                 YumaoPrefs.setApiVisionEnabled(this@MainActivity, vision)
                 YumaoPrefs.resetApiCircuit(this@MainActivity)
-                Toast.makeText(this@MainActivity, "✓ DeepSeek 参谋配置已保存 ($model)", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@MainActivity, "✓ API 配置已保存 ($model)", Toast.LENGTH_SHORT).show()
                 pushStateToWebView(force = true)
+            }
+        }
+
+        @JavascriptInterface
+        fun fetchCockpitApiModels(baseUrl: String, apiKey: String) {
+            val app = applicationContext ?: this@MainActivity
+            val effectiveUrl = baseUrl.trim().ifBlank { YumaoPrefs.apiBaseUrl(app) }
+            val effectiveKey = apiKey.trim().ifBlank { YumaoPrefs.apiKey(app) }
+            YumaoApiAgent.fetchModelsAsync(app, effectiveUrl, effectiveKey) { ok, list, note ->
+                main.post {
+                    Toast.makeText(this@MainActivity, note, Toast.LENGTH_SHORT).show()
+                    if (this@MainActivity::webView.isInitialized && webReady && !isDestroyed) {
+                        val listArg = AnchorJson.encode(list)
+                        val noteArg = AnchorJson.encode(note)
+                        webView.evaluateJavascript("window.onCockpitModelsFetched && window.onCockpitModelsFetched($listArg, $noteArg, ${if (ok) "true" else "false"});", null)
+                    }
+                    pushStateToWebView(force = true)
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun applyPcAgent2ApiRelayFromCockpit() {
+            val app = applicationContext ?: this@MainActivity
+            val cfg = YumaoPrefs.tailscaleBridgeConfig(app)
+            val host = TailscaleBridgeProtocol.normalizeHost(cfg.host)
+            val tok = cfg.authToken.trim()
+            if (host.isEmpty() || tok.isEmpty()) {
+                main.post {
+                    Toast.makeText(this@MainActivity, "请先点击「配中枢」粘贴电脑配对三元组（Host + Token）", Toast.LENGTH_LONG).show()
+                }
+                return
+            }
+            val relayBase = if (cfg.obsidianBridgePort == 443 || host.endsWith(".ts.net", ignoreCase = true)) {
+                "https://$host/api/ai"
+            } else {
+                "http://$host:${cfg.obsidianBridgePort.coerceIn(1, 65535)}/api/ai"
+            }
+            YumaoPrefs.saveApiConfig(app, relayBase, tok, "gemini-3-flash")
+            YumaoPrefs.setApiFallbackModel(app, "DeepSeek-V4-Pro")
+            YumaoPrefs.resetApiCircuit(app)
+            YumaoApiAgent.fetchModelsAsync(app, relayBase, tok) { ok, list, note ->
+                main.post {
+                    Toast.makeText(
+                        this@MainActivity,
+                        if (ok) "⚡ 已一键接入电脑 Agent2API（拉回 ${list.size} 个模型）" else "已切至电脑网关 ($note)",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                    if (this@MainActivity::webView.isInitialized && webReady && !isDestroyed) {
+                        val listArg = AnchorJson.encode(list)
+                        val noteArg = AnchorJson.encode(note)
+                        webView.evaluateJavascript("window.onCockpitModelsFetched && window.onCockpitModelsFetched($listArg, $noteArg, ${if (ok) "true" else "false"});", null)
+                    }
+                    pushStateToWebView(force = true)
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun pasteAndPairPcFromClipboard() {
+            main.post {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                val clip = cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this@MainActivity)?.toString().orEmpty().trim()
+                if (clip.isEmpty()) {
+                    Toast.makeText(this@MainActivity, "剪贴板为空：请在电脑驾驶舱点「复制三元组」后再点此键", Toast.LENGTH_LONG).show()
+                    return@post
+                }
+                val cur = YumaoPrefs.tailscaleBridgeConfig(this@MainActivity)
+                val parsed = TailscaleBridgeProtocol.parseQuickPairingInput(
+                    raw = clip,
+                    fallbackHost = cur.host.ifBlank { "laptop-hanac4q6.tailc51dda.ts.net" },
+                    fallbackPort = 443,
+                )
+                if (parsed.token.isBlank()) {
+                    Toast.makeText(this@MainActivity, "剪贴板未识别到配对 Token/链接，请从电脑驾驶舱复制三元组", Toast.LENGTH_LONG).show()
+                    return@post
+                }
+                val next = cur.copy(
+                    host = parsed.host,
+                    obsidianBridgePort = parsed.port,
+                    authToken = parsed.token,
+                    autoSyncEnabled = true,
+                )
+                YumaoPrefs.saveTailscaleBridgeConfig(this@MainActivity, next)
+                TailscaleBridgeClient.ensureSseStreamRunning(this@MainActivity)
+                Toast.makeText(this@MainActivity, "✓ 剪贴板识别成功 (${next.host}:${next.obsidianBridgePort})，正在首次同步…", Toast.LENGTH_SHORT).show()
+                TailscaleBridgeClient.syncToObsidianPcAsync(this@MainActivity) { _, msg ->
+                    main.post {
+                        Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+                        pushStateToWebView(force = true)
+                    }
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun playHeadsetBriefingNow() {
+            uiJsonExec.execute {
+                runCatching {
+                    val app = this@MainActivity
+                    val db = YumaoDb.get(app)
+                    val today = YumaoDb.todayKey()
+                    val usage = db.summarizeDays(3).firstOrNull { it.day == today }
+                    val realTasks = db.listOpenRealTasks(4).map { "[${it.dueLabel}] ${it.title}" }
+                    val wrongList = db.listQuizQuestionsPaged(mistakesOnly = true, offset = 0, limit = 2).first
+                        .map { q -> io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HeadsetMistakeSnippet(q.topic, q.stem, q.answer, q.analysis) }
+                    val segs = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.CognitiveWarmupEngine.buildHeadsetAudioBriefingScript(
+                        studyMin = usage?.studyMin ?: 0,
+                        aiMin = usage?.aiMin ?: 0,
+                        greyMin = usage?.effectiveGreyZoneMin ?: 0,
+                        entMin = usage?.entertainmentMin ?: 0,
+                        verifiedSlots = db.countTodayVerificationUnits(today).first,
+                        targetSlots = YumaoPrefs.dailyTargetSlots(app),
+                        openRealTasks = realTasks,
+                        recentMistakes = wrongList,
+                        tomorrowFirst10s = YumaoPrefs.lastTomorrowFirst10s(app),
+                    )
+                    io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoVoiceSpeaker.speakBriefingSegments(app, segs)
+                    main.post {
+                        Toast.makeText(app, "🎧 已启动耳机私密复盘与错题抽考电台（再点即可静音）", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun stopHeadsetBriefingNow() {
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoVoiceSpeaker.stop()
+            main.post { Toast.makeText(this@MainActivity, "已停止语音播报", Toast.LENGTH_SHORT).show() }
+        }
+
+        @JavascriptInterface
+        fun saveTomorrowFirst10sQuick(stepText: String) {
+            val clean = stepText.trim()
+            if (clean.length < 4) {
+                main.post { Toast.makeText(this@MainActivity, "请写清明天坐桌前翻开的页码或具体动作（≥4字）", Toast.LENGTH_SHORT).show() }
+                return
+            }
+            YumaoPrefs.setLastTomorrowFirst10s(this@MainActivity, clean.take(60))
+            YumaoPrefs.setPinnedFocusAnchor12(this@MainActivity, clean.take(12))
+            main.post {
+                Toast.makeText(this@MainActivity, "✓ 已锁定明早 10 秒物理起手：$clean", Toast.LENGTH_SHORT).show()
+                pushStateToWebView(force = true)
+            }
+        }
+
+        @JavascriptInterface
+        fun submitCognitiveWarmup(chosenIndex: Int, reasonText: String) {
+            uiJsonExec.execute {
+                runCatching {
+                    val today = YumaoDb.todayKey()
+                    val c = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.CognitiveWarmupEngine.pickDailyWarmup(today)
+                    val verdict = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.CognitiveWarmupEngine.evaluateWarmupSubmission(c, chosenIndex, reasonText)
+                    if (verdict.accepted) {
+                        YumaoPrefs.setLastWarmupDoneDay(this@MainActivity, today)
+                        if (verdict.bonusBankMin > 0) YumaoPrefs.addBreakBankMinutes(this@MainActivity, verdict.bonusBankMin)
+                    } else {
+                        io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoVoiceSpeaker.triggerAlertFeedback(
+                            this@MainActivity,
+                            longArrayOf(0L, 120L, 60L, 120L),
+                            toneLevel = 1,
+                        )
+                    }
+                    val arg = AnchorJson.encode(
+                        linkedMapOf(
+                            "accepted" to verdict.accepted,
+                            "isChoiceCorrect" to verdict.isChoiceCorrect,
+                            "bonusBankMin" to verdict.bonusBankMin,
+                            "feedbackHeadline" to verdict.feedbackHeadline,
+                            "breakdownText" to verdict.breakdownText,
+                            "geminiFollowUpBrief" to verdict.geminiFollowUpBrief,
+                        ),
+                    )
+                    main.post {
+                        if (this@MainActivity::webView.isInitialized && webReady && !isDestroyed) {
+                            webView.evaluateJavascript("window.onCockpitWarmupResult && window.onCockpitWarmupResult($arg);", null)
+                        }
+                        if (verdict.accepted) pushStateToWebView(force = true)
+                    }
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun sendWarmupToGemini(briefText: String) {
+            main.post {
+                YumaoPrefs.armTextBriefGraceWindow(this@MainActivity, 90)
+                val (_, msg) = GeminiLiveProbe.copyContextAndLaunchGemini(this@MainActivity, extraScenario = briefText)
+                Toast.makeText(this@MainActivity, "已把热身推演带给 Gemini：$msg", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        @JavascriptInterface
+        fun addHorizonMilestone(trackId: String, title: String, targetSlots: Int) {
+            main.post {
+                val cur = YumaoPrefs.longHorizonTracks(this@MainActivity)
+                val next = MultiHorizonDagEngine.addMilestoneToTrack(cur, trackId, title, targetSlots)
+                YumaoPrefs.saveLongHorizonTracks(this@MainActivity, next)
+                Toast.makeText(this@MainActivity, "✓ 已新增长期节点：${title.take(18)}", Toast.LENGTH_SHORT).show()
+                pushStateToWebView(force = true)
+            }
+        }
+
+        @JavascriptInterface
+        fun updateHorizonMilestoneJson(jsonStr: String) {
+            main.post {
+                val m = runCatching { AnchorJson.parse(jsonStr) as? Map<*, *> }.getOrNull() ?: return@post
+                val trackId = (m["trackId"] as? String).orEmpty().trim()
+                val milestoneId = (m["milestoneId"] as? String).orEmpty().trim()
+                val newTitle = (m["newTitle"] as? String).orEmpty().trim()
+                val targetSlots = (m["targetSlots"] as? Number)?.toInt() ?: 0
+                val deltaDone = (m["deltaDone"] as? Number)?.toInt() ?: 0
+                val moveDir = (m["moveDir"] as? Number)?.toInt() ?: 0
+                var next = YumaoPrefs.longHorizonTracks(this@MainActivity)
+                if (moveDir != 0) {
+                    next = MultiHorizonDagEngine.moveMilestoneInTrack(next, trackId, milestoneId, moveDir)
+                } else {
+                    next = MultiHorizonDagEngine.updateMilestoneInTrack(
+                        tracks = next,
+                        trackId = trackId,
+                        milestoneId = milestoneId,
+                        newTitle = newTitle.takeIf { it.isNotBlank() },
+                        newTargetSlots = targetSlots.takeIf { it > 0 },
+                        deltaDoneSlots = deltaDone,
+                    )
+                }
+                YumaoPrefs.saveLongHorizonTracks(this@MainActivity, next)
+                pushStateToWebView(force = true)
+            }
+        }
+
+        @JavascriptInterface
+        fun deleteHorizonMilestone(trackId: String, milestoneId: String) {
+            main.post {
+                val cur = YumaoPrefs.longHorizonTracks(this@MainActivity)
+                val next = MultiHorizonDagEngine.deleteMilestoneFromTrack(cur, trackId, milestoneId)
+                YumaoPrefs.saveLongHorizonTracks(this@MainActivity, next)
+                Toast.makeText(this@MainActivity, "已调整长期节点", Toast.LENGTH_SHORT).show()
+                pushStateToWebView(force = true)
+            }
+        }
+
+        @JavascriptInterface
+        fun pushMilestoneToTodaySlice(title: String) {
+            val clean = title.trim().replace(Regex("^[①②③④⑤⑥⑦⑧⑨⑩\\s]+"), "").take(24)
+            if (clean.isBlank()) return
+            uiJsonExec.execute {
+                runCatching {
+                    val db = YumaoDb.get(this@MainActivity)
+                    val today = YumaoDb.todayKey()
+                    val brick = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ActionBrickTemplate(
+                        id = "ms_push_${System.currentTimeMillis().toString(36)}",
+                        categoryCode = "study",
+                        categoryLabel = "长期拆解",
+                        title = clean,
+                        slotsCount = 1,
+                        profileCode = WorkProfile.GENERAL_STUDY.code,
+                        proofHint = "完成该阶段前10分钟并拍草稿",
+                    )
+                    val nextQ = LegoBlockSchedulerEngine.appendBrickToQueue(db.listPlanSlices(today), brick, today)
+                    db.replaceTodaySlices(nextQ, today)
+                    YumaoPrefs.setPinnedFocusAnchor12(this@MainActivity, clean.take(12))
+                    main.post {
+                        Toast.makeText(this@MainActivity, "✓ 已推入今日积木并钉为焦点：$clean", Toast.LENGTH_SHORT).show()
+                        pushStateToWebView(force = true)
+                    }
+                }
             }
         }
 

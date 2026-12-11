@@ -15,21 +15,23 @@ enum class SanctuaryCardKind(
     val code: String,
     val badge: String,
     val colorHex: String,
+    val groupCode: String = "ignite",
 ) {
-    WHEEL_IGNITE("wheel_ignite", "转动时之轮", "#2F5AF6"),
-    ONE_QUIZ_SPARK("one_quiz_spark", "一题破冰", "#0D8A6A"),
-    GEMINI_LIVE_BRIDGE("gemini_live_bridge", "Live 伴航点火", "#6344F5"),
-    ONE_THOUGHT_HARVEST("one_thought_harvest", "1 句碎碎念", "#C56B12"),
-    NEXT_SLICE_EXECUTE("next_slice_execute", "当前唯一切片", "#111622"),
-    LOW_RESISTANCE_RESET("low_resistance_reset", "10s 止损断点", "#C83E37"),
-    LEGO_QUEUE_EDIT("lego_queue_edit", "积木排班直编", "#B45309"),
-    HORIZON_EDIT("horizon_edit", "周日规划直编", "#0D8A6A"),
-    VERIFY_RESULT_CHECK("verify_result_check", "验收结果与三锁", "#2457D6"),
-    FOUR_BUCKET_RESULT("four_bucket_result", "四栏实测结果", "#141923"),
-    DAY_JOURNAL_RESULT("day_journal_result", "复盘与精力打分", "#5B21B6"),
-    GEMINI_HARVEST_EXEC("gemini_harvest_exec", "外脑收割直执", "#0F766E"),
-    GEMINI_PLAN_COBUILD("gemini_plan_cobuild", "强制共建计划", "#2F5AF6"),
-    SPACED_RECALL_AUDIT("spaced_recall_audit", "2h回马枪复核", "#D97706"),
+    WHEEL_IGNITE("wheel_ignite", "转动时之轮", "#2F5AF6", "ignite"),
+    ONE_QUIZ_SPARK("one_quiz_spark", "一题破冰", "#0D8A6A", "mind"),
+    COGNITIVE_WARMUP("cognitive_warmup", "思维热身推演", "#7C3AED", "mind"),
+    GEMINI_LIVE_BRIDGE("gemini_live_bridge", "Live 伴航点火", "#6344F5", "ignite"),
+    ONE_THOUGHT_HARVEST("one_thought_harvest", "1 句碎碎念", "#C56B12", "mind"),
+    NEXT_SLICE_EXECUTE("next_slice_execute", "当前唯一切片", "#111622", "ignite"),
+    LOW_RESISTANCE_RESET("low_resistance_reset", "10s 止损断点", "#C83E37", "ignite"),
+    LEGO_QUEUE_EDIT("lego_queue_edit", "积木排班直编", "#B45309", "plan"),
+    HORIZON_EDIT("horizon_edit", "周日规划直编", "#0D8A6A", "plan"),
+    VERIFY_RESULT_CHECK("verify_result_check", "验收结果与三锁", "#2457D6", "audit"),
+    FOUR_BUCKET_RESULT("four_bucket_result", "四栏实测结果", "#141923", "audit"),
+    DAY_JOURNAL_RESULT("day_journal_result", "复盘与精力打分", "#5B21B6", "audit"),
+    GEMINI_HARVEST_EXEC("gemini_harvest_exec", "外脑收割直执", "#0F766E", "plan"),
+    GEMINI_PLAN_COBUILD("gemini_plan_cobuild", "强制共建计划", "#2F5AF6", "plan"),
+    SPACED_RECALL_AUDIT("spaced_recall_audit", "2h回马枪复核", "#D97706", "mind"),
 }
 
 data class SanctuarySpotlightCard(
@@ -78,6 +80,8 @@ data class SanctuaryWheelContext(
     val forceKindCode: String = "",
     val dueSpacedRecall: SpacedRecallItem? = null,
     val userRequestedShuffle: Boolean = false,
+    val warmupCase: CognitiveWarmupCase? = null,
+    val warmupDoneToday: Boolean = false,
 )
 
 object SanctuaryWheelEngine {
@@ -244,6 +248,22 @@ object SanctuaryWheelEngine {
             )
         }
 
+        val warmCase = ctx.warmupCase ?: CognitiveWarmupEngine.pickDailyWarmup(ctx.seed.toString())
+        list.add(
+            SanctuarySpotlightCard(
+                kind = SanctuaryCardKind.COGNITIVE_WARMUP,
+                title = "3分钟前额叶热身 · ${warmCase.domainBadge}",
+                subtitle = "${warmCase.scenario} —— ${warmCase.question}",
+                primaryActionLabel = "提交推演并拉活思维",
+                suggestedMinutes = 10,
+                requiresTyping = true,
+                quizPrompt = warmCase.causalPrompt,
+                quizChoices = warmCase.choices,
+                quizCorrectIndex = warmCase.correctIndex,
+                quizExplain = warmCase.firstPrinciplesBreakdown,
+            ),
+        )
+
         if (hasQuiz) {
             list.add(
                 SanctuarySpotlightCard(
@@ -295,6 +315,7 @@ object SanctuaryWheelEngine {
                 val weight = when {
                     ctx.openSliceCount == 0 && ctx.todayCompletedSlices == 0 && card.kind == SanctuaryCardKind.GEMINI_PLAN_COBUILD -> 6
                     ctx.hasPendingHarvestOrCompiled && card.kind == SanctuaryCardKind.GEMINI_HARVEST_EXEC -> 4
+                    !ctx.warmupDoneToday && card.kind == SanctuaryCardKind.COGNITIVE_WARMUP -> 2
                     ctx.escalationStage >= 1 && card.kind == SanctuaryCardKind.LOW_RESISTANCE_RESET -> 3
                     ctx.escalationStage >= 1 && card.kind == SanctuaryCardKind.ONE_QUIZ_SPARK -> 2
                     !ctx.liveConnected && card.kind == SanctuaryCardKind.GEMINI_LIVE_BRIDGE -> 2
