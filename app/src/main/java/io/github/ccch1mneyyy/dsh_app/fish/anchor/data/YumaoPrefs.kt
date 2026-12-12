@@ -2132,4 +2132,148 @@ object YumaoPrefs {
     fun setPendingDelayedUnlockWallMs(context: Context, wallMs: Long) {
         prefs(context).edit().putLong("v23_pending_delayed_unlock_ms", wallMs).apply()
     }
+
+    // ==================== V24.0 夜间双段收敛、暂停/刷题限额、防绕过与六大 Skill 掌握度 ====================
+
+    fun nightCurfewPolicy(
+        context: Context,
+    ): io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewPolicy =
+        io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewPolicy.decode(
+            prefs(context).getString("v24_night_curfew_policy_json", null),
+        )
+
+    fun saveNightCurfewPolicy(
+        context: Context,
+        policy: io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewPolicy,
+    ) {
+        prefs(context).edit().putString(
+            "v24_night_curfew_policy_json",
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewPolicy.encode(policy),
+        ).apply()
+    }
+
+    fun todayTrialPauseCount(context: Context, dayKey: String = YumaoDb.todayKey()): Int {
+        val p = prefs(context)
+        return if (p.getString("v24_trial_pause_day", "") == dayKey) p.getInt("v24_trial_pause_cnt", 0) else 0
+    }
+
+    fun incrementTodayTrialPauseCount(
+        context: Context,
+        dayKey: String = YumaoDb.todayKey(),
+        nowMs: Long = System.currentTimeMillis(),
+    ): Int {
+        val next = todayTrialPauseCount(context, dayKey) + 1
+        prefs(context).edit()
+            .putString("v24_trial_pause_day", dayKey)
+            .putInt("v24_trial_pause_cnt", next)
+            .putLong("v24_last_trial_pause_ms", nowMs)
+            .apply()
+        return next
+    }
+
+    fun lastTrialPauseWallMs(context: Context): Long =
+        prefs(context).getLong("v24_last_trial_pause_ms", 0L)
+
+    fun todayTier2PassCount(context: Context, dayKey: String = YumaoDb.todayKey()): Int {
+        val p = prefs(context)
+        return if (p.getString("v24_t2_pass_day", "") == dayKey) p.getInt("v24_t2_pass_cnt", 0) else 0
+    }
+
+    fun incrementTodayTier2PassCount(context: Context, dayKey: String = YumaoDb.todayKey()): Int {
+        val next = todayTier2PassCount(context, dayKey) + 1
+        prefs(context).edit().putString("v24_t2_pass_day", dayKey).putInt("v24_t2_pass_cnt", next).apply()
+        return next
+    }
+
+    fun todayWindDownErrandCount(context: Context, dayKey: String = YumaoDb.todayKey()): Int {
+        val p = prefs(context)
+        return if (p.getString("v24_wd_errand_day", "") == dayKey) p.getInt("v24_wd_errand_cnt", 0) else 0
+    }
+
+    fun incrementTodayWindDownErrandCount(context: Context, dayKey: String = YumaoDb.todayKey()): Int {
+        val next = todayWindDownErrandCount(context, dayKey) + 1
+        prefs(context).edit().putString("v24_wd_errand_day", dayKey).putInt("v24_wd_errand_cnt", next).apply()
+        return next
+    }
+
+    fun lastTier2AppPassEndMs(context: Context, pkg: String): Long =
+        prefs(context).getLong("v24_t2_end_${pkg.trim().hashCode()}", 0L)
+
+    fun setLastTier2AppPassEndMs(context: Context, pkg: String, endWallMs: Long) {
+        prefs(context).edit().putLong("v24_t2_end_${pkg.trim().hashCode()}", endWallMs).apply()
+    }
+
+    fun wave2ExtensionsUsedForPass(context: Context): Int =
+        prefs(context).getInt("v24_wave2_ext_used", 0).coerceAtLeast(0)
+
+    fun setWave2ExtensionsUsedForPass(context: Context, count: Int) {
+        prefs(context).edit().putInt("v24_wave2_ext_used", count.coerceAtLeast(0)).apply()
+    }
+
+    fun geminiWindDownUsedSec(context: Context, dayKey: String = YumaoDb.todayKey()): Int {
+        val p = prefs(context)
+        return if (p.getString("v24_gem_wd_day", "") == dayKey) p.getInt("v24_gem_wd_sec", 0) else 0
+    }
+
+    fun addGeminiWindDownUsedSec(context: Context, deltaSec: Int, dayKey: String = YumaoDb.todayKey()): Int {
+        val next = (geminiWindDownUsedSec(context, dayKey) + deltaSec).coerceAtLeast(0)
+        prefs(context).edit().putString("v24_gem_wd_day", dayKey).putInt("v24_gem_wd_sec", next).apply()
+        return next
+    }
+
+    fun geminiCurfewUsedSec(context: Context, dayKey: String = YumaoDb.todayKey()): Int {
+        val p = prefs(context)
+        return if (p.getString("v24_gem_cf_day", "") == dayKey) p.getInt("v24_gem_cf_sec", 0) else 0
+    }
+
+    fun addGeminiCurfewUsedSec(context: Context, deltaSec: Int, dayKey: String = YumaoDb.todayKey()): Int {
+        val next = (geminiCurfewUsedSec(context, dayKey) + deltaSec).coerceAtLeast(0)
+        prefs(context).edit().putString("v24_gem_cf_day", dayKey).putInt("v24_gem_cf_sec", next).apply()
+        return next
+    }
+
+    fun wechatCurfewUsedSec(context: Context, dayKey: String = YumaoDb.todayKey()): Int {
+        val p = prefs(context)
+        return if (p.getString("v24_wx_cf_day", "") == dayKey) p.getInt("v24_wx_cf_sec", 0) else 0
+    }
+
+    fun addWechatCurfewUsedSec(context: Context, deltaSec: Int, dayKey: String = YumaoDb.todayKey()): Int {
+        val next = (wechatCurfewUsedSec(context, dayKey) + deltaSec).coerceAtLeast(0)
+        prefs(context).edit().putString("v24_wx_cf_day", dayKey).putInt("v24_wx_cf_sec", next).apply()
+        return next
+    }
+
+    fun geminiRescueGraceUntilMs(context: Context): Long =
+        prefs(context).getLong("v24_gem_rescue_grace_until_ms", 0L)
+
+    fun setGeminiRescueGraceUntilMs(context: Context, untilMs: Long) {
+        prefs(context).edit().putLong("v24_gem_rescue_grace_until_ms", untilMs).apply()
+    }
+
+    fun skillMasteryStatsMap(context: Context): Map<String, Pair<Int, Int>> {
+        val raw = prefs(context).getString("v24_skill_mastery_json", null).orEmpty()
+        if (raw.isBlank()) return emptyMap()
+        val parsed = runCatching {
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorJson.parse(raw) as? Map<*, *>
+        }.getOrNull() ?: return emptyMap()
+        val out = LinkedHashMap<String, Pair<Int, Int>>()
+        for ((k, v) in parsed) {
+            val code = k?.toString()?.trim().orEmpty()
+            val m = v as? Map<*, *> ?: continue
+            val total = (m["total"] as? Number)?.toInt() ?: 0
+            val indep = (m["indep"] as? Number)?.toInt() ?: 0
+            if (code.isNotEmpty()) out[code] = total to indep
+        }
+        return out
+    }
+
+    fun recordSkillPractice(context: Context, skillCode: String, independentPass: Boolean) {
+        val cur = skillMasteryStatsMap(context).toMutableMap()
+        val prev = cur[skillCode] ?: (0 to 0)
+        cur[skillCode] = (prev.first + 1) to (prev.second + if (independentPass) 1 else 0)
+        val encoded = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorJson.encode(
+            cur.mapValues { (_, pair) -> mapOf("total" to pair.first, "indep" to pair.second) },
+        )
+        prefs(context).edit().putString("v24_skill_mastery_json", encoded).apply()
+    }
 }

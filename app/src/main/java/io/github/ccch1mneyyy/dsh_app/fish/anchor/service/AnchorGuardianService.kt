@@ -316,6 +316,8 @@ class AnchorGuardianService : Service() {
         RefreezeAlarmReceiver.performLogicalRolloverIfNeeded(this)
         RefreezeAlarmReceiver.scheduleNextDayPhaseAlarm(this)
         RefreezeAlarmReceiver.scheduleNextDayWatchdogTick(this)
+        RefreezeAlarmReceiver.scheduleNightCurfewAlarms(this)
+        YumaoKeepAliveJobService.schedulePersistedWatchdog(this)
         TailscaleBridgeClient.ensureSseStreamRunning(this)
         if (YumaoPrefs.floatingCapsuleEnabled(this)) {
             WindowOverlayGuard.showOrUpdateCapsule(this)

@@ -37,6 +37,8 @@ object A11ySelfHealer {
         append("cmd appops set $pkgName ACCESS_RESTRICTED_SETTINGS allow >/dev/null 2>&1 || true; ")
         append("cmd appops set $pkgName RUN_IN_BACKGROUND allow >/dev/null 2>&1 || true; ")
         append("cmd appops set $pkgName RUN_ANY_IN_BACKGROUND allow >/dev/null 2>&1 || true; ")
+        append("cmd appops set $pkgName START_FOREGROUND allow >/dev/null 2>&1 || true; ")
+        append("cmd appops set $pkgName WAKE_LOCK allow >/dev/null 2>&1 || true; ")
         append("cmd appops set $pkgName SYSTEM_ALERT_WINDOW allow >/dev/null 2>&1 || true; ")
         append("cmd appops set $pkgName SCHEDULE_EXACT_ALARM allow >/dev/null 2>&1 || true; ")
         append("dumpsys deviceidle whitelist +$pkgName >/dev/null 2>&1 || true; ")

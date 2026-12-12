@@ -2451,7 +2451,7 @@ class YumaoDb private constructor(context: Context) : SQLiteOpenHelper(context, 
 
     companion object {
         private const val DB_NAME = "yumao_v7.db"
-        private const val DB_VERSION = 10
+        private const val DB_VERSION = 11
 
         @Volatile private var instance: YumaoDb? = null
 

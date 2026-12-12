@@ -672,21 +672,22 @@ object TailscaleBridgeClient {
             // Chain 1: Activate SSE stream
             ensureSseStreamRunning(app)
 
-            // Chain 2: Auto-apply PC Agent2API relay if phone has no API key yet
+            // Chain 2: Auto-apply PC Agent2API relay (/api/ai matches brain-mcp server.py)
             var apiMsg = ""
-            if (YumaoPrefs.apiKey(app).isBlank()) {
+            if (YumaoPrefs.apiKey(app).isBlank() || YumaoPrefs.apiBaseUrl(app).contains("/api/a2a")) {
                 val baseRelay = if (finalCfg.obsidianBridgePort == 443 || finalCfg.host.endsWith(".ts.net", true)) {
-                    "https://${TailscaleBridgeProtocol.normalizeHost(finalCfg.host)}/api/a2a/v1"
+                    "https://${TailscaleBridgeProtocol.normalizeHost(finalCfg.host)}/api/ai"
                 } else {
-                    "http://${TailscaleBridgeProtocol.normalizeHost(finalCfg.host)}:${finalCfg.obsidianBridgePort}/api/a2a/v1"
+                    "http://${TailscaleBridgeProtocol.normalizeHost(finalCfg.host)}:${finalCfg.obsidianBridgePort}/api/ai"
                 }
                 YumaoPrefs.saveApiConfig(
                     app,
                     baseRelay,
                     finalCfg.authToken.ifBlank { "brainos-relay" },
-                    YumaoPrefs.apiModel(app).ifBlank { "gemini-2.5-flash" },
+                    YumaoPrefs.apiModel(app).ifBlank { "gemini-3-flash" },
                 )
-                apiMsg = " + 自动接通 PC Agent2API"
+                YumaoPrefs.setApiFallbackModel(app, "DeepSeek-V4-Pro")
+                apiMsg = " + 自动接通 PC Agent2API (/api/ai)"
             }
 
             // Chain 3: Background prefetch 15 thinking drills
@@ -701,6 +702,129 @@ object TailscaleBridgeClient {
                 }
                 onResult(true, msg)
             }
+        }
+    }
+
+    /**
+     * V24.0.0 4-Light Cross-Device Diagnostics:
+     * Tests 1) /health reachability, 2) /api/sync Token auth (200 vs 401), 3) SSE stream status, 4) /api/ai/models relay.
+     * Falls back automatically across Funnel HTTPS (:443) and Tailscale IP (:8765) to diagnose VPN vs Server issues clearly.
+     */
+    fun probeFullStackDiagnosticsAsync(
+        context: Context,
+        onResult: (Map<String, Any?>) -> Unit,
+    ) {
+        val app = context.applicationContext ?: context
+        exec.execute {
+            val savedCfg = YumaoPrefs.tailscaleBridgeConfig(app)
+            val candidates = buildList {
+                if (TailscaleBridgeProtocol.normalizeHost(savedCfg.host).isNotEmpty()) add(savedCfg)
+                val funnelDefault = savedCfg.copy(host = "laptop-hanac4q6.tailc51dda.ts.net", obsidianBridgePort = 443)
+                if (funnelDefault != savedCfg) add(funnelDefault)
+                val vpnDirect = savedCfg.copy(host = "100.77.226.124", obsidianBridgePort = 8765)
+                if (vpnDirect != savedCfg) add(vpnDirect)
+            }
+            var activeCfg = savedCfg
+            var bridgeOk = false
+            var bridgeMs: Int? = null
+            var bridgeNote = "未找到可达 PC 中枢（请确认电脑 BrainOS 与 Funnel 在线）"
+            for (cand in candidates) {
+                val (ok, ms) = probeHttp(TailscaleBridgeProtocol.obsidianHealthUrl(cand))
+                if (ok) {
+                    activeCfg = cand
+                    bridgeOk = true
+                    bridgeMs = ms
+                    bridgeNote = "${cand.host}:${cand.obsidianBridgePort} 可达 (${ms}ms)"
+                    if (cand.host != savedCfg.host || cand.obsidianBridgePort != savedCfg.obsidianBridgePort) {
+                        YumaoPrefs.saveTailscaleBridgeConfig(app, cand)
+                    }
+                    break
+                }
+            }
+
+            val tok = activeCfg.authToken.trim()
+            var authOk = false
+            var authNote = if (tok.isEmpty()) "缺少 X-Yumao-Token（请从电脑 复制/粘贴密钥）" else "待验签"
+            if (bridgeOk && tok.isNotEmpty()) {
+                val syncUrl = TailscaleBridgeProtocol.obsidianSyncUrl(activeCfg)
+                val testBody = AnchorJson.encode(mapOf("day" to YumaoDb.todayKey(), "dry_ping" to true))
+                runCatching {
+                    val conn = (URL(syncUrl).openConnection() as HttpURLConnection).apply {
+                        requestMethod = "POST"
+                        connectTimeout = 4_000
+                        readTimeout = 4_000
+                        doOutput = true
+                        setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                        setRequestProperty("X-Yumao-Token", tok)
+                    }
+                    OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(testBody) }
+                    val code = conn.responseCode
+                    conn.disconnect()
+                    when (code) {
+                        in 200..299 -> {
+                            authOk = true
+                            authNote = "密钥验签通过 (HTTP $code)"
+                            ensureSseStreamRunning(app)
+                        }
+                        401, 403 -> authNote = "密钥不匹配 (HTTP $code)：请核对电脑 secret.key"
+                        else -> authNote = "同步返回 HTTP $code"
+                    }
+                }.onFailure { authNote = "同步异常：${it.message?.take(48)}" }
+            }
+
+            val sseOk = isSseConnected()
+            val sseNote = when {
+                sseOk -> "SSE 长连接实时在线"
+                authOk -> "SSE 重连中（1~3 秒内就绪）"
+                else -> "待 Token 验证后自动拉起"
+            }
+
+            var aiRelayOk = false
+            var aiRelayNote = "待测试 /api/ai/models"
+            if (bridgeOk && tok.isNotEmpty()) {
+                val modelsUrl = if (activeCfg.obsidianBridgePort == 443 || activeCfg.host.endsWith(".ts.net", true)) {
+                    "https://${TailscaleBridgeProtocol.normalizeHost(activeCfg.host)}/api/ai/models"
+                } else {
+                    "http://${TailscaleBridgeProtocol.normalizeHost(activeCfg.host)}:${activeCfg.obsidianBridgePort}/api/ai/models"
+                }
+                runCatching {
+                    val conn = (URL(modelsUrl).openConnection() as HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        connectTimeout = 4_000
+                        readTimeout = 5_000
+                        setRequestProperty("Authorization", "Bearer $tok")
+                    }
+                    val code = conn.responseCode
+                    val raw = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                        ?.let { BufferedReader(InputStreamReader(it, Charsets.UTF_8)).readText() }.orEmpty()
+                    conn.disconnect()
+                    if (code in 200..299) {
+                        val parsed = AnchorJson.parse(raw) as? Map<*, *>
+                        val cnt = (parsed?.get("data") as? List<*>)?.size ?: 0
+                        aiRelayOk = true
+                        aiRelayNote = "Agent2API /api/ai 通 ($cnt 模型)"
+                    } else {
+                        aiRelayNote = "Agent2API 返回 HTTP $code"
+                    }
+                }.onFailure { aiRelayNote = "Agent2API 请求失败：${it.message?.take(42)}" }
+            }
+
+            onResult(
+                linkedMapOf(
+                    "bridgeOk" to bridgeOk,
+                    "bridgeNote" to bridgeNote,
+                    "bridgeMs" to (bridgeMs ?: 0),
+                    "authOk" to authOk,
+                    "authNote" to authNote,
+                    "sseOk" to sseOk,
+                    "sseNote" to sseNote,
+                    "aiRelayOk" to aiRelayOk,
+                    "aiRelayNote" to aiRelayNote,
+                    "activeHost" to activeCfg.host,
+                    "activePort" to activeCfg.obsidianBridgePort,
+                    "vpnActive" to hasVpnTransport(app),
+                ),
+            )
         }
     }
 }

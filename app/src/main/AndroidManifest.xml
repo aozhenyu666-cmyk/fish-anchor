@@ -98,6 +98,12 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="yumao" android:host="pair" />
+            </intent-filter>
         </activity>
 
         <activity
@@ -215,6 +221,11 @@
             </intent-filter>
         </service>
 
+        <service
+            android:name=".service.YumaoKeepAliveJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
         <receiver
             android:name=".service.RefreezeAlarmReceiver"
             android:exported="true">
@@ -234,6 +245,8 @@
                 <action android:name="io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_DAY_WATCHDOG_TICK" />
                 <action android:name="io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_ESCALATION_TICK" />
                 <action android:name="io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_STILL_WORKING_CHECK" />
+                <action android:name="io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_NIGHT_CURFEW_WARN" />
+                <action android:name="io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_NIGHT_CURFEW_LOCK" />
             </intent-filter>
         </receiver>
 

@@ -1025,6 +1025,35 @@ object WindowOverlayGuard {
                 )
             }
 
+            val calFric = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Shanghai")).apply { timeInMillis = System.currentTimeMillis() }
+            val nowFric = calFric.timeInMillis
+            val todayFric = YumaoDb.todayKey(nowFric)
+            val curfewStageFric = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewAndBudgetEngine.resolveStage(
+                calFric.get(java.util.Calendar.HOUR_OF_DAY),
+                calFric.get(java.util.Calendar.MINUTE),
+                YumaoPrefs.nightCurfewPolicy(app),
+            )
+            val quizBudget = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewAndBudgetEngine.evaluateTier2PassRequest(
+                curfewStage = curfewStageFric,
+                isBlacklist = targetPkg in YumaoPrefs.blacklistPackages(app),
+                isUtility = isUtility,
+                requestKind = "quiz_pass",
+                freePassesUsedToday = YumaoPrefs.todayTier2PassCount(app, todayFric),
+                windDownPassesUsedToday = YumaoPrefs.todayWindDownErrandCount(app, todayFric),
+                sameAppLastPassEndMs = YumaoPrefs.lastTier2AppPassEndMs(app, targetPkg),
+                nowMs = nowFric,
+            )
+            val errandBudget = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewAndBudgetEngine.evaluateTier2PassRequest(
+                curfewStage = curfewStageFric,
+                isBlacklist = targetPkg in YumaoPrefs.blacklistPackages(app),
+                isUtility = isUtility,
+                requestKind = "friction_errand",
+                freePassesUsedToday = YumaoPrefs.todayTier2PassCount(app, todayFric),
+                windDownPassesUsedToday = YumaoPrefs.todayWindDownErrandCount(app, todayFric),
+                sameAppLastPassEndMs = YumaoPrefs.lastTier2AppPassEndMs(app, targetPkg),
+                nowMs = nowFric,
+            )
+
             // Prominent Primary CTA: Return to Wheel of Time Sanctuary!
             card.addView(
                 buildPorcelainBtn(ctx, "放弃点开 · 立刻回时之轮圣殿", PorcelainTokens.INK_PRIMARY, "#FFFFFF") {
@@ -1038,27 +1067,46 @@ object WindowOverlayGuard {
                 },
             )
 
-            // V20: Forced Quiz Unlock (replaces useless 5m calm-down breathing)
-            card.addView(
-                buildPorcelainBtn(ctx, "以练代停 · 答对 2 道题库真题立刻解锁 5m", "#EEF4FF", PorcelainTokens.ACCENT_SAPPHIRE) {
-                    dismissGuardLockInternal()
-                    val qIntent = android.content.Intent(app, io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.QuizGateActivity::class.java).apply {
-                        addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                        putExtra(io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.QuizGateActivity.EXTRA_TARGET_COUNT, 2)
-                        putExtra(io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.QuizGateActivity.EXTRA_PASS_TARGET_PKG, targetPkg)
-                        putExtra(io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.QuizGateActivity.EXTRA_PASS_TARGET_LABEL, appLabel)
-                        putExtra(io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.QuizGateActivity.EXTRA_PASS_MINUTES, 5)
-                    }
-                    runCatching { app.startActivity(qIntent) }
-                },
-                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                    bottomMargin = dp(ctx, 8)
-                },
-            )
+            if (!quizBudget.allowed) {
+                card.addView(TextView(ctx).apply {
+                    text = "🚫 ${quizBudget.reason}"
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    setTextColor(Color.parseColor(PorcelainTokens.SIGNAL_VERMILION))
+                    setPadding(0, dp(ctx, 2), 0, dp(ctx, 6))
+                })
+            } else {
+                // V20: Forced Quiz Unlock (subject to V24 budget & cooldown)
+                card.addView(
+                    buildPorcelainBtn(ctx, "以练代停 · 答对 2 道题解锁 ${quizBudget.grantMinutes}m (今日余${quizBudget.remainingFreeToday}次)", "#EEF4FF", PorcelainTokens.ACCENT_SAPPHIRE) {
+                        dismissGuardLockInternal()
+                        io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorA11yService.armOwnTransitionGrace(2_000L)
+                        val qIntent = android.content.Intent(app, io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.QuizGateActivity::class.java).apply {
+                            addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                            putExtra(io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.QuizGateActivity.EXTRA_TARGET_COUNT, 2)
+                            putExtra(io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.QuizGateActivity.EXTRA_PASS_TARGET_PKG, targetPkg)
+                            putExtra(io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.QuizGateActivity.EXTRA_PASS_TARGET_LABEL, appLabel)
+                            putExtra(io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.QuizGateActivity.EXTRA_PASS_MINUTES, quizBudget.grantMinutes)
+                        }
+                        runCatching { app.startActivity(qIntent) }
+                    },
+                    LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                        bottomMargin = dp(ctx, 8)
+                    },
+                )
+            }
 
             var pauseDone = false
             var tapsDone = 0
             var lastTapMs = 0L
+
+            if (!errandBudget.allowed) {
+                card.addView(TextView(ctx).apply {
+                    text = errandBudget.reason
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                    setTextColor(Color.parseColor(PorcelainTokens.INK_MUTED))
+                })
+                return@presentGuardLock
+            }
 
             val tapBtn = buildPorcelainBtn(ctx, "仅应急多击确认 (${spec.requiredTaps}次)...", "#F2F5FA", PorcelainTokens.INK_MUTED) {
                 val nowTap = System.currentTimeMillis()
@@ -1083,8 +1131,14 @@ object WindowOverlayGuard {
                     promptTv.text = spec.stepPrompts.getOrElse(tapsDone) { "继续第 ${tapsDone + 1} 步清醒确认" }
                     return@buildPorcelainBtn
                 }
-                val grantMin = if (isUtility) 4 else 3
+                val grantMin = errandBudget.grantMinutes
                 val reasonClean = reasonEt?.text?.toString()?.trim().orEmpty().ifBlank { "多击阻尼确认通过" }
+                if (curfewStageFric == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewStage.EVENING_WIND_DOWN) {
+                    YumaoPrefs.incrementTodayWindDownErrandCount(app, YumaoDb.todayKey(nowTap))
+                } else {
+                    YumaoPrefs.incrementTodayTier2PassCount(app, YumaoDb.todayKey(nowTap))
+                }
+                YumaoPrefs.setWave2ExtensionsUsedForPass(app, 0)
                 EntertainmentFreezeController.grantTimedPassForApp(
                     context = app,
                     targetPkg = targetPkg,
@@ -1093,11 +1147,11 @@ object WindowOverlayGuard {
                     passType = if (isUtility) "utility" else "friction_triage",
                     purpose = reasonClean.take(24),
                 )
-                YumaoPrefs.setPendingMidSessionCheck(app, targetPkg, nowTap + spec.midSessionRecheckSec * 1000L)
+                YumaoPrefs.setPendingMidSessionCheck(app, targetPkg, nowTap + errandBudget.midSessionRecheckSec * 1000L)
                 io.github.ccch1mneyyy.dsh_app.fish.anchor.service.TelemetryBlackbox.recordEvent(app, "policy_friction_passed")
                 dismissGuardLockInternal()
                 showOrUpdateCapsule(app)
-                Toast.makeText(app, "已放行「$appLabel」${grantMin}m（${spec.midSessionRecheckSec}s后第2波复核）", Toast.LENGTH_LONG).show()
+                Toast.makeText(app, "已放行「$appLabel」${grantMin}m（${errandBudget.midSessionRecheckSec}s后复核，最多续1次2m）", Toast.LENGTH_LONG).show()
             }
             card.addView(tapBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
 
@@ -1151,16 +1205,27 @@ object WindowOverlayGuard {
                 },
                 LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 8) },
             )
+            val waveExtUsed = YumaoPrefs.wave2ExtensionsUsedForPass(app)
+            if (waveExtUsed >= io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewAndBudgetEngine.MAX_WAVE2_EXTENSIONS_PER_PASS) {
+                card.addView(TextView(ctx).apply {
+                    text = "本轮 2 分钟收尾缓冲已用满（限 1 次），请立即退出并回圣殿，防止越看越久。"
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    setTextColor(Color.parseColor(PorcelainTokens.SIGNAL_VERMILION))
+                })
+                return@presentGuardLock
+            }
             var extraConfirm = 0
-            val keepBtn = buildPorcelainBtn(ctx, "还差 2 分钟收尾 (确认 0/2)", "#F4F5F8", PorcelainTokens.INK_SECONDARY) {}
+            val keepBtn = buildPorcelainBtn(ctx, "最后宽限 2 分钟收尾 (限1次 · 确认 0/2)", "#F4F5F8", PorcelainTokens.INK_SECONDARY) {}
             keepBtn.setOnClickListener {
                 keepBtn.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                 extraConfirm++
                 if (extraConfirm < 2) {
                     keepBtn.text = "确定非消遣且只剩收尾？(确认 $extraConfirm/2)"
                 } else {
+                    YumaoPrefs.setWave2ExtensionsUsedForPass(app, waveExtUsed + 1)
+                    YumaoPrefs.setPendingMidSessionCheck(app, targetPkg, System.currentTimeMillis() + 120_000L)
                     dismissGuardLockInternal()
-                    Toast.makeText(app, "再宽限 2 分钟收尾，务必自行返回", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(app, "最后 2 分钟收尾：到点将强制退回", Toast.LENGTH_SHORT).show()
                 }
             }
             card.addView(keepBtn)

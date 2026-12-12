@@ -23,6 +23,11 @@ object ProtectedAppPolicy {
         "com.google.android.gms",
     )
 
+    val REAL_GEMINI_INTERACTIVE_PACKAGES: Set<String> = setOf(
+        GEMINI_PACKAGE,
+        GOOGLE_LIVE_HOST_PACKAGE,
+    )
+
     val GEMINI_HELPER_PACKAGES: Set<String> = setOf(
         "com.google.android.gsf",
         "com.google.android.apps.googleassistant",

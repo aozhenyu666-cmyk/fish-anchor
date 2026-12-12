@@ -8,6 +8,32 @@ package io.github.ccch1mneyyy.dsh_app.fish.anchor.core
  * - Split Referee (genuine misconception -> scaffolded 2-step teaching + 0m -> fresh variant retest;
  *   bluff/paste/shallow rush -> audio-haptic penalty)
  */
+enum class CognitiveSkillCode(
+    val code: String,
+    val shortLabel: String,
+    val coreRule: String,
+) {
+    S1_BASE_RATE("S1", "基准率与反事实", "先查1000例真实底数，再只砍1个卡脖子变量"),
+    S2_COSTLY_SIGNAL("S2", "高成本信号识别", "忽略漂亮话，只看对方或自己愿付的不可逆成本"),
+    S3_MIN_PROBE("S3", "最小采数实验", "缺核心事实时拒绝空想，先用5分钟低成本动作采一手样本"),
+    S4_FIRST_PRINCIPLES("S4", "第一性硬事实拆解", "剥离情绪修饰，圈死主体、时间差与硬约束三要素"),
+    S5_PREMORTEM_72H("S5", "72h逆向排雷", "动手前先倒推72小时后最可能在哪一环爆雷并提前封口"),
+    S6_SUNK_COST_CUT("S6", "沉没成本清零", "已经花掉的时间归零，只按接下来10分钟的边际收益决断"),
+    ;
+
+    companion object {
+        fun fromCode(raw: String?): CognitiveSkillCode =
+            entries.firstOrNull { it.code.equals(raw?.trim(), ignoreCase = true) } ?: S4_FIRST_PRINCIPLES
+    }
+}
+
+data class SkillMasteryItem(
+    val skill: CognitiveSkillCode,
+    val totalAttempts: Int,
+    val independentPasses: Int,
+    val levelLabel: String,
+)
+
 enum class ThinkingTier(
     val code: String,
     val label: String,
@@ -90,6 +116,36 @@ object ThinkingGymEngine {
     private val CAUSAL_ANCHOR_RE = Regex(
         "(?:因为|所以|如果|否则|但是|前提|条件|基期|现期|时间|成本|收益|风险|变量|视野|兵线|信息|官方|死线|边界|反例|排除|降|升|错|先|再|[0-9])",
     )
+
+    fun resolveSkillForDrill(drill: ThinkingDrillItem): CognitiveSkillCode {
+        val text = "${drill.id} ${drill.dimension} ${drill.domain} ${drill.shortMaterial} ${drill.defaultIfThenRule}"
+        return when {
+            text.contains("基准") || text.contains("反事实") || text.contains("胜率") || text.contains("概率") -> CognitiveSkillCode.S1_BASE_RATE
+            text.contains("信号") || text.contains("Cheap Talk") || text.contains("承诺") || text.contains("作弊") || text.contains("机制") -> CognitiveSkillCode.S2_COSTLY_SIGNAL
+            text.contains("采数") || text.contains("一手") || text.contains("求证") || text.contains("电话") || text.contains("试投") -> CognitiveSkillCode.S3_MIN_PROBE
+            text.contains("72h") || text.contains("预判") || text.contains("爆雷") || text.contains("死线") || text.contains("买菜") || text.contains("转院") -> CognitiveSkillCode.S5_PREMORTEM_72H
+            text.contains("沉没") || text.contains("止损") || text.contains("伪努力") || text.contains("熬夜") || text.contains("归零") -> CognitiveSkillCode.S6_SUNK_COST_CUT
+            else -> CognitiveSkillCode.S4_FIRST_PRINCIPLES
+        }
+    }
+
+    fun buildSkillMasteryList(statsMap: Map<String, Pair<Int, Int>>): List<SkillMasteryItem> =
+        CognitiveSkillCode.entries.map { sk ->
+            val (tot, indep) = statsMap[sk.code] ?: (0 to 0)
+            val lvl = when {
+                indep >= 5 -> "精通"
+                indep >= 2 -> "熟练"
+                tot >= 1 -> "入门"
+                else -> "待练"
+            }
+            SkillMasteryItem(sk, tot, indep, lvl)
+        }
+
+    fun buildSkillMasterySummaryLine(statsMap: Map<String, Pair<Int, Int>>): String {
+        val items = buildSkillMasteryList(statsMap)
+        val weakest = items.minByOrNull { it.independentPasses * 10 + it.totalAttempts } ?: return ""
+        return items.joinToString(" ") { "${it.skill.code}:${it.independentPasses}" } + "（最弱:${weakest.skill.code} ${weakest.skill.shortLabel}）"
+    }
 
     fun evaluateBidirectionalTiming(tier: ThinkingTier, elapsedSec: Int): BidirectionalTimerVerdict {
         val sec = elapsedSec.coerceAtLeast(0)
@@ -706,6 +762,109 @@ object ThinkingGymEngine {
             scaffoldStepBCorrectIndex = 0,
             defaultIfThenRule = "IF 多目标冲突且低电 -> THEN 不可逆外部死线永远第一，其次极小动作保不断链，其余全部重排",
             standardBreakdown = "最高阶元架构能力：在多约束冲突中按「不可逆损失大小」仲裁优先级，而非一刀切。",
+        ),
+        // ==================== V24 S1-S6 个人认知OS专项实战训练 (6) ====================
+        ThinkingDrillItem(
+            id = "tg_v24_s1",
+            tier = ThinkingTier.L0_SCAFFOLD,
+            dimension = "S1·基准率与反事实",
+            domain = "认知OS·备考决策",
+            shortMaterial = "情境：晚上 22:40 打开浏览器想「再搜一套更好的网课」，心里想的是「万一那套课能让我快速提分呢」。",
+            step1FactPrompt = "先查大样本基准率：搜新资料而不做手里现有第14页5道题，真实提分率是多少？",
+            step2Choices = listOf("基准率接近0%：这是逃避动手摩擦的「收集癖替代动作」，砍掉找新课动作直接做P14第1题", "再搜3小时对比完再说", "明天再开始"),
+            step2CorrectIndex = 0,
+            step3WhatIfPrompt = "反事实剃刀：如果把今晚的浏览器关闭，只做完手头现成资料的3道题，明天早上的确定性收益有什么不同？",
+            expectedAnchors = listOf("错题", "掌握", "推进", "动手", "3题", "做完", "不焦虑"),
+            scaffoldStepAHint = "脚手架提示：找资料感觉像在努力，但真正长进大脑的只有你亲手算完的那3道题。",
+            scaffoldStepBChoices = listOf("手里至少多出3道真做完的题和具体错因，不再靠囤资料缓解焦虑", "会错过全网最好网课"),
+            scaffoldStepBCorrectIndex = 0,
+            defaultIfThenRule = "IF 夜间想打开浏览器搜「更好的方法/课程」 -> THEN 直接用基准率否决囤货，只做手头第1页3题",
+            standardBreakdown = "S1 基准率与反事实：用真实产出概率拍死「搜集等于学会」的幻觉。",
+        ),
+        ThinkingDrillItem(
+            id = "tg_v24_s2",
+            tier = ThinkingTier.L1_REFLEX,
+            dimension = "S2·高成本信号识别",
+            domain = "认知OS·自我欺骗审计",
+            shortMaterial = "情境：今天发誓「今晚一定早睡」，但到了 23:25 还在找各种合理理由（点个小工具/再看一条科普/找Gemini再优化一遍计划）。",
+            step1FactPrompt = "用高成本信号原则区分：什么是廉价表态（Cheap Talk），什么是不可逆行动信号？",
+            step2Choices = listOf("「发誓早睡」是零成本空话；把手机放在卧室门外充电+锁上23:30铁律才是唯一可信的高成本信号", "心里再默念三遍早睡", "把锁屏时间推迟到1点"),
+            step2CorrectIndex = 0,
+            step3WhatIfPrompt = "如果今晚允许自己「再刷2道题换5分钟浏览器」，为什么到23:50时大概率还会继续点下去？",
+            expectedAnchors = listOf("循环", "停不", "惯性", "熬夜", "成本", "继续"),
+            scaffoldStepAHint = "脚手架提示：只要口子没在物理时间点封死，大脑就会把「5分钟」无线续命成「凌晨2点」。",
+            scaffoldStepBChoices = listOf("因为低成本绕过通道存在时，深夜疲惫大脑会无限重复「再来5分钟」直到凌晨", "5分钟后就会自觉睡觉"),
+            scaffoldStepBCorrectIndex = 0,
+            defaultIfThenRule = "IF 已过22:30却在给自己批「最后5分钟」 -> THEN 识破廉价借口，执行物理断网离手",
+            standardBreakdown = "S2 高成本信号：不听自己此刻感觉，只认不可逆物理阻断动作。",
+        ),
+        ThinkingDrillItem(
+            id = "tg_v24_s3",
+            tier = ThinkingTier.L0_SCAFFOLD,
+            dimension = "S3·最小采数实验",
+            domain = "认知OS·现实情报",
+            shortMaterial = "情境：家人医院转院或社保缴费卡在政策不明，你坐在桌前脑补了半小时各种糟糕后果，就是不敢打12333或医院电话。",
+            step1FactPrompt = "面对未知规则与情绪内耗，最省力的 5 分钟最小采数实验是什么？",
+            step2Choices = listOf("花2分钟写下3个硬问题直接拨打官方/科室电话，拿到「需要什么单据+截止几点」的一手录音或笔记", "继续脑补半小时等明天问朋友", "去小红书翻3小时评论区猜答案"),
+            step2CorrectIndex = 0,
+            step3WhatIfPrompt = "如果打通电话后发现自己想错了其中一半前提，为什么这通3分钟电话反而省掉了后面3小时焦虑？",
+            expectedAnchors = listOf("真实", "一手", "前提", "省", "焦虑", "确定"),
+            scaffoldStepAHint = "脚手架提示：用3分钟一手事实摧毁100%虚幻内耗。",
+            scaffoldStepBChoices = listOf("因为一手信息直接清零了猜疑链，剩下的只有明确下一步动作清单", "打电话纯属浪费时间"),
+            scaffoldStepBCorrectIndex = 0,
+            defaultIfThenRule = "IF 现实事务在脑中反复内耗超过10分钟 -> THEN 停止脑补，立刻设计1个5分钟直接采数动作（电话/官网）",
+            standardBreakdown = "S3 最小采数实验：用极小行动换一手事实，永远比坐在原地空想成本更低。",
+        ),
+        ThinkingDrillItem(
+            id = "tg_v24_s4",
+            tier = ThinkingTier.L1_REFLEX,
+            dimension = "S4·第一性硬事实拆解",
+            domain = "认知OS·抗混沌",
+            shortMaterial = "情境：看着手机上满屏「积木、四层规划、AI参谋、严锁」按钮，大脑瞬间发木：『功能好多好乱，我还是不知道先干嘛』。 ",
+            step1FactPrompt = "剥离所有名词干扰，此刻桌上唯一客观存在的 2 个物理事实是什么？",
+            step2Choices = listOf("① 当前停点手头材料（具体到哪页/哪事）；② 接下来只需开启 10 分钟倒计时完成这1小步", "把20个设置全研究一遍再开始", "先给界面再改3个配色"),
+            step2CorrectIndex = 0,
+            step3WhatIfPrompt = "当你陷入「觉得系统太复杂想逃避」时，如何只用一句话把自己拉回第一性动作？",
+            expectedAnchors = listOf("不管", "10分钟", "先做", "这一", "页", "小步"),
+            scaffoldStepAHint = "脚手架提示：所有复杂弹窗都只是护栏，护栏不是你的工作内容。",
+            scaffoldStepBChoices = listOf("先不管其它按钮，只看「此刻停点」+ 点中间圆形开转10分钟", "继续看完整说明书再动手"),
+            scaffoldStepBCorrectIndex = 0,
+            defaultIfThenRule = "IF 面对满屏功能大脑过载发木 -> THEN 只看「上次停点」+ 点最大号开始钮先干10分钟",
+            standardBreakdown = "S4 第一性硬事实：工具再多，唯一产生价值的是你把停点往前推1页的那10分钟。",
+        ),
+        ThinkingDrillItem(
+            id = "tg_v24_s5",
+            tier = ThinkingTier.L2_MULTIFACTOR,
+            dimension = "S5·72h逆向排雷",
+            domain = "认知OS·事务闭环",
+            shortMaterial = "情境：准备明天上午去政务大厅办件事，今晚睡前随口想「明天去了问工作人员就行」，没核对身份证/原件/预约号。",
+            step1FactPrompt = "做一次 72h 逆向预演（Pre-mortem）：明天上午 10:30 最可能因为哪 1 个低级漏项白跑一趟？",
+            step2Choices = listOf("缺核心原件/未提前线上预约/非窗口受理日——今晚睡前花2分钟核对官方清单并装进包里放在门口", "明天早起5分钟即可", "到了现场再现场借"),
+            step2CorrectIndex = 0,
+            step3WhatIfPrompt = "为什么办完事绝对不能满足于「对方说差不多办好了」，而必须在离开前留存回执/单号/经办人姓氏？",
+            expectedAnchors = listOf("凭证", "回执", "一手", "推诿", "追溯", "证据"),
+            scaffoldStepAHint = "脚手架提示：口头「差不多」没有法律和系统状态保障，漏件往往在3天后才暴露。",
+            scaffoldStepBChoices = listOf("留下正式回执或官方系统状态截图，才能把「以为办好了」变成100%不可逆闭环", "口头答应就算完成了"),
+            scaffoldStepBCorrectIndex = 0,
+            defaultIfThenRule = "IF 涉及外出办事/医疗/报名/缴费 -> THEN 出门前查清单装件，离开前必拿回执/系统状态截屏",
+            standardBreakdown = "S5 72h 逆向排雷：出门前 2 分钟防白跑，现场 1 张凭证防三天后返工。",
+        ),
+        ThinkingDrillItem(
+            id = "tg_v24_s6",
+            tier = ThinkingTier.L2_MULTIFACTOR,
+            dimension = "S6·沉没成本清零",
+            domain = "认知OS·熬夜止损",
+            shortMaterial = "情境：今晚原本想只玩 15 分钟就睡，但不知不觉通过各种小工具刷到了凌晨 0:45。大脑产生想法：『今晚已经毁了，干脆再玩到 2 点吧』。",
+            step1FactPrompt = "识破「破窗效应 + 沉没成本谬误」：0:45 这个时刻，已经过去的 1 小时还能收回来吗？接下来怎么选总损失最小？",
+            step2Choices = listOf("过去的1小时已完全沉没归零；0:45立刻锁机睡觉能保住明天7:00不崩溃，继续玩到2点是双重亏损", "既然破戒了就玩爽再说", "自责半小时再睡"),
+            step2CorrectIndex = 0,
+            step3WhatIfPrompt = "如果此时不带任何自责地把手机锁进深夜护眠卡，10秒写好明天第1步再睡，第二天恢复概率会怎么变？",
+            expectedAnchors = listOf("恢复", "高", "保住", "明天", "不崩", "清零"),
+            scaffoldStepAHint = "脚手架提示：0:45 停下来只亏今天 1 小时；1:45 停下来会连明天的精力一起赔光。",
+            scaffoldStepBChoices = listOf("睡够6小时能让明天白天恢复推进能力，不会出现「连崩三天」的连锁反应", "睡5小时和睡7小时毫无区别"),
+            scaffoldStepBCorrectIndex = 0,
+            defaultIfThenRule = "IF 发现自己已经超时破窗 -> THEN 瞬间把过去时间清零，立刻止损进入下一合法稳态（睡觉或10m地板）",
+            standardBreakdown = "S6 沉没成本清零：真正毁掉一周的从来不是那 30 分钟破窗，而是破窗后「干脆摆烂」的自暴自弃。",
         ),
     )
 }

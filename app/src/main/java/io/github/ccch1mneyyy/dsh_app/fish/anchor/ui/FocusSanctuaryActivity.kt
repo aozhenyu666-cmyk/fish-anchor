@@ -223,13 +223,13 @@ class FocusSanctuaryActivity : Activity() {
             setShowWhenLocked(true)
             setTurnScreenOn(true)
         }
-        window.statusBarColor = Color.parseColor("#EEF1F6")
-        window.navigationBarColor = Color.parseColor("#EEF1F6")
+        window.statusBarColor = Color.parseColor("#F4F1EA")
+        window.navigationBarColor = Color.parseColor("#F4F1EA")
 
         applyIntentExtras(intent)
 
         webView = WebView(this).apply {
-            setBackgroundColor(Color.parseColor("#EEF1F6"))
+            setBackgroundColor(Color.parseColor("#F4F1EA"))
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = false
             settings.cacheMode = WebSettings.LOAD_NO_CACHE
@@ -701,6 +701,53 @@ class FocusSanctuaryActivity : Activity() {
                         "freeExtensionAvailable" to aiValveDecision.freeExtensionAvailable,
                         "extensionsUsedToday" to YumaoPrefs.aiValveExtensionsUsedToday(app, todayKey),
                     )
+                    val skillStats = YumaoPrefs.skillMasteryStatsMap(app)
+                    val activeSkill = ThinkingGymEngine.resolveSkillForDrill(activeDrill)
+                    val skillList = ThinkingGymEngine.buildSkillMasteryList(skillStats)
+                    val curfewPolicy = YumaoPrefs.nightCurfewPolicy(app).normalized()
+                    val curfewStage = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewAndBudgetEngine.resolveStage(
+                        hourOfDay = hourOfDay,
+                        minuteOfHour = shanghaiCal.get(java.util.Calendar.MINUTE),
+                        policy = curfewPolicy,
+                    )
+                    val pauseVerdict = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewAndBudgetEngine.evaluateTrialPauseRequest(
+                        sanctuaryMode = YumaoPrefs.sanctuaryMode(app),
+                        curfewStage = curfewStage,
+                        mandatoryTakeoverPending = mandatoryTakeover && YumaoPrefs.mandatoryTakeoverPending(app),
+                        pausesUsedToday = YumaoPrefs.todayTrialPauseCount(app, todayKey),
+                        lastPauseWallMs = YumaoPrefs.lastTrialPauseWallMs(app),
+                        nowMs = now,
+                    )
+                    payload["nightCurfew"] = mapOf(
+                        "stage" to curfewStage.code,
+                        "stageLabel" to curfewStage.label,
+                        "isNightHardCurfew" to (curfewStage == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewStage.NIGHT_HARD_CURFEW),
+                        "windDownTime" to curfewPolicy.formatMinuteOfDay(curfewPolicy.windDownStartMinuteOfDay),
+                        "hardLockTime" to curfewPolicy.formatMinuteOfDay(curfewPolicy.hardLockStartMinuteOfDay),
+                        "wakeTime" to curfewPolicy.formatMinuteOfDay(curfewPolicy.wakeEndMinuteOfDay),
+                    )
+                    payload["trialPauseStatus"] = mapOf(
+                        "allowed" to pauseVerdict.allowed,
+                        "durationMin" to pauseVerdict.durationMin,
+                        "requiredQuizCount" to pauseVerdict.requiredQuizCount,
+                        "usedToday" to YumaoPrefs.todayTrialPauseCount(app, todayKey),
+                        "maxPerDay" to io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewAndBudgetEngine.MAX_TRIAL_PAUSES_PER_DAY,
+                        "reason" to pauseVerdict.reason,
+                    )
+                    payload["tier2Budget"] = mapOf(
+                        "usedToday" to YumaoPrefs.todayTier2PassCount(app, todayKey),
+                        "maxPerDay" to io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewAndBudgetEngine.MAX_TIER2_FREE_PASSES_PER_DAY,
+                    )
+                    payload["skillMastery"] = skillList.map { sk ->
+                        mapOf(
+                            "code" to sk.skill.code,
+                            "shortLabel" to sk.skill.shortLabel,
+                            "coreRule" to sk.skill.coreRule,
+                            "total" to sk.totalAttempts,
+                            "independent" to sk.independentPasses,
+                            "levelLabel" to sk.levelLabel,
+                        )
+                    }
                     payload["thinkingGym"] = mapOf(
                         "tierCode" to activeDrill.tier.code,
                         "tierLabel" to activeDrill.tier.label,
@@ -709,6 +756,9 @@ class FocusSanctuaryActivity : Activity() {
                         "elapsedSec" to ((now - currentDrillShownMs) / 1000L).toInt().coerceAtLeast(0),
                         "scaffoldMode" to drillScaffoldMode,
                         "awaitingFreshVariant" to awaitingFreshVariant,
+                        "activeSkillCode" to activeSkill.code,
+                        "activeSkillLabel" to activeSkill.shortLabel,
+                        "activeSkillRule" to activeSkill.coreRule,
                         "drill" to mapOf(
                             "id" to activeDrill.id,
                             "dimension" to activeDrill.dimension,
@@ -1362,6 +1412,7 @@ class FocusSanctuaryActivity : Activity() {
 
         @JavascriptInterface
         fun openVerifyScreen() {
+            AnchorA11yService.armOwnTransitionGrace(2_200L)
             mainHandler.post {
                 runCatching { startActivity(Intent(this@FocusSanctuaryActivity, VerificationSubmitActivity::class.java)) }
             }
@@ -1370,6 +1421,7 @@ class FocusSanctuaryActivity : Activity() {
         @JavascriptInterface
         fun openQuizStudioFromSanctuary() {
             notifyUserInteraction()
+            AnchorA11yService.armOwnTransitionGrace(2_200L)
             mainHandler.post {
                 runCatching {
                     startActivity(
@@ -1567,6 +1619,7 @@ class FocusSanctuaryActivity : Activity() {
                     returnToCockpit()
                     return@post
                 }
+                AnchorA11yService.armOwnTransitionGrace(1_800L)
                 if (target in ProtectedAppPolicy.GEMINI_PACKAGES) {
                     YumaoPrefs.armConnectingProtectWindow(this@FocusSanctuaryActivity, 25)
                 }
@@ -1584,26 +1637,72 @@ class FocusSanctuaryActivity : Activity() {
         @JavascriptInterface
         fun openGeminiLive() {
             mainHandler.post {
+                val now = System.currentTimeMillis()
                 YumaoPrefs.armConnectingProtectWindow(this@FocusSanctuaryActivity, 25)
+                YumaoPrefs.setGeminiRescueGraceUntilMs(this@FocusSanctuaryActivity, now + 6 * 60_000L)
+                YumaoPrefs.setAiUnverifiedStreakSec(this@FocusSanctuaryActivity, 0)
                 val (_, msg) = AnchorA11yService.triggerGuidedVisionShortcut(this@FocusSanctuaryActivity)
                 Toast.makeText(this@FocusSanctuaryActivity, msg, Toast.LENGTH_SHORT).show()
             }
         }
 
         @JavascriptInterface
+        fun nextPauseQuizQuestion() {
+            notifyUserInteraction()
+            val app = applicationContext ?: this@FocusSanctuaryActivity
+            bgExec.execute {
+                val exclude = currentQuiz?.id?.let { setOf(it) } ?: emptySet()
+                currentQuiz = runCatching { YumaoDb.get(app).pickNextQuizQuestion(exclude) }.getOrNull()
+                mainHandler.post {
+                    lastPushedHash = 0
+                    pushStateAsync(shuffle = false)
+                }
+            }
+        }
+
+        @JavascriptInterface
         fun pauseTrialFor15m() {
-            requestTrialPauseConfirmed()
+            confirmTrialPauseAfterQuiz()
         }
 
         @JavascriptInterface
         fun requestTrialPauseConfirmed() {
+            confirmTrialPauseAfterQuiz()
+        }
+
+        @JavascriptInterface
+        fun confirmTrialPauseAfterQuiz() {
             mainHandler.post {
-                if (mandatoryTakeover && YumaoPrefs.mandatoryTakeoverPending(this@FocusSanctuaryActivity)) {
-                    Toast.makeText(this@FocusSanctuaryActivity, "强接管待解除不可直接跳过，点圆盘中心直接开跑", Toast.LENGTH_SHORT).show()
+                val now = System.currentTimeMillis()
+                val cal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Shanghai")).apply { timeInMillis = now }
+                val curfewStage = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewAndBudgetEngine.resolveStage(
+                    cal.get(java.util.Calendar.HOUR_OF_DAY),
+                    cal.get(java.util.Calendar.MINUTE),
+                    YumaoPrefs.nightCurfewPolicy(this@FocusSanctuaryActivity),
+                )
+                val today = YumaoDb.todayKey(now)
+                val verdict = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewAndBudgetEngine.evaluateTrialPauseRequest(
+                    sanctuaryMode = YumaoPrefs.sanctuaryMode(this@FocusSanctuaryActivity),
+                    curfewStage = curfewStage,
+                    mandatoryTakeoverPending = mandatoryTakeover && YumaoPrefs.mandatoryTakeoverPending(this@FocusSanctuaryActivity),
+                    pausesUsedToday = YumaoPrefs.todayTrialPauseCount(this@FocusSanctuaryActivity, today),
+                    lastPauseWallMs = YumaoPrefs.lastTrialPauseWallMs(this@FocusSanctuaryActivity),
+                    nowMs = now,
+                )
+                if (!verdict.allowed) {
+                    Toast.makeText(this@FocusSanctuaryActivity, verdict.reason, Toast.LENGTH_LONG).show()
+                    lastPushedHash = 0
+                    pushStateAsync(shuffle = false)
                     return@post
                 }
-                YumaoPrefs.setSanctuaryTrialPausedForMinutes(this@FocusSanctuaryActivity, 15)
-                Toast.makeText(this@FocusSanctuaryActivity, "已通过多击阻尼确认：暂停试做 15 分钟", Toast.LENGTH_SHORT).show()
+                YumaoPrefs.incrementTodayTrialPauseCount(this@FocusSanctuaryActivity, today, now)
+                YumaoPrefs.setSanctuaryTrialPausedForMinutes(this@FocusSanctuaryActivity, verdict.durationMin, now)
+                Toast.makeText(
+                    this@FocusSanctuaryActivity,
+                    "已暂停生活工具拦截 ${verdict.durationMin}m（今日余 ${verdict.remainingAfter} 次 · 核心娱乐依旧受锁）",
+                    Toast.LENGTH_LONG,
+                ).show()
+                AnchorA11yService.armOwnTransitionGrace(1_800L)
                 finish()
             }
         }
@@ -1873,6 +1972,8 @@ class FocusSanctuaryActivity : Activity() {
                             YumaoPrefs.incrementTodayThinkingGymDoneCount(app, today)
                             YumaoPrefs.setLastWarmupDoneDay(app, today)
                             YumaoPrefs.setLastProductiveProgressWallMs(app, now)
+                            val activeSkillCode = ThinkingGymEngine.resolveSkillForDrill(drill).code
+                            YumaoPrefs.recordSkillPractice(app, activeSkillCode, countsAsIndependent)
                             db.markThinkingDrillUsed(drill.id)
                             db.logThinkingSession(
                                 dayKey = today,
@@ -1919,6 +2020,8 @@ class FocusSanctuaryActivity : Activity() {
                         GymAttemptCategory.GENUINE_MISCONCEPTION -> {
                             YumaoPrefs.appendThinkingPassHistory(app, false)
                             YumaoPrefs.setCurrentThinkingTierCode(app, verdict.nextTier.code)
+                            val missSkillCode = ThinkingGymEngine.resolveSkillForDrill(drill).code
+                            YumaoPrefs.recordSkillPractice(app, missSkillCode, false)
                             drillScaffoldMode = true
                             db.logThinkingSession(
                                 dayKey = today,
@@ -2155,12 +2258,38 @@ class FocusSanctuaryActivity : Activity() {
         }
 
         @JavascriptInterface
+        fun saveTomorrowFromCurfew(tomorrowAction: String) {
+            notifyUserInteraction()
+            val app = applicationContext ?: this@FocusSanctuaryActivity
+            val clean = tomorrowAction.trim().take(60)
+            if (clean.length < 4) {
+                mainHandler.post {
+                    Toast.makeText(this@FocusSanctuaryActivity, "写清明早具体翻开哪页/做哪 1 步（≥4字）", Toast.LENGTH_SHORT).show()
+                }
+                return
+            }
+            bgExec.execute {
+                val db = YumaoDb.get(app)
+                val camp = db.activeCampaign()
+                db.upsertCampaign(camp.copy(tomorrowFirstStep = clean), makeActive = true)
+                YumaoPrefs.setLastTomorrowFirst10s(app, clean)
+                YumaoPrefs.setPinnedFocusAnchor12(app, clean.take(12))
+                mainHandler.post {
+                    Toast.makeText(this@FocusSanctuaryActivity, "已锁明早第 1 步：「$clean」· 安心去睡吧", Toast.LENGTH_LONG).show()
+                    lastPushedHash = 0
+                    pushStateAsync(shuffle = false)
+                }
+            }
+        }
+
+        @JavascriptInterface
         fun returnToCockpit() {
             mainHandler.post {
                 if (mandatoryTakeover && YumaoPrefs.mandatoryTakeoverPending(this@FocusSanctuaryActivity)) {
                     Toast.makeText(this@FocusSanctuaryActivity, "强接管待解除：点圆盘中心直接开跑 10m", Toast.LENGTH_SHORT).show()
                     return@post
                 }
+                AnchorA11yService.armOwnTransitionGrace(2_200L)
                 startActivity(
                     Intent(this@FocusSanctuaryActivity, MainActivity::class.java).apply {
                         addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)

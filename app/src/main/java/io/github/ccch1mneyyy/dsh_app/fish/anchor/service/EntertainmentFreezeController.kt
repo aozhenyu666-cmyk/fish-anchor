@@ -207,9 +207,15 @@ object EntertainmentFreezeController {
 
     fun checkAndEnforceOverdueRefreeze(context: Context) {
         val app = context.applicationContext ?: context
+        val now = System.currentTimeMillis()
         val until = YumaoPrefs.tempUnfreezeUntilWallMs(app)
-        if (until > 0L && System.currentTimeMillis() >= until) {
+        if (until > 0L && now >= until) {
+            val prevPkg = YumaoPrefs.activeBreakPkg(app)
             val prevLabel = YumaoPrefs.activeBreakLabel(app).ifBlank { "限时应用" }
+            if (prevPkg.isNotBlank() && prevPkg != "*") {
+                YumaoPrefs.setLastTier2AppPassEndMs(app, prevPkg, now)
+            }
+            YumaoPrefs.setWave2ExtensionsUsedForPass(app, 0)
             YumaoPrefs.setTempUnfreezeUntilWallMs(app, 0L)
             YumaoPrefs.clearActiveBreakDeclaration(app)
             RefreezeAlarmReceiver.cancelRefreezeAlarm(app)
@@ -329,7 +335,10 @@ object EntertainmentFreezeController {
         onDone: ((Boolean, String) -> Unit)? = null,
     ) {
         val app = context.applicationContext ?: context
+        val nowGrant = System.currentTimeMillis()
         YumaoPrefs.setActivePassType(app, passType)
+        YumaoPrefs.setLastTier2AppPassEndMs(app, targetPkg, nowGrant + minutes.coerceIn(1, 45) * 60_000L)
+        YumaoPrefs.setWave2ExtensionsUsedForPass(app, 0)
         if (passType == "utility") {
             YumaoPrefs.incrementTodayUtilityPassCount(app)
         }

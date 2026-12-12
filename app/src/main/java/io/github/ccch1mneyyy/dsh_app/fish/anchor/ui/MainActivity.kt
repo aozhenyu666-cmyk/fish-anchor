@@ -95,6 +95,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.TailscaleBridgeClient
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.TelemetryBlackbox
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.UsageStatsCollector
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoApiAgent
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoKeepAliveJobService
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -144,6 +145,8 @@ class MainActivity : Activity() {
         if (YumaoPrefs.guardianEnabled(this)) {
             AnchorGuardianService.startIfEnabled(this)
         }
+        YumaoKeepAliveJobService.schedulePersistedWatchdog(this)
+        RefreezeAlarmReceiver.scheduleNightCurfewAlarms(this)
 
         if (YumaoPrefs.lastCleanupDoneVersion(this) < 1500) {
             Thread({
@@ -157,7 +160,7 @@ class MainActivity : Activity() {
         }
 
         webView = WebView(this).apply {
-            setBackgroundColor(Color.parseColor("#EEF1F6"))
+            setBackgroundColor(Color.parseColor("#F4F1EA"))
             isVerticalScrollBarEnabled = false
             isHorizontalScrollBarEnabled = false
             settings.javaScriptEnabled = true
@@ -197,7 +200,22 @@ class MainActivity : Activity() {
         }
         setContentView(webView)
         handleIncomingShareIntent(intent)
+        handlePairingDeepLinkIntent(intent)
         handleOpenSheetIntent(intent)
+    }
+
+    private fun handlePairingDeepLinkIntent(incoming: Intent?) {
+        val data = incoming?.data ?: return
+        if (incoming.action != Intent.ACTION_VIEW) return
+        if (!data.scheme.equals("yumao", ignoreCase = true) || !data.host.equals("pair", ignoreCase = true)) return
+        val rawUri = data.toString()
+        Toast.makeText(this, "检测到电脑配对链接，正在一键联通…", Toast.LENGTH_SHORT).show()
+        TailscaleBridgeClient.autoDiscoverAndPairPcAsync(this, rawUri) { _, msg ->
+            main.post {
+                Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+                pushStateToWebView(force = true)
+            }
+        }
     }
 
     private fun handleOpenSheetIntent(incoming: Intent?) {
@@ -212,7 +230,7 @@ class MainActivity : Activity() {
     }
 
     private fun applyPorcelainSystemBars() {
-        val bg = Color.parseColor("#EEF1F6")
+        val bg = Color.parseColor("#F4F1EA")
         @Suppress("DEPRECATION")
         window.statusBarColor = bg
         @Suppress("DEPRECATION")
@@ -226,6 +244,7 @@ class MainActivity : Activity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleIncomingShareIntent(intent)
+        handlePairingDeepLinkIntent(intent)
         handleOpenSheetIntent(intent)
         pushStateToWebView()
     }
@@ -780,7 +799,48 @@ class MainActivity : Activity() {
             }
         }
         val delayedAt = YumaoPrefs.pendingDelayedUnlockWallMs(this)
+        val skillMap = YumaoPrefs.skillMasteryStatsMap(this)
+        val skillItems = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ThinkingGymEngine.buildSkillMasteryList(skillMap)
+        val weakestSkill = skillItems.minByOrNull { it.independentPasses * 10 + it.totalAttempts }
+        val curfewPolicy = YumaoPrefs.nightCurfewPolicy(this).normalized()
+        val curfewStage = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewAndBudgetEngine.resolveStage(
+            bjCal.get(java.util.Calendar.HOUR_OF_DAY),
+            bjCal.get(java.util.Calendar.MINUTE),
+            curfewPolicy,
+        )
         val state = linkedMapOf<String, Any?>(
+            "nightCurfew" to linkedMapOf(
+                "enabled" to curfewPolicy.enabled,
+                "stage" to curfewStage.code,
+                "stageLabel" to curfewStage.label,
+                "windDownTime" to curfewPolicy.formatMinuteOfDay(curfewPolicy.windDownStartMinuteOfDay),
+                "hardLockTime" to curfewPolicy.formatMinuteOfDay(curfewPolicy.hardLockStartMinuteOfDay),
+                "wakeTime" to curfewPolicy.formatMinuteOfDay(curfewPolicy.wakeEndMinuteOfDay),
+                "lockWeChat" to curfewPolicy.lockWeChatInHardCurfew,
+                "canModifyNow" to curfewPolicy.canModifyPolicyNow(
+                    bjCal.get(java.util.Calendar.HOUR_OF_DAY),
+                    YumaoPrefs.isMaintenanceWindowActive(this, now),
+                ),
+            ),
+            "budgetSnapshot" to linkedMapOf(
+                "trialPauseUsed" to YumaoPrefs.todayTrialPauseCount(this, todayKeyStr),
+                "trialPauseMax" to io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewAndBudgetEngine.MAX_TRIAL_PAUSES_PER_DAY,
+                "tier2PassUsed" to YumaoPrefs.todayTier2PassCount(this, todayKeyStr),
+                "tier2PassMax" to io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewAndBudgetEngine.MAX_TIER2_FREE_PASSES_PER_DAY,
+            ),
+            "skillMasterySummary" to linkedMapOf(
+                "weakestLabel" to (weakestSkill?.let { "${it.skill.code} ${it.skill.shortLabel}" } ?: "S1 基准率与反事实"),
+                "items" to skillItems.map { sk ->
+                    linkedMapOf(
+                        "code" to sk.skill.code,
+                        "shortLabel" to sk.skill.shortLabel,
+                        "total" to sk.totalAttempts,
+                        "independent" to sk.independentPasses,
+                        "levelLabel" to sk.levelLabel,
+                    )
+                },
+            ),
+            "persistedJobScheduled" to YumaoKeepAliveJobService.isScheduled(this),
             "evolutionSnapshot" to linkedMapOf(
                 "floorKept" to evoSnap.floorKept,
                 "floorHeadline" to floorStatus.headline,
@@ -1479,12 +1539,67 @@ class MainActivity : Activity() {
 
         @JavascriptInterface
         fun openSanctuaryNow() {
+            AnchorA11yService.armOwnTransitionGrace(2_200L)
             main.post { FocusSanctuaryActivity.launchManual(this@MainActivity) }
         }
 
         @JavascriptInterface
         fun openSanctuaryCard(cardCode: String) {
+            AnchorA11yService.armOwnTransitionGrace(2_200L)
             main.post { FocusSanctuaryActivity.launchWithCard(this@MainActivity, cardCode.trim(), "从主驾驶舱直入") }
+        }
+
+        @JavascriptInterface
+        fun runPc4LightDiagnostics() {
+            TailscaleBridgeClient.probeFullStackDiagnosticsAsync(this@MainActivity) { res ->
+                val json = AnchorJson.encode(res)
+                main.post {
+                    if (this@MainActivity::webView.isInitialized && webReady && !isDestroyed) {
+                        webView.evaluateJavascript("window.onPcDiagnosticsResult && window.onPcDiagnosticsResult($json);", null)
+                    }
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun setNightCurfewHardLockHour(hourStr: String, minuteStr: String) {
+            main.post {
+                val now = System.currentTimeMillis()
+                val bj = java.util.Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai")).apply { timeInMillis = now }
+                val cur = YumaoPrefs.nightCurfewPolicy(this@MainActivity)
+                if (!cur.canModifyPolicyNow(bj.get(java.util.Calendar.HOUR_OF_DAY), YumaoPrefs.isMaintenanceWindowActive(this@MainActivity, now))) {
+                    Toast.makeText(this@MainActivity, "夜间 21:00 后禁止临时放宽护眠锁时间，请在下方开 15m 维护窗后再改！", Toast.LENGTH_LONG).show()
+                    return@post
+                }
+                val h = (hourStr.toIntOrNull() ?: 23).coerceIn(21, 23)
+                val m = (minuteStr.toIntOrNull() ?: 30).coerceIn(0, 59)
+                val hardMin = h * 60 + m
+                val wdMin = (hardMin - 60).coerceAtLeast(20 * 60)
+                YumaoPrefs.saveNightCurfewPolicy(
+                    this@MainActivity,
+                    cur.copy(windDownStartMinuteOfDay = wdMin, hardLockStartMinuteOfDay = hardMin).normalized(),
+                )
+                RefreezeAlarmReceiver.scheduleNightCurfewAlarms(this@MainActivity, now)
+                Toast.makeText(this@MainActivity, "✓ 晚间收敛 %02d:%02d / 深夜铁律 %02d:%02d 已更新".format(wdMin / 60, wdMin % 60, h, m), Toast.LENGTH_LONG).show()
+                pushStateToWebView(force = true)
+            }
+        }
+
+        @JavascriptInterface
+        fun toggleNightWechatCurfew() {
+            main.post {
+                val now = System.currentTimeMillis()
+                val bj = java.util.Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai")).apply { timeInMillis = now }
+                val cur = YumaoPrefs.nightCurfewPolicy(this@MainActivity)
+                if (cur.lockWeChatInHardCurfew && !cur.canModifyPolicyNow(bj.get(java.util.Calendar.HOUR_OF_DAY), YumaoPrefs.isMaintenanceWindowActive(this@MainActivity, now))) {
+                    Toast.makeText(this@MainActivity, "21:00 后关闭深夜微信收敛须先开维护窗", Toast.LENGTH_LONG).show()
+                    return@post
+                }
+                val next = cur.copy(lockWeChatInHardCurfew = !cur.lockWeChatInHardCurfew).normalized()
+                YumaoPrefs.saveNightCurfewPolicy(this@MainActivity, next)
+                Toast.makeText(this@MainActivity, if (next.lockWeChatInHardCurfew) "✓ 23:30 深夜铁律微信 5m 后收敛已开启" else "已允许深夜微信免收尾限制", Toast.LENGTH_SHORT).show()
+                pushStateToWebView(force = true)
+            }
         }
 
         @JavascriptInterface
@@ -2566,6 +2681,7 @@ class MainActivity : Activity() {
                 Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
             }
             "openVerify", "drillVerify" -> {
+                AnchorA11yService.armOwnTransitionGrace(2_200L)
                 startActivity(Intent(this, VerificationSubmitActivity::class.java))
             }
             "openBreakWithdraw" -> {
@@ -2622,7 +2738,10 @@ class MainActivity : Activity() {
                 }
             }
             "openSelfCheck" -> showSelfCheckDiagnosticSheet(pingApi = false)
-            "openToolHub" -> startActivity(Intent(this, ToolHubActivity::class.java))
+            "openToolHub" -> {
+                AnchorA11yService.armOwnTransitionGrace(2_200L)
+                startActivity(Intent(this, ToolHubActivity::class.java))
+            }
             "runCleanupNow" -> {
                 val db = YumaoDb.get(this)
                 val (moved, prunedLogs, prunedAudits) = db.cleanupLegacyPollutedFragmentsAndColdLogs(keepDays = 30)
@@ -2840,12 +2959,15 @@ class MainActivity : Activity() {
                 }
             }
             "importQuizDoc" -> {
+                AnchorA11yService.armOwnTransitionGrace(2_200L)
                 startActivity(Intent(this, QuizStudioActivity::class.java))
             }
             "openQuizStudio" -> {
+                AnchorA11yService.armOwnTransitionGrace(2_200L)
                 startActivity(Intent(this, QuizStudioActivity::class.java))
             }
             "openAiCoachStudio" -> {
+                AnchorA11yService.armOwnTransitionGrace(2_200L)
                 startActivity(Intent(this, ApiCoachActivity::class.java))
             }
             "openApiMistakeCritique" -> {
@@ -2856,6 +2978,7 @@ class MainActivity : Activity() {
                 } else {
                     "你怎么看最近做错或卡壳的一道真题？请把题干和你的思路发给我，我来逐条给你深度追问批改。"
                 }
+                AnchorA11yService.armOwnTransitionGrace(2_200L)
                 startActivity(
                     Intent(this, ApiCoachActivity::class.java).apply {
                         putExtra(ApiCoachActivity.EXTRA_MISTAKE_CRITIQUE_PROMPT, prompt)
@@ -3021,6 +3144,7 @@ class MainActivity : Activity() {
                     ClaudeTheme.makeTerracottaButton(this, "立刻去交 10m 硬验收").apply {
                         setOnClickListener {
                             dialog.dismiss()
+                            AnchorA11yService.armOwnTransitionGrace(2_200L)
                             startActivity(Intent(this@MainActivity, VerificationSubmitActivity::class.java))
                         }
                     },

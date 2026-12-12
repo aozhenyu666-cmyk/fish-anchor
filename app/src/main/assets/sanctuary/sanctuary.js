@@ -7,16 +7,16 @@
     takeoverReason: '',
     blockedPkg: '',
     liveConnected: false,
-    liveLabel: 'Live 未连接 · 点此拉起',
+    liveLabel: '伴航离线 · 点此拉起',
     microBlockRemainingSec: 0,
     selectedMinutes: 10,
     todayCompletedSlices: 0,
-    dailyTargetSlots: 25,
+    dailyTargetSlots: 20,
     breakBankMin: 0,
     card: {
       kind: 'wheel_ignite',
       badge: '转动时之轮',
-      colorHex: '#2F5AF6',
+      colorHex: '#254EDB',
       title: '拨动时之轮 · 先转 10 分钟',
       subtitle: '不列大计划、不写长文字，拨转圆环即刻开始。',
       primaryActionLabel: '转动开跑 10m',
@@ -36,7 +36,7 @@
     pendingHarvest: { hasAny: false, hasCompiled: false, summary: '' },
     moduleKinds: [
       { code: 'wheel_ignite', label: '转动时之轮', group: 'ignite' },
-      { code: 'cognitive_warmup', label: '思维热身推演', group: 'mind' },
+      { code: 'cognitive_warmup', label: '六维 Skill 训练', group: 'mind' },
       { code: 'lego_queue_edit', label: '积木排班直编', group: 'plan' },
       { code: 'horizon_edit', label: '周日规划直编', group: 'plan' },
       { code: 'verify_result_check', label: '验收结果与三锁', group: 'audit' },
@@ -54,11 +54,35 @@
     energyBand: { code: 'mid', label: '中电 4-6', recommendedSliceMin: 15, scaledTargetSlots: 20, hint: '中电稳推：15m 标准切片' },
     l0Recovery: { active: false, remainingSec: 0, reason: '', canActivate: false },
     pinnedBreakpoint: { line: '先翻开手头第 1 页做 1 题', exactLocation: '', next10sAction: '' },
-    evolutionSnapshot: { floorKept: false, floorHeadline: '', streakDays: 0, thinkingTierCode: 'L0_SCAFFOLD', tierLabel: 'L0 脚手架入门', independentPassRatePct: 0, ifThenRuleCount: 0, fsrsMasteredCount: 0, dueReviewCount: 0, flexRemainingToday: 2, consecutiveZeroFloorDays: 0, softwareCeilingAlert: false },
+    evolutionSnapshot: {
+      floorKept: false,
+      floorHeadline: '',
+      streakDays: 0,
+      thinkingTierCode: 'L0_SCAFFOLD',
+      tierLabel: 'L0 脚手架入门',
+      independentPassRatePct: 0,
+      ifThenRuleCount: 0,
+      fsrsMasteredCount: 0,
+      dueReviewCount: 0,
+      flexRemainingToday: 2,
+      consecutiveZeroFloorDays: 0,
+      softwareCeilingAlert: false,
+    },
     chiefOfStaff: { triggered: false, kind: 'none', targetTrackTitle: '', headline: '' },
     aiValve: { due: false, streakMin: 0, reason: '', freeExtensionAvailable: true, extensionsUsedToday: 0 },
     thinkingGym: null,
     activeSliceProofSpec: '',
+    nightCurfew: { stage: 'daytime', stageLabel: '白天推进期', isNightHardCurfew: false, windDownTime: '22:30', hardLockTime: '23:30', wakeTime: '06:30', geminiCapMin: 25 },
+    trialPauseStatus: { allowed: true, reason: '', usedToday: 0, maxPerDay: 2, requiredQuizCount: 2, durationMin: 10 },
+    tier2Budget: { usedToday: 0, maxPerDay: 4 },
+    skillMastery: [
+      { code: 'S1', shortLabel: '基准率与反事实', independent: 0 },
+      { code: 'S2', shortLabel: '高成本信号', independent: 0 },
+      { code: 'S3', shortLabel: '最小采数', independent: 0 },
+      { code: 'S4', shortLabel: '第一性拆解', independent: 0 },
+      { code: 'S5', shortLabel: '72h排雷', independent: 0 },
+      { code: 'S6', shortLabel: '沉没清零', independent: 0 },
+    ],
   };
 
   var displayMinutes = 10;
@@ -71,6 +95,8 @@
   var pendingSwitchAction = null;
   var toastTimer = 0;
   var toolDrawerOpen = false;
+  var flexDrawerOpen = false;
+  var wheelUserExpandedOverride = false;
   var briefingPlaying = false;
   var warmupChosenIdx = -1;
   var warmupLastResult = null;
@@ -82,18 +108,16 @@
   var lastAppsSig = '';
   var lastDrawerSig = '';
 
-  // Pause 5-tap progressive resistance state
-  var pauseTimer = 0;
-  var pauseReady = false;
+  // V24 Hardened 2-Question Anti-Bypass Pause state
+  var pauseModalOpen = false;
+  var lastPauseQuizStem = '';
+  var pauseSolvedCount = 0;
+  var pauseRequiredCount = 2;
+  var pauseQuestionShownMs = 0;
+  var pauseCalmTimer = 0;
+  var pauseReady = true;
   var pauseTaps = 0;
   var pauseLastTapMs = 0;
-  var pausePrompts = [
-    '第 1 步：确认并非因为一时卡壳想逃避',
-    '第 2 步：确定不用「参谋降阶 10m」直接开转？',
-    '第 3 步：确认白名单里没有可替代的工具吗',
-    '第 4 步：暂停期满 15 分钟将自动恢复圣殿接管',
-    '第 5 步：最后确认暂停柔和试做 15 分钟',
-  ];
 
   function bridge() {
     return typeof window.SanctuaryBridge !== 'undefined' ? window.SanctuaryBridge : null;
@@ -107,7 +131,7 @@
     if (toastTimer) clearTimeout(toastTimer);
     toastTimer = setTimeout(function () {
       bar.classList.add('hidden');
-    }, 2200);
+    }, 2400);
   }
 
   function escapeHtml(s) {
@@ -140,7 +164,7 @@
     if (!ctx) return false;
 
     var dpr = typeof window.devicePixelRatio === 'number' ? Math.min(window.devicePixelRatio, 2.5) : 1;
-    var cssSize = 248;
+    var cssSize = 216;
     var targetPx = Math.round(cssSize * dpr);
     if (canvas.width !== targetPx || canvas.height !== targetPx) {
       canvas.width = targetPx;
@@ -151,76 +175,75 @@
     ctx.scale(dpr, dpr);
     var cx = cssSize / 2;
     var cy = cssSize / 2;
-    var r = 98;
+    var r = 84;
     ctx.clearRect(0, 0, cssSize, cssSize);
 
-    // Outer static structural dial rim (zero fake orbiting star dot)
+    // Outer calibrated watch rim
     ctx.beginPath();
-    ctx.arc(cx, cy, r + 15, 0, Math.PI * 2);
-    ctx.strokeStyle = 'rgba(47, 90, 246, 0.09)';
-    ctx.lineWidth = 2;
+    ctx.arc(cx, cy, r + 14, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(28, 25, 23, 0.08)';
+    ctx.lineWidth = 1.5;
     ctx.stroke();
 
     // 30 discrete watchmaker tick marks
     for (var i = 0; i < 30; i++) {
       var ta = -Math.PI / 2 + (i / 30) * Math.PI * 2;
-      var innerR = i % 5 === 0 ? r - 18 : r - 12;
-      var outerR = r - 7;
+      var innerR = i % 5 === 0 ? r - 16 : r - 11;
+      var outerR = r - 6;
       ctx.beginPath();
       ctx.moveTo(cx + Math.cos(ta) * innerR, cy + Math.sin(ta) * innerR);
       ctx.lineTo(cx + Math.cos(ta) * outerR, cy + Math.sin(ta) * outerR);
-      ctx.strokeStyle = i % 5 === 0 ? '#9AA5B8' : '#D5DCE8';
-      ctx.lineWidth = i % 5 === 0 ? 1.8 : 1.1;
+      ctx.strokeStyle = i % 5 === 0 ? '#78716C' : '#D6D0C4';
+      ctx.lineWidth = i % 5 === 0 ? 1.6 : 1.0;
       ctx.stroke();
     }
 
     // Track base circle
     ctx.beginPath();
     ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.strokeStyle = '#E6EBF3';
-    ctx.lineWidth = 14;
+    ctx.strokeStyle = '#E6E0D4';
+    ctx.lineWidth = 12;
     ctx.stroke();
 
-    // Damped angular interpolation toward real selectedMinutes
+    // Smooth angular damping
     var delta = state.selectedMinutes - displayMinutes;
-    displayMinutes += delta * 0.26;
+    displayMinutes += delta * 0.28;
     var needsMoreFrames = Math.abs(delta) >= 0.05;
     if (!needsMoreFrames) displayMinutes = state.selectedMinutes;
 
-    // 6.5s DeepSeek Counsel Pressure Ring (strictly real elapsed timeout meter)
+    // Counsel pressure ring
     if (negotiatingStartMs > 0) {
       var elMs = Math.max(0, Date.now() - negotiatingStartMs);
       var remRatio = Math.max(0, 1 - elMs / 6500);
       ctx.beginPath();
-      ctx.arc(cx, cy, r + 15, -Math.PI / 2, -Math.PI / 2 + remRatio * Math.PI * 2);
-      ctx.strokeStyle = '#2F5AF6';
-      ctx.lineWidth = 3;
+      ctx.arc(cx, cy, r + 14, -Math.PI / 2, -Math.PI / 2 + remRatio * Math.PI * 2);
+      ctx.strokeStyle = '#254EDB';
+      ctx.lineWidth = 2.5;
       ctx.stroke();
       needsMoreFrames = true;
     }
 
-    // Active sweep arc (running countdown or damped ratchet crown minutes)
     var frac = state.microBlockRemainingSec > 0
       ? Math.min(1, Math.max(0.05, state.microBlockRemainingSec / (Math.max(10, state.selectedMinutes) * 60)))
       : Math.min(1, Math.max(0.12, displayMinutes / 30));
     var startA = -Math.PI / 2;
     var endA = startA + frac * Math.PI * 2;
+    var arcColor = state.mandatoryTakeover ? '#B91C1C' : ((state.card && state.card.colorHex) || '#254EDB');
     ctx.beginPath();
     ctx.arc(cx, cy, r, startA, endA);
     ctx.lineCap = 'round';
-    ctx.strokeStyle = state.mandatoryTakeover ? '#C83E37' : (state.card && state.card.colorHex) || '#2F5AF6';
-    ctx.lineWidth = 14;
+    ctx.strokeStyle = arcColor;
+    ctx.lineWidth = 12;
     ctx.stroke();
 
-    // Thumb knob at arc end
     var kx = cx + Math.cos(endA) * r;
     var ky = cy + Math.sin(endA) * r;
     ctx.beginPath();
-    ctx.arc(kx, ky, 9, 0, Math.PI * 2);
-    ctx.fillStyle = '#FFFFFF';
+    ctx.arc(kx, ky, 8, 0, Math.PI * 2);
+    ctx.fillStyle = '#FCFBF8';
     ctx.fill();
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = state.mandatoryTakeover ? '#C83E37' : '#2F5AF6';
+    ctx.lineWidth = 2.8;
+    ctx.strokeStyle = arcColor;
     ctx.stroke();
 
     ctx.restore();
@@ -257,7 +280,7 @@
     lastDrawerSig = sig;
     var groups = [
       { key: 'ignite', label: '起手点火 · 回到桌面前' },
-      { key: 'mind', label: '思维热身 · 错题与念头' },
+      { key: 'mind', label: '思维 Skill · S1~S6 练习' },
       { key: 'plan', label: '规划排班 · 积木与外脑' },
       { key: 'audit', label: '验收审计 · 账本与复盘' },
     ];
@@ -283,6 +306,7 @@
 
   window.onPickDrawerCard = function (code) {
     toolDrawerOpen = false;
+    wheelUserExpandedOverride = false;
     lastDrawerSig = '';
     renderToolDrawer(code);
     if (bridge() && bridge().selectCardKind) {
@@ -293,11 +317,164 @@
     }
   };
 
+  window.onReturnToWheelCard = function () {
+    wheelUserExpandedOverride = true;
+    if (bridge() && bridge().selectCardKind) {
+      bridge().selectCardKind('wheel_ignite');
+    } else {
+      state.card.kind = 'wheel_ignite';
+      renderDom();
+    }
+  };
+
+  window.onToggleFlexPanel = function () {
+    flexDrawerOpen = !flexDrawerOpen;
+    var panel = document.getElementById('flexDrawerPanel');
+    if (panel) panel.classList.toggle('hidden', !flexDrawerOpen);
+  };
+
+  window.onQuickLateralPivot = function (targetCode) {
+    flexDrawerOpen = false;
+    var panel = document.getElementById('flexDrawerPanel');
+    if (panel) panel.classList.add('hidden');
+    if (bridge() && bridge().applyFlexLateralPivot) {
+      bridge().applyFlexLateralPivot(targetCode || 'thinking_gym');
+    }
+  };
+
+  function renderPriorityBanner() {
+    var banner = document.getElementById('priorityBanner');
+    var tag = document.getElementById('priorityTag');
+    var subBadge = document.getElementById('prioritySubBadge');
+    var titleEl = document.getElementById('priorityTitle');
+    var guideEl = document.getElementById('priorityGuide');
+    var actEl = document.getElementById('priorityActions');
+    if (!banner || !tag || !titleEl || !guideEl || !actEl) return;
+
+    var nc = state.nightCurfew || {};
+    var evo = state.evolutionSnapshot || {};
+    var chief = state.chiefOfStaff || {};
+    var t2 = state.tier2Budget || {};
+
+    banner.className = 'priority-banner';
+
+    // 1. Strict or Soft Sanctuary Takeover (single explicit instruction!)
+    if (state.mandatoryTakeover || state.blockedPkg) {
+      banner.classList.remove('hidden');
+      tag.textContent = state.sanctuaryMode === 'strict_portal' ? '严格收敛门禁' : '圣殿接管引导';
+      if (subBadge) subBadge.textContent = state.blockedPkg ? ('拦截：' + state.blockedPkg) : (state.sanctuaryModeLabel || '');
+      titleEl.textContent = state.takeoverReason || '已进入严格收敛：当前应用已被锁定在桌外';
+      guideEl.textContent = '下一步只需二选一：1) 转动下方圆盘开始 10m 学习并进验收台；或 2) 点 1 题「思维 Skill 训练」过关放行。不要连续点击外部应用。';
+      actEl.innerHTML =
+        '<button id="takeoverQuickBtn" type="button" class="mini-pill-btn primary" onclick="onQuickReleaseTakeover()">立即转动 10m 开跑</button>' +
+        '<button type="button" class="mini-pill-btn" onclick="onPickDrawerCard(\'cognitive_warmup\')">做 1 题思维 Skill</button>' +
+        '<button type="button" class="mini-pill-btn" onclick="onQuickPlanCobuildFromTakeover()">共建 3 块计划</button>';
+      return;
+    }
+
+    // 2. Tainted challenge warning
+    if (state.activeChallengeTainted) {
+      banner.classList.remove('hidden');
+      banner.classList.add('warn');
+      tag.textContent = '专注计时污染';
+      if (subBadge) subBadge.textContent = state.challengeOffenderPkg || '';
+      titleEl.textContent = '本段专注期间检测到切出：' + (state.challengeOffenderPkg || '非白名单应用');
+      guideEl.textContent = '清零并重开一段干净的 10 分钟专注即可恢复验收资格。';
+      actEl.innerHTML = '<button type="button" class="mini-pill-btn primary" onclick="onClearTaintedChallenge()">清理污染并重开 10m</button>';
+      return;
+    }
+
+    // 3. Stall protection
+    var tier = state.stallTier || 0;
+    if (tier >= 1 && (state.microBlockRemainingSec || 0) <= 0) {
+      banner.classList.remove('hidden');
+      banner.classList.add('warn');
+      tag.textContent = tier >= 3 ? '僵持超 120s' : (tier === 2 ? '静止满 60s' : '静止满 30s');
+      if (subBadge) subBadge.textContent = state.headsetConnected ? '耳机播报已就绪' : '物理破冰';
+      titleEl.textContent = tier >= 3 ? '僵持过久（已轻罚 -2m 放风余额）' : '停在原地超过 30 秒，别靠空想启动';
+      guideEl.textContent = '先做 1 步超小动作：点下方绿色「缩半破冰」，或直接转 10 分钟翻开手头第 1 页。';
+      actEl.innerHTML =
+        '<button type="button" class="mini-pill-btn primary" onclick="onApplyFlexDownscale()">缩半到 10m 起手</button>' +
+        '<button type="button" class="mini-pill-btn" onclick="onPickDrawerCard(\'cognitive_warmup\')">先做 S1~S6 练习</button>';
+      return;
+    }
+
+    // 4. UsageStats permission missing
+    if (state.usageStatsGranted === false) {
+      banner.classList.remove('hidden');
+      banner.classList.add('info');
+      tag.textContent = '缺少底数统计权限';
+      if (subBadge) subBadge.textContent = 'UsageStats';
+      titleEl.textContent = '尚未授予「使用情况访问权限」，四栏实测暂时盲飞';
+      guideEl.textContent = '授权后才能准确统计学习、Gemini 与娱乐时长，触发精准防漏电保护。';
+      actEl.innerHTML = '<button type="button" class="mini-pill-btn primary" onclick="onOpenUsageAccess()">一键去授权</button>';
+      return;
+    }
+
+    // 5. Night Wind-Down (22:30 ~ 23:29)
+    if (String(nc.stage || '').toLowerCase() === 'wind_down') {
+      banner.classList.remove('hidden');
+      banner.classList.add('warn');
+      tag.textContent = (nc.windDownTime || '22:30') + ' 睡前收网 · 限额保护';
+      if (subBadge) subBadge.textContent = (nc.hardLockTime || '23:30') + ' 自动硬锁护眠';
+      titleEl.textContent = '夜间禁止连续刷题续命与暂停拦截，准备收尾明日第 1 步';
+      guideEl.textContent = '晚间收网生效中（' + (nc.windDownTime || '22:30') + ' 起停刷题续命，' + (nc.hardLockTime || '23:30') + ' 进入护眠硬锁）· 今日刚需配额已用 ' + (t2.usedToday || 0) + '/' + (t2.maxPerDay || 4);
+      actEl.innerHTML = '<button type="button" class="mini-pill-btn primary" onclick="onPickDrawerCard(\'day_journal_result\')">写明早 10s 第 1 步</button>';
+      return;
+    }
+
+    // 6. Chief of Staff Replan
+    if (chief.triggered) {
+      banner.classList.remove('hidden');
+      banner.classList.add('info');
+      tag.textContent = '参谋长主动重排';
+      if (subBadge) subBadge.textContent = chief.targetTrackTitle || '';
+      titleEl.textContent = chief.headline || '长期轨道已漂移，建议一键均摊 7 天配额';
+      guideEl.textContent = '把未完成工作量平滑压缩到本周可承受的日常切片。';
+      actEl.innerHTML = '<button type="button" class="mini-pill-btn primary" onclick="onFireChiefOfStaffReplan()">一键重排本周轨道</button>';
+      return;
+    }
+
+    // 7. Software ceiling alert
+    if (evo.softwareCeilingAlert) {
+      banner.classList.remove('hidden');
+      banner.classList.add('warn');
+      tag.textContent = '2 日地板归零提醒';
+      if (subBadge) subBadge.textContent = '物理优先';
+      titleEl.textContent = '连续两日正事地板未亮 · 别盯屏幕找安全感';
+      guideEl.textContent = '先合盖在桌上翻开纸面资料完成 1 个 10m 切片并拍照验收。';
+      actEl.innerHTML = '<button type="button" class="mini-pill-btn primary" onclick="onQuickReleaseTakeover()">立即开转 10m</button>';
+      return;
+    }
+
+    banner.classList.add('hidden');
+  }
+
+  function renderSkillPills(activeSkillCode) {
+    var list = Array.isArray(state.skillMastery) && state.skillMastery.length > 0
+      ? state.skillMastery
+      : [
+          { code: 'S1', shortLabel: '基准', independent: 0 },
+          { code: 'S2', shortLabel: '信号', independent: 0 },
+          { code: 'S3', shortLabel: '采数', independent: 0 },
+          { code: 'S4', shortLabel: '拆解', independent: 0 },
+          { code: 'S5', shortLabel: '排雷', independent: 0 },
+          { code: 'S6', shortLabel: '清零', independent: 0 },
+        ];
+    return '<div class="v24-skill-row">' + list.map(function (sk) {
+      var active = sk.code === activeSkillCode;
+      var mastery = sk.independent != null ? sk.independent : (sk.solvedCount || 0);
+      var lbl = sk.shortLabel || sk.shortTitle || '';
+      var cls = 'v24-skill-dot' + (active ? ' active' : (mastery >= 2 ? ' mastered' : ''));
+      return '<div class="' + cls + '">' + escapeHtml(sk.code) + '<br/>' + escapeHtml(lbl.slice(0, 2)) + ' ' + mastery + '</div>';
+    }).join('') + '</div>';
+  }
+
   function renderModuleCustomBody(card) {
     var box = document.getElementById('moduleCustomBody');
     if (!box) return;
     var active = document.activeElement;
-    if (active && box.contains(active)) return; // Protect active typing focus!
+    if (active && box.contains(active)) return;
 
     var kind = (card && card.kind) || '';
     if (kind === 'lego_queue_edit') {
@@ -307,7 +484,7 @@
         parts.push(
           '<div class="mini-row-card" style="flex-direction:column;align-items:stretch;gap:6px;">' +
           '<div class="mini-row-title">' + escapeHtml(sl.title) + ' (' + sl.durationMin + 'm)</div>' +
-          '<input id="sliceProof_' + escapeHtml(sl.id) + '" class="thought-input" value="' + escapeHtml(state.activeSliceProofSpec || '') + '" placeholder="起手验收靶(≥6字，如：拍P14前5题草稿)" maxlength="50" />' +
+          '<input id="sliceProof_' + escapeHtml(sl.id) + '" class="thought-input" value="' + escapeHtml(state.activeSliceProofSpec || '') + '" placeholder="起手验收靶(>=6字，如：拍P14前5题草稿)" maxlength="50" />' +
           '<div class="mini-row-actions">' +
           '<button type="button" class="mini-pill-btn primary" onclick="onStartSliceWithProof(\'' + escapeHtml(sl.id) + '\')">定靶开跑</button>' +
           '<button type="button" class="mini-pill-btn" onclick="onQuickDownscaleSlice(\'' + escapeHtml(sl.id) + '\')">降10m</button>' +
@@ -315,7 +492,7 @@
         );
       });
       if ((state.quickBricks || []).length > 0) {
-        parts.push('<div class="chip-row" style="display:flex;flex-wrap:wrap;gap:6px;">');
+        parts.push('<div style="display:flex;flex-wrap:wrap;gap:6px;">');
         state.quickBricks.slice(0, 4).forEach(function (bk) {
           parts.push('<button type="button" class="mini-pill-btn" onclick="onQuickAddBrick(\'' + escapeHtml(bk.id) + '\')">+ ' + escapeHtml(bk.title) + '</button>');
         });
@@ -343,7 +520,7 @@
         '<div class="latch-grid-3">' +
         '<div class="latch-chip ' + (lt.timeWallOk ? 'ok' : '') + '">' + (lt.timeWallOk ? '已开 · 9m墙' : '待等 · 9m墙') + '</div>' +
         '<div class="latch-chip ' + (lt.freshPicOk ? 'ok' : '') + '">' + (lt.freshPicOk ? '已备 · 20m图' : '待拍 · 20m图') + '</div>' +
-        '<div class="latch-chip ' + (lt.deepSeekReady ? 'ok' : '') + '">' + (lt.deepSeekReady ? '就绪 · DS多模态' : '离线 · 规则审') + '</div>' +
+        '<div class="latch-chip ' + (lt.deepSeekReady ? 'ok' : '') + '">' + (lt.deepSeekReady ? '就绪 · DS审图' : '离线 · 规则审') + '</div>' +
         '</div>';
       return;
     }
@@ -382,7 +559,7 @@
         return '<div class="mini-row-card" style="flex-direction:column;align-items:stretch;gap:6px;">' +
           '<div class="mini-row-title">[' + escapeHtml(rt.dueLabel) + '] ' + escapeHtml(rt.title) + '</div>' +
           '<div class="v23-voice-row">' +
-          '<input id="realEvIn_' + escapeHtml(rt.id) + '" class="thought-input" style="flex:1;" placeholder="一手核实结果(电话/官网/单据/日期≥6字)" maxlength="90" />' +
+          '<input id="realEvIn_' + escapeHtml(rt.id) + '" class="thought-input" style="flex:1;" placeholder="一手核实结果(电话/官网/单据/日期>=6字)" maxlength="90" />' +
           '<button type="button" class="mini-pill-btn primary" onclick="onCompleteRealTaskQuick(\'' + escapeHtml(rt.id) + '\')">核实销账</button>' +
           '</div></div>';
       }).join('');
@@ -393,9 +570,9 @@
       box.classList.remove('hidden');
       var av = state.aiValve || {};
       var avParts = [
-        '<div class="v23-bp-alert">已连续在 AI/Gemini 共脑 <strong>' + (av.streakMin || 0) + ' 分钟</strong>（零实操核销）</div>',
+        '<div class="v23-bp-alert">已在 AI 共脑 <strong>' + (av.streakMin || 0) + ' 分钟</strong>（零实操核销）· 请压缩成 1 条可落桌动作</div>',
         '<div class="v23-voice-row">' +
-        '<input id="aiValveInput" class="thought-input" style="flex:1;" type="text" maxlength="120" onpaste="window.onThinkingPasteAttempt(event); return false;" placeholder="压出1条 IF-THEN 规律，或具体动作「翻开P14做5题」" />' +
+        '<input id="aiValveInput" class="thought-input" style="flex:1;" type="text" maxlength="120" onpaste="window.onThinkingPasteAttempt(event); return false;" placeholder="压缩为 1 条 IF-THEN 或动作「翻开P14做5题」" />' +
         '<button type="button" class="mini-pill-btn" onclick="onStartVoiceFor(\'aiValveInput\')">语音</button>' +
         '</div>',
       ];
@@ -427,47 +604,52 @@
       if (tg && tg.drill) {
         var d = tg.drill;
         var bp = tg.backpressure || {};
+        var skillCode = tg.activeSkillCode || 'S1';
         var h = [];
-        h.push('<div class="v23-gym-meta"><span>' + escapeHtml(tg.tierLabel || 'L0') + ' · ' + escapeHtml(d.domain || '') + ' · ' + escapeHtml(d.dimension || '') + '</span><span>' + (tg.elapsedSec || 0) + 's / ' + (tg.minSec || 5) + '-' + (tg.maxSec || 180) + 's</span></div>');
+        h.push(renderSkillPills(skillCode));
+        h.push('<div class="v23-gym-meta"><span>当前训练：' + escapeHtml(tg.activeSkillLabel || skillCode) + ' · ' + escapeHtml(tg.tierLabel || 'L0') + '</span><span>' + (tg.elapsedSec || 0) + 's</span></div>');
+        if (tg.activeSkillRule) {
+          h.push('<div style="font-size:11.5px;color:var(--muted);line-height:1.45;">核心元法：' + escapeHtml(tg.activeSkillRule) + '</div>');
+        }
         if (bp.stageLevel >= 1 && bp.statusBanner) {
           h.push('<div class="v23-bp-alert">' + escapeHtml(bp.statusBanner) + '</div>');
         }
         if (tg.awaitingFreshVariant) {
-          h.push('<div class="v23-bp-alert" style="background:#EEF2FF;border-color:#C7D2FE;color:#3730A3;">补底重测：脚手架已通（+0m），请独立做完这道同原理新变式</div>');
+          h.push('<div class="v23-bp-alert" style="background:#EEF2FF;border-color:#C7D2FE;color:#3730A3;">脚手架已通（+0m），请独立完成这道同 Skill 新题</div>');
         }
-        h.push('<div class="v23-gym-material"><strong>材料：</strong>' + escapeHtml(d.shortMaterial || '') + '<br/><strong>第1步·先抽事实：</strong>' + escapeHtml(d.step1FactPrompt || '') + '</div>');
+        h.push('<div class="v23-gym-material"><strong>材料：</strong>' + escapeHtml(d.shortMaterial || '') + '<br/><strong>第 1 拍 · 判定关键抓手：</strong>' + escapeHtml(d.step1FactPrompt || '') + '</div>');
         (d.step2Choices || []).forEach(function (ch, idx) {
           var cls = 'quiz-choice' + (idx === warmupChosenIdx ? ' correct' : '');
           h.push('<button type="button" class="' + cls + '" onclick="onPickWarmupChoice(' + idx + ')">' + String.fromCharCode(65 + idx) + '. ' + escapeHtml(ch) + '</button>');
         });
-        h.push('<div style="font-size:12px;font-weight:700;color:#111622;margin-top:4px;">第3步·变更要素推演：' + escapeHtml(d.step3WhatIfPrompt || '') + '</div>');
+        h.push('<div style="font-size:12px;font-weight:700;color:var(--ink);margin-top:4px;">第 2 拍 · 推演变化与沉淀规律：' + escapeHtml(d.step3WhatIfPrompt || '') + '</div>');
         if (bp.collapseTypingToBinaryVoice && !forceShowThinkingTyping) {
           h.push(
             '<div class="v23-voice-row">' +
-            '<button type="button" class="mini-pill-btn primary" style="flex:1;padding:10px;" onclick="onStartVoiceFor(\'warmupWhatIfIn\')">45s 零打字救场 · 点此口述 1 句因果</button>' +
-            '<button type="button" class="mini-pill-btn" onclick="onRevealThinkingTyping()">仍要打字</button>' +
+            '<button type="button" class="mini-pill-btn primary" style="flex:1;padding:10px;" onclick="onStartVoiceFor(\'warmupWhatIfIn\')">语音口述 1 句因果（免打字）</button>' +
+            '<button type="button" class="mini-pill-btn" onclick="onRevealThinkingTyping()">手写</button>' +
             '</div>' +
             '<input id="warmupWhatIfIn" class="thought-input hidden" type="text" maxlength="160" onpaste="window.onThinkingPasteAttempt(event); return false;" />'
           );
         } else {
           h.push(
             '<div class="v23-voice-row">' +
-            '<input id="warmupWhatIfIn" class="thought-input" style="flex:1;" type="text" maxlength="160" onpaste="window.onThinkingPasteAttempt(event); return false;" placeholder="写「如果条件变了会怎样」(禁止粘贴，≥6字)" />' +
+            '<input id="warmupWhatIfIn" class="thought-input" style="flex:1;" type="text" maxlength="160" onpaste="window.onThinkingPasteAttempt(event); return false;" placeholder="写或口述变化后果(禁粘贴，>=6字)" />' +
             '<button type="button" class="mini-pill-btn" onclick="onStartVoiceFor(\'warmupWhatIfIn\')">语音</button>' +
             '</div>'
           );
         }
         h.push(
           '<div class="v23-voice-row">' +
-          '<input id="warmupIfThenIn" class="thought-input" style="flex:1;" type="text" maxlength="140" onpaste="window.onThinkingPasteAttempt(event); return false;" placeholder="第4步 IF-THEN 规律（留空按默认：' + escapeHtml((d.defaultIfThenRule || '').slice(0, 32)) + '）" />' +
+          '<input id="warmupIfThenIn" class="thought-input" style="flex:1;" type="text" maxlength="140" onpaste="window.onThinkingPasteAttempt(event); return false;" placeholder="IF-THEN 铁律（留空采用：' + escapeHtml((d.defaultIfThenRule || '').slice(0, 28)) + '）" />' +
           '<button type="button" class="mini-pill-btn" onclick="onStartVoiceFor(\'warmupIfThenIn\')">语音</button>' +
           '</div>'
         );
         if (bp.showGeminiLiveRescueBtn) {
-          h.push('<button type="button" class="mini-pill-btn" style="background:#FEE2E2;border-color:#FCA5A5;color:#991B1B;padding:9px 12px;" onclick="onTapLivePill()">90s 卡死救场 · 一键拉 Gemini Live 带练本题</button>');
+          h.push('<button type="button" class="mini-pill-btn" style="background:#FEE2E2;border-color:#FCA5A5;color:#991B1B;padding:9px 12px;" onclick="onTapLivePill()">90s 卡死救场 · 拉 Gemini Live 带练本题</button>');
         }
         if (tg.scaffoldMode && Array.isArray(d.scaffoldStepBChoices) && d.scaffoldStepBChoices.length > 0) {
-          h.push('<div class="v23-scaffold-box"><div style="font-size:12px;font-weight:800;color:#065F46;">双步脚手架补底（+0m · 通关后给新变式）：' + escapeHtml(d.scaffoldStepAHint || '') + '</div>');
+          h.push('<div class="v23-scaffold-box"><div style="font-size:12px;font-weight:800;color:#065F46;">双步脚手架补底（+0m）：' + escapeHtml(d.scaffoldStepAHint || '') + '</div>');
           d.scaffoldStepBChoices.forEach(function (sc, sIdx) {
             h.push('<button type="button" class="quiz-choice" onclick="onCompleteScaffoldChoice(' + sIdx + ')">脚手架选 ' + String.fromCharCode(65 + sIdx) + '：' + escapeHtml(sc) + '</button>');
           });
@@ -475,7 +657,7 @@
         }
         var tv = lastThinkingVerdict || tg.lastVerdict;
         if (tv && tv.headline) {
-          h.push('<div class="warmup-breakdown"><strong>' + escapeHtml(tv.headline) + '</strong> · ' + escapeHtml(tv.timingLabel || '') + '<br/>' + escapeHtml(tv.detailFeedback || '') + '<br/>规律沉淀：' + escapeHtml(tv.extractedIfThenRule || '') + '</div>');
+          h.push('<div class="warmup-breakdown"><strong>' + escapeHtml(tv.headline) + '</strong> · ' + escapeHtml(tv.timingLabel || '') + '<br/>' + escapeHtml(tv.detailFeedback || '') + '<br/>沉淀规则：' + escapeHtml(tv.extractedIfThenRule || '') + '</div>');
         }
         box.innerHTML = h.join('');
         return;
@@ -492,7 +674,7 @@
         }
         hFallback.push('<button type="button" class="' + cls + '" onclick="onPickWarmupChoice(' + idx + ')">' + String.fromCharCode(65 + idx) + '. ' + escapeHtml(ch) + '</button>');
       });
-      hFallback.push('<input id="warmupReasonIn" class="thought-input" type="text" maxlength="120" placeholder="' + escapeHtml(card.quizPrompt || '写1句因果依据（支持豆包语音，≥6字）') + '" />');
+      hFallback.push('<input id="warmupReasonIn" class="thought-input" type="text" maxlength="120" placeholder="' + escapeHtml(card.quizPrompt || '写1句因果依据（>=6字）') + '" />');
       if (warmupLastResult && warmupLastResult.accepted) {
         hFallback.push('<div class="warmup-breakdown"><strong>' + escapeHtml(warmupLastResult.feedbackHeadline || '') + '</strong><br/>' + escapeHtml(warmupLastResult.breakdownText || '') + '</div>');
         if (warmupLastResult.geminiFollowUpBrief) {
@@ -513,38 +695,41 @@
       activeInput.id === 'thoughtInput' ||
       activeInput.id === 'negotiateInput' ||
       activeInput.id === 'bpLocIn' ||
-      activeInput.id === 'bpActIn'
+      activeInput.id === 'bpActIn' ||
+      activeInput.id === 'curfewTomorrowIn'
     );
 
-    var evo = state.evolutionSnapshot || {};
-    var evoFloorEl = document.getElementById('evoFloorBadge');
-    var evoTierEl = document.getElementById('evoTierBadge');
-    var evoAssetEl = document.getElementById('evoAssetBadge');
-    var evoFlexEl = document.getElementById('evoFlexBadge');
-    var ceilingEl = document.getElementById('softwareCeilingBanner');
-    if (evoFloorEl) {
-      evoFloorEl.textContent = (evo.floorKept ? '地板已亮' : '地板待亮') + ' · 连' + (evo.streakDays || 0) + '天';
-      evoFloorEl.classList.toggle('kept', !!evo.floorKept);
+    var nc = state.nightCurfew || {};
+    var stageLow = String(nc.stage || '').toLowerCase();
+    var isHardCurfew = !!(nc.isNightHardCurfew) || stageLow === 'hard_curfew';
+    var isWindDown = stageLow === 'wind_down';
+    if (document.body && document.body.classList) {
+      document.body.classList.toggle('curfew-dark', isHardCurfew);
     }
-    if (evoTierEl) evoTierEl.textContent = (evo.tierLabel || 'L0') + ' · 独立 ' + (evo.independentPassRatePct || 0) + '%';
-    if (evoAssetEl) evoAssetEl.textContent = 'IF-THEN ' + (evo.ifThenRuleCount || 0) + ' · FSRS ' + (evo.fsrsMasteredCount || 0) + '/' + (evo.dueReviewCount || 0) + '待';
-    if (evoFlexEl) evoFlexEl.textContent = '泄压余 ' + (evo.flexRemainingToday != null ? evo.flexRemainingToday : 2) + '/2';
-    if (ceilingEl) ceilingEl.classList.toggle('hidden', !evo.softwareCeilingAlert);
 
-    var chief = state.chiefOfStaff || {};
-    var chiefBanner = document.getElementById('chiefOfStaffBanner');
-    var chiefReason = document.getElementById('chiefOfStaffReason');
-    if (chiefBanner) chiefBanner.classList.toggle('hidden', !chief.triggered);
-    if (chiefReason && chief.headline) chiefReason.textContent = chief.headline;
+    var curfewCard = document.getElementById('curfewSleepCard');
+    var wheelStageSec = document.getElementById('wheelStageSection');
+    var spotlightSec = document.getElementById('spotlightCard');
+    var safeDockSec = document.getElementById('safeDockCard');
+    if (curfewCard) curfewCard.classList.toggle('hidden', !isHardCurfew);
+    if (wheelStageSec) wheelStageSec.classList.toggle('hidden', isHardCurfew);
+    if (spotlightSec) spotlightSec.classList.toggle('hidden', isHardCurfew);
+    if (safeDockSec) safeDockSec.classList.toggle('hidden', isHardCurfew);
 
+    var curfewDesc = document.getElementById('curfewDesc');
+    if (curfewDesc && isHardCurfew) {
+      var hStr = nc.hardLockTime || '23:30';
+      var wStr = nc.wakeTime || '06:30';
+      curfewDesc.textContent = '已进入 ' + hStr + '~' + wStr + ' 深夜护眠硬锁：浏览器、刷题续命与未归类应用均已锁定，仅保留电话/闹钟/输入法，护眠关屏。';
+    }
+
+    var evo = state.evolutionSnapshot || {};
     var eb = state.energyBand || {};
     var bandPills = document.querySelectorAll('.energy-band-pill');
     for (var bpi = 0; bpi < bandPills.length; bpi++) {
       var bCode = bandPills[bpi].getAttribute('data-band');
       bandPills[bpi].classList.toggle('active', bCode === (eb.code || 'mid'));
     }
-    var energyHintEl = document.getElementById('energyHintText');
-    if (energyHintEl && eb.hint) energyHintEl.textContent = eb.hint + ' · 今日适应靶 ' + (eb.scaledTargetSlots || state.dailyTargetSlots || 20) + ' 槽';
 
     var l0 = state.l0Recovery || {};
     var l0Btn = document.getElementById('l0RecoveryBtn');
@@ -552,9 +737,9 @@
       if (l0.active) {
         var rmm = Math.floor((l0.remainingSec || 0) / 60);
         var rss = (l0.remainingSec || 0) % 60;
-        l0Btn.textContent = '恢复期 ' + rmm + ':' + (rss < 10 ? '0' + rss : rss);
-        l0Btn.style.borderColor = '#10B981';
-        l0Btn.style.color = '#065F46';
+        l0Btn.textContent = '恢复 ' + rmm + ':' + (rss < 10 ? '0' + rss : rss);
+        l0Btn.style.borderColor = '#166534';
+        l0Btn.style.color = '#166534';
       } else {
         l0Btn.textContent = 'L0 恢复10m';
         l0Btn.style.borderColor = '';
@@ -565,90 +750,55 @@
     var bpSnap = state.pinnedBreakpoint || {};
     var bpLineEl = document.getElementById('pinnedBreakpointLine');
     if (bpLineEl && !typingInInput) {
-      bpLineEl.textContent = '断点：' + (bpSnap.line || '先翻开手头第 1 页做 1 题');
+      bpLineEl.textContent = '停点：' + (bpSnap.line || '先翻开手头第 1 页做 1 题');
     }
 
+    var flexToggleBtn = document.getElementById('flexDrawerToggleBtn');
+    var flexRem = evo.flexRemainingToday != null ? evo.flexRemainingToday : 2;
+    if (flexToggleBtn) {
+      flexToggleBtn.textContent = '缩半 / 换正事 (' + flexRem + '/2)';
+    }
     var flexDownBtn = document.getElementById('flexDownscaleBtn');
     if (flexDownBtn) {
-      flexDownBtn.textContent = '缩半破冰 (余' + (evo.flexRemainingToday != null ? evo.flexRemainingToday : 2) + ')';
+      flexDownBtn.textContent = '缩半破冰 (减时长不降真 · 余' + flexRem + ')';
     }
 
     var liveDot = document.getElementById('liveDot');
     var liveTxt = document.getElementById('livePillText');
-    if (liveDot) {
-      if (state.liveConnected) liveDot.classList.add('online');
-      else liveDot.classList.remove('online');
-    }
-    if (liveTxt) liveTxt.textContent = state.liveLabel || (state.liveConnected ? 'Gemini Live 在线' : '点此拉起 Live');
+    if (liveDot) liveDot.classList.toggle('online', !!state.liveConnected);
+    if (liveTxt) liveTxt.textContent = state.liveLabel || (state.liveConnected ? 'Live 在线' : '伴航离线');
 
     var modeBadge = document.getElementById('modeBadge');
-    if (modeBadge) modeBadge.textContent = state.sanctuaryModeLabel || '柔和试做';
-
-    var pauseBtn = document.getElementById('trialPauseBtn');
-    if (pauseBtn) {
-      if (state.mandatoryTakeover) pauseBtn.classList.add('hidden');
-      else pauseBtn.classList.remove('hidden');
+    if (modeBadge) {
+      modeBadge.textContent = isHardCurfew ? '深夜硬锁' : (isWindDown ? ((nc.windDownTime || '22:30') + '收网') : (state.sanctuaryModeLabel || '柔和试做'));
     }
 
     var returnBtn = document.getElementById('returnCockpitBtn');
-    if (returnBtn) {
-      if (state.mandatoryTakeover) returnBtn.classList.add('hidden');
-      else returnBtn.classList.remove('hidden');
-    }
+    if (returnBtn) returnBtn.classList.toggle('hidden', !!state.mandatoryTakeover);
 
-    var banner = document.getElementById('takeoverBanner');
-    var reasonEl = document.getElementById('takeoverReason');
-    if (banner && reasonEl) {
-      if (state.mandatoryTakeover || state.blockedPkg) {
-        banner.classList.remove('hidden');
-        reasonEl.textContent = (state.takeoverReason || '已拦截越界尝试') + ' · 未完成前屏蔽「进主台 / 多击暂停」，任选下方 1 项即放行。';
+    var pauseBtn = document.getElementById('trialPauseBtn');
+    if (pauseBtn) {
+      var tp = state.trialPauseStatus || {};
+      if (state.mandatoryTakeover || state.sanctuaryMode === 'strict_portal') {
+        pauseBtn.textContent = '严格收敛模式禁止暂停拦截';
+      } else if (!tp.allowed) {
+        pauseBtn.textContent = '暂停拦截受限：' + (tp.reason || '夜间或冷却期');
       } else {
-        banner.classList.add('hidden');
+        pauseBtn.textContent = '应急暂停生活工具 (10m · 答2题 · 余' + Math.max(0, (tp.maxPerDay || 2) - (tp.usedToday || 0)) + '/2)';
       }
     }
 
-    var usageBanner = document.getElementById('usagePermBanner');
-    if (usageBanner) {
-      if (state.usageStatsGranted === false) usageBanner.classList.remove('hidden');
-      else usageBanner.classList.add('hidden');
-    }
+    renderPriorityBanner();
 
-    var taintBanner = document.getElementById('taintBanner');
-    var taintReasonEl = document.getElementById('taintBannerReason');
-    if (taintBanner) {
-      if (state.activeChallengeTainted) {
-        taintBanner.classList.remove('hidden');
-        if (taintReasonEl) {
-          taintReasonEl.textContent = '污染源：' + (state.challengeOffenderPkg || '非白名单应用') + '。点右侧按钮立刻清理并重开干净 10m。';
-        }
-      } else {
-        taintBanner.classList.add('hidden');
-      }
-    }
-
-    var stallBanner = document.getElementById('stallBanner');
-    var stallTitle = document.getElementById('stallTitle');
-    var stallReason = document.getElementById('stallReason');
-    if (stallBanner && stallTitle && stallReason) {
-      var tier = state.stallTier || 0;
-      if (tier >= 1 && state.microBlockRemainingSec <= 0) {
-        stallBanner.classList.remove('hidden');
-        if (tier >= 3) {
-          stallTitle.textContent = '僵持超 120 秒 · 声震扣款 -2m 并锁热身卡';
-          stallReason.textContent = '先选 1 题思维热身或 1 块具体积木，不要原地干瞪眼！';
-        } else if (tier === 2) {
-          stallTitle.textContent = '静止满 60 秒 · 强震+语音点名干预';
-          stallReason.textContent = state.headsetConnected ? '已通过耳机语音呼唤你破冰。' : '若 Gemini Live 在线且未插耳机，语锚已语音播报拉回。';
-        } else {
-          stallTitle.textContent = '静止满 30 秒 · 轻震破呆提醒';
-          stallReason.textContent = '别泛想大计划：直接选下面 1 块 10 分钟微动作开转。';
-        }
-      } else {
-        stallBanner.classList.add('hidden');
-      }
-    }
     var anchorEl = document.getElementById('focusAnchorLabel');
     if (anchorEl) anchorEl.textContent = state.focusAnchor12 || '此刻焦点';
+
+    var card = state.card || {};
+    var collapseWheelForDeepMode = (card.kind === 'cognitive_warmup' || card.kind === 'ai_landing_valve') && !wheelUserExpandedOverride;
+    var wheelExpandedBody = document.getElementById('wheelExpandedBody');
+    var collapseWheelBtn = document.getElementById('collapseWheelBtn');
+    if (wheelExpandedBody) wheelExpandedBody.classList.toggle('hidden', collapseWheelForDeepMode);
+    if (collapseWheelBtn) collapseWheelBtn.classList.toggle('hidden', !collapseWheelForDeepMode);
 
     var modeTag = document.getElementById('wheelModeTag');
     var digitsEl = document.getElementById('wheelDigits');
@@ -660,20 +810,18 @@
       if (digitsEl) digitsEl.innerHTML = (mm < 10 ? '0' + mm : mm) + ':' + (ss < 10 ? '0' + ss : ss);
       if (subHintEl) subHintEl.textContent = '点圆心直进硬验收台';
     } else {
-      if (modeTag) modeTag.textContent = state.mandatoryTakeover ? '点此解除接管' : '点此直接开转';
+      if (modeTag) modeTag.textContent = state.mandatoryTakeover ? '点此立即开跑解锁' : '点此直接开转';
       if (digitsEl) digitsEl.innerHTML = state.selectedMinutes + '<span class="unit">m</span>';
-      if (subHintEl) subHintEl.textContent = '点圆心开跑 · 拨外环调时';
+      if (subHintEl) subHintEl.textContent = '点圆心开跑 · 拨环调时';
     }
 
     var presets = document.querySelectorAll('.preset-chip');
     for (var i = 0; i < presets.length; i++) {
       var p = presets[i];
       var m = parseInt(p.getAttribute('data-min') || '0', 10);
-      if (m === state.selectedMinutes) p.classList.add('active');
-      else p.classList.remove('active');
+      p.classList.toggle('active', m === state.selectedMinutes);
     }
 
-    var card = state.card || {};
     renderToolDrawer(card.kind || '');
 
     var tgSigObj = state.thinkingGym || {};
@@ -691,6 +839,7 @@
       (state.journal && state.journal.summaryLine) || '',
       (state.pendingHarvest && state.pendingHarvest.summary) || '',
       (tgSigObj.drill && tgSigObj.drill.id) || '',
+      (tgSigObj.activeSkillCode || ''),
       String(!!tgSigObj.scaffoldMode) + ':' + String(!!tgSigObj.awaitingFreshVariant),
       String(bpUi.stageLevel || 0) + ':' + String(!!bpUi.collapseTypingToBinaryVoice) + ':' + String(!!bpUi.showGeminiLiveRescueBtn),
       String(forceShowThinkingTyping),
@@ -706,17 +855,13 @@
       var subEl = document.getElementById('cardSubtitle');
       var btnEl = document.getElementById('primaryActionBtn');
       if (badgeEl) {
-        badgeEl.textContent = card.badge || '随机聚焦';
-        badgeEl.style.background = card.colorHex || '#2F5AF6';
+        badgeEl.textContent = card.badge || '转动时之轮';
+        badgeEl.style.background = card.colorHex || '#254EDB';
       }
       if (titleEl) titleEl.textContent = card.title || '';
       if (subEl) {
         subEl.textContent = card.subtitle || '';
-        if (card.kind === 'one_quiz_spark' || card.kind === 'spaced_recall_audit' || card.kind === 'cognitive_warmup') {
-          subEl.classList.add('quiz-scroll');
-        } else {
-          subEl.classList.remove('quiz-scroll');
-        }
+        subEl.classList.toggle('quiz-scroll', card.kind === 'one_quiz_spark' || card.kind === 'spaced_recall_audit' || card.kind === 'cognitive_warmup');
       }
       if (btnEl) btnEl.textContent = card.primaryActionLabel || ('转动开跑 ' + state.selectedMinutes + 'm');
 
@@ -738,22 +883,16 @@
                 if (bridge() && bridge().recordSpacedRecallAnswer) {
                   bridge().recordSpacedRecallAnswer(state.dueSpacedRecallId || '', ok);
                 }
-                if (ok) {
-                  quizSolved = true;
-                  showToast('2h 回马枪复核过关！+2m 余额');
-                } else {
-                  showToast(card.quizExplain ? '已记错待复考 · ' + card.quizExplain : '未答出：30 分钟后再次复核');
-                }
+                showToast(ok ? '2h 回马枪复核过关！+2m 余额' : (card.quizExplain ? '已记错待复考 · ' + card.quizExplain : '未答出：30 分钟后再次复核'));
+                if (ok) quizSolved = true;
               } else {
                 if (ok) {
                   quizSolved = true;
                   showToast('答对了！点下方按钮直接开转 ' + state.selectedMinutes + 'm');
                 } else {
-                  showToast(card.quizExplain ? '解析：' + card.quizExplain : '再看一眼题目选项~');
+                  showToast(card.quizExplain ? '解析：' + card.quizExplain : '再仔细看下题干选项');
                 }
-                if (bridge() && bridge().recordQuizAnswer) {
-                  bridge().recordQuizAnswer(ok);
-                }
+                if (bridge() && bridge().recordQuizAnswer) bridge().recordQuizAnswer(ok);
               }
             };
             quizBox.appendChild(b);
@@ -765,8 +904,7 @@
 
       var thoughtBox = document.getElementById('thoughtBox');
       if (thoughtBox && !typingInInput) {
-        if (card.kind === 'one_thought_harvest') thoughtBox.classList.remove('hidden');
-        else thoughtBox.classList.add('hidden');
+        thoughtBox.classList.toggle('hidden', card.kind !== 'one_thought_harvest');
       }
 
       renderModuleCustomBody(card);
@@ -774,7 +912,13 @@
 
     var bankStat = document.getElementById('bankStatText');
     if (bankStat) {
-      bankStat.textContent = '放风 ' + (state.breakBankMin || 0) + 'm · 今日 ' + (state.todayCompletedSlices || 0) + '/' + (state.dailyTargetSlots || 25) + ' 槽';
+      bankStat.textContent = (evo.floorKept ? '地板已亮' : '地板待亮') + ' · 连' + (evo.streakDays || 0) + '天 · ' + (state.todayCompletedSlices || 0) + '/' + (state.dailyTargetSlots || 20) + ' 槽';
+    }
+
+    var t2 = state.tier2Budget || {};
+    var quietFooter = document.getElementById('quietFooterLine');
+    if (quietFooter) {
+      quietFooter.textContent = '思维独立 ' + (evo.independentPassRatePct || 0) + '% · IF-THEN ' + (evo.ifThenRuleCount || 0) + ' 条 · 刚需放行 ' + (t2.usedToday || 0) + '/' + (t2.maxPerDay || 4) + ' · 放风 ' + (state.breakBankMin || 0) + 'm';
     }
 
     var appsSig = (state.safeApps || []).map(function (x) { return (x.pkg || '') + ':' + (x.label || ''); }).join('|');
@@ -799,6 +943,31 @@
     scheduleDraw();
   }
 
+  window.onOpenMoreSheet = function () {
+    var modal = document.getElementById('moreSheetModal');
+    if (modal) modal.classList.remove('hidden');
+  };
+  window.closeMoreSheet = function () {
+    var modal = document.getElementById('moreSheetModal');
+    if (modal) modal.classList.add('hidden');
+  };
+  window.onBackdropCloseMore = function (ev) {
+    if (ev && ev.target && ev.target.id === 'moreSheetModal') window.closeMoreSheet();
+  };
+
+  window.onSaveTomorrowFromCurfew = function () {
+    var inp = document.getElementById('curfewTomorrowIn');
+    var text = inp ? String(inp.value || '').trim() : '';
+    if (text.length < 3) {
+      showToast('先写一句明早坐在桌前的第 1 步物理动作');
+      return;
+    }
+    if (bridge() && bridge().saveTomorrowFromCurfew) {
+      bridge().saveTomorrowFromCurfew(text);
+    }
+    showToast('已钉死明早第 1 步，晚安好梦');
+  };
+
   window.onSendGeminiSkill = function (code) {
     if (bridge() && bridge().sendGeminiSkill) bridge().sendGeminiSkill(code);
   };
@@ -814,6 +983,7 @@
       if (bridge() && bridge().notifyUserInteraction) bridge().notifyUserInteraction();
     });
   }
+
   function openSwitchConfirm(actionObj) {
     pendingSwitchAction = actionObj;
     var modal = document.getElementById('switchConfirmModal');
@@ -822,12 +992,9 @@
     if (hintEl) {
       var mm = Math.floor((state.microBlockRemainingSec || 0) / 60);
       var ss = (state.microBlockRemainingSec || 0) % 60;
-      hintEl.textContent = '当前正在运转「' + (state.focusAnchor12 || '专注切片') + '」（余 ' + mm + '分' + ss + '秒），确认直接切换还是先排入下一块？';
+      hintEl.textContent = '当前正在运转「' + (state.focusAnchor12 || '专注切片') + '」（余 ' + mm + '分' + ss + '秒），确认切换或排到下一块？';
     }
-    if (enqBtn) {
-      if (actionObj && actionObj.type === 'slice') enqBtn.classList.remove('hidden');
-      else enqBtn.classList.add('hidden');
-    }
+    if (enqBtn) enqBtn.classList.toggle('hidden', !(actionObj && actionObj.type === 'slice'));
     if (modal) modal.classList.remove('hidden');
   }
   window.closeSwitchConfirm = function () {
@@ -852,6 +1019,7 @@
       bridge().executeSpotlightAction(act.kind, act.minutes, act.noteText);
     }
   };
+
   window.onTapWheelCenter = function () {
     if (state.microBlockRemainingSec > 0) {
       if (bridge() && bridge().openVerifyScreen) bridge().openVerifyScreen();
@@ -873,11 +1041,8 @@
     }
   };
   window.onOpenQuizStudioFromSanctuary = function () {
-    if (bridge() && bridge().openQuizStudioFromSanctuary) {
-      bridge().openQuizStudioFromSanctuary();
-    } else {
-      window.selectModuleKind('one_quiz_spark');
-    }
+    if (bridge() && bridge().openQuizStudioFromSanctuary) bridge().openQuizStudioFromSanctuary();
+    else window.onPickDrawerCard('one_quiz_spark');
   };
   window.onQuickPlanCobuildFromTakeover = function () {
     if (bridge() && bridge().executeSpotlightAction) {
@@ -960,7 +1125,7 @@
     el.classList.remove('hidden');
     var cur = String(el.value || '').trim();
     el.value = cur ? (cur + '，' + spokenText) : spokenText;
-    showToast('语音识别已填入：' + spokenText.slice(0, 18));
+    showToast('语音已填入：' + spokenText.slice(0, 18));
   };
   window.onRevealThinkingTyping = function () {
     forceShowThinkingTyping = true;
@@ -1057,17 +1222,12 @@
     state.card = {
       kind: 'wheel_ignite',
       badge: res.action === 'reject' ? '宪法驳回重申' : 'DS 降阶方案',
-      colorHex: res.action === 'reject' ? '#C83E37' : '#0D8A6A',
+      colorHex: res.action === 'reject' ? '#B91C1C' : '#166534',
       title: res.anchor12 || '先转 10 分钟物理起手',
       subtitle: res.reason || '已切到最低阻力微步',
       primaryActionLabel: '按降阶开转 ' + nextMin + 'm',
       suggestedMinutes: nextMin,
     };
-    var sc = document.getElementById('spotlightCard');
-    if (sc && sc.classList) {
-      sc.classList.remove('spring-unfold');
-      sc.classList.add('spring-unfold');
-    }
     renderDom();
     showToast(res.reason || '已生成降阶方案');
   };
@@ -1076,11 +1236,11 @@
     var btn = document.getElementById('headsetBriefBtn');
     if (briefingPlaying) {
       briefingPlaying = false;
-      if (btn) btn.textContent = '耳机复盘';
+      if (btn) btn.textContent = '耳机复盘简报（自动播报今日错题与IF-THEN）';
       if (bridge() && bridge().stopHeadsetBriefing) bridge().stopHeadsetBriefing();
     } else {
       briefingPlaying = true;
-      if (btn) btn.textContent = '静音停止';
+      if (btn) btn.textContent = '静音停止耳机复盘';
       if (bridge() && bridge().playHeadsetBriefing) bridge().playHeadsetBriefing();
     }
   };
@@ -1093,11 +1253,8 @@
 
   window.onWarmupResult = function (res) {
     warmupLastResult = res;
-    if (res && !res.accepted) {
-      showToast(res.feedbackHeadline || '请补全推演依据');
-    } else if (res && res.accepted) {
-      showToast(res.feedbackHeadline || '热身推演过关');
-    }
+    if (res && !res.accepted) showToast(res.feedbackHeadline || '请补全推演依据');
+    else if (res && res.accepted) showToast(res.feedbackHeadline || '热身推演过关');
     lastRenderedCardSig = '';
     renderDom();
   };
@@ -1116,9 +1273,7 @@
     thinkingPasteFlag = false;
     forceShowThinkingTyping = false;
     lastRenderedCardSig = '';
-    if (bridge() && bridge().shuffleCard) {
-      bridge().shuffleCard();
-    }
+    if (bridge() && bridge().shuffleCard) bridge().shuffleCard();
   };
 
   window.onPrimaryCardAction = function () {
@@ -1126,9 +1281,7 @@
     if (kind === 'ai_landing_valve') {
       var avEl = document.getElementById('aiValveInput');
       var avText = avEl ? String(avEl.value || '').trim() : '';
-      if (bridge() && bridge().submitAiLandingCompression) {
-        bridge().submitAiLandingCompression(avText);
-      }
+      if (bridge() && bridge().submitAiLandingCompression) bridge().submitAiLandingCompression(avText);
       return;
     }
     if (kind === 'cognitive_warmup') {
@@ -1148,9 +1301,7 @@
       }
       var wIn = document.getElementById('warmupReasonIn');
       var rText = wIn ? String(wIn.value || '').trim() : '';
-      if (bridge() && bridge().submitWarmupCase) {
-        bridge().submitWarmupCase(warmupChosenIdx, rText);
-      }
+      if (bridge() && bridge().submitWarmupCase) bridge().submitWarmupCase(warmupChosenIdx, rText);
       return;
     }
     var thoughtInput = document.getElementById('thoughtInput');
@@ -1179,25 +1330,6 @@
     if (bridge() && bridge().openGeminiLive) bridge().openGeminiLive();
   };
 
-  function renderPauseFrictionUi() {
-    var stepsRow = document.getElementById('pauseStepsRow');
-    var hintEl = document.getElementById('pauseFrictionHint');
-    var btnEl = document.getElementById('pauseConfirmTapBtn');
-    if (stepsRow) {
-      var h = [];
-      for (var i = 0; i < 5; i++) {
-        h.push('<div class="pause-step-bar ' + (i < pauseTaps ? 'done' : '') + '"></div>');
-      }
-      stepsRow.innerHTML = h.join('');
-    }
-    if (hintEl && pauseReady) {
-      hintEl.textContent = pausePrompts[pauseTaps] || pausePrompts[0];
-    }
-    if (btnEl && pauseReady) {
-      btnEl.textContent = '继续确认暂停 (' + pauseTaps + '/5)';
-    }
-  }
-
   window.onSyncPcHubNow = function () {
     if (bridge() && bridge().syncPcHubNow) bridge().syncPcHubNow();
   };
@@ -1208,20 +1340,53 @@
     if (bridge() && bridge().clearTaintedChallenge) bridge().clearTaintedChallenge();
   };
 
-  window.onTapTrialPause = function () {
-    var modal = document.getElementById('pauseFrictionModal');
-    if (!modal) return;
-    if (pauseTimer) clearInterval(pauseTimer);
-    modal.classList.remove('hidden');
+  function renderPausePills() {
+    var pillsEl = document.getElementById('pauseProgressPills');
+    if (!pillsEl) return;
+    var items = [];
+    for (var i = 0; i < pauseRequiredCount; i++) {
+      items.push('<span class="v24-pause-pill ' + (i < pauseSolvedCount ? 'done' : '') + '">第 ' + (i + 1) + ' 题 ' + (i < pauseSolvedCount ? '✓' : '待答') + '</span>');
+    }
+    pillsEl.innerHTML = items.join('');
+  }
+
+  function renderPauseQuestionDom() {
     var qContainer = document.getElementById('pauseQuizContainer');
-    var stepsRow = document.getElementById('pauseStepsRow');
-    var btnEl = document.getElementById('pauseConfirmTapBtn');
     var hintEl = document.getElementById('pauseFrictionHint');
+    if (!qContainer) return;
+
+    var tp = state.trialPauseStatus || {};
+    if (tp.allowed === false) {
+      if (hintEl) hintEl.textContent = '当前禁止暂停拦截：' + (tp.reason || '严格收敛或夜间收网窗口不可暂停');
+      qContainer.innerHTML = '<div class="v23-bp-alert">防绕过锁定生效中。请在圣殿内开始 10m 学习切片或完成 S1~S6 练习。</div>';
+      renderPausePills();
+      return;
+    }
+
     var pq = state.pauseQuiz;
-    if (pq && pq.stem && Array.isArray(pq.options) && pq.options.length >= 2 && qContainer) {
-      if (stepsRow) stepsRow.classList.add('hidden');
-      if (btnEl) btnEl.classList.add('hidden');
-      if (hintEl) hintEl.textContent = '回答对这道题库真题即可立刻暂停 15 分钟：';
+    renderPausePills();
+
+    if (pq && pq.stem && Array.isArray(pq.options) && pq.options.length >= 2) {
+      lastPauseQuizStem = pq.stem;
+      pauseQuestionShownMs = Date.now();
+      var elapsedCheck = function () {
+        return Date.now() - pauseQuestionShownMs;
+      };
+      if (pauseCalmTimer) clearInterval(pauseCalmTimer);
+      pauseCalmTimer = setInterval(function () {
+        var rem = Math.ceil((4000 - elapsedCheck()) / 1000);
+        if (hintEl) {
+          if (rem > 0) {
+            hintEl.textContent = '冷静读题 ' + rem + ' 秒后才允许作答（已完成 ' + pauseSolvedCount + '/' + pauseRequiredCount + ' 题）';
+          } else {
+            hintEl.textContent = '请作答第 ' + (pauseSolvedCount + 1) + '/' + pauseRequiredCount + ' 题（答错立即换新题；核心娱乐黑名单仍保持锁定）';
+            clearInterval(pauseCalmTimer);
+            pauseCalmTimer = 0;
+          }
+        }
+      }, 450);
+      if (hintEl) hintEl.textContent = '冷静读题 4 秒后才允许作答（已完成 ' + pauseSolvedCount + '/' + pauseRequiredCount + ' 题）';
+
       qContainer.innerHTML = '';
       var stemP = document.createElement('div');
       stemP.className = 'quiz-scroll';
@@ -1234,14 +1399,34 @@
         b.className = 'quiz-choice';
         b.textContent = String.fromCharCode(65 + idx) + '. ' + opt;
         b.onclick = function () {
+          if (elapsedCheck() < 4000) {
+            showToast('先认真读题满 4 秒，禁止盲点乱猜');
+            return;
+          }
           var ok = idx === (pq.correctIndex || 0);
           b.className = 'quiz-choice ' + (ok ? 'correct' : 'wrong');
+          var disableChoices = function () {
+            var btns = qContainer.querySelectorAll('.quiz-choice');
+            for (var k = 0; k < btns.length; k++) btns[k].disabled = true;
+          };
           if (ok) {
-            window.closePauseFriction();
-            if (bridge() && bridge().requestTrialPauseConfirmed) bridge().requestTrialPauseConfirmed();
-            else if (bridge() && bridge().pauseTrialFor15m) bridge().pauseTrialFor15m();
+            pauseSolvedCount += 1;
+            renderPausePills();
+            if (pauseSolvedCount >= pauseRequiredCount) {
+              window.closePauseFriction();
+              if (bridge() && bridge().confirmTrialPauseAfterQuiz) bridge().confirmTrialPauseAfterQuiz();
+              else if (bridge() && bridge().pauseTrialFor15m) bridge().pauseTrialFor15m();
+            } else {
+              disableChoices();
+              if (hintEl) hintEl.textContent = '第 1 题正确！正在更换第 2 题...';
+              showToast('第 1 题正确！正在拉取第 2 题...');
+              if (bridge() && bridge().nextPauseQuizQuestion) bridge().nextPauseQuizQuestion();
+            }
           } else {
-            showToast('答错了！再仔细看下题干或点「留在时之轮」');
+            disableChoices();
+            if (hintEl) hintEl.textContent = '答错了！防盲猜已立刻更换新题...';
+            showToast('答错了！防盲猜正在更换新题');
+            if (bridge() && bridge().nextPauseQuizQuestion) bridge().nextPauseQuizQuestion();
           }
         };
         qContainer.appendChild(b);
@@ -1249,32 +1434,48 @@
       return;
     }
 
-    if (qContainer) qContainer.innerHTML = '';
-    if (stepsRow) stepsRow.classList.remove('hidden');
-    if (btnEl) btnEl.classList.remove('hidden');
+    // Fallback when quiz bank is empty (e.g. fresh install or headless smoke)
     pauseReady = true;
     pauseTaps = 0;
     pauseLastTapMs = 0;
-    if (hintEl) hintEl.textContent = '暂无题库题目：请连续清醒确认 5 步暂停。';
-    renderPauseFrictionUi();
+    if (hintEl) hintEl.textContent = '题库暂无足够真题：请连续冷静确认 5 次才可暂停 10 分钟。';
+    qContainer.innerHTML = '<button id="pauseConfirmTapBtn" type="button" class="mini-pill-btn primary" style="width:100%;padding:11px;" onclick="advancePauseFriction()">冷静确认暂停 (0/5)</button>';
+  }
+
+  window.onTapTrialPause = function () {
+    var modal = document.getElementById('pauseFrictionModal');
+    if (!modal) return;
+    if (pauseCalmTimer) {
+      clearInterval(pauseCalmTimer);
+      pauseCalmTimer = 0;
+    }
+    pauseModalOpen = true;
+    lastPauseQuizStem = '';
+    pauseSolvedCount = 0;
+    pauseRequiredCount = (state.trialPauseStatus && (state.trialPauseStatus.requiredQuizCount || state.trialPauseStatus.requiredCorrectCount)) || 2;
+    modal.classList.remove('hidden');
+    renderPauseQuestionDom();
   };
 
   window.closePauseFriction = function () {
-    if (pauseTimer) {
-      clearInterval(pauseTimer);
-      pauseTimer = 0;
+    pauseModalOpen = false;
+    lastPauseQuizStem = '';
+    if (pauseCalmTimer) {
+      clearInterval(pauseCalmTimer);
+      pauseCalmTimer = 0;
     }
     var modal = document.getElementById('pauseFrictionModal');
     if (modal) modal.classList.add('hidden');
   };
 
   window.advancePauseFriction = function () {
-    if (!pauseReady) {
-      showToast('先等呼吸停顿结束再开始点击');
+    var tp = state.trialPauseStatus || {};
+    if (tp.allowed === false) {
+      showToast(tp.reason || '当前禁止暂停拦截');
       return;
     }
     var now = Date.now();
-    if (now - pauseLastTapMs < 400) {
+    if (pauseLastTapMs > 0 && now - pauseLastTapMs < 400) {
       showToast('放慢节奏看清每步确认');
       return;
     }
@@ -1283,11 +1484,12 @@
     if (bridge() && bridge().hapticTick) bridge().hapticTick();
     if (pauseTaps >= 5) {
       window.closePauseFriction();
-      if (bridge() && bridge().requestTrialPauseConfirmed) bridge().requestTrialPauseConfirmed();
+      if (bridge() && bridge().confirmTrialPauseAfterQuiz) bridge().confirmTrialPauseAfterQuiz();
       else if (bridge() && bridge().pauseTrialFor15m) bridge().pauseTrialFor15m();
       return;
     }
-    renderPauseFrictionUi();
+    var btn = document.getElementById('pauseConfirmTapBtn');
+    if (btn) btn.textContent = '冷静确认暂停 (' + pauseTaps + '/5)';
   };
 
   window.onReturnCockpit = function () {
@@ -1303,9 +1505,11 @@
       state.selectedMinutes = next.card.suggestedMinutes;
     }
     renderDom();
+    if (pauseModalOpen && state.pauseQuiz && state.pauseQuiz.stem && state.pauseQuiz.stem !== lastPauseQuizStem) {
+      renderPauseQuestionDom();
+    }
   };
 
-  // Setup wheel touch drag
   function bindCanvasDrag() {
     var canvas = document.getElementById('wheelCanvas');
     if (!canvas) return;
@@ -1322,7 +1526,6 @@
     });
   }
 
-  // Headless verification hook
   window.__sanctuarySmoke = function () {
     var kinds = state.moduleKinds.map(function (m) { return m.code; });
     kinds.forEach(function (k, idx) {
@@ -1334,7 +1537,7 @@
         card: {
           kind: k,
           badge: k,
-          colorHex: '#2F5AF6',
+          colorHex: '#254EDB',
           title: '卡 ' + k,
           subtitle: '副标题 ' + k,
           primaryActionLabel: '开跑 10m',

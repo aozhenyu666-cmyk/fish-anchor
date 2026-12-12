@@ -27,6 +27,7 @@ enum class UnifiedPolicyAction {
     HARD_BLOCK_OVERLAY,
     HOPPING_SANCTUARY_RESET,
     SANCTUARY_SOLITUDE_BREAKPOINT,
+    SANCTUARY_NIGHT_CURFEW,
     ALLOW_SAFE,
 }
 
@@ -65,6 +66,12 @@ data class UnifiedPolicyInput(
     val morningThinkingGateRequired: Boolean = false,
     val solitudeBreakpointDue: Boolean = false,
     val inL0RecoveryWindow: Boolean = false,
+    val ownAppTransitionGrace: Boolean = false,
+    val nightCurfewStage: NightCurfewStage = NightCurfewStage.DAYTIME,
+    val isHardCurfewSurvivalEssential: Boolean = false,
+    val geminiCurfewBlocked: Boolean = false,
+    val tier2BudgetExhausted: Boolean = false,
+    val eveningAlwaysGuardBlacklist: Boolean = false,
 )
 
 data class UnifiedPolicyDecision(
@@ -88,14 +95,53 @@ object UnifiedPopupPolicyEngine {
                 input.verificationOrQuizShowing ||
                 (front.isNotEmpty() && front == input.ownAppPackage)
 
-        // U0: Own Portal Active
-        if (inOwnActivity) {
+        // U0: Own Portal Active (or short own-app transition grace to prevent self-locking)
+        if (inOwnActivity || input.ownAppTransitionGrace) {
             return UnifiedPolicyDecision(
                 action = UnifiedPolicyAction.SUPPRESS_OWN_UI,
                 priority = 0,
-                reason = "处于语锚自有驾驶舱或圣殿交互内，禁止外部浮层互踩",
+                reason = if (input.ownAppTransitionGrace) "语锚内部切页保护窗内防自锁放行" else "处于语锚自有驾驶舱或圣殿交互内，禁止外部浮层互踩",
                 shouldDismissGuardOverlays = true,
             )
+        }
+
+        // U0.5: Night Hard Curfew (23:30-06:30) — lock down all non-survival apps including browsers & close trial pause
+        if (input.nightCurfewStage == NightCurfewStage.NIGHT_HARD_CURFEW) {
+            if (input.isImePackage || input.isHardCurfewSurvivalEssential) {
+                return UnifiedPolicyDecision(
+                    action = UnifiedPolicyAction.ALLOW_CONSTITUTIONAL,
+                    priority = 1,
+                    reason = "深夜护眠铁律：仅放行电话/闹钟/输入法等生存必需组件",
+                )
+            }
+            if (input.isHomeLauncher) {
+                if (input.desktopDwellMs >= 5_000L && input.sanctuaryMode != SanctuaryEnforcementMode.OFF) {
+                    return UnifiedPolicyDecision(
+                        action = UnifiedPolicyAction.SANCTUARY_NIGHT_CURFEW,
+                        priority = 1,
+                        reason = "深夜护眠铁律生效中：停留桌面满 5s，收拢回晚安休眠卡",
+                        shouldDismissGuardOverlays = true,
+                        preferredSanctuaryCardCode = SanctuaryCardKind.BEDTIME_CURFEW.code,
+                    )
+                }
+                return UnifiedPolicyDecision(
+                    action = UnifiedPolicyAction.ALLOW_SAFE,
+                    priority = 7,
+                    reason = "深夜护眠桌面短暂停留放行",
+                    shouldDismissGuardOverlays = true,
+                )
+            }
+            val allowGeminiEmergency = input.isGeminiOrHelper && !input.geminiCurfewBlocked
+            if (!allowGeminiEmergency) {
+                return UnifiedPolicyDecision(
+                    action = UnifiedPolicyAction.SANCTUARY_NIGHT_CURFEW,
+                    priority = 1,
+                    reason = "深夜护眠铁律已激活：已拦截非生存必需应用 [$front]，请锁明早首步并休息",
+                    shouldDismissGuardOverlays = true,
+                    shouldKickHomeFirst = true,
+                    preferredSanctuaryCardCode = SanctuaryCardKind.BEDTIME_CURFEW.code,
+                )
+            }
         }
 
         // U1: Constitutional System & IME Immunity
@@ -109,23 +155,36 @@ object UnifiedPopupPolicyEngine {
 
         val hasLegalPass = input.activePassValid || input.anyActiveBreakPass
 
-        // U1.5: AI 20m Continuous Escape Landing Valve (overrides isGeminiOrHelper blanket immunity!)
-        if (!hasLegalPass && input.aiLandingValveDue) {
+        // U1.5: AI Continuous Escape Landing Valve / Evening Wind-Down Gemini Cap
+        if (!hasLegalPass && (input.aiLandingValveDue || input.geminiCurfewBlocked)) {
             return UnifiedPolicyDecision(
                 action = UnifiedPolicyAction.SANCTUARY_AI_LANDING_VALVE,
                 priority = 1,
-                reason = "已连续停留在 Gemini/AI 满 20 分钟且无真产出验收：强制切入 30 秒落地压缩卡",
+                reason = if (input.geminiCurfewBlocked) {
+                    "晚间收敛 Gemini 额度已满：请 30 秒锁好明早第 1 步并收起手机"
+                } else {
+                    "已连续停留在 Gemini/AI 且无真产出验收：强制切入 30 秒落地压缩卡"
+                },
                 shouldDismissGuardOverlays = true,
                 preferredSanctuaryCardCode = SanctuaryCardKind.AI_LANDING_VALVE.code,
             )
         }
 
-        // U1.8: Morning Thinking Gym Gate (1st unlock of active day)
-        if (!hasLegalPass && !input.inL0RecoveryWindow && input.morningThinkingGateRequired && !input.isHomeLauncher && !input.isGeminiOrHelper) {
+        // U1.8: Morning Thinking Gym Gate — ONLY gates non-study/non-constitutional distraction targets!
+        val effectiveTrialPaused = input.sanctuaryTrialPaused && input.nightCurfewStage == NightCurfewStage.DAYTIME
+        if (!hasLegalPass &&
+            !input.inL0RecoveryWindow &&
+            !effectiveTrialPaused &&
+            input.morningThinkingGateRequired &&
+            !input.isHomeLauncher &&
+            !input.isGeminiOrHelper &&
+            !input.isStudyOrExtraSafe &&
+            !input.isSystemEssential
+        ) {
             return UnifiedPolicyDecision(
                 action = UnifiedPolicyAction.SANCTUARY_MORNING_THINKING_GATE,
                 priority = 1,
-                reason = "今日第 1 局基础思维健身房门禁未过（3 分钟 L0-L3 推演 + 锁今日首步）",
+                reason = "今日第 1 局思维 Skill 门禁未过（先做 1 轮热身，学习工具与系统通信不拦）",
                 shouldDismissGuardOverlays = true,
                 preferredSanctuaryCardCode = SanctuaryCardKind.COGNITIVE_WARMUP.code,
             )
@@ -142,7 +201,7 @@ object UnifiedPopupPolicyEngine {
         }
 
         // U2: Unresolved S1-S3 Mandatory Takeover (never hijack an active paid break pass!)
-        if (!hasLegalPass && (input.mandatoryTakeoverPending || input.escalationStage >= 1) && !input.isGeminiOrHelper) {
+        if (!hasLegalPass && (input.mandatoryTakeoverPending || input.escalationStage >= 1) && !input.isGeminiOrHelper && !input.isStudyOrExtraSafe) {
             return UnifiedPolicyDecision(
                 action = UnifiedPolicyAction.SANCTUARY_MANDATORY_TAKEOVER,
                 priority = 2,
@@ -172,7 +231,10 @@ object UnifiedPopupPolicyEngine {
         }
 
         val activeDefenseWindow = input.defensiveLockActive || input.focusSliceRunning || input.wartimeActive
-        val portalActive = input.sanctuaryMode != SanctuaryEnforcementMode.OFF && !input.sanctuaryTrialPaused
+        val effectiveDefenseWindow = activeDefenseWindow ||
+            input.eveningAlwaysGuardBlacklist ||
+            input.nightCurfewStage != NightCurfewStage.DAYTIME
+        val portalActive = input.sanctuaryMode != SanctuaryEnforcementMode.OFF && !effectiveTrialPaused
 
         // U4: Focus-period System Desktop Reclaim (disabled while an active paid break pass is running)
         if (!hasLegalPass &&
@@ -192,13 +254,13 @@ object UnifiedPopupPolicyEngine {
         }
 
         // U5: Blacklist / Tier2 Utility / Unclassified / Strict Outside-Portal Enforcement
-        if (activeDefenseWindow && !input.activePassValid && !input.isGeminiOrHelper && !input.isStudyOrExtraSafe && !input.isHomeLauncher) {
+        if (effectiveDefenseWindow && !hasLegalPass && !input.isGeminiOrHelper && !input.isStudyOrExtraSafe && !input.isHomeLauncher) {
             if (input.isBlacklist) {
-                return if (portalActive) {
+                return if (input.sanctuaryMode != SanctuaryEnforcementMode.OFF) {
                     UnifiedPolicyDecision(
                         action = UnifiedPolicyAction.SANCTUARY_BLACKLIST_PULLBACK,
                         priority = 5,
-                        reason = "黑名单娱乐应用 [$front] 越界，踢出并切回时之轮圣殿",
+                        reason = "核心娱乐黑名单 [$front] 严禁无存款开启（应急暂停不可解锁黑名单），请用硬验收存款兑换",
                         shouldDismissGuardOverlays = true,
                         shouldKickHomeFirst = true,
                         preferredSanctuaryCardCode = SanctuaryCardKind.WHEEL_IGNITE.code,
@@ -213,12 +275,16 @@ object UnifiedPopupPolicyEngine {
                 }
             }
 
-            if (input.isTier2Utility || input.isUnclassified) {
-                if (input.recentAppAttempts >= 4 && portalActive) {
+            if (activeDefenseWindow && !effectiveTrialPaused && (input.isTier2Utility || input.isUnclassified)) {
+                if (input.tier2BudgetExhausted || (input.recentAppAttempts >= 4 && portalActive)) {
                     return UnifiedPolicyDecision(
                         action = UnifiedPolicyAction.SANCTUARY_BLACKLIST_PULLBACK,
                         priority = 5,
-                        reason = "短窗内多次反复点开 [$front]，升格收回时之轮圣殿",
+                        reason = if (input.tier2BudgetExhausted) {
+                            "[$front] 今日免费放行额度/冷却受限，收回时之轮防刷题循环"
+                        } else {
+                            "短窗内多次反复点开 [$front]，升格收回时之轮圣殿"
+                        },
                         shouldDismissGuardOverlays = true,
                         shouldKickHomeFirst = true,
                         preferredSanctuaryCardCode = SanctuaryCardKind.WHEEL_IGNITE.code,
@@ -231,7 +297,7 @@ object UnifiedPopupPolicyEngine {
                 )
             }
 
-            if (input.sanctuaryMode == SanctuaryEnforcementMode.STRICT_PORTAL && !input.sanctuaryTrialPaused) {
+            if (activeDefenseWindow && input.sanctuaryMode == SanctuaryEnforcementMode.STRICT_PORTAL) {
                 return UnifiedPolicyDecision(
                     action = UnifiedPolicyAction.SANCTUARY_BLACKLIST_PULLBACK,
                     priority = 5,

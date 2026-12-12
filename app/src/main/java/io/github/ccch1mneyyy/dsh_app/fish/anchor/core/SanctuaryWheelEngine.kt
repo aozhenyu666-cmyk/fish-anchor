@@ -33,6 +33,7 @@ enum class SanctuaryCardKind(
     GEMINI_PLAN_COBUILD("gemini_plan_cobuild", "强制共建计划", "#2F5AF6", "plan"),
     SPACED_RECALL_AUDIT("spaced_recall_audit", "2h回马枪复核", "#D97706", "mind"),
     AI_LANDING_VALVE("ai_landing_valve", "AI 20m落地压缩", "#B91C1C", "audit"),
+    BEDTIME_CURFEW("bedtime_curfew", "深夜护眠锁", "#1C1917", "audit"),
 }
 
 data class SanctuarySpotlightCard(
@@ -270,9 +271,20 @@ object SanctuaryWheelEngine {
         list.add(
             SanctuarySpotlightCard(
                 kind = SanctuaryCardKind.AI_LANDING_VALVE,
-                title = "AI 20m 空聊落地压缩（已连用 ${ctx.aiUnverifiedStreakMin}m）",
+                title = "AI 连续空聊落地压缩（已连用 ${ctx.aiUnverifiedStreakMin}m）",
                 subtitle = "停掉继续泛聊：用 30 秒把刚跟 Gemini 聊的内容压成 1 条「IF-THEN」规则或直接切 10m 物理真题切片。",
                 primaryActionLabel = "压成 IF-THEN / 切 10m 切片",
+                suggestedMinutes = 10,
+                requiresTyping = true,
+            ),
+        )
+
+        list.add(
+            SanctuarySpotlightCard(
+                kind = SanctuaryCardKind.BEDTIME_CURFEW,
+                title = "深夜护眠铁律已激活 · 收尾定明日首步",
+                subtitle = "夜间已切断浏览器、刷题续命与未归类应用，只保留电话/闹钟。锁好明早 10 秒第 1 步即刻休息。",
+                primaryActionLabel = "锁明早第 1 步并安心入睡",
                 suggestedMinutes = 10,
                 requiresTyping = true,
             ),
@@ -313,7 +325,8 @@ object SanctuaryWheelEngine {
         }
 
         val recentSet = ctx.recentCardCodes.takeLast(2).toSet()
-        val freshPool = candidates.filterNot { it.kind.code in recentSet }.ifEmpty { candidates }
+        val normalPool = candidates.filterNot { it.kind == SanctuaryCardKind.BEDTIME_CURFEW }
+        val freshPool = normalPool.filterNot { it.kind.code in recentSet }.ifEmpty { normalPool }
 
         if (!ctx.userRequestedShuffle &&
             ctx.openSliceCount == 0 &&

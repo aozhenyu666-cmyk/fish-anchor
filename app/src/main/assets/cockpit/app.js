@@ -518,26 +518,32 @@
     }
     if (s.simpleFlowMode) {
       var evo = s.evolutionSnapshot || {};
-      html.push('<section class="porcelain-card" style="padding:11px 14px;">');
-      html.push('<div class="row-between"><span class="tile-title" style="font-size:13.5px;">进化资产飞轮 · 连亮 ' + (evo.streakDays || 0) + ' 天</span><span class="pill ' + (evo.floorKept ? "pill-sage" : "pill-amber") + '">' + (evo.floorKept ? "地板已亮" : "今日地板待亮") + "</span></div>");
-      html.push('<p class="hero-sub" style="margin-top:4px;">' + esc(evo.tierLabel || "L0") + " · 独立率 " + (evo.independentPassRatePct || 0) + "% · IF-THEN " + (evo.ifThenRuleCount || 0) + " 条 · FSRS " + (evo.fsrsMasteredCount || 0) + "/" + (evo.dueReviewCount || 0) + "待 · 泄压余 " + (evo.flexRemainingToday != null ? evo.flexRemainingToday : 2) + "/2</p>");
+      var ncNow = s.nightCurfew || {};
+      var budNow = s.budgetSnapshot || {};
+      var skSum = s.skillMasterySummary || {};
+      html.push('<section class="porcelain-card" style="padding:12px 14px;">');
+      html.push('<div class="row-between"><span class="tile-title" style="font-size:13.5px;">进化飞轮与 6 维思维 Skill · 连亮 ' + (evo.streakDays || 0) + ' 天</span><span class="pill ' + (evo.floorKept ? "pill-sage" : "pill-amber") + '">' + (evo.floorKept ? "地板已亮" : "今日地板待亮") + "</span></div>");
+      html.push('<p class="hero-sub" style="margin-top:4px;">' + esc(evo.tierLabel || "L0") + " · 独立率 " + (evo.independentPassRatePct || 0) + "% · 最弱项：" + esc(skSum.weakestLabel || "S1 事实拆分") + " · 刚需配额 " + (budNow.tier2PassUsed || 0) + "/" + (budNow.tier2PassMax || 4) + "</p>");
+      if (ncNow.stage && String(ncNow.stage).toLowerCase() !== "daytime") {
+        html.push('<p class="hero-sub" style="color:#B45309;font-weight:700;">' + esc(ncNow.stageLabel || "夜间收敛中") + " · 收网 " + esc(ncNow.windDownTime || "22:30") + " / 护眠锁 " + esc(ncNow.hardLockTime || "23:30") + "</p>");
+      }
       if (evo.softwareCeilingAlert) {
-        html.push('<p class="hero-sub" style="color:#C83E37;font-weight:700;">已连 3 天零地板：建议今晚设实体手机隔离或 15m 线下共学</p>');
+        html.push('<p class="hero-sub" style="color:#B91C1C;font-weight:700;">已连 3 天零地板：建议今晚设实体手机隔离或 15m 线下共学</p>');
       }
       html.push('<div class="micro-grid" style="margin-top:8px;">');
-      html.push('<button type="button" class="micro-chip" style="color:#5B21B6;" data-act="openThinkingGymDirect">阶梯思维健身房</button>');
+      html.push('<button type="button" class="micro-chip" style="color:#254EDB;" data-act="openThinkingGymDirect">S1~S6 思维训练</button>');
       html.push('<button type="button" class="micro-chip" data-act="openQuizStudio">拍照扫错题入FSRS</button>');
-      html.push('<button type="button" class="micro-chip" style="color:#0D8A6A;" data-act="openVerify">10m 伪证硬验收</button>');
-      html.push('<button type="button" class="micro-chip" style="color:#2F5AF6;" data-act="fireBrainOsTrigger" data-val="chief_of_staff_replan">请 Gemini 参谋长重排</button>');
+      html.push('<button type="button" class="micro-chip" style="color:#166534;" data-act="openVerify">10m 伪证硬验收</button>');
+      html.push('<button type="button" class="micro-chip" style="color:#254EDB;" data-act="fireBrainOsTrigger" data-val="chief_of_staff_replan">请 Gemini 参谋长重排</button>');
       html.push("</div>");
       html.push("</section>");
 
-      html.push('<section class="porcelain-card" style="padding:11px 14px;">');
-      html.push('<div class="row-between"><span class="tile-title" style="font-size:13.5px;">双端协同 · ' + (pb.deepTutorOnline ? "DeepTutor在线" : "PC连线就绪") + '</span><span class="sub" style="margin:0;">PC正事 ' + (pb.pcWorkMin || 0) + 'm / 红区 ' + (pb.pcEntMin || 0) + 'm</span></div>');
+      html.push('<section class="porcelain-card" style="padding:12px 14px;">');
+      html.push('<div class="row-between"><span class="tile-title" style="font-size:13.5px;">双端协同 · ' + (pb.deepTutorOnline ? "DeepTutor在线" : "PC按需直连") + '</span><span class="sub" style="margin:0;">PC正事 ' + (pb.pcWorkMin || 0) + 'm / 红区 ' + (pb.pcEntMin || 0) + 'm</span></div>');
       html.push('<div class="chip-group" style="margin-top:8px;">');
       html.push('<button type="button" class="btn btn-sapphire btn-sm" data-act="openBrainOsTriggersSheet">@BrainOS 触发</button>');
       html.push('<button type="button" class="btn btn-obsidian btn-sm" data-act="syncPcHubNow">同步电脑</button>');
-      html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="openPcBridgeModal">配中枢</button>');
+      html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="openPcBridgeModal">配中枢(4灯)</button>');
       html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="toggleHeadsetBriefing">' + (briefingPlaying ? "静音停止" : "耳机复盘") + '</button>');
       html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="openAiCoachStudio">AI 参谋</button>');
       html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="openQuizStudio">题库工坊</button>');
@@ -921,6 +927,21 @@
     }
     html.push("</section>");
 
+    // Card 0.1: V24 Night Curfew + Anti-Loop Budget
+    var nc = s.nightCurfew || {};
+    var bs = s.budgetSnapshot || {};
+    html.push('<section class="porcelain-card">');
+    var ncStageLow = String(nc.stage || "").toLowerCase();
+    html.push('<div class="row-between"><span class="tile-title" style="font-size:16px;">夜间双段收敛与防刷题预算</span><span class="pill ' + (ncStageLow === "hard_curfew" ? "pill-vermilion" : (ncStageLow === "wind_down" ? "pill-amber" : "pill-sage")) + '">' + esc(nc.stageLabel || "白天自律") + "</span></div>");
+    html.push('<p class="hero-sub" style="margin-top:6px;">' + esc(nc.windDownTime || "22:30") + ' 停刷题续命与暂停拦截 · ' + esc(nc.hardLockTime || "23:30") + '~' + esc(nc.wakeTime || "06:30") + ' 硬锁护眠（禁浏览器与未归类应用）。</p>');
+    html.push('<div class="well-box" style="margin-top:8px;"><div class="well-text"><div class="well-title">今日暂停额度：' + (bs.trialPauseUsed || 0) + "/" + (bs.trialPauseMax || 2) + ' 次（每次答2题·限10m） · 刚需放行：' + (bs.tier2PassUsed || 0) + "/" + (bs.tier2PassMax || 4) + ' 次</div><div class="well-sub">深夜微信：' + (nc.lockWeChat ? "23:30 后限 5 分钟应急并收网" : "23:30 后放宽通信") + (nc.canModifyNow === false ? " · 21:00 后改规则需先开 15m 维护窗" : "") + "</div></div></div>");
+    html.push('<div class="chip-group" style="margin-top:10px;">');
+    html.push('<button type="button" class="btn btn-sm ' + (nc.hardLockTime === "22:30" ? "btn-obsidian" : "btn-porcelain") + '" data-act="setNightCurfewHardLockHour" data-val="22:30">22:30 护眠</button>');
+    html.push('<button type="button" class="btn btn-sm ' + (!nc.hardLockTime || nc.hardLockTime === "23:30" ? "btn-obsidian" : "btn-porcelain") + '" data-act="setNightCurfewHardLockHour" data-val="23:30">23:30 护眠</button>');
+    html.push('<button type="button" class="btn btn-sm ' + (nc.lockWeChat ? "btn-obsidian" : "btn-porcelain") + '" data-act="toggleNightWechatCurfew">深夜收网微信：' + (nc.lockWeChat ? "开" : "关") + "</button>");
+    html.push("</div>");
+    html.push("</section>");
+
     // Card 0.2: V22.1 Dual-Device Stability & Auto-Start Shield
     var stab = s.stability || {};
     var stabItems = Array.isArray(stab.items) ? stab.items : [];
@@ -929,7 +950,7 @@
     var stabAllOk = stabTotal > 0 && stabReady >= stabTotal;
     html.push('<section class="porcelain-card">');
     html.push('<div class="row-between"><span class="tile-title" style="font-size:16px;">双端稳固与自启动护盾</span><span class="pill ' + (stabAllOk ? "pill-sage" : "pill-amber") + '">' + stabReady + "/" + stabTotal + " · " + esc(stab.statusLabel || "检测中") + "</span></div>");
-    html.push('<p class="hero-sub" style="margin-top:6px;">防 OriginOS 后台查杀、支持划掉自复活与断网秒重连；建议下面 6 项全绿。</p>');
+    html.push('<p class="hero-sub" style="margin-top:6px;">防 OriginOS 后台查杀、支持划掉自复活与断网秒重连；建议 6 项全绿 · Job 看门狗：' + (s.persistedJobScheduled ? "已挂载 (15m持久化)" : "待挂载") + "。</p>");
     if (stabItems.length) {
       html.push('<div class="micro-grid" style="margin-top:10px;">');
       stabItems.forEach(function (it) {
@@ -1631,22 +1652,50 @@
     }, 40);
   }
 
+  function render4LightsBoxHtml(diag) {
+    if (!diag) {
+      return '<div class="v24-4lights-grid" id="pc-4lights-grid">' +
+        '<div class="v24-light-pill"><div class="v24-light-title">1. PC /health</div><div class="v24-light-sub">点下方按钮实测</div></div>' +
+        '<div class="v24-light-pill"><div class="v24-light-title">2. Token (/api/sync)</div><div class="v24-light-sub">待验签</div></div>' +
+        '<div class="v24-light-pill"><div class="v24-light-title">3. SSE 实时流</div><div class="v24-light-sub">待检测</div></div>' +
+        '<div class="v24-light-pill"><div class="v24-light-title">4. AI 通道 (/api/ai)</div><div class="v24-light-sub">待检测</div></div>' +
+        '</div>';
+    }
+    return '<div class="v24-4lights-grid" id="pc-4lights-grid">' +
+      '<div class="v24-light-pill ' + (diag.bridgeOk ? "ok" : "fail") + '"><div class="v24-light-title">1. PC /health ' + (diag.bridgeOk ? "● 通" : "✕ 断") + '</div><div class="v24-light-sub">' + esc(diag.bridgeNote || "") + '</div></div>' +
+      '<div class="v24-light-pill ' + (diag.authOk ? "ok" : "fail") + '"><div class="v24-light-title">2. Token ' + (diag.authOk ? "● 通过" : "✕ 未过") + '</div><div class="v24-light-sub">' + esc(diag.authNote || "") + '</div></div>' +
+      '<div class="v24-light-pill ' + (diag.sseOk ? "ok" : "fail") + '"><div class="v24-light-title">3. SSE ' + (diag.sseOk ? "● 在线" : "● 重连") + '</div><div class="v24-light-sub">' + esc(diag.sseNote || "") + '</div></div>' +
+      '<div class="v24-light-pill ' + (diag.aiRelayOk ? "ok" : "fail") + '"><div class="v24-light-title">4. AI /api/ai ' + (diag.aiRelayOk ? "● 通" : "✕ 断") + '</div><div class="v24-light-sub">' + esc(diag.aiRelayNote || "") + '</div></div>' +
+      '</div>';
+  }
+
+  window.onPcDiagnosticsResult = function (rawJson) {
+    try {
+      var diag = typeof rawJson === "string" ? JSON.parse(rawJson) : rawJson;
+      var box = document.getElementById("pc-4lights-wrap");
+      if (box) box.innerHTML = render4LightsBoxHtml(diag);
+    } catch (e) {}
+  };
+
   function openPcBridgeModal() {
     var pb = (lastState && lastState.pcBridge) || {};
     var html = [];
     html.push('<h2 class="sheet-title">配置全端中枢 · BrainOS + DeepTutor</h2>');
-    html.push('<p class="sheet-sub">电脑本机直开：<br/>• BrainOS 驾驶舱：127.0.0.1:8765/ui<br/>• DeepTutor 教材库：127.0.0.1:3782<br/>在电脑驾驶舱点「复制三元组说明」后回到手机点下方一键识别！</p>');
-    html.push('<button type="button" class="btn btn-sapphire btn-full" id="pc-clip-pair-btn" style="margin-bottom:10px;">⚡ 一键全自动探测 PC / Agent2API / SSE / 15题</button>');
+    html.push('<p class="sheet-sub">3 步连电脑（零 VPN 直连推荐）：<br/>1) 保持电脑 Tailscale Funnel 开启；域名默认 <strong>laptop-hanac4q6.tailc51dda.ts.net</strong> 端口 <strong>443</strong>（局域网/Tailnet VPN 可填 100.77.226.124:8765）；<br/>2) 在电脑 BrainOS 驾驶舱复制配对链接或 D:\\code\\brain-mcp\\secret.key，再点下方「一键识别」或粘贴 Token；<br/>3) 点「4 灯全链路诊断」4 格全绿即完成。</p>');
+    html.push('<div id="pc-4lights-wrap">' + render4LightsBoxHtml(null) + '</div>');
+    html.push('<div class="btn-row" style="margin-bottom:10px;"><button type="button" class="btn btn-obsidian" id="pc-4light-btn">🔍 4灯全链路诊断</button><button type="button" class="btn btn-sapphire" id="pc-clip-pair-btn">⚡ 粘贴/自动探测配对</button></div>');
     html.push('<label class="field-label">电脑 Funnel 域名 或 Tailscale IP</label>');
     html.push('<input id="pc-host-in" class="field-input" value="' + esc(pb.host || "laptop-hanac4q6.tailc51dda.ts.net") + '" placeholder="laptop-hanac4q6.tailc51dda.ts.net 或 100.77.226.124" />');
     html.push('<label class="field-label">同步端口（Funnel 公网走 443，私网直连走 8765）</label>');
     html.push('<input id="pc-port-in" type="number" class="field-input" value="' + esc(pb.bridgePort || 443) + '" />');
-    html.push('<label class="field-label">X-Yumao-Token / 一键粘贴三元组或配对链接（D:\\code\\brain-mcp\\secret.key）' + (pb.tokenSet ? " [已存密钥，留空不改]" : "") + '</label>');
-    html.push('<input id="pc-tok-in" type="text" autocomplete="off" class="field-input" placeholder="支持粘贴裸 Token、驾驶舱复制的三元组，或 https://.../ui/<token>" />');
+    html.push('<label class="field-label">X-Yumao-Token（D:\\code\\brain-mcp\\secret.key' + (pb.tokenSet ? " · 已存密钥留空不改" : " · 必填") + '）</label>');
+    html.push('<input id="pc-tok-in" type="text" autocomplete="off" class="field-input" placeholder="支持粘贴裸 Token、yumao://pair 链接或驾驶舱三元组" />');
     html.push('<div style="margin-top:10px;"><label style="font-size:12.5px;font-weight:700;display:flex;align-items:center;gap:6px;"><input id="pc-auto-in" type="checkbox" ' + (pb.autoSync !== false ? "checked" : "") + ' /> 开启 2 分钟静默双向同步（自动接收 Gemini 切片/放风/题库）</label></div>');
     html.push('<div class="btn-row" style="margin-top:14px;"><button type="button" class="btn btn-obsidian" id="pc-save-btn">保存并立即同步</button><button type="button" class="btn btn-sapphire" id="pc-open-dash">打开 PC 驾驶舱</button></div>');
     openSheet(html.join(""));
     setTimeout(function () {
+      var dl = document.getElementById("pc-4light-btn");
+      if (dl) dl.addEventListener("click", function () { callNative("runPc4LightDiagnostics"); });
       var cp = document.getElementById("pc-clip-pair-btn");
       if (cp) cp.addEventListener("click", function () { closeSheet(); callNative("pasteAndPairPcFromClipboard"); });
       var sv = document.getElementById("pc-save-btn");
@@ -2789,6 +2838,16 @@
       case "openExactAlarmSettings":
         closeSheet();
         callNative("performAction", act);
+        return;
+      case "runPc4LightDiagnostics":
+        callNative("runPc4LightDiagnostics");
+        return;
+      case "setNightCurfewHardLockHour":
+        var hp = String(val || "23:30").split(":");
+        callNative("setNightCurfewHardLockHour", hp[0] || "23", hp[1] || "30");
+        return;
+      case "toggleNightWechatCurfew":
+        callNative("toggleNightWechatCurfew");
         return;
       case "syncPcHubNow":
         closeSheet();

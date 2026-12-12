@@ -185,7 +185,7 @@ class V140LiveEnforcerWebUiAndHarvestTest {
         val css = File(moduleRoot, "src/main/assets/cockpit/styles.css").readText()
         val js = File(moduleRoot, "src/main/assets/cockpit/app.js").readText()
         assertFalse("WebView HTML must be 100% offline with zero http/https links", html.contains("http://") || html.contains("https://"))
-        assertTrue("Porcelain canvas must use cool mist background #EEF1F6", css.contains("#EEF1F6"))
+        assertTrue("Porcelain canvas must use warm linen #F4F1EA or legacy #EEF1F6", css.contains("#F4F1EA") || css.contains("#EEF1F6"))
         assertTrue("Porcelain cards must have explicit 14px gap", css.contains("gap: 14px;"))
         assertTrue("JS must expose window.renderState bridge", js.contains("window.renderState"))
 

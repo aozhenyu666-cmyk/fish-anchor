@@ -136,12 +136,30 @@ class AnchorA11yService : AccessibilityService() {
                 val frontNow = latestFrontPackage ?: ""
                 A11yUsageStopwatch.recordForegroundTick(app, frontNow, now)
 
-                // Accumulate AI unverified streak when user stays inside Gemini/AI outside break pass & L0 recovery
+                // Accumulate AI unverified streak ONLY on real interactive Gemini apps (ignore gms popups)
                 val inBreakPass = YumaoPrefs.activeBreakPkg(app).isNotBlank() && now < YumaoPrefs.tempUnfreezeUntilWallMs(app)
                 val inL0Recovery = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EnergyAndBreakpointEngine
                     .evaluateRecoveryWindow(YumaoPrefs.l0RecoveryUntilWallMs(app), now).active
-                if (frontNow in ProtectedAppPolicy.GEMINI_PACKAGES && !inBreakPass && !inL0Recovery) {
+                val todayTickKey = YumaoDb.todayKey(now)
+                val tickCal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Shanghai")).apply { timeInMillis = now }
+                val curfewPolicyTick = YumaoPrefs.nightCurfewPolicy(app)
+                val curfewStageTick = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewAndBudgetEngine.resolveStage(
+                    hourOfDay = tickCal.get(java.util.Calendar.HOUR_OF_DAY),
+                    minuteOfHour = tickCal.get(java.util.Calendar.MINUTE),
+                    policy = curfewPolicyTick,
+                )
+                if (frontNow in ProtectedAppPolicy.REAL_GEMINI_INTERACTIVE_PACKAGES && !inBreakPass && !inL0Recovery) {
                     YumaoPrefs.addAiUnverifiedStreakSec(app, 2)
+                    if (curfewStageTick == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewStage.EVENING_WIND_DOWN) {
+                        YumaoPrefs.addGeminiWindDownUsedSec(app, 2, todayTickKey)
+                    } else if (curfewStageTick == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewStage.NIGHT_HARD_CURFEW) {
+                        YumaoPrefs.addGeminiCurfewUsedSec(app, 2, todayTickKey)
+                    }
+                }
+                if (frontNow == "com.tencent.mm" &&
+                    curfewStageTick == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewStage.NIGHT_HARD_CURFEW
+                ) {
+                    YumaoPrefs.addWechatCurfewUsedSec(app, 2, todayTickKey)
                 }
 
                 if (checkSettingsAntiTamper(app, frontNow, now)) {
@@ -402,7 +420,8 @@ class AnchorA11yService : AccessibilityService() {
         val isStudyOrExtraNow = front in YumaoPrefs.studyToolPackages(app) ||
             front in YumaoPrefs.extraSafePackages(app)
         val isUtilityNow = front in YumaoPrefs.lifeUtilityPackages(app)
-        val activePassValidNow = YumaoPrefs.activeBreakPkg(app) == front && nowWall < YumaoPrefs.tempUnfreezeUntilWallMs(app)
+        val activeBreakPkgNow = YumaoPrefs.activeBreakPkg(app)
+        val activePassValidNow = (activeBreakPkgNow == front || activeBreakPkgNow == "*") && nowWall < YumaoPrefs.tempUnfreezeUntilWallMs(app)
 
         val offlineSecNow = if (!rawLiveOn && firstOfflineWallMs > 0L && nowWall >= firstOfflineWallMs) {
             ((nowWall - firstOfflineWallMs) / 1000L).toInt()
@@ -466,12 +485,51 @@ class AnchorA11yService : AccessibilityService() {
             lastResolvedWallMs = YumaoPrefs.lastAiValveResolvedWallMs(app),
             nowWallMs = nowWall,
             extensionsUsedToday = YumaoPrefs.aiValveExtensionsUsedToday(app, todayKey),
+            rescueGraceActive = nowWall < YumaoPrefs.geminiRescueGraceUntilMs(app),
         )
         val calNow = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Shanghai")).apply { timeInMillis = nowWall }
         val hourNow = calNow.get(java.util.Calendar.HOUR_OF_DAY)
+        val minNow = calNow.get(java.util.Calendar.MINUTE)
+        val curfewPolicy = YumaoPrefs.nightCurfewPolicy(app)
+        val curfewStage = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewAndBudgetEngine.resolveStage(
+            hourOfDay = hourNow,
+            minuteOfHour = minNow,
+            policy = curfewPolicy,
+        )
+        val geminiGov = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewAndBudgetEngine.evaluateGeminiGovernance(
+            curfewStage = curfewStage,
+            policy = curfewPolicy,
+            daytimeContinuousStreakSec = YumaoPrefs.aiUnverifiedStreakSec(app),
+            geminiWindDownUsedSec = YumaoPrefs.geminiWindDownUsedSec(app, todayKey),
+            geminiCurfewUsedSec = YumaoPrefs.geminiCurfewUsedSec(app, todayKey),
+            lastValveResolvedWallMs = YumaoPrefs.lastAiValveResolvedWallMs(app),
+            rescueGraceUntilWallMs = YumaoPrefs.geminiRescueGraceUntilMs(app),
+            nowWallMs = nowWall,
+            valveEnabled = YumaoPrefs.aiDriftValveEnabled(app),
+        )
+        val tier2Verdict = if (isUtilityNow || isUnclassifiedNow) {
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewAndBudgetEngine.evaluateTier2PassRequest(
+                curfewStage = curfewStage,
+                isBlacklist = frontInBlacklist,
+                isUtility = isUtilityNow,
+                requestKind = if (curfewStage == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewStage.EVENING_WIND_DOWN) "friction_errand" else "quiz_pass",
+                freePassesUsedToday = YumaoPrefs.todayTier2PassCount(app, todayKey),
+                windDownPassesUsedToday = YumaoPrefs.todayWindDownErrandCount(app, todayKey),
+                sameAppLastPassEndMs = YumaoPrefs.lastTier2AppPassEndMs(app, front),
+                nowMs = nowWall,
+            )
+        } else null
+        val isHardCurfewSurvival = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewAndBudgetEngine
+            .isHardCurfewSurvivalEssential(front, app.packageName, detectedImePackages) ||
+            (front == "com.tencent.mm" && (!curfewPolicy.lockWeChatInHardCurfew || YumaoPrefs.wechatCurfewUsedSec(app, todayKey) < 5 * 60)) ||
+            (isGeminiOrHelperNow && !geminiGov.curfewBlocked)
+        val ownTransitionGrace = nowWall < ownAppTransitionGraceUntilMs
+        val doneSlotsToday = ArbiterRuntimeCache.getTodayVerificationTriple(app).first
         val morningGateDue = YumaoPrefs.morningThinkingGateEnabled(app) &&
             hourNow in 6..21 &&
+            curfewStage == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewStage.DAYTIME &&
             YumaoPrefs.todayThinkingGymDoneCount(app, todayKey) == 0 &&
+            doneSlotsToday == 0 &&
             !inSleepOrMidday &&
             sanctuaryMode != io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryEnforcementMode.OFF
         val solitudeDec = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EnergyAndBreakpointEngine.evaluateSolitudeDrift(
@@ -517,10 +575,16 @@ class AnchorA11yService : AccessibilityService() {
                 liveGateShouldTrigger = liveGateDec.shouldShowGate,
                 hoppingDetected = hopped,
                 recentAppAttempts = recentPkgAttempts,
-                aiLandingValveDue = aiValveDec.shouldTrigger,
+                aiLandingValveDue = aiValveDec.shouldTrigger || geminiGov.triggerAiLandingValve,
                 morningThinkingGateRequired = morningGateDue,
                 solitudeBreakpointDue = solitudeDec.shouldWake,
                 inL0RecoveryWindow = inL0RecoveryNow,
+                ownAppTransitionGrace = ownTransitionGrace,
+                nightCurfewStage = curfewStage,
+                isHardCurfewSurvivalEssential = isHardCurfewSurvival,
+                geminiCurfewBlocked = geminiGov.curfewBlocked,
+                tier2BudgetExhausted = tier2Verdict?.allowed == false,
+                eveningAlwaysGuardBlacklist = true,
             ),
         )
 
@@ -715,6 +779,22 @@ class AnchorA11yService : AccessibilityService() {
                             offlineSec = liveGateDec.offlineSec,
                             strikesIn10m = liveGateDec.strikesIn10m,
                             cooldownSec = liveGateDec.cooldownRemainingSec,
+                        )
+                    }
+                }
+                return
+            }
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UnifiedPolicyAction.SANCTUARY_NIGHT_CURFEW -> {
+                if (nowWall - lastGateLaunchWallMs >= 1_500L && !io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.isShowing) {
+                    lastGateLaunchWallMs = nowWall
+                    TelemetryBlackbox.recordEvent(app, "policy_night_curfew")
+                    runOnMain {
+                        WindowOverlayGuard.dismissGuardLockOverlays()
+                        if (unified.shouldKickHomeFirst) runCatching { performGlobalAction(GLOBAL_ACTION_HOME) }
+                        io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.launchWithCard(
+                            context = app,
+                            cardCode = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryCardKind.BEDTIME_CURFEW.code,
+                            reason = unified.reason,
                         )
                     }
                 }
@@ -1533,6 +1613,11 @@ class AnchorA11yService : AccessibilityService() {
         @Volatile var ownUiResumed: Boolean = false
         @Volatile var sanctuaryResumed: Boolean = false
         @Volatile var verificationOrQuizShowing: Boolean = false
+        @Volatile var ownAppTransitionGraceUntilMs: Long = 0L
+
+        fun armOwnTransitionGrace(durationMs: Long = 1_800L) {
+            ownAppTransitionGraceUntilMs = System.currentTimeMillis() + durationMs.coerceIn(500L, 4_000L)
+        }
         @Volatile var latestFrontPackage: String? = null
         @Volatile var latestShareChipActive: Boolean = false
         @Volatile var latestGeminiFloatingLive: Boolean = false

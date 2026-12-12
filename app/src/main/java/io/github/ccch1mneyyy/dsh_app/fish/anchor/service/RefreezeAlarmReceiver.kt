@@ -401,6 +401,38 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                     }
                 }
             }
+            ACTION_NIGHT_CURFEW_WARN -> {
+                val now = System.currentTimeMillis()
+                EntertainmentFreezeController.freezeBlacklist(app, "night_curfew_warn")
+                val pm = app.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                val interactive = pm?.isInteractive ?: true
+                if (interactive && !AnchorA11yService.ownUiResumed && !io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.isShowing) {
+                    io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.launchWithCard(
+                        context = app,
+                        cardCode = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryCardKind.DAY_JOURNAL_RESULT.code,
+                        reason = "晚间收敛期已开启：已关闭刷题续命通道，请做完收尾并定好明早第 1 步",
+                    )
+                }
+                scheduleNightCurfewAlarms(app, now)
+            }
+            ACTION_NIGHT_CURFEW_LOCK -> {
+                val now = System.currentTimeMillis()
+                YumaoPrefs.setTempUnfreezeUntilWallMs(app, 0L)
+                YumaoPrefs.clearActiveBreakDeclaration(app)
+                cancelRefreezeAlarm(app)
+                EntertainmentFreezeController.freezeBlacklist(app, "night_hard_curfew")
+                triggerGentleChimeAndVibrate(app)
+                val pm = app.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                if (pm?.isInteractive != false && !AnchorA11yService.ownUiResumed) {
+                    io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.launchWithCard(
+                        context = app,
+                        cardCode = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryCardKind.BEDTIME_CURFEW.code,
+                        reason = "深夜护眠铁律已激活：切断浏览器与临时放行，锁定明日第 1 步后休息",
+                    )
+                }
+                postNotification(app, 7211, "🌙 语锚 · 深夜护眠铁律已锁定", "已自动收敛浏览器与非生存应用，明早 06:30 解锁。")
+                scheduleNightCurfewAlarms(app, now)
+            }
             ACTION_GUARDIAN_REVIVE -> {
                 val now = System.currentTimeMillis()
                 if (isDeviceUserUnlocked(app) && YumaoPrefs.guardianEnabled(app)) {
@@ -428,6 +460,8 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                 scheduleNextDayWatchdogTick(app, now)
                 AnchorGuardianService.startIfEnabled(app)
                 A11ySelfHealer.attemptAutoHealIfCooledDown(app, now)
+                YumaoKeepAliveJobService.schedulePersistedWatchdog(app)
+                scheduleNightCurfewAlarms(app, now)
                 TailscaleBridgeClient.ensureSseStreamRunning(app)
                 TailscaleBridgeClient.autoSyncIfEnabled(app)
             }
@@ -445,6 +479,8 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
         const val ACTION_ESCALATION_TICK = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_ESCALATION_TICK"
         const val ACTION_STILL_WORKING_CHECK = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_STILL_WORKING_CHECK"
         const val ACTION_GUARDIAN_REVIVE = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_GUARDIAN_REVIVE"
+        const val ACTION_NIGHT_CURFEW_WARN = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_NIGHT_CURFEW_WARN"
+        const val ACTION_NIGHT_CURFEW_LOCK = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_NIGHT_CURFEW_LOCK"
         const val ACTION_QUICKBOOT_POWERON = "android.intent.action.QUICKBOOT_POWERON"
 
         private const val CHANNEL_ID = "yumao_v7_alerts"
@@ -458,6 +494,8 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
         private const val REQ_ESCALATION_TICK = 7108
         private const val REQ_STILL_WORKING = 7109
         private const val REQ_GUARDIAN_REVIVE = 7110
+        private const val REQ_NIGHT_CURFEW_WARN = 7111
+        private const val REQ_NIGHT_CURFEW_LOCK = 7112
 
         fun isDeviceUserUnlocked(context: Context): Boolean {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return true
@@ -811,6 +849,45 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
             val app = context.applicationContext ?: context
             val am = app.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
             runCatching { am.cancel(pendingIntentFor(app, ACTION_NIGHT_REMINDER, REQ_NIGHT)) }
+        }
+
+        fun scheduleNightCurfewAlarms(context: Context, nowMs: Long = System.currentTimeMillis()) {
+            val app = context.applicationContext ?: context
+            val policy = YumaoPrefs.nightCurfewPolicy(app).normalized()
+            val am = app.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+            val piWarn = pendingIntentFor(app, ACTION_NIGHT_CURFEW_WARN, REQ_NIGHT_CURFEW_WARN)
+            val piLock = pendingIntentFor(app, ACTION_NIGHT_CURFEW_LOCK, REQ_NIGHT_CURFEW_LOCK)
+            if (!policy.enabled) {
+                runCatching { am.cancel(piWarn) }
+                runCatching { am.cancel(piLock) }
+                return
+            }
+            val tz = TimeZone.getTimeZone("Asia/Shanghai")
+            fun nextWallFor(minOfDay: Int): Long {
+                val c = Calendar.getInstance(tz).apply {
+                    timeInMillis = nowMs
+                    set(Calendar.HOUR_OF_DAY, minOfDay / 60)
+                    set(Calendar.MINUTE, minOfDay % 60)
+                    set(Calendar.SECOND, 0)
+                    set(Calendar.MILLISECOND, 0)
+                    if (timeInMillis <= nowMs + 5_000L) add(Calendar.DAY_OF_MONTH, 1)
+                }
+                return c.timeInMillis
+            }
+            val warnWall = nextWallFor(policy.windDownStartMinuteOfDay)
+            val lockWall = nextWallFor(policy.hardLockStartMinuteOfDay)
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && canScheduleExactAlarms(app)) {
+                    am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, warnWall, piWarn)
+                    am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, lockWall, piLock)
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, warnWall, piWarn)
+                    am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, lockWall, piLock)
+                } else {
+                    am.set(AlarmManager.RTC_WAKEUP, warnWall, piWarn)
+                    am.set(AlarmManager.RTC_WAKEUP, lockWall, piLock)
+                }
+            }
         }
 
         private fun scheduleAlarmClockInternal(context: Context, triggerAtWallMs: Long, pi: PendingIntent) {

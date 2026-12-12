@@ -1,14 +1,14 @@
 :root {
-  --bg: #EEF1F6;
-  --surface: #FFFFFF;
-  --surface-soft: #F5F7FB;
-  --ink: #131824;
-  --ink-2: #525E72;
-  --line: #E0E6F0;
-  --cobalt: #2F5AF6;
-  --emerald: #0D8A6A;
-  --amber: #C57B14;
-  --vermilion: #C83E37;
+  --bg: #F4F1EA;
+  --surface: #FCFBF8;
+  --surface-soft: #EFECE4;
+  --ink: #1C1917;
+  --ink-2: #57534E;
+  --line: #E2DCD0;
+  --cobalt: #254EDB;
+  --emerald: #166534;
+  --amber: #B45309;
+  --vermilion: #B91C1C;
 }
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -36,7 +36,7 @@ html, body {
   align-items: center;
   gap: 8px;
   padding: 12px 14px 8px;
-  background: rgba(238, 241, 246, 0.92);
+  background: rgba(244, 241, 234, 0.94);
   border-bottom: 1px solid var(--line);
 }
 

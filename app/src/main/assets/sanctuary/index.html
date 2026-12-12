@@ -3,148 +3,114 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>时之轮 · 随机交互与正向锁机圣殿</title>
+  <title>时之轮 · 专注与认知圣殿</title>
   <link rel="stylesheet" href="sanctuary.css" />
 </head>
 <body>
   <div class="sanctuary-shell">
-    <!-- Top Telemetry & Live Pill -->
+    <!-- 1. Calm 2-Column Top Bar -->
     <header class="top-bar">
       <button id="livePillBtn" class="live-pill" type="button" onclick="onTapLivePill()">
         <span id="liveDot" class="live-dot"></span>
-        <span id="livePillText">Gemini Live 检测中</span>
+        <span id="livePillText">伴航检测中</span>
       </button>
       <div class="top-actions">
-        <button id="headsetBriefBtn" class="ghost-mini-btn" type="button" onclick="onToggleHeadsetBriefing()">耳机复盘</button>
-        <button id="pcSyncTopBtn" class="ghost-mini-btn" type="button" onclick="onSyncPcHubNow()">同步电脑</button>
         <span id="modeBadge" class="mode-badge">柔和试做</span>
-        <button id="trialPauseBtn" class="ghost-mini-btn" type="button" onclick="onTapTrialPause()">多击暂停15m</button>
+        <button id="returnCockpitBtn" class="ghost-mini-btn" type="button" onclick="onReturnCockpit()">主台</button>
+        <button id="moreSheetBtn" class="ghost-mini-btn" type="button" onclick="onOpenMoreSheet()">更多 ⋯</button>
       </div>
     </header>
 
-    <!-- V23 Evolution Asset Flywheel Strip -->
-    <section id="evolutionStrip" class="porcelain-card v23-evo-strip">
-      <div class="v23-evo-row">
-        <span id="evoFloorBadge" class="evo-floor-pill">地板待亮</span>
-        <span id="evoTierBadge" class="evo-meta-pill">L0 · 独立 0%</span>
-        <span id="evoAssetBadge" class="evo-meta-pill">IF-THEN 0 · FSRS 0</span>
-        <span id="evoFlexBadge" class="evo-meta-pill">泄压余 2/2</span>
+    <!-- 2. Single Highest-Priority Context Card (Max 1 banner visible at a time) -->
+    <section id="priorityBanner" class="priority-banner hidden">
+      <div class="priority-head">
+        <span id="priorityTag" class="priority-tag">状态提示</span>
+        <span id="prioritySubBadge" class="priority-subbadge"></span>
       </div>
-      <div id="softwareCeilingBanner" class="v23-ceiling-alert hidden">
-        已连续 3 天未亮起不断链地板（软件调节已逼近物理极限）：建议今晚约定明早实体手机隔离或 15m 线下共学桌。
-      </div>
-    </section>
-
-    <!-- V23 Chief-of-Staff Banner -->
-    <section id="chiefOfStaffBanner" class="takeover-banner hidden" style="background:#EFF6FF;border-color:#93C5FD;">
-      <div class="takeover-row">
-        <div class="takeover-copy">
-          <div class="takeover-title" style="color:#1D4ED8;">Gemini 参谋长介入建议（只管梳理重拆 · 严禁代思考）</div>
-          <div id="chiefOfStaffReason" class="takeover-reason" style="color:#1E40AF;">检测到长期轨道落后或早晚空队列。</div>
-        </div>
-        <button class="takeover-cta" style="background:#2563EB;" type="button" onclick="onFireChiefOfStaffReplan()">请参谋长重排</button>
+      <div id="priorityTitle" class="priority-title"></div>
+      <div id="priorityGuide" class="priority-guide"></div>
+      <div id="priorityActions" class="priority-actions">
+        <button id="takeoverQuickBtn" type="button" class="mini-pill-btn primary" onclick="onQuickReleaseTakeover()">立即转动 10m 开跑</button>
       </div>
     </section>
 
-    <!-- V23 Energy 3-Tier + L0 Recovery + Pinned Breakpoint Bar -->
-    <section class="porcelain-card v23-energy-bp-card">
-      <div class="v23-energy-row">
-        <div class="v23-energy-pills">
-          <button type="button" class="energy-band-pill" data-band="low" onclick="onSetEnergyBand('low')">低电 10m</button>
-          <button type="button" class="energy-band-pill" data-band="mid" onclick="onSetEnergyBand('mid')">中电 15m</button>
-          <button type="button" class="energy-band-pill" data-band="high" onclick="onSetEnergyBand('high')">高电 25m</button>
+    <!-- 3. Bedtime Hard Curfew Card (shown cleanly at 23:30+ instead of clutter) -->
+    <section id="curfewSleepCard" class="porcelain-card curfew-sleep-card hidden">
+      <div class="eyebrow">NIGHT HARD CURFEW · 深夜护眠铁律</div>
+      <h1 class="curfew-headline">该放下手机休息了</h1>
+      <p id="curfewDesc" class="card-subtitle">已锁定浏览器、刷题续命与未归类应用，仅保留电话、闹钟与输入法。明早 06:30 自动解封。</p>
+      <div class="curfew-tomorrow-box">
+        <label class="eyebrow" for="curfewTomorrowIn">明早坐桌前第 10 秒动作（唯一要写的事）</label>
+        <input id="curfewTomorrowIn" class="thought-input" type="text" maxlength="60" placeholder="例：坐桌前翻开资料分析P14做第1-5题" />
+        <button type="button" class="primary-cta" onclick="onSaveTomorrowFromCurfew()">锁定明早第 1 步并安心入睡</button>
+      </div>
+      <div class="curfew-safe-note">若需紧急通话或定闹钟，直接切回拨号/时钟即可，系统不会拦截。</div>
+    </section>
+
+    <!-- 4. Primary Focus Stage (Dial + Breakpoint + Energy + Flex drawer) -->
+    <section id="wheelStageSection" class="wheel-stage porcelain-card">
+      <div class="wheel-head">
+        <div style="min-width:0;flex:1;">
+          <div class="eyebrow" id="wheelEyebrow">STEP 1 · 此刻唯一焦点与断点</div>
+          <div id="focusAnchorLabel" class="focus-anchor">此刻焦点加载中...</div>
+          <div class="v24-bp-inline">
+            <span id="pinnedBreakpointLine" class="v24-bp-text">停点：先翻开手头第 1 页做 1 题</span>
+            <button type="button" class="inline-link-btn" onclick="onToggleBreakpointEdit()">改停点</button>
+          </div>
         </div>
-        <button id="l0RecoveryBtn" type="button" class="ghost-mini-btn" onclick="onActivateL0Recovery()">L0 恢复10m</button>
+        <button id="collapseWheelBtn" class="chip-btn hidden" type="button" onclick="onReturnToWheelCard()">回圆盘</button>
       </div>
-      <div id="energyHintText" class="v23-energy-hint">中电稳推：15m 标准切片 + L1 单步限时</div>
-      <div class="v23-bp-row">
-        <span id="pinnedBreakpointLine" class="v23-bp-text">断点：先翻开手头第 1 页做 1 题</span>
-        <button type="button" class="ghost-mini-btn" onclick="onToggleBreakpointEdit()">改断点</button>
-      </div>
+
       <div id="bpEditorRow" class="v23-bp-editor hidden">
         <input id="bpLocIn" class="thought-input" type="text" maxlength="60" placeholder="做到哪页/哪题（如：资料P14第5题）" />
         <input id="bpActIn" class="thought-input" type="text" maxlength="60" placeholder="下回 10s 起手动作（如：只列公式第1行）" />
-        <button type="button" class="mini-pill-btn primary" onclick="onSavePinnedBreakpoint()">钉牢断点</button>
+        <button type="button" class="mini-pill-btn primary" onclick="onSavePinnedBreakpoint()">钉牢停点</button>
       </div>
-    </section>
 
-    <!-- Mandatory Takeover Banner (shown when S1/S2/S3 not cleared) -->
-    <section id="takeoverBanner" class="takeover-banner hidden">
-      <div class="takeover-title">主动强接管待解除 · 三选一物理起手即可放行</div>
-      <div id="takeoverReason" class="takeover-reason">触发原因加载中；未完成前隐藏回主台，选下方任一动作立即解除接管。</div>
-      <div class="takeover-actions-row">
-        <button id="takeoverQuickBtn" class="takeover-cta" type="button" onclick="onQuickReleaseTakeover()">立刻开转 10m</button>
-        <button class="takeover-cta ghost" type="button" onclick="onOpenQuizStudioFromSanctuary()">去题库工坊刷1题</button>
-        <button class="takeover-cta ghost" type="button" onclick="onQuickPlanCobuildFromTakeover()">让Gemini排3块</button>
-      </div>
-    </section>
-
-    <!-- V20 Usage Permission / Tainted Challenge Alerts -->
-    <section id="usagePermBanner" class="takeover-banner hidden" style="background:#FFFBEB;border-color:#FCD34D;">
-      <div class="takeover-row">
-        <div class="takeover-copy">
-          <div class="takeover-title" style="color:#B45309;">未授屏幕使用时长权限 · 已启用无障碍秒表兜底</div>
-          <div class="takeover-reason" style="color:#92400E;">建议点右侧授权系统时长权限，四栏与24h色带统计将更精确。</div>
+      <div id="wheelExpandedBody">
+        <div class="v24-energy-strip">
+          <div class="v24-segmented" role="group" aria-label="精力档位">
+            <button type="button" class="seg-btn energy-band-pill" data-band="low" onclick="onSetEnergyBand('low')">低电 10m</button>
+            <button type="button" class="seg-btn energy-band-pill" data-band="mid" onclick="onSetEnergyBand('mid')">中电 15m</button>
+            <button type="button" class="seg-btn energy-band-pill" data-band="high" onclick="onSetEnergyBand('high')">高电 25m</button>
+          </div>
+          <button id="l0RecoveryBtn" type="button" class="ghost-mini-btn" onclick="onActivateL0Recovery()">L0 恢复10m</button>
         </div>
-        <button class="takeover-cta" style="background:#D97706;" type="button" onclick="onOpenUsageAccess()">一键去开</button>
-      </div>
-    </section>
 
-    <section id="taintBanner" class="takeover-banner hidden">
-      <div class="takeover-row">
-        <div class="takeover-copy">
-          <div class="takeover-title">挑战码已被污染（越界停留黑名单）</div>
-          <div id="taintBannerReason" class="takeover-reason">点右侧归档污染断点，重新起跑干净 10m 才可计入有效验收。</div>
+        <div class="wheel-canvas-wrap">
+          <canvas id="wheelCanvas" width="440" height="440"></canvas>
+          <button id="wheelCenterBtn" class="wheel-center-btn" type="button" onclick="onTapWheelCenter()">
+            <span id="wheelModeTag" class="wheel-tag">点此直接开转</span>
+            <span id="wheelDigits" class="wheel-digits">10<span class="unit">m</span></span>
+            <span id="wheelSubHint" class="wheel-subhint">点圆心开跑 · 拨环调时</span>
+          </button>
         </div>
-        <button class="takeover-cta" type="button" onclick="onClearTaintedChallenge()">重开干净10m</button>
-      </div>
-    </section>
 
-    <!-- V19 Popup Stall Escalation Banner (45s Acoustic + 90s Vibrate/NFC Escalation) -->
-    <section id="stallBanner" class="takeover-banner hidden" style="background:#FFF7ED;border-color:#FDBA74;">
-      <div id="stallTitle" class="takeover-title" style="color:#C2410C;">已静止 45 秒 · 外脑声学介入中</div>
-      <div id="stallReason" class="takeover-reason" style="color:#9A3412;">不要盯着屏幕发呆：立刻点下方「10m 起手」或对 Gemini Live 说 1 句话。</div>
-    </section>
-
-    <!-- Kinetic Wheel of Time Canvas (Zero Decorative Stars) -->
-    <section class="wheel-stage porcelain-card">
-      <div class="wheel-head">
-        <div>
-          <div class="eyebrow">WHEEL OF TIME · 时之轮正向总入口</div>
-          <div id="focusAnchorLabel" class="focus-anchor">12字焦点加载中...</div>
+        <div class="preset-row">
+          <button class="preset-chip" data-min="10" type="button" onclick="selectWheelMinutes(10)">10m</button>
+          <button class="preset-chip" data-min="15" type="button" onclick="selectWheelMinutes(15)">15m</button>
+          <button class="preset-chip" data-min="20" type="button" onclick="selectWheelMinutes(20)">20m</button>
+          <button class="preset-chip" data-min="25" type="button" onclick="selectWheelMinutes(25)">25m</button>
         </div>
-        <button id="returnCockpitBtn" class="chip-btn" type="button" onclick="onReturnCockpit()">进主台</button>
-      </div>
 
-      <div class="wheel-canvas-wrap">
-        <canvas id="wheelCanvas" width="560" height="560"></canvas>
-        <button id="wheelCenterBtn" class="wheel-center-btn" type="button" onclick="onTapWheelCenter()">
-          <span id="wheelModeTag" class="wheel-tag">点此直接开转</span>
-          <span id="wheelDigits" class="wheel-digits">10<span class="unit">m</span></span>
-          <span id="wheelSubHint" class="wheel-subhint">点圆心开跑 · 拨外环调时</span>
-        </button>
-      </div>
+        <div class="v24-secondary-actions">
+          <button type="button" class="sec-action-btn" onclick="onPickDrawerCard('cognitive_warmup')">思维 Skill 训练</button>
+          <button id="flexDrawerToggleBtn" type="button" class="sec-action-btn" onclick="onToggleFlexPanel()">缩半 / 换正事 (2/2)</button>
+        </div>
 
-      <div class="preset-row">
-        <button class="preset-chip" data-min="10" type="button" onclick="selectWheelMinutes(10)">10m 起手</button>
-        <button class="preset-chip" data-min="15" type="button" onclick="selectWheelMinutes(15)">15m 标准</button>
-        <button class="preset-chip" data-min="20" type="button" onclick="selectWheelMinutes(20)">20m 推进</button>
-        <button class="preset-chip" data-min="25" type="button" onclick="selectWheelMinutes(25)">25m 深度</button>
-      </div>
-
-      <div class="v23-flex-row">
-        <button id="flexDownscaleBtn" type="button" class="mini-pill-btn" onclick="onApplyFlexDownscale()">缩半破冰 (余2)</button>
-        <select id="flexPivotSelect" class="v23-flex-select">
-          <option value="thinking_gym">横向换轨：阶梯思维课</option>
-          <option value="photo_mistake">横向换轨：拍照扫错题</option>
-          <option value="headset_review">横向换轨：耳机复盘抽考</option>
-          <option value="real_task_5m">横向换轨：5m 现实排雷</option>
-        </select>
-        <button type="button" class="mini-pill-btn primary" onclick="onApplyFlexLateralPivot()">换正事</button>
+        <div id="flexDrawerPanel" class="v24-flex-panel hidden">
+          <button id="flexDownscaleBtn" type="button" class="mini-pill-btn primary" onclick="onApplyFlexDownscale()">缩半破冰 (减时长不降真)</button>
+          <div class="v24-flex-pivot-grid">
+            <button type="button" class="mini-pill-btn" onclick="onQuickLateralPivot('thinking_gym')">换轨：阶梯思维课</button>
+            <button type="button" class="mini-pill-btn" onclick="onQuickLateralPivot('photo_mistake')">换轨：拍照扫错题</button>
+            <button type="button" class="mini-pill-btn" onclick="onQuickLateralPivot('headset_review')">换轨：耳机复盘</button>
+            <button type="button" class="mini-pill-btn" onclick="onQuickLateralPivot('real_task_5m')">换轨：5m 排雷</button>
+          </div>
+        </div>
       </div>
     </section>
 
-    <!-- Grouped 4-Group Tool Drawer Replaces Noisy Single-Line Strip -->
+    <!-- 5. Focused Interactive / Skill Card -->
     <section class="spotlight-card porcelain-card" id="spotlightCard">
       <div id="compilerPulseBar" class="compiler-pulse hidden"></div>
       <div class="spotlight-head">
@@ -158,50 +124,64 @@
       <div id="cardTitle" class="card-title">拨动时之轮 · 先转 10 分钟</div>
       <div id="cardSubtitle" class="card-subtitle">先物理启动 10 分钟，绝不在静止期消耗意志力。</div>
 
-      <!-- Optional 1-tap Quiz Choices -->
       <div id="quizBox" class="quiz-box hidden"></div>
 
-      <!-- Optional 1-sentence Micro Capture -->
       <div id="thoughtBox" class="thought-box hidden">
         <input id="thoughtInput" class="thought-input" type="text" maxlength="120" placeholder="写 4~20 字碎碎念（立刻 +1m 余额并放行）" />
       </div>
 
-      <!-- Rich Dynamic Editable / Result Module Slot (Lego / Horizon / Verify / 4-Bucket / Journal / 72h / Harvest) -->
       <div id="moduleCustomBody" class="module-custom-body hidden"></div>
 
       <button id="primaryActionBtn" class="primary-cta" type="button" onclick="onPrimaryCardAction()">转动开跑 10m</button>
 
-      <!-- V17 DeepSeek 1-Sentence Bounded Icebreaker Counsel -->
-      <div class="negotiate-bar">
-        <input id="negotiateInput" class="negotiate-input" type="text" maxlength="60" placeholder="脑子太木动不了？语音说 1 句真实卡因，让 DS 帮你降阶" />
-        <button id="negotiateBtn" class="negotiate-btn" type="button" onclick="onNegotiateIcebreaker()">参谋降阶</button>
-      </div>
+      <details class="v24-negotiate-details">
+        <summary>大脑发木？向 DeepSeek 参谋申请 1 句降阶（可选）</summary>
+        <div class="negotiate-bar">
+          <input id="negotiateInput" class="negotiate-input" type="text" maxlength="60" placeholder="说 1 句此刻哪里卡住（如：太累看不进大题）" />
+          <button id="negotiateBtn" class="negotiate-btn" type="button" onclick="onNegotiateIcebreaker()">参谋降阶</button>
+        </div>
+      </details>
     </section>
 
-    <!-- Allowed Safe Portal App Dock -->
-    <section class="dock-card porcelain-card">
+    <!-- 6. Clean Whitelist App Dock & 1-Line Telemetry Footer -->
+    <section id="safeDockCard" class="dock-card porcelain-card">
       <div class="dock-head">
-        <span class="eyebrow">ALLOWED PORTAL · 圣殿直通白名单入口</span>
-        <span id="bankStatText" class="bank-stat">放风 0m · 今日 0/25 槽</span>
+        <span class="eyebrow">WHITE LIST · 圣殿直通学习/白名单</span>
+        <span id="bankStatText" class="bank-stat">地板连 0 天 · 0/20 槽</span>
       </div>
       <div id="safeAppGrid" class="app-grid"></div>
+      <div id="quietFooterLine" class="v24-quiet-footer">思维独立 0% · IF-THEN 0 条 · 刚需放行 0/4</div>
     </section>
   </div>
 
-  <!-- Forced Quiz Unlock Pause Modal (replaces useless breathing countdown) -->
-  <div id="pauseFrictionModal" class="friction-backdrop hidden">
-    <div class="friction-card">
-      <div class="eyebrow">以练代停 · 错题唤醒闸门</div>
-      <div class="card-title" style="margin-top:4px;">暂停试做圣殿 15 分钟</div>
-      <div id="pauseFrictionHint" class="card-subtitle">不做无意义干等呼吸：答对下面 1 道题库真题即可立即暂停 15 分钟。</div>
-      <div id="pauseQuizContainer" style="margin-top:10px;"></div>
-      <div id="pauseStepsRow" class="pause-steps-row hidden"></div>
-      <button id="pauseKeepFocusBtn" class="primary-cta" type="button" onclick="closePauseFriction()">放弃暂停 · 留在时之轮</button>
-      <button id="pauseConfirmTapBtn" class="secondary-cta hidden" type="button" onclick="advancePauseFriction()">继续确认暂停 (0/5)</button>
+  <!-- Slide-Up Utility Sheet ("更多 ⋯") -->
+  <div id="moreSheetModal" class="sheet-backdrop hidden" onclick="onBackdropCloseMore(event)">
+    <div class="sheet-card">
+      <div class="sheet-head">
+        <span class="eyebrow">SANCTUARY UTILITIES · 辅助与应急工具</span>
+        <button type="button" class="inline-link-btn" onclick="closeMoreSheet()">关闭</button>
+      </div>
+      <div class="sheet-actions-col">
+        <button id="headsetBriefBtn" type="button" class="sheet-row-btn" onclick="onToggleHeadsetBriefing()">耳机复盘简报（自动播报今日错题与IF-THEN）</button>
+        <button id="pcSyncTopBtn" type="button" class="sheet-row-btn" onclick="onSyncPcHubNow(); closeMoreSheet();">立刻同步电脑中枢 (BrainOS / DeepTutor)</button>
+        <button id="trialPauseBtn" type="button" class="sheet-row-btn warn" onclick="closeMoreSheet(); onTapTrialPause();">应急暂停生活工具拦截 (10m · 日限2次且需连续答对2题)</button>
+      </div>
     </div>
   </div>
 
-  <!-- Accidental Active-Slice Overwrite Guard Modal -->
+  <!-- Hardened 2-Question Anti-Bypass Pause Modal -->
+  <div id="pauseFrictionModal" class="friction-backdrop hidden">
+    <div class="friction-card">
+      <div class="eyebrow">ANTI-BYPASS GATE · 双题防绕过门禁</div>
+      <div class="card-title" style="margin-top:4px;">申请暂停生活工具拦截 10 分钟</div>
+      <div id="pauseFrictionHint" class="card-subtitle">须连续答对 2 道不同真题（每题冷静 4 秒，答错立刻换新题；核心娱乐黑名单仍保持锁定）。</div>
+      <div id="pauseProgressPills" class="v24-pause-pills"></div>
+      <div id="pauseQuizContainer" style="margin-top:10px;"></div>
+      <button id="pauseKeepFocusBtn" class="primary-cta" type="button" onclick="closePauseFriction()">放弃暂停 · 留在圣殿开跑</button>
+    </div>
+  </div>
+
+  <!-- Active-Slice Overwrite Guard Modal -->
   <div id="switchConfirmModal" class="friction-backdrop hidden">
     <div class="friction-card">
       <div class="eyebrow">防误覆盖运行中切片</div>

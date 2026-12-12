@@ -33,8 +33,9 @@ object AiDriftValveEngine {
         lastResolvedWallMs: Long,
         nowWallMs: Long,
         extensionsUsedToday: Int,
+        rescueGraceActive: Boolean = false,
     ): AiValveDecision {
-        if (!enabled || inBreakPass || inBedtimeOrMidday || inL0Recovery) {
+        if (!enabled || inBreakPass || inBedtimeOrMidday || inL0Recovery || rescueGraceActive) {
             return AiValveDecision(false, aiUnverifiedStreakSec / 60, "", extensionsUsedToday < MAX_FREE_EXTENSIONS_PER_DAY)
         }
         if (lastResolvedWallMs > 0L && (nowWallMs - lastResolvedWallMs) in 0L until VALVE_COOLDOWN_AFTER_RESOLVE_MS) {

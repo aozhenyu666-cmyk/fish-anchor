@@ -380,20 +380,45 @@ class QuizGateActivity : Activity() {
                     return
                 }
                 if (passTargetPkg.isNotBlank() && passTargetMinutes > 0) {
+                    val nowPass = System.currentTimeMillis()
+                    val calPass = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Shanghai")).apply { timeInMillis = nowPass }
+                    val curfewStagePass = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewAndBudgetEngine.resolveStage(
+                        calPass.get(java.util.Calendar.HOUR_OF_DAY),
+                        calPass.get(java.util.Calendar.MINUTE),
+                        YumaoPrefs.nightCurfewPolicy(this),
+                    )
+                    val verdict = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewAndBudgetEngine.evaluateTier2PassRequest(
+                        curfewStage = curfewStagePass,
+                        isBlacklist = passTargetPkg in YumaoPrefs.blacklistPackages(this),
+                        isUtility = passTargetPkg in YumaoPrefs.lifeUtilityPackages(this),
+                        requestKind = "quiz_pass",
+                        freePassesUsedToday = YumaoPrefs.todayTier2PassCount(this, YumaoDb.todayKey(nowPass)),
+                        windDownPassesUsedToday = YumaoPrefs.todayWindDownErrandCount(this, YumaoDb.todayKey(nowPass)),
+                        sameAppLastPassEndMs = YumaoPrefs.lastTier2AppPassEndMs(this, passTargetPkg),
+                        nowMs = nowPass,
+                    )
+                    if (!verdict.allowed) {
+                        Toast.makeText(this, verdict.reason, Toast.LENGTH_LONG).show()
+                        finish()
+                        return
+                    }
+                    val grantedMin = passTargetMinutes.coerceAtMost(verdict.grantMinutes.coerceAtLeast(1))
                     val label = passTargetLabel.ifBlank { passTargetPkg.substringAfterLast('.') }
+                    YumaoPrefs.incrementTodayTier2PassCount(this, YumaoDb.todayKey(nowPass))
+                    YumaoPrefs.setWave2ExtensionsUsedForPass(this, 0)
                     YumaoPrefs.resetConsecutiveLockHits(this)
                     YumaoPrefs.setSilentFlipUntilWallMs(this, 0L)
                     EntertainmentFreezeController.grantTimedPassForApp(
                         this,
                         passTargetPkg,
                         label,
-                        passTargetMinutes,
+                        grantedMin,
                         "quiz_single_pass",
                         "刷满${targetCorrect}题换取",
                     ) { ok, msg ->
                         db.logDispatchEvent(
                             channel = "quiz_gate",
-                            target = "刷${targetCorrect}题单放行 $label ${passTargetMinutes}m",
+                            target = "刷${targetCorrect}题单放行 $label ${grantedMin}m",
                             outcome = DispatchOutcome.COMPLETED,
                             durationSec = elapsedSec,
                             verdictText = msg,
@@ -401,7 +426,7 @@ class QuizGateActivity : Activity() {
                         main.post {
                             Toast.makeText(
                                 this@QuizGateActivity,
-                                if (ok) "通关！已放行「$label」${passTargetMinutes}分钟" else msg,
+                                if (ok) "通关！已放行「$label」${grantedMin}分钟（余${verdict.remainingFreeToday}次）" else msg,
                                 Toast.LENGTH_LONG,
                             ).show()
                             val launch = packageManager.getLaunchIntentForPackage(passTargetPkg)?.apply {
@@ -464,6 +489,9 @@ class QuizGateActivity : Activity() {
         } else {
             feedbackLabel?.setTextColor(ClaudeTheme.vermilion())
             feedbackLabel?.text = "答错了（进度仍为 $solvedCount/$targetCorrect），正确答案：${q.answer}\n解析：${q.analysis}"
+            if (passTargetPkg.isNotBlank()) {
+                nextQuestionBtn?.text = "换一道新题继续挑战"
+            }
         }
         nextQuestionBtn?.visibility = android.view.View.VISIBLE
     }

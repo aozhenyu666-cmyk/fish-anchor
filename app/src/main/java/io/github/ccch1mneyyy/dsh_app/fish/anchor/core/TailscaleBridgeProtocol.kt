@@ -78,6 +78,7 @@ object TailscaleBridgeProtocol {
     private val VALID_HOST_RE = Regex("^[a-zA-Z0-9.-]{2,120}$")
     private val IPV4_RE = Regex("^(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})$")
     private val FULL_URL_PAIR_RE = Regex("https?://([a-zA-Z0-9.-]+)(?::(\\d{1,5}))?/(?:ui|mcp)/([A-Za-z0-9._~-]{12,})")
+    private val YUMAO_DEEPLINK_RE = Regex("yumao://pair\\?([^\\s]+)", RegexOption.IGNORE_CASE)
     private val TRIAD_HOST_RE = Regex("(?:主机|host)\\s*[:：]\\s*([^\\s\\n,;]+)", RegexOption.IGNORE_CASE)
     private val TRIAD_PORT_RE = Regex("(?:端口|port)\\s*[:：]\\s*(\\d{1,5})", RegexOption.IGNORE_CASE)
     private val TRIAD_TOKEN_RE = Regex("(?:Token|令牌|密钥)\\s*[:：]\\s*([A-Za-z0-9._~-]{12,})", RegexOption.IGNORE_CASE)
@@ -92,6 +93,19 @@ object TailscaleBridgeProtocol {
         val defPort = fallbackPort.coerceIn(1, 65535)
         if (text.isEmpty()) {
             return ParsedPairingConfig(defHost, defPort, "", false)
+        }
+        YUMAO_DEEPLINK_RE.find(text)?.let { dm ->
+            val qMap = dm.groupValues[1].split('&').mapNotNull { kv ->
+                val idx = kv.indexOf('=')
+                if (idx <= 0) null
+                else kv.substring(0, idx).lowercase() to java.net.URLDecoder.decode(kv.substring(idx + 1), "UTF-8").trim()
+            }.toMap()
+            val h = qMap["host"]?.let { normalizeHost(it) }?.takeIf { it.isNotEmpty() } ?: defHost
+            val p = qMap["port"]?.toIntOrNull()?.coerceIn(1, 65535) ?: defPort
+            val tok = qMap["token"].orEmpty().trim()
+            if (tok.isNotEmpty() || qMap["host"] != null) {
+                return ParsedPairingConfig(h, p, tok, true)
+            }
         }
         FULL_URL_PAIR_RE.find(text)?.let { m ->
             val h = normalizeHost(m.groupValues[1]).ifBlank { defHost }
