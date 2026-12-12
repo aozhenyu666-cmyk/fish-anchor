@@ -1514,27 +1514,45 @@ object YumaoApiAgent {
         onResult: (AdversarialProbe) -> Unit,
     ) {
         val app = context.applicationContext ?: context
-        val db = YumaoDb.get(app)
-        val now = System.currentTimeMillis()
-        val dueAssets = runCatching {
-            val all = db.listAllFsrsAssets(40)
-            UnifiedFsrsMemoryEngine.pickDueAssets(all, now, FsrsOutlet.VERIFY_STAGE2_FALLBACK, 5)
-        }.getOrDefault(emptyList())
-        val currentTier = ThinkingTier.fromCode(YumaoPrefs.currentThinkingTierCode(app))
-        val localDrills = runCatching { db.listThinkingDrillsForTier(currentTier, 8) }.getOrDefault(emptyList())
-        val fallbackProbe = ProofOfThoughtVerifierEngine.buildOfflineFallbackProbe(
-            topic = YumaoPrefs.pinnedFocusAnchor12(app).ifBlank { proofSpec },
-            dueFsrsAssets = dueAssets,
-            localDrills = localDrills,
-            seed = (now / 1000L).toInt(),
-        )
         val hasAnyKey = YumaoPrefs.apiKey(app).isNotBlank() ||
             (YumaoPrefs.apiVisionBaseUrl(app).isNotBlank() && YumaoPrefs.apiVisionApiKey(app).isNotBlank())
-        if (!hasAnyKey) {
-            onResult(fallbackProbe)
-            return
+        val delivered = java.util.concurrent.atomic.AtomicBoolean(false)
+        val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+
+        fun buildLocalFallback(): AdversarialProbe {
+            val db = YumaoDb.get(app)
+            val now = System.currentTimeMillis()
+            val dueAssets = runCatching {
+                val all = db.listAllFsrsAssets(40)
+                UnifiedFsrsMemoryEngine.pickDueAssets(all, now, FsrsOutlet.VERIFY_STAGE2_FALLBACK, 5)
+            }.getOrDefault(emptyList())
+            val currentTier = ThinkingTier.fromCode(YumaoPrefs.currentThinkingTierCode(app))
+            val localDrills = runCatching { db.listThinkingDrillsForTier(currentTier, 8) }.getOrDefault(emptyList())
+            return ProofOfThoughtVerifierEngine.buildOfflineFallbackProbe(
+                topic = YumaoPrefs.pinnedFocusAnchor12(app).ifBlank { proofSpec },
+                dueFsrsAssets = dueAssets,
+                localDrills = localDrills,
+                seed = (now / 1000L).toInt(),
+            )
         }
+
+        if (hasAnyKey) {
+            mainHandler.postDelayed({
+                if (delivered.compareAndSet(false, true)) {
+                    fastExec.execute {
+                        val fb = buildLocalFallback()
+                        onResult(fb)
+                    }
+                }
+            }, 4_000L)
+        }
+
         fastExec.execute {
+            val fallbackProbe = buildLocalFallback()
+            if (!hasAnyKey) {
+                if (delivered.compareAndSet(false, true)) onResult(fallbackProbe)
+                return@execute
+            }
             val imgB64 = encodeUriToJpegBase64(app, imageUri)
             val userPrompt = buildString {
                 append("此刻任务=").append(YumaoPrefs.pinnedFocusAnchor12(app))
@@ -1551,14 +1569,16 @@ object YumaoApiAgent {
                 userText = userPrompt,
                 imageBase64Jpeg = imgB64,
                 maxTokens = 380,
-                readTimeoutMs = 8_000,
+                readTimeoutMs = 3_500,
             )
             val parsed = if (resTriple.first) {
                 DeepSeekCounselEngine.parseAdversarialProbe(resTriple.second, System.currentTimeMillis())
             } else {
                 null
             }
-            onResult(parsed ?: fallbackProbe)
+            if (delivered.compareAndSet(false, true)) {
+                onResult(parsed ?: fallbackProbe)
+            }
         }
     }
 
@@ -1585,6 +1605,12 @@ object YumaoApiAgent {
             onResult(localVerdict)
             return
         }
+        val delivered = java.util.concurrent.atomic.AtomicBoolean(false)
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            if (delivered.compareAndSet(false, true)) {
+                onResult(localVerdict)
+            }
+        }, 4_000L)
         fastExec.execute {
             val userPrompt = buildString {
                 append("反考题=").append(probe.question)
@@ -1597,11 +1623,11 @@ object YumaoApiAgent {
                 systemStaticPrompt = DeepSeekCounselEngine.SYS_ADVERSARIAL_PROBE_GRADE,
                 userText = userPrompt,
                 maxTokens = 260,
-                readTimeoutMs = 7_500,
+                readTimeoutMs = 3_500,
             )
             val aiParsed = if (ok) DeepSeekCounselEngine.parseAdversarialProbeGrade(raw) else null
             if (aiParsed == null) {
-                onResult(localVerdict)
+                if (delivered.compareAndSet(false, true)) onResult(localVerdict)
                 return@execute
             }
             val (cat, fb, rule) = aiParsed
@@ -1635,7 +1661,9 @@ object YumaoApiAgent {
                     extractedIfThenRule = "",
                 )
             }
-            onResult(verdict)
+            if (delivered.compareAndSet(false, true)) {
+                onResult(verdict)
+            }
         }
     }
 

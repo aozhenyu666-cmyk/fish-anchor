@@ -367,6 +367,7 @@
       guideEl.textContent = '下一步只需二选一：1) 转动下方圆盘开始 10m 学习并进验收台；或 2) 点 1 题「思维 Skill 训练」过关放行。不要连续点击外部应用。';
       actEl.innerHTML =
         '<button id="takeoverQuickBtn" type="button" class="mini-pill-btn primary" onclick="onQuickReleaseTakeover()">立即转动 10m 开跑</button>' +
+        '<button type="button" class="mini-pill-btn" onclick="onOpenQuizSprintVerify(6)">⚡ 刷6题直接核销</button>' +
         '<button type="button" class="mini-pill-btn" onclick="onPickDrawerCard(\'cognitive_warmup\')">做 1 题思维 Skill</button>' +
         '<button type="button" class="mini-pill-btn" onclick="onQuickPlanCobuildFromTakeover()">共建 3 块计划</button>';
       return;
@@ -1042,6 +1043,11 @@
   };
   window.onOpenQuizStudioFromSanctuary = function () {
     if (bridge() && bridge().openQuizStudioFromSanctuary) bridge().openQuizStudioFromSanctuary();
+    else window.onPickDrawerCard('one_quiz_spark');
+  };
+  window.onOpenQuizSprintVerify = function (cnt) {
+    var target = parseInt(cnt || '6', 10) || 6;
+    if (bridge() && bridge().openQuizSprintVerify) bridge().openQuizSprintVerify(target);
     else window.onPickDrawerCard('one_quiz_spark');
   };
   window.onQuickPlanCobuildFromTakeover = function () {

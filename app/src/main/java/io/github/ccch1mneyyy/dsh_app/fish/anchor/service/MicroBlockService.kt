@@ -67,8 +67,26 @@ class MicroBlockService : Service() {
                     this@MicroBlockService,
                     7203,
                     "⏰ 催命哨到点：$label（+${reward}m 存款）",
-                    "当前放风余额 ${newBal}m｜请花 30 秒回语锚对话台（或点进 Gemini）交草稿/口诀。",
+                    "当前放风余额 ${newBal}m｜可点开直接连刷 6 题秒过验收，或拍图核销。",
                 )
+                if (dur >= 10) {
+                    YumaoPrefs.setPendingVerifyRequired(this@MicroBlockService, true)
+                }
+                val pmCheck = getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+                if (pmCheck?.isInteractive != false &&
+                    io.github.ccch1mneyyy.dsh_app.fish.anchor.overlay.WindowOverlayGuard.canRenderOverlay(this@MicroBlockService) &&
+                    !AnchorA11yService.ownUiResumed
+                ) {
+                    io.github.ccch1mneyyy.dsh_app.fish.anchor.overlay.WindowOverlayGuard.showProactiveRhythmOverlay(
+                        context = this@MicroBlockService,
+                        title = "⏰ 「${label.take(14)}」到点收口",
+                        subtitle = "可直接连刷 6 道真题秒过硬验收（最快 30 秒核销，0 卡顿），也可进快验台交图。",
+                        primaryLabel = "⚡ 刷 6 题秒核销",
+                        secondaryLabel = "📸 进极简快验台",
+                        targetQuizCount = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.QuizSprintVerificationEngine.DEFAULT_VERIFY_TARGET,
+                        isSliceClosure = true,
+                    )
+                }
                 stopForegroundCompat()
                 stopSelf()
                 return

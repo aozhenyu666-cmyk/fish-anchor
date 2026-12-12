@@ -97,6 +97,7 @@
           <button type="button" class="sec-action-btn" onclick="onPickDrawerCard('cognitive_warmup')">思维 Skill 训练</button>
           <button id="flexDrawerToggleBtn" type="button" class="sec-action-btn" onclick="onToggleFlexPanel()">缩半 / 换正事 (2/2)</button>
         </div>
+        <button type="button" class="secondary-cta" style="margin-top:8px;" onclick="onOpenQuizSprintVerify(6)">⚡ 极简快通 · 直接连刷 6 题秒过硬验收（可多刷）</button>
 
         <div id="flexDrawerPanel" class="v24-flex-panel hidden">
           <button id="flexDownscaleBtn" type="button" class="mini-pill-btn primary" onclick="onApplyFlexDownscale()">缩半破冰 (减时长不降真)</button>
@@ -162,6 +163,7 @@
         <button type="button" class="inline-link-btn" onclick="closeMoreSheet()">关闭</button>
       </div>
       <div class="sheet-actions-col">
+        <button type="button" class="sheet-row-btn" onclick="closeMoreSheet(); onOpenQuizSprintVerify(6);">⚡ 极简连刷 6 题秒过硬验收（0 卡顿 · 可继续多刷）</button>
         <button id="headsetBriefBtn" type="button" class="sheet-row-btn" onclick="onToggleHeadsetBriefing()">耳机复盘简报（自动播报今日错题与IF-THEN）</button>
         <button id="pcSyncTopBtn" type="button" class="sheet-row-btn" onclick="onSyncPcHubNow(); closeMoreSheet();">立刻同步电脑中枢 (BrainOS / DeepTutor)</button>
         <button id="trialPauseBtn" type="button" class="sheet-row-btn warn" onclick="closeMoreSheet(); onTapTrialPause();">应急暂停生活工具拦截 (10m · 日限2次且需连续答对2题)</button>

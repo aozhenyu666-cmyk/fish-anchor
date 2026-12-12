@@ -471,6 +471,26 @@ object WindowOverlayGuard {
             }
         }
 
+        val sprintBanner = buildPorcelainBtn(
+            ctx,
+            "⚡ 极简快通 · 连刷 6 题秒核销（0卡顿）",
+            PorcelainTokens.ACCENT_SAPPHIRE,
+            "#FFFFFF",
+        ) {
+            collapseDrawer()
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.QuizGateActivity.launchVerifySprint(
+                app,
+                targetCount = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.QuizSprintVerificationEngine.DEFAULT_VERIFY_TARGET,
+                anchorTitle = anchor12,
+            )
+        }
+        drawer.addView(
+            sprintBanner,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(ctx, 8)
+            },
+        )
+
         val gvBadge = when {
             AnchorLiveNotifListener.notifScreenShareActive -> "共享中"
             AnchorA11yService.guidedVisionButtonState == GuidedVisionButtonState.ACTIVE_ON -> "Live开"
@@ -2976,6 +2996,74 @@ object WindowOverlayGuard {
             )
             card.addView(buildPorcelainBtn(ctx, "取消", "#F4F5F8", PorcelainTokens.INK_SECONDARY) { dismissUserModalInternal() })
             et.requestFocus()
+        }
+    }
+
+    fun showProactiveRhythmOverlay(
+        context: Context,
+        title: String,
+        subtitle: String,
+        primaryLabel: String,
+        secondaryLabel: String,
+        targetQuizCount: Int = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.QuizSprintVerificationEngine.DEFAULT_VERIFY_TARGET,
+        isSliceClosure: Boolean = false,
+    ) {
+        val app = context.applicationContext ?: context
+        presentUserModal(app, tag = "proactive_rhythm_nudge", focusableInput = false) { ctx, card ->
+            card.addView(
+                makeHeaderBlock(
+                    ctx,
+                    R.drawable.ic_v10_verify,
+                    PorcelainTokens.ACCENT_SAPPHIRE,
+                    title,
+                    if (isSliceClosure) "到点主动收口 · 不留悬空烂尾" else "主动节拍官 · 直接开题唤醒",
+                ),
+            )
+            card.addView(TextView(ctx).apply {
+                text = subtitle
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                setTextColor(Color.parseColor(PorcelainTokens.INK_SECONDARY))
+                setLineSpacing(dp(ctx, 3).toFloat(), 1.15f)
+                setPadding(0, dp(ctx, 8), 0, dp(ctx, 12))
+            })
+            card.addView(
+                buildPorcelainBtn(ctx, primaryLabel, PorcelainTokens.ACCENT_SAPPHIRE, "#FFFFFF") {
+                    dismissUserModalInternal()
+                    io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.QuizGateActivity.launchVerifySprint(
+                        app,
+                        targetCount = targetQuizCount,
+                        anchorTitle = YumaoPrefs.pinnedFocusAnchor12(app),
+                    )
+                },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(ctx, 7)
+                },
+            )
+            card.addView(
+                buildPorcelainBtn(ctx, secondaryLabel, PorcelainTokens.INK_PRIMARY, "#FFFFFF") {
+                    dismissUserModalInternal()
+                    if (isSliceClosure) {
+                        AnchorA11yService.armOwnTransitionGrace(2_200L)
+                        app.startActivity(
+                            Intent(app, io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.VerificationSubmitActivity::class.java).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            },
+                        )
+                    } else {
+                        val anchor = YumaoPrefs.pinnedFocusAnchor12(app).ifBlank { "10m破冰起手" }
+                        io.github.ccch1mneyyy.dsh_app.fish.anchor.service.MicroBlockService.startOrResume(app, 10, anchor)
+                        Toast.makeText(app, "▶ 已开启 10m 切片：$anchor", Toast.LENGTH_SHORT).show()
+                    }
+                },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(ctx, 7)
+                },
+            )
+            card.addView(
+                buildPorcelainBtn(ctx, "稍后处理", "#F4F1EA", PorcelainTokens.INK_SECONDARY) {
+                    dismissUserModalInternal()
+                },
+            )
         }
     }
 

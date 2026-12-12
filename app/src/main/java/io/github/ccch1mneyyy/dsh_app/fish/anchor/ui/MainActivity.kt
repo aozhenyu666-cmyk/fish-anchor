@@ -841,6 +841,8 @@ class MainActivity : Activity() {
                 },
             ),
             "persistedJobScheduled" to YumaoKeepAliveJobService.isScheduled(this),
+            "proactiveRhythmEnabled" to YumaoPrefs.proactiveRhythmEnabled(this),
+            "todayProactiveRhythmCount" to YumaoPrefs.todayProactiveRhythmCount(this, todayKeyStr),
             "evolutionSnapshot" to linkedMapOf(
                 "floorKept" to evoSnap.floorKept,
                 "floorHeadline" to floorStatus.headline,
@@ -1598,6 +1600,20 @@ class MainActivity : Activity() {
                 val next = cur.copy(lockWeChatInHardCurfew = !cur.lockWeChatInHardCurfew).normalized()
                 YumaoPrefs.saveNightCurfewPolicy(this@MainActivity, next)
                 Toast.makeText(this@MainActivity, if (next.lockWeChatInHardCurfew) "✓ 23:30 深夜铁律微信 5m 后收敛已开启" else "已允许深夜微信免收尾限制", Toast.LENGTH_SHORT).show()
+                pushStateToWebView(force = true)
+            }
+        }
+
+        @JavascriptInterface
+        fun toggleProactiveRhythm() {
+            main.post {
+                val next = !YumaoPrefs.proactiveRhythmEnabled(this@MainActivity)
+                YumaoPrefs.setProactiveRhythmEnabled(this@MainActivity, next)
+                Toast.makeText(
+                    this@MainActivity,
+                    if (next) "✓ 主动节拍官已开启（解锁/停滞/到点主动递题）" else "已暂停主动递题弹窗",
+                    Toast.LENGTH_SHORT,
+                ).show()
                 pushStateToWebView(force = true)
             }
         }
@@ -2965,6 +2981,24 @@ class MainActivity : Activity() {
             "openQuizStudio" -> {
                 AnchorA11yService.armOwnTransitionGrace(2_200L)
                 startActivity(Intent(this, QuizStudioActivity::class.java))
+            }
+            "openQuizSprintVerify" -> {
+                QuizGateActivity.launchVerifySprint(
+                    this,
+                    targetCount = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.QuizSprintVerificationEngine.DEFAULT_VERIFY_TARGET,
+                    anchorTitle = YumaoPrefs.pinnedFocusAnchor12(this),
+                )
+            }
+            "drillProactiveRhythm" -> {
+                WindowOverlayGuard.showProactiveRhythmOverlay(
+                    context = this,
+                    title = "⚡ 主动节拍官演练 · 先刷 6 题唤醒",
+                    subtitle = "白天离屏 ≥10m 解锁或 35m 无推进时自动递题；支持一直多刷或到点直接核销。",
+                    primaryLabel = "⚡ 立即连刷 6 题",
+                    secondaryLabel = "▶ 开转 10m 切片",
+                    targetQuizCount = 6,
+                    isSliceClosure = false,
+                )
             }
             "openAiCoachStudio" -> {
                 AnchorA11yService.armOwnTransitionGrace(2_200L)

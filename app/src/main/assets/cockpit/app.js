@@ -531,6 +531,7 @@
         html.push('<p class="hero-sub" style="color:#B91C1C;font-weight:700;">已连 3 天零地板：建议今晚设实体手机隔离或 15m 线下共学</p>');
       }
       html.push('<div class="micro-grid" style="margin-top:8px;">');
+      html.push('<button type="button" class="micro-chip" style="color:#254EDB;" data-act="openQuizSprintVerify">⚡ 连刷6题秒核销</button>');
       html.push('<button type="button" class="micro-chip" style="color:#254EDB;" data-act="openThinkingGymDirect">S1~S6 思维训练</button>');
       html.push('<button type="button" class="micro-chip" data-act="openQuizStudio">拍照扫错题入FSRS</button>');
       html.push('<button type="button" class="micro-chip" style="color:#166534;" data-act="openVerify">10m 伪证硬验收</button>');
@@ -939,6 +940,8 @@
     html.push('<button type="button" class="btn btn-sm ' + (nc.hardLockTime === "22:30" ? "btn-obsidian" : "btn-porcelain") + '" data-act="setNightCurfewHardLockHour" data-val="22:30">22:30 护眠</button>');
     html.push('<button type="button" class="btn btn-sm ' + (!nc.hardLockTime || nc.hardLockTime === "23:30" ? "btn-obsidian" : "btn-porcelain") + '" data-act="setNightCurfewHardLockHour" data-val="23:30">23:30 护眠</button>');
     html.push('<button type="button" class="btn btn-sm ' + (nc.lockWeChat ? "btn-obsidian" : "btn-porcelain") + '" data-act="toggleNightWechatCurfew">深夜收网微信：' + (nc.lockWeChat ? "开" : "关") + "</button>");
+    html.push('<button type="button" class="btn btn-sm ' + (s.proactiveRhythmEnabled !== false ? "btn-sapphire" : "btn-porcelain") + '" data-act="toggleProactiveRhythm">主动递题官：' + (s.proactiveRhythmEnabled !== false ? ("开(" + (s.todayProactiveRhythmCount || 0) + "/6)") : "关") + "</button>");
+    html.push('<button type="button" class="btn btn-sm btn-porcelain" data-act="drillProactiveRhythm">实测主动递题</button>');
     html.push("</div>");
     html.push("</section>");
 
@@ -2825,6 +2828,8 @@
       case "toggleAcousticIndoorOnly":
       case "importQuizDoc":
       case "openQuizStudio":
+      case "openQuizSprintVerify":
+      case "drillProactiveRhythm":
       case "openAiCoachStudio":
       case "openApiMistakeCritique":
       case "clearTaintedChallenge":
@@ -2848,6 +2853,9 @@
         return;
       case "toggleNightWechatCurfew":
         callNative("toggleNightWechatCurfew");
+        return;
+      case "toggleProactiveRhythm":
+        callNative("toggleProactiveRhythm");
         return;
       case "syncPcHubNow":
         closeSheet();

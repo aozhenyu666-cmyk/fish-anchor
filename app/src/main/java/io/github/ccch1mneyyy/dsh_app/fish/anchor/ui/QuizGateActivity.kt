@@ -1,53 +1,79 @@
 package io.github.ccch1mneyyy.dsh_app.fish.anchor.ui
 
 import android.app.Activity
+import android.content.Context
+import android.content.Intent
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.R
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchOutcome
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.FsrsCognitiveAsset
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GovernanceRules
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LedgerCategory
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LedgerEntryType
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MemoryAssetKind
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewAndBudgetEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.OfflineSeedBank
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.QuizSprintVerificationEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UnifiedFsrsMemoryEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.overlay.WindowOverlayGuard
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorA11yService
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.ArbiterRuntimeCache
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.EntertainmentFreezeController
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.LifeLedgerExporter
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.MicroBlockService
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoVoiceSpeaker
+import java.util.Calendar
+import java.util.TimeZone
+import java.util.concurrent.Executors
 
 /**
- * Pure-local high-friction Quiz Gate (RULE_07):
- * - Pre-checks Shizuku online BEFORE solving so user never solves 10 questions only to fail unfreezing.
- * - Requires N consecutive/accumulated correct answers (default 10; wrong answers do NOT increment).
- * - Enforces per-question cooldown (default 3s) to block blind tapping.
+ * Pure-local high-friction Quiz Gate + V25.0 Continuous Pre-Completion Verify Sprint:
+ * - Zero-lag pure local offline question pool (supports unlimited continuous brushing!).
+ * - When launched in `EXTRA_VERIFY_SPRINT` mode: reaching `targetCorrect` (default 6) unlocks
+ *   1-tap verified slice settlement, OR lets user keep brushing extra questions (+1m per 3 extra, daytime capped).
  */
 class QuizGateActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
+    private val bgExec = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "YumaoQuizGateBg").apply { isDaemon = true }
+    }
     private lateinit var rootCol: LinearLayout
 
     private var targetCorrect = 10
     private var cooldownSec = 3
     private var defaultBreakMin = 15
     private var reviewOnlyMode = false
+    private var verifySprintMode = false
+    private var sprintAnchor = ""
+    private var sprintSettled = false
     private var passTargetPkg = ""
     private var passTargetLabel = ""
     private var passTargetMinutes = 0
     private var openedWallMs = 0L
     private var solvedCount = 0
+    private var wrongCount = 0
     private var currentCooldown = 0
     private var quizFontSp = 15.5f
     private val seenIds = HashSet<String>()
     private var currentQ: OfflineSeedBank.SeedQuestion? = null
-    private val optionButtons = ArrayList<android.view.View>()
+    private val optionButtons = ArrayList<View>()
     private var cooldownLabel: TextView? = null
     private var feedbackLabel: TextView? = null
     private var nextQuestionBtn: Button? = null
+    private var settleNowBtn: View? = null
 
     private val cooldownTicker = object : Runnable {
         override fun run() {
@@ -70,22 +96,27 @@ class QuizGateActivity : Activity() {
         val rules = db.rulesMap()
         openedWallMs = System.currentTimeMillis()
         reviewOnlyMode = intent?.getBooleanExtra(EXTRA_REVIEW_ONLY, false) == true
+        verifySprintMode = intent?.getBooleanExtra(EXTRA_VERIFY_SPRINT, false) == true
+        sprintAnchor = intent?.getStringExtra(EXTRA_SPRINT_ANCHOR).orEmpty().trim()
         val reqTarget = intent?.getIntExtra(EXTRA_TARGET_COUNT, 0) ?: 0
-        targetCorrect = if (reqTarget > 0) {
-            reqTarget.coerceIn(1, 20)
-        } else if (reviewOnlyMode) {
-            3
-        } else {
-            GovernanceRules.resolveInt(rules, GovernanceRules.KEY_QUIZ_TARGET_COUNT, 10)
+        targetCorrect = when {
+            reqTarget > 0 -> reqTarget.coerceIn(1, 30)
+            verifySprintMode -> QuizSprintVerificationEngine.DEFAULT_VERIFY_TARGET
+            reviewOnlyMode -> 3
+            else -> GovernanceRules.resolveInt(rules, GovernanceRules.KEY_QUIZ_TARGET_COUNT, 10)
         }
-        cooldownSec = GovernanceRules.resolveInt(rules, GovernanceRules.KEY_QUIZ_COOLDOWN_SEC, 3)
+        cooldownSec = if (verifySprintMode) {
+            QuizSprintVerificationEngine.MIN_READ_COOLDOWN_SEC
+        } else {
+            GovernanceRules.resolveInt(rules, GovernanceRules.KEY_QUIZ_COOLDOWN_SEC, 3)
+        }
         defaultBreakMin = GovernanceRules.resolveInt(rules, GovernanceRules.KEY_DEFAULT_BREAK_MIN, 15)
         passTargetPkg = intent?.getStringExtra(EXTRA_PASS_TARGET_PKG).orEmpty().trim()
         passTargetLabel = intent?.getStringExtra(EXTRA_PASS_TARGET_LABEL).orEmpty().trim()
         passTargetMinutes = (intent?.getIntExtra(EXTRA_PASS_MINUTES, 0) ?: 0).coerceIn(0, 45)
 
         val scroll = ScrollView(this).apply {
-            background = ClaudeTheme.canvasGradientDrawable()
+            setBackgroundColor(Color.parseColor("#F4F1EA"))
             isFillViewport = true
             clipChildren = false
             clipToPadding = false
@@ -95,7 +126,7 @@ class QuizGateActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             clipChildren = false
             clipToPadding = false
-            setPadding(dp(18), dp(22), dp(18), dp(28))
+            setPadding(dp(16), dp(20), dp(16), dp(28))
         }
         scroll.addView(rootCol)
         setContentView(scroll)
@@ -104,30 +135,42 @@ class QuizGateActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
-        io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorA11yService.verificationOrQuizShowing = true
-        io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorA11yService.ownUiResumed = true
+        AnchorA11yService.verificationOrQuizShowing = true
+        AnchorA11yService.ownUiResumed = true
     }
 
     override fun onResume() {
         super.onResume()
-        io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorA11yService.verificationOrQuizShowing = true
-        io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorA11yService.ownUiResumed = true
+        AnchorA11yService.verificationOrQuizShowing = true
+        AnchorA11yService.ownUiResumed = true
         if (currentQ == null) renderCurrentState()
     }
 
     override fun onPause() {
-        io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorA11yService.ownUiResumed = false
+        AnchorA11yService.ownUiResumed = false
         super.onPause()
     }
 
     override fun onStop() {
-        io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorA11yService.verificationOrQuizShowing = false
+        AnchorA11yService.verificationOrQuizShowing = false
         super.onStop()
     }
 
     override fun onDestroy() {
         main.removeCallbacks(cooldownTicker)
+        AnchorA11yService.verificationOrQuizShowing = false
+        bgExec.shutdownNow()
         super.onDestroy()
+    }
+
+    private fun currentCurfewStage(): io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewStage {
+        val now = System.currentTimeMillis()
+        val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai")).apply { timeInMillis = now }
+        return NightCurfewAndBudgetEngine.resolveStage(
+            cal.get(Calendar.HOUR_OF_DAY),
+            cal.get(Calendar.MINUTE),
+            YumaoPrefs.nightCurfewPolicy(this),
+        )
     }
 
     private fun renderCurrentState() {
@@ -140,7 +183,7 @@ class QuizGateActivity : Activity() {
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, 0, 0, dp(14))
+            setPadding(0, 0, 0, dp(12))
         }
         topBar.addView(
             ClaudeTheme.makeStoneButton(this, false, "返回").apply {
@@ -154,8 +197,12 @@ class QuizGateActivity : Activity() {
             ClaudeTheme.makeDisplayTitle(
                 this,
                 false,
-                if (reviewOnlyMode) "艾宾浩斯 · 到期错题复习" else "本地题库硬门禁",
-                19.5f,
+                when {
+                    verifySprintMode -> "连刷快通验收"
+                    reviewOnlyMode -> "艾宾浩斯 · 到期错题"
+                    else -> "本地题库硬门禁"
+                },
+                18.5f,
             ),
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
         )
@@ -176,48 +223,92 @@ class QuizGateActivity : Activity() {
         currentQ = q
         seenIds.add(q.id)
 
-        val infoCard = ClaudeTheme.makePorcelainCard(this)
+        val infoCard = ClaudeTheme.makePorcelainCard(this).apply {
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#FCFBF8"))
+                cornerRadius = dp(18).toFloat()
+                setStroke(dp(1), Color.parseColor("#E2DCD0"))
+            }
+        }
         val badgeRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, 0, 0, dp(10))
         }
+        val progressText = if (verifySprintMode) {
+            "连刷 $solvedCount/$targetCorrect 题 · 错$wrongCount"
+        } else {
+            "进度 $solvedCount / $targetCorrect 题"
+        }
         badgeRow.addView(
-            ClaudeTheme.makePillBadge(this, false, "进度 $solvedCount / $targetCorrect 题", ClaudeTheme.sapphire())
-                .apply {
-                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-                        .apply { marginEnd = dp(8) }
-                },
+            ClaudeTheme.makePillBadge(this, false, progressText, Color.parseColor("#254EDB")).apply {
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                    .apply { marginEnd = dp(8) }
+            },
         )
-        badgeRow.addView(ClaudeTheme.makePillBadge(this, false, q.topic, ClaudeTheme.signalAccent()))
+        badgeRow.addView(ClaudeTheme.makePillBadge(this, false, q.topic, Color.parseColor("#166534")))
         infoCard.addView(badgeRow)
 
-                infoCard.addView(
+        val sprintProg = if (verifySprintMode) {
+            val elapsed = ((System.currentTimeMillis() - openedWallMs) / 1000L).toInt().coerceAtLeast(0)
+            QuizSprintVerificationEngine.evaluateProgress(
+                solvedCount = solvedCount,
+                wrongCount = wrongCount,
+                targetCount = targetCorrect,
+                elapsedSec = elapsed,
+                curfewStage = currentCurfewStage(),
+            )
+        } else null
+
+        infoCard.addView(
             ClaudeTheme.makeMutedText(
                 this,
                 false,
                 when {
+                    sprintProg != null -> sprintProg.statusLine
                     reviewOnlyMode -> "答对 $targetCorrect 题到期错题，巩固记忆并奖励 +5m 放风存款（不解冻娱乐）。"
                     passTargetPkg.isNotBlank() && passTargetMinutes > 0 ->
                         "答对 $targetCorrect 题后立即放行单应用「${passTargetLabel.ifBlank { passTargetPkg }}」$passTargetMinutes 分钟，到点强制收回。"
                     shizukuReady -> "答对 $targetCorrect 题后解冻娱乐黑名单 $defaultBreakMin 分钟，闹钟到点自动复冻。"
-                    else -> "无障碍伴航模式：答对 $targetCorrect 题直接奖励 +$defaultBreakMin m 放风存款并清零连续撞锁。"
+                    else -> "无障碍伴航模式：答对 $targetCorrect 题直接奖励 +${defaultBreakMin}m 放风存款并清零连续撞锁。"
                 },
                 12.5f,
             ).apply { setPadding(0, 0, 0, dp(10)) },
         )
 
+        if (sprintProg != null && sprintProg.canSettleNow) {
+            val topSettle = ClaudeTheme.makeTerracottaButton(
+                this,
+                if (sprintProg.nightCurfewNoReward) {
+                    "✅ 立即核销本轮（已对 ${sprintProg.solvedCount} 题 · 夜间仅记槽）"
+                } else {
+                    "✅ 立即核销本轮切片（已对 ${sprintProg.solvedCount} 题 · +${sprintProg.projectedBankMin}m）"
+                },
+            ).apply {
+                setOnClickListener { settleVerifySprintNow() }
+            }
+            settleNowBtn = topSettle
+            infoCard.addView(
+                topSettle,
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(10)
+                },
+            )
+        } else {
+            settleNowBtn = null
+        }
+
         val cdTv = ClaudeTheme.makePillBadge(this, false, "防盲点冷却 ${cooldownSec}s…", ClaudeTheme.warnAmber())
         cooldownLabel = cdTv
         infoCard.addView(cdTv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-            bottomMargin = dp(12)
+            bottomMargin = dp(10)
         })
 
-        // Dedicated nested scrollable container for long civil-service stems (no clipping!)
-        val stemBox = android.graphics.drawable.GradientDrawable().apply {
-            setColor(Color.parseColor("#F5F7FB"))
+        // Dedicated nested scrollable container for long stems (Warm Linen subtle box)
+        val stemBox = GradientDrawable().apply {
+            setColor(Color.parseColor("#EFECE4"))
             cornerRadius = dp(14).toFloat()
-            setStroke(dp(1).coerceAtLeast(1), Color.parseColor("#E1E7F0"))
+            setStroke(dp(1).coerceAtLeast(1), Color.parseColor("#DFD9CC"))
         }
         val stemScroll = ScrollView(this).apply {
             background = stemBox
@@ -227,15 +318,15 @@ class QuizGateActivity : Activity() {
                 TextView(this@QuizGateActivity).apply {
                     text = q.stem
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, quizFontSp)
-                    setTextColor(ClaudeTheme.inkPrimary(dark))
+                    setTextColor(Color.parseColor("#1C1917"))
                     setLineSpacing(dp(4).toFloat(), 1.15f)
                 },
             )
         }
         infoCard.addView(
             stemScroll,
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(220)).apply {
-                bottomMargin = dp(14)
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(200)).apply {
+                bottomMargin = dp(12)
             },
         )
 
@@ -249,11 +340,11 @@ class QuizGateActivity : Activity() {
                 isFocusable = true
                 background = ClaudeTheme.buttonBackground(
                     this@QuizGateActivity,
-                    ClaudeTheme.softPillColor(dark),
+                    Color.parseColor("#F4F1EA"),
                     ClaudeTheme.rippleTintColor(dark),
-                    ClaudeTheme.buttonBorderColor(dark),
+                    Color.parseColor("#DDD6C8"),
                 )
-                setPadding(dp(13), dp(12), dp(13), dp(12))
+                setPadding(dp(13), dp(11), dp(13), dp(11))
                 setOnClickListener { handleAnswer(letter, q) }
             }
             val letterBadge = TextView(this).apply {
@@ -261,9 +352,9 @@ class QuizGateActivity : Activity() {
                 gravity = Gravity.CENTER
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
                 typeface = ClaudeTheme.thickTitleTypeface()
-                setTextColor(ClaudeTheme.inkPrimary(dark))
-                background = android.graphics.drawable.GradientDrawable().apply {
-                    setColor(Color.parseColor("#E3E9F3"))
+                setTextColor(Color.parseColor("#1C1917"))
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#E5DFD3"))
                     cornerRadius = dp(99).toFloat()
                 }
             }
@@ -273,7 +364,7 @@ class QuizGateActivity : Activity() {
                 maxLines = 16
                 ellipsize = null
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, (quizFontSp - 1f).coerceAtLeast(14f))
-                setTextColor(ClaudeTheme.inkPrimary(dark))
+                setTextColor(Color.parseColor("#1C1917"))
                 setLineSpacing(dp(3).toFloat(), 1.12f)
             }
             rowCard.addView(
@@ -291,7 +382,7 @@ class QuizGateActivity : Activity() {
             infoCard.addView(
                 rowCard,
                 LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                    bottomMargin = dp(9)
+                    bottomMargin = dp(8)
                 },
             )
         }
@@ -302,8 +393,8 @@ class QuizGateActivity : Activity() {
         feedbackLabel = fbTv
         infoCard.addView(fbTv)
 
-        val nextBtn = ClaudeTheme.makeTerracottaButton(this, "下一题").apply {
-            visibility = android.view.View.GONE
+        val nextBtn = ClaudeTheme.makeTerracottaButton(this, "下一题 →").apply {
+            visibility = View.GONE
             setOnClickListener { renderCurrentState() }
         }
         nextQuestionBtn = nextBtn
@@ -320,11 +411,112 @@ class QuizGateActivity : Activity() {
 
     private fun updateCooldownUi() {
         val ready = currentCooldown <= 0
-        cooldownLabel?.text = if (ready) "冷静期已过，请认真作答" else "防盲点冷静阅读：${currentCooldown}s"
+        cooldownLabel?.text = if (ready) "可立即作答（无需等AI）" else "防盲点冷静阅读：${currentCooldown}s"
         for (btn in optionButtons) {
             btn.isEnabled = ready
-            btn.alpha = if (ready) 1f else 0.45f
+            btn.alpha = if (ready) 1f else 0.48f
         }
+    }
+
+    private fun settleVerifySprintNow() {
+        if (sprintSettled) return
+        val now = System.currentTimeMillis()
+        val elapsedSec = ((now - openedWallMs) / 1000L).toInt().coerceAtLeast(1)
+        val stage = currentCurfewStage()
+        val verdict = QuizSprintVerificationEngine.evaluateSettle(
+            solvedCount = solvedCount,
+            wrongCount = wrongCount,
+            targetCount = targetCorrect,
+            elapsedSec = elapsedSec,
+            curfewStage = stage,
+        )
+        if (!verdict.allowed) {
+            Toast.makeText(this, verdict.summaryLine, Toast.LENGTH_SHORT).show()
+            return
+        }
+        sprintSettled = true
+        settleNowBtn?.isEnabled = false
+        val anchorLabel = sprintAnchor.ifBlank { YumaoPrefs.pinnedFocusAnchor12(this) }.ifBlank { "连刷快通切片" }
+        val awardMin = verdict.bankAwardMin
+        val summaryNote = "连刷 $solvedCount 题（错 $wrongCount 题）：${verdict.summaryLine}"
+
+        YumaoPrefs.setPendingVerifyRequired(this, false)
+        YumaoPrefs.setPendingVerifyRewardMin(this, 0)
+        YumaoPrefs.setConsecutiveVerifyFailCount(this, 0)
+        YumaoPrefs.setAiUnverifiedStreakSec(this, 0)
+        YumaoPrefs.setLastProductiveProgressWallMs(this, now)
+        YumaoPrefs.resetConsecutiveLockHits(this)
+        YumaoPrefs.setSilentFlipUntilWallMs(this, 0L)
+        YumaoPrefs.clearEscalationState(this, now)
+        YumaoPrefs.advanceActiveHorizonSlots(this, deltaSlots = verdict.verifiedSlotsAwarded, newBreakpoint10s = "连刷过关：${anchorLabel.take(24)}")
+        MicroBlockService.stop(this)
+
+        val newBal = if (awardMin > 0) {
+            YumaoPrefs.addBreakBankMinutes(this, awardMin).also {
+                YumaoPrefs.addTodayEarnedTokenMin(this, YumaoDb.todayKey(now), awardMin)
+            }
+        } else {
+            YumaoPrefs.breakBankBalanceMin(this)
+        }
+
+        val app = applicationContext ?: this
+        bgExec.execute {
+            runCatching {
+                val db = YumaoDb.get(app)
+                val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai")).apply { timeInMillis = now }
+                val period = if (cal.get(Calendar.HOUR_OF_DAY) < 14) "am" else "pm"
+                db.recordVerificationUnit(
+                    period = period,
+                    noteText = summaryNote,
+                    screenshotUri = "",
+                    screenshotHash = "",
+                    unitMinutes = 10,
+                    bankAwardMin = awardMin,
+                    nowWallMs = now,
+                )
+                db.insertLifeLedgerEntry(
+                    entryType = LedgerEntryType.VERIFY_10M,
+                    category = LedgerCategory.STUDY,
+                    title = "连刷${solvedCount}题核销 · $anchorLabel".take(44),
+                    doneSlot = summaryNote,
+                    thoughtSlot = "零卡顿本地连刷快通（${elapsedSec}s）",
+                    nextSlot = "",
+                    durationMin = 10,
+                    nowWallMs = now,
+                )
+                val activeSliceId = YumaoPrefs.activeFocusSliceId(app)
+                if (activeSliceId.isNotBlank()) {
+                    db.markPlanSliceDone(activeSliceId, true)
+                    YumaoPrefs.setActiveFocusSliceId(app, "")
+                    YumaoPrefs.setActiveFocusSliceStarNodeId(app, "")
+                } else {
+                    val firstOpen = db.listTodaySlices().firstOrNull { it.status == "open" }
+                    if (firstOpen != null) db.markPlanSliceDone(firstOpen.id, true)
+                }
+                val starNodes = db.listStarNodes().filter { it.ringLayer >= 1 }
+                val targetStarId = YumaoPrefs.activeFocusSliceStarNodeId(app).ifBlank { starNodes.firstOrNull()?.id.orEmpty() }
+                if (targetStarId.isNotBlank()) {
+                    db.incrementStarNodeOnVerification(nodeId = targetStarId, addLiveMin = 10)
+                }
+                db.logDispatchEvent(
+                    channel = "verify_quiz_sprint",
+                    target = "${solvedCount}题 · $anchorLabel",
+                    outcome = DispatchOutcome.COMPLETED,
+                    durationSec = elapsedSec,
+                    bankDeltaMin = awardMin,
+                    verdictText = summaryNote,
+                    nowWallMs = now,
+                )
+                ArbiterRuntimeCache.invalidateAndRefreshAsync(app)
+                LifeLedgerExporter.autoExportTodayAsync(app)
+            }
+        }
+
+        WindowOverlayGuard.showOrUpdateCapsule(this)
+        YumaoVoiceSpeaker.triggerAlertFeedback(this, longArrayOf(0L, 65L, 45L, 85L), toneLevel = 1)
+        Toast.makeText(this, "${verdict.summaryLine}（存款余 ${newBal}m）", Toast.LENGTH_LONG).show()
+        setResult(RESULT_OK)
+        finish()
     }
 
     private fun handleAnswer(selectedLetter: String, q: OfflineSeedBank.SeedQuestion) {
@@ -333,14 +525,72 @@ class QuizGateActivity : Activity() {
             btn.isEnabled = false
         }
         val correct = selectedLetter.equals(q.answer.trim().take(1), ignoreCase = true)
-        val db = YumaoDb.get(this)
-        db.recordQuizAttempt(q.id, correct)
+        val app = applicationContext ?: this
+        bgExec.execute {
+            runCatching {
+                val db = YumaoDb.get(app)
+                db.recordQuizAttempt(q.id, correct)
+                if (!correct && verifySprintMode) {
+                    val now = System.currentTimeMillis()
+                    db.upsertFsrsAsset(
+                        FsrsCognitiveAsset(
+                            id = "fsrs_sprint_${q.id}",
+                            kind = MemoryAssetKind.QUIZ_WRONG,
+                            topic = q.topic.take(18),
+                            promptStem = q.stem.take(160),
+                            variantQuestion = q.stem.take(160),
+                            expectedAnswer = "${q.answer} · ${q.analysis.take(80)}",
+                            ifThenRule = "IF 遇到[${q.topic}] -> THEN 注意 ${q.analysis.take(50)}",
+                            stabilityHours = 2.0,
+                            difficulty = 5.5,
+                            reps = 0,
+                            lapses = 1,
+                            nextDueWallMs = now + 2 * UnifiedFsrsMemoryEngine.HOUR_MS,
+                            createdAtWallMs = now,
+                        ),
+                    )
+                }
+            }
+        }
 
         if (correct) {
             solvedCount++
+            if (verifySprintMode) {
+                val elapsed = ((System.currentTimeMillis() - openedWallMs) / 1000L).toInt().coerceAtLeast(0)
+                val prog = QuizSprintVerificationEngine.evaluateProgress(
+                    solvedCount = solvedCount,
+                    wrongCount = wrongCount,
+                    targetCount = targetCorrect,
+                    elapsedSec = elapsed,
+                    curfewStage = currentCurfewStage(),
+                )
+                feedbackLabel?.setTextColor(Color.parseColor("#166534"))
+                feedbackLabel?.text = "✓ 对啦！（${prog.statusLine}）\n解析：${q.analysis}"
+                if (prog.canSettleNow) {
+                    nextQuestionBtn?.text = "🔥 已达标 (${solvedCount} 题) · 继续多刷一题 →"
+                    // Surface or refresh top settle button immediately on this screen too
+                    if (settleNowBtn == null) {
+                        val b = ClaudeTheme.makeGhostChip(
+                            this,
+                            false,
+                            if (prog.nightCurfewNoReward) "✅ 立即核销本轮（夜间记槽）" else "✅ 立即核销本轮 (+${prog.projectedBankMin}m 存款)",
+                        ) {
+                            settleVerifySprintNow()
+                        }
+                        settleNowBtn = b
+                        rootCol.addView(b, 1)
+                    }
+                } else {
+                    nextQuestionBtn?.text = "下一题 (${solvedCount}/$targetCorrect) →"
+                }
+                nextQuestionBtn?.visibility = View.VISIBLE
+                return
+            }
+
             feedbackLabel?.setTextColor(ClaudeTheme.okGreen())
             feedbackLabel?.text = "回答正确！（$solvedCount/$targetCorrect）\n解析：${q.analysis}"
             if (solvedCount >= targetCorrect) {
+                val db = YumaoDb.get(this)
                 val elapsedSec = ((System.currentTimeMillis() - openedWallMs) / 1000L).toInt().coerceAtLeast(1)
                 if (reviewOnlyMode) {
                     val newBal = YumaoPrefs.addBreakBankMinutes(this, 5)
@@ -381,13 +631,13 @@ class QuizGateActivity : Activity() {
                 }
                 if (passTargetPkg.isNotBlank() && passTargetMinutes > 0) {
                     val nowPass = System.currentTimeMillis()
-                    val calPass = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Shanghai")).apply { timeInMillis = nowPass }
-                    val curfewStagePass = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewAndBudgetEngine.resolveStage(
-                        calPass.get(java.util.Calendar.HOUR_OF_DAY),
-                        calPass.get(java.util.Calendar.MINUTE),
+                    val calPass = Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai")).apply { timeInMillis = nowPass }
+                    val curfewStagePass = NightCurfewAndBudgetEngine.resolveStage(
+                        calPass.get(Calendar.HOUR_OF_DAY),
+                        calPass.get(Calendar.MINUTE),
                         YumaoPrefs.nightCurfewPolicy(this),
                     )
-                    val verdict = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewAndBudgetEngine.evaluateTier2PassRequest(
+                    val verdict = NightCurfewAndBudgetEngine.evaluateTier2PassRequest(
                         curfewStage = curfewStagePass,
                         isBlacklist = passTargetPkg in YumaoPrefs.blacklistPackages(this),
                         isUtility = passTargetPkg in YumaoPrefs.lifeUtilityPackages(this),
@@ -430,7 +680,7 @@ class QuizGateActivity : Activity() {
                                 Toast.LENGTH_LONG,
                             ).show()
                             val launch = packageManager.getLaunchIntentForPackage(passTargetPkg)?.apply {
-                                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             }
                             if (launch != null) runCatching { startActivity(launch) }
                             finish()
@@ -487,13 +737,18 @@ class QuizGateActivity : Activity() {
                 return
             }
         } else {
+            wrongCount++
             feedbackLabel?.setTextColor(ClaudeTheme.vermilion())
-            feedbackLabel?.text = "答错了（进度仍为 $solvedCount/$targetCorrect），正确答案：${q.answer}\n解析：${q.analysis}"
-            if (passTargetPkg.isNotBlank()) {
-                nextQuestionBtn?.text = "换一道新题继续挑战"
+            feedbackLabel?.text = if (verifySprintMode) {
+                "答错了（已记入 FSRS · 当前仍对 $solvedCount/$targetCorrect 题），正确答案：${q.answer}\n解析：${q.analysis}"
+            } else {
+                "答错了（进度仍为 $solvedCount/$targetCorrect），正确答案：${q.answer}\n解析：${q.analysis}"
+            }
+            if (passTargetPkg.isNotBlank() || verifySprintMode) {
+                nextQuestionBtn?.text = "换一道新题继续挑战 →"
             }
         }
-        nextQuestionBtn?.visibility = android.view.View.VISIBLE
+        nextQuestionBtn?.visibility = View.VISIBLE
     }
 
     companion object {
@@ -502,5 +757,23 @@ class QuizGateActivity : Activity() {
         const val EXTRA_PASS_TARGET_PKG = "pass_target_pkg"
         const val EXTRA_PASS_TARGET_LABEL = "pass_target_label"
         const val EXTRA_PASS_MINUTES = "pass_minutes"
+        const val EXTRA_VERIFY_SPRINT = "verify_sprint"
+        const val EXTRA_SPRINT_ANCHOR = "sprint_anchor"
+
+        fun launchVerifySprint(
+            context: Context,
+            targetCount: Int = QuizSprintVerificationEngine.DEFAULT_VERIFY_TARGET,
+            anchorTitle: String = "",
+        ) {
+            AnchorA11yService.armOwnTransitionGrace(2_200L)
+            context.startActivity(
+                Intent(context, QuizGateActivity::class.java).apply {
+                    if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    putExtra(EXTRA_VERIFY_SPRINT, true)
+                    putExtra(EXTRA_TARGET_COUNT, targetCount.coerceIn(3, 30))
+                    putExtra(EXTRA_SPRINT_ANCHOR, anchorTitle.take(40))
+                },
+            )
+        }
     }
 }

@@ -425,6 +425,9 @@ class AnchorGuardianService : Service() {
         if (ProactivePushRouter.launchPendingIfAny(this)) {
             return
         }
+
+        // V25.0 Proactive Unlock Micro-Spark when unlocked after idle daytime gap
+        bgExec.execute { evaluateProactiveRhythmAsync(now, isUnlockEvent = true, screenOffMin = screenOffMin) }
     }
 
     private fun runGreyLeakCheck(now: Long) {
@@ -557,6 +560,103 @@ class AnchorGuardianService : Service() {
                 }
             } else if (todaySum.coreInvestedMin > YumaoPrefs.lastDriftCoreMin(this)) {
                 YumaoPrefs.updateDriftAnchor(this, now, todaySum.coreInvestedMin, todaySum.unlockCount)
+            }
+        }
+
+        // V25.0 Proactive Stall / FSRS Due Mistake Nudge
+        evaluateProactiveRhythmAsync(now, isUnlockEvent = false, screenOffMin = 0)
+    }
+
+    private fun evaluateProactiveRhythmAsync(now: Long, isUnlockEvent: Boolean, screenOffMin: Int) {
+        if (!YumaoPrefs.proactiveRhythmEnabled(this)) return
+        val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai")).apply { timeInMillis = now }
+        val hour = cal.get(Calendar.HOUR_OF_DAY)
+        val minute = cal.get(Calendar.MINUTE)
+        val curfewStage = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewAndBudgetEngine.resolveStage(
+            hour,
+            minute,
+            YumaoPrefs.nightCurfewPolicy(this),
+        )
+        val today = YumaoDb.todayKey(now)
+        val db = YumaoDb.get(this)
+        val lastProgress = YumaoPrefs.lastProductiveProgressWallMs(this)
+        val minSinceProgress = if (lastProgress > 0L) ((now - lastProgress) / 60_000L).toInt() else 999
+        val lastNudge = YumaoPrefs.lastProactiveRhythmWallMs(this)
+        val minSinceNudge = if (lastNudge > 0L) ((now - lastNudge) / 60_000L).toInt() else 999
+        val dueFsrs = runCatching {
+            val all = db.listAllFsrsAssets(40)
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UnifiedFsrsMemoryEngine.pickDueAssets(
+                all,
+                now,
+                io.github.ccch1mneyyy.dsh_app.fish.anchor.core.FsrsOutlet.SANCTUARY_RECALL,
+                10,
+            ).size
+        }.getOrDefault(0)
+        val verifiedSlots = runCatching { db.countTodayVerificationUnits().first }.getOrDefault(0)
+
+        val decision = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveRhythmEngine.evaluate(
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveRhythmInput(
+                hourOfDay = hour,
+                minuteOfHour = minute,
+                curfewStage = curfewStage,
+                proactiveEnabled = YumaoPrefs.proactiveRhythmEnabled(this),
+                activeFocusRunning = YumaoPrefs.microBlockEndWallMs(this) > now,
+                activeBreakRunning = YumaoPrefs.tempUnfreezeUntilWallMs(this) > now,
+                screenOffDurationMin = screenOffMin,
+                minutesSinceLastProgress = minSinceProgress,
+                minutesSinceLastNudge = minSinceNudge,
+                nudgesTodayCount = YumaoPrefs.todayProactiveRhythmCount(this, today),
+                dueFsrsCount = dueFsrs,
+                todayVerifiedSlots = verifiedSlots,
+                isUnlockEvent = isUnlockEvent,
+            ),
+        )
+        if (decision.kind == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveNudgeKind.NONE) return
+        YumaoPrefs.incrementTodayProactiveRhythmCount(this, today, now)
+
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val interactive = pm?.isInteractive ?: true
+        main.post {
+            if (interactive && WindowOverlayGuard.canRenderOverlay(this@AnchorGuardianService) && !AnchorA11yService.ownUiResumed) {
+                WindowOverlayGuard.showProactiveRhythmOverlay(
+                    context = this@AnchorGuardianService,
+                    title = decision.title,
+                    subtitle = decision.subtitle,
+                    primaryLabel = decision.primaryActionLabel,
+                    secondaryLabel = decision.secondaryActionLabel,
+                    targetQuizCount = decision.targetQuizCount,
+                    isSliceClosure = false,
+                )
+            } else {
+                RefreezeAlarmReceiver.triggerGentleChimeAndVibrate(this@AnchorGuardianService)
+                val sprintIntent = Intent(this@AnchorGuardianService, io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.QuizGateActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    putExtra(io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.QuizGateActivity.EXTRA_VERIFY_SPRINT, true)
+                    putExtra(io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.QuizGateActivity.EXTRA_TARGET_COUNT, decision.targetQuizCount)
+                    putExtra(io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.QuizGateActivity.EXTRA_SPRINT_ANCHOR, YumaoPrefs.pinnedFocusAnchor12(this@AnchorGuardianService))
+                }
+                val pi = PendingIntent.getActivity(
+                    this@AnchorGuardianService,
+                    7341,
+                    sprintIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                )
+                val nm = getSystemService(NotificationManager::class.java)
+                val nb = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    Notification.Builder(this@AnchorGuardianService, CHANNEL_ID)
+                } else {
+                    @Suppress("DEPRECATION")
+                    Notification.Builder(this@AnchorGuardianService)
+                }
+                nm?.notify(
+                    7341,
+                    nb.setSmallIcon(R.drawable.ic_stat_live)
+                        .setContentTitle(decision.title)
+                        .setContentText(decision.subtitle)
+                        .setAutoCancel(true)
+                        .setContentIntent(pi)
+                        .build(),
+                )
             }
         }
     }

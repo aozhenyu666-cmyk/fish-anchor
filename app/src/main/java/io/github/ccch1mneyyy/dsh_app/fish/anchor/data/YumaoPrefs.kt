@@ -2276,4 +2276,35 @@ object YumaoPrefs {
         )
         prefs(context).edit().putString("v24_skill_mastery_json", encoded).apply()
     }
+
+    // ==================== V25.0 Proactive Rhythm Tracker ====================
+
+    fun proactiveRhythmEnabled(context: Context): Boolean =
+        prefs(context).getBoolean("v25_proactive_rhythm_enabled", true)
+
+    fun setProactiveRhythmEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean("v25_proactive_rhythm_enabled", enabled).apply()
+    }
+
+    fun lastProactiveRhythmWallMs(context: Context): Long =
+        prefs(context).getLong("v25_last_proactive_rhythm_ms", 0L)
+
+    fun setLastProactiveRhythmWallMs(context: Context, wallMs: Long) {
+        prefs(context).edit().putLong("v25_last_proactive_rhythm_ms", wallMs).apply()
+    }
+
+    fun todayProactiveRhythmCount(context: Context, dayKey: String = YumaoDb.todayKey()): Int {
+        val p = prefs(context)
+        return if (p.getString("v25_proactive_day", "") == dayKey) p.getInt("v25_proactive_cnt", 0) else 0
+    }
+
+    fun incrementTodayProactiveRhythmCount(context: Context, dayKey: String = YumaoDb.todayKey(), nowMs: Long = System.currentTimeMillis()): Int {
+        val next = todayProactiveRhythmCount(context, dayKey) + 1
+        prefs(context).edit()
+            .putString("v25_proactive_day", dayKey)
+            .putInt("v25_proactive_cnt", next)
+            .putLong("v25_last_proactive_rhythm_ms", nowMs)
+            .apply()
+        return next
+    }
 }

@@ -110,6 +110,8 @@ class VerificationSubmitActivity : Activity() {
     private var backpressureStartWallMs: Long = System.currentTimeMillis()
     private var backpressureDebtTicksDeducted: Int = 0
     private var lastSpokenBackpressureStage: Int = 0
+    private var lastStage2TimerRender: String = ""
+    private var lastBackpressureBannerRender: String = ""
     private var voiceTargetIsStage2: Boolean = false
     private val bgExec = Executors.newSingleThreadExecutor { r ->
         Thread(r, "YumaoVerifyBg").apply { isDaemon = true }
@@ -151,19 +153,23 @@ class VerificationSubmitActivity : Activity() {
             if (currentVerifyStage == VerifyStage.STAGE2_ADVERSARIAL_PROBE || currentVerifyStage == VerifyStage.FRESH_VARIANT_RETEST) {
                 stage2ElapsedSec = ((now - stage2StartWallMs) / 1000L).toInt().coerceAtLeast(0)
                 val minThink = (currentProbe?.minThinkSec ?: ProofOfThoughtVerifierEngine.MIN_STAGE2_THINK_SEC)
-                if (::stage2TimerTv.isInitialized) {
-                    stage2TimerTv.text = if (stage2ElapsedSec < minThink) {
-                        "正计时 ${stage2ElapsedSec}s / 须先沉思满 ${minThink}s 才可提交"
-                    } else {
-                        "正计时 ${stage2ElapsedSec}s · 已满 ${minThink}s 可交卷（物理禁粘贴）"
-                    }
-                    stage2TimerTv.setTextColor(if (stage2ElapsedSec < minThink) ClaudeTheme.warnAmber() else ClaudeTheme.signalAccent())
+                val nextTimerText = if (stage2ElapsedSec < minThink) {
+                    "正计时 ${stage2ElapsedSec}s / 须先沉思满 ${minThink}s 才可提交"
+                } else {
+                    "正计时 ${stage2ElapsedSec}s · 已满 ${minThink}s 可交卷（物理禁粘贴）"
                 }
-                if (::stage2SubmitBtn.isInitialized) {
-                    stage2SubmitBtn.text = if (stage2ElapsedSec < minThink) {
-                        "沉思推演中 (${minThink - stage2ElapsedSec}s)…"
-                    } else {
-                        "提交 Stage 2 反考证明"
+                if (nextTimerText != lastStage2TimerRender) {
+                    lastStage2TimerRender = nextTimerText
+                    if (::stage2TimerTv.isInitialized) {
+                        stage2TimerTv.text = nextTimerText
+                        stage2TimerTv.setTextColor(if (stage2ElapsedSec < minThink) ClaudeTheme.warnAmber() else ClaudeTheme.signalAccent())
+                    }
+                    if (::stage2SubmitBtn.isInitialized) {
+                        stage2SubmitBtn.text = if (stage2ElapsedSec < minThink) {
+                            "沉思推演中 (${minThink - stage2ElapsedSec}s)…"
+                        } else {
+                            "提交 Stage 2 反考证明"
+                        }
                     }
                 }
             }
@@ -182,8 +188,11 @@ class VerificationSubmitActivity : Activity() {
                 YumaoVoiceSpeaker.triggerAlertFeedback(this@VerificationSubmitActivity, longArrayOf(0L, 180L, 90L, 180L), toneLevel = 2)
             }
             if (::backpressureBannerTv.isInitialized && stallSec >= ActiveBackpressureEngine.STAGE1_ZERO_TYPING_SEC) {
-                backpressureBannerTv.visibility = View.VISIBLE
-                backpressureBannerTv.text = bp.statusBanner
+                if (lastBackpressureBannerRender != bp.statusBanner) {
+                    lastBackpressureBannerRender = bp.statusBanner
+                    backpressureBannerTv.visibility = View.VISIBLE
+                    backpressureBannerTv.text = bp.statusBanner
+                }
             }
             if (::backpressureBinaryRow.isInitialized && bp.collapseTypingToBinaryVoice) {
                 backpressureBinaryRow.visibility = View.VISIBLE
@@ -345,6 +354,26 @@ class VerificationSubmitActivity : Activity() {
                 },
             )
         }
+
+        // V25.0 Zero-Lag Pre-Completion Sprint Shortcut (top of card)
+        card.addView(
+            ClaudeTheme.makeTerracottaButton(this, "⚡ 极简快通：连刷 6 题秒过硬验收（0 卡顿 · 可多刷）").apply {
+                setOnClickListener {
+                    AnchorA11yService.armOwnTransitionGrace(2_200L)
+                    startActivityForResult(
+                        Intent(this@VerificationSubmitActivity, QuizGateActivity::class.java).apply {
+                            putExtra(QuizGateActivity.EXTRA_VERIFY_SPRINT, true)
+                            putExtra(QuizGateActivity.EXTRA_TARGET_COUNT, io.github.ccch1mneyyy.dsh_app.fish.anchor.core.QuizSprintVerificationEngine.DEFAULT_VERIFY_TARGET)
+                            putExtra(QuizGateActivity.EXTRA_SPRINT_ANCHOR, activeSliceProofSpec.take(36))
+                        },
+                        REQ_QUIZ_SPRINT_VERIFY,
+                    )
+                }
+            },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(10)
+            },
+        )
 
         // Unified Sharp Task Target + 3 Anti-Bluff Hard Gates (eliminates redundant wordy boxes)
         val tplBox = LinearLayout(this).apply {
@@ -797,12 +826,38 @@ class VerificationSubmitActivity : Activity() {
             minLines = 3
         }
         stage2Box.addView(stage2Et, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) })
+        val s2StarterRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        listOf("因为条件变化，导致", "如果反推前提，", "错因卡在没看清").forEachIndexed { idx, starter ->
+            s2StarterRow.addView(
+                ClaudeTheme.makeGhostChip(this, false, starter.take(6)) {
+                    val cur = stage2Et.text.toString()
+                    stage2Et.setText(if (cur.isBlank()) starter else "$cur $starter")
+                    stage2Et.setSelection(stage2Et.text.length)
+                    backpressureStartWallMs = System.currentTimeMillis()
+                },
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (idx < 2) marginEnd = dp(4)
+                },
+            )
+        }
+        stage2Box.addView(
+            s2StarterRow,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(6)
+            },
+        )
         val s2BtnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         s2BtnRow.addView(
             ClaudeTheme.makeGhostChip(this, false, "🎤 语音回答") {
                 launchSpeechDictation(forStage2 = true)
             },
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(8) },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) },
+        )
+        s2BtnRow.addView(
+            ClaudeTheme.makeGhostChip(this, false, "⚡ 本机秒审") {
+                submitStage2LocalInstant()
+            },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) },
         )
         stage2SubmitBtn = ClaudeTheme.makeTerracottaButton(this, "提交 Stage 2 反考证明").apply {
             setOnClickListener { submitStage2Probe() }
@@ -1140,6 +1195,11 @@ class VerificationSubmitActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_QUIZ_SPRINT_VERIFY && resultCode == RESULT_OK) {
+            setResult(RESULT_OK)
+            finish()
+            return
+        }
         if (resultCode != RESULT_OK) return
         if (requestCode == REQ_SPEECH_INPUT) {
             val spoken = data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim().orEmpty()
@@ -1279,23 +1339,18 @@ class VerificationSubmitActivity : Activity() {
 
     private fun submitOneBox() {
         if (submittingAsync) return
-        val db = YumaoDb.get(this)
         val now = System.currentTimeMillis()
         backpressureStartWallMs = now
-        val starNodes = db.listStarNodes().filter { it.ringLayer >= 1 }
-        val reqStar = intent?.getStringExtra(EXTRA_TARGET_STAR_ID).orEmpty().trim()
-        val prefStar = YumaoPrefs.activeFocusSliceStarNodeId(this)
-        selectedStarId = reqStar.ifBlank { prefStar }
-            .takeIf { id -> starNodes.any { it.id == id } }
-            ?: starNodes.firstOrNull()?.id.orEmpty()
         val bodyClean = bodyEt.text.toString().trim()
+        val auditAnswerSnapshot = auditEt.text.toString()
+        val pastedAny = bodyEt.pastedSuspected || auditEt.pastedSuspected
         val geminiReceipt = geminiVerifiedReceipt
         val hasPic = pickedSha256.isNotEmpty()
         val strictModeNow = YumaoPrefs.sanctuaryMode(this) == SanctuaryEnforcementMode.STRICT_PORTAL
         val prevFails = YumaoPrefs.consecutiveVerifyFailCount(this)
         if (strictModeNow && prevFails >= 2 && !hasPic && geminiReceipt?.valid != true) {
             val verdict = StrictEnforcementEngine.evaluateVerifyFailure(prevFails + 1, strictModeNow)
-            applyStrictFailureVerdict(verdict, "连续失败已锁纯文字通道：请点上方「页内直拍书桌」或核销 @BrainOS 严审回执。")
+            applyStrictFailureVerdict(verdict, "连续失败已锁纯文字通道：请点上方「页内直拍书桌」「极简快通连刷6题」或核销 @BrainOS 严审回执。")
             return
         }
         if (dsRejectCount > 0 && geminiReceipt == null) {
@@ -1303,70 +1358,110 @@ class VerificationSubmitActivity : Activity() {
                 val nextFails = prevFails + 1
                 YumaoPrefs.setConsecutiveVerifyFailCount(this, nextFails)
                 val verdict = StrictEnforcementEngine.evaluateVerifyFailure(nextFails, strictModeNow)
-                applyStrictFailureVerdict(verdict, "禁止原样连点白嫖：请补充具体数字/公式/错因（新增 ≥6 字不同字符），或改交图/Gemini 严审。")
+                applyStrictFailureVerdict(verdict, "禁止原样连点白嫖：请补充具体数字/公式/错因（新增 ≥6 字不同字符），或改交图/刷 6 题快通。")
                 return
             }
         }
-        val activeCh = YumaoPrefs.activeChallengeState(this)
-        val recentNotes = db.listVerificationUnits(1, 8).map { it.noteText }
-        val oneBoxInput = OneBoxVerificationInput(
-            bodyText = bodyClean,
-            category = selectedCategory,
-            hasScreenshot = hasPic,
-            screenshotSha256 = pickedSha256,
-            screenshotAHash = pickedAHash,
-            screenshotModifiedWallMs = pickedModifiedWallMs,
-            recentSha256s = db.listRecentScreenshotHashes(limit = 20),
-            recentAHashes = db.listRecentVerificationAHashes(limit = 12),
-            lastVerifyWallMs = db.lastVerificationWallMs(),
-            consecutiveTextOnlyCount = YumaoPrefs.consecutiveTextOnlyVerifyCount(this),
-            rollSeed = promptSeed,
-            randomAuditAnswer = auditEt.text.toString(),
-            nowWallMs = now,
-            recent10mEntertainmentMin = (activeCh?.unauthorizedSec ?: 0) / 60,
-            recentBodyTexts = recentNotes,
-            challengeTainted = (activeCh?.status == ChallengeCodeStatus.TAINTED),
-            challengeOffenderPkg = activeCh?.taintOffenderPkg.orEmpty(),
-            visualQualityPassed = pickedVisualQuality?.usable ?: true,
-            visualRejectReason = pickedVisualQuality?.rejectReason.orEmpty(),
-            firstSlotIcebreaker = (verifiedTodayCount == 0),
-            geminiReceiptVerified = (geminiReceipt?.valid == true),
-        )
+        submittingAsync = true
+        feedbackTv.visibility = View.VISIBLE
+        feedbackTv.setTextColor(ClaudeTheme.inkBody(false))
+        feedbackTv.text = "正在校验指纹与入场条件…"
+        val app = applicationContext ?: this
+        val reqStar = intent?.getStringExtra(EXTRA_TARGET_STAR_ID).orEmpty().trim()
+        val prefStar = YumaoPrefs.activeFocusSliceStarNodeId(this)
 
-        if (geminiReceipt != null && geminiReceipt.valid) {
-            val res = HardVerificationEngine.validateOneBox(oneBoxInput)
-            if (!res.passed) {
-                val nextFails = prevFails + 1
-                YumaoPrefs.setConsecutiveVerifyFailCount(this, nextFails)
-                applyStrictFailureVerdict(StrictEnforcementEngine.evaluateVerifyFailure(nextFails, strictModeNow), res.reason)
-                return
+        bgExec.execute {
+            val db = YumaoDb.get(app)
+            val starNodes = db.listStarNodes().filter { it.ringLayer >= 1 }
+            val resolvedStarId = reqStar.ifBlank { prefStar }
+                .takeIf { id -> starNodes.any { it.id == id } }
+                ?: starNodes.firstOrNull()?.id.orEmpty()
+            val activeCh = YumaoPrefs.activeChallengeState(app)
+            val recentNotes = db.listVerificationUnits(1, 8).map { it.noteText }
+            val oneBoxInput = OneBoxVerificationInput(
+                bodyText = bodyClean,
+                category = selectedCategory,
+                hasScreenshot = hasPic,
+                screenshotSha256 = pickedSha256,
+                screenshotAHash = pickedAHash,
+                screenshotModifiedWallMs = pickedModifiedWallMs,
+                recentSha256s = db.listRecentScreenshotHashes(limit = 20),
+                recentAHashes = db.listRecentVerificationAHashes(limit = 12),
+                lastVerifyWallMs = db.lastVerificationWallMs(),
+                consecutiveTextOnlyCount = YumaoPrefs.consecutiveTextOnlyVerifyCount(app),
+                rollSeed = promptSeed,
+                randomAuditAnswer = auditAnswerSnapshot,
+                nowWallMs = now,
+                recent10mEntertainmentMin = (activeCh?.unauthorizedSec ?: 0) / 60,
+                recentBodyTexts = recentNotes,
+                challengeTainted = (activeCh?.status == ChallengeCodeStatus.TAINTED),
+                challengeOffenderPkg = activeCh?.taintOffenderPkg.orEmpty(),
+                visualQualityPassed = pickedVisualQuality?.usable ?: true,
+                visualRejectReason = pickedVisualQuality?.rejectReason.orEmpty(),
+                firstSlotIcebreaker = (verifiedTodayCount == 0),
+                geminiReceiptVerified = (geminiReceipt?.valid == true),
+            )
+            val geminiRes = if (geminiReceipt != null && geminiReceipt.valid) {
+                HardVerificationEngine.validateOneBox(oneBoxInput)
+            } else null
+            val stage1 = if (geminiRes == null) {
+                ProofOfThoughtVerifierEngine.validateStage1Entry(
+                    io.github.ccch1mneyyy.dsh_app.fish.anchor.core.Stage1EntryInput(
+                        oneBoxInput = oneBoxInput,
+                        sliceProofSpec = activeSliceProofSpec,
+                        pastedSuspected = pastedAny,
+                        expectedHandwrittenNonce = currentHandwrittenNonce,
+                    ),
+                )
+            } else null
+
+            mainHandler.post {
+                submittingAsync = false
+                if (isDestroyed || isFinishing) return@post
+                selectedStarId = resolvedStarId
+                if (geminiRes != null && geminiReceipt != null) {
+                    if (!geminiRes.passed) {
+                        val nextFails = prevFails + 1
+                        YumaoPrefs.setConsecutiveVerifyFailCount(this@VerificationSubmitActivity, nextFails)
+                        applyStrictFailureVerdict(StrictEnforcementEngine.evaluateVerifyFailure(nextFails, strictModeNow), geminiRes.reason)
+                        return@post
+                    }
+                    val nextNote = if (geminiReceipt.nextAnchor12.isNotBlank()) " · 下一棒=${geminiReceipt.nextAnchor12}" else ""
+                    commitVerifiedUnit(geminiRes, hasPic, bodyClean, now, " · Gemini严审(${geminiReceipt.score}分)$nextNote")
+                    return@post
+                }
+                if (stage1 != null && !stage1.proceedToStage2) {
+                    bodyEt.resetPasteFlag()
+                    auditEt.resetPasteFlag()
+                    val nextFails = YumaoPrefs.consecutiveVerifyFailCount(this@VerificationSubmitActivity) + 1
+                    YumaoPrefs.setConsecutiveVerifyFailCount(this@VerificationSubmitActivity, nextFails)
+                    val verdict = StrictEnforcementEngine.evaluateVerifyFailure(nextFails, strictModeNow)
+                    applyStrictFailureVerdict(verdict, stage1.rejectReason)
+                    return@post
+                }
+                lastSubmittedBodyClean = bodyClean
+                usedScaffoldInSession = false
+                enterStage2Probe(bodyClean, isFreshVariant = false)
             }
-            val nextNote = if (geminiReceipt.nextAnchor12.isNotBlank()) " · 下一棒=${geminiReceipt.nextAnchor12}" else ""
-            commitVerifiedUnit(res, hasPic, bodyClean, now, " · Gemini严审(${geminiReceipt.score}分)$nextNote")
-            return
         }
+    }
 
-        val stage1 = ProofOfThoughtVerifierEngine.validateStage1Entry(
-            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.Stage1EntryInput(
-                oneBoxInput = oneBoxInput,
-                sliceProofSpec = activeSliceProofSpec,
-                pastedSuspected = bodyEt.pastedSuspected || auditEt.pastedSuspected,
-                expectedHandwrittenNonce = currentHandwrittenNonce,
-            ),
+    private fun submitStage2LocalInstant() {
+        val probe = currentProbe ?: return
+        if (submittingAsync) return
+        val answer = stage2Et.text.toString().trim()
+        val elapsed = ((System.currentTimeMillis() - stage2StartWallMs) / 1000L).toInt().coerceAtLeast(stage2ElapsedSec)
+        val pasted = stage2Et.pastedSuspected
+        val strictModeNow = YumaoPrefs.sanctuaryMode(this) == SanctuaryEnforcementMode.STRICT_PORTAL
+        val verdict = ProofOfThoughtVerifierEngine.evaluateStage2ProbeAnswer(
+            probe = probe,
+            userAnswer = answer,
+            elapsedSec = elapsed,
+            pastedSuspected = pasted,
+            usedScaffoldPreviously = usedScaffoldInSession,
+            strictMode = strictModeNow,
         )
-        if (!stage1.proceedToStage2) {
-            bodyEt.resetPasteFlag()
-            auditEt.resetPasteFlag()
-            val nextFails = YumaoPrefs.consecutiveVerifyFailCount(this) + 1
-            YumaoPrefs.setConsecutiveVerifyFailCount(this, nextFails)
-            val verdict = StrictEnforcementEngine.evaluateVerifyFailure(nextFails, strictModeNow)
-            applyStrictFailureVerdict(verdict, stage1.rejectReason)
-            return
-        }
-
-        lastSubmittedBodyClean = bodyClean
-        usedScaffoldInSession = false
-        enterStage2Probe(bodyClean, isFreshVariant = false)
+        handleStage2VerdictOnUi(probe, verdict, elapsed, System.currentTimeMillis())
     }
 
     private fun enterStage2Probe(bodyClean: String, isFreshVariant: Boolean) {
@@ -1427,28 +1522,41 @@ class VerificationSubmitActivity : Activity() {
             mainHandler.post {
                 submittingAsync = false
                 if (isDestroyed || isFinishing) return@post
-                stage2Et.resetPasteFlag()
-                val now = System.currentTimeMillis()
-                val db = YumaoDb.get(this)
-                val today = YumaoDb.todayKey(now)
-                when (verdict.category) {
-                    GymAttemptCategory.INDEPENDENT_PASS -> {
-                        val ruleText = verdict.extractedIfThenRule.ifBlank { "IF 验收反考 -> THEN 先圈死边界前提" }
-                        val newAsset = FsrsCognitiveAsset(
-                            id = "fsrs_v23_${now}",
-                            kind = MemoryAssetKind.VERIFY_WEAKNESS,
-                            topic = probe.sourceTopic.ifBlank { activeSliceProofSpec.take(16) },
-                            promptStem = probe.question.take(180),
-                            variantQuestion = probe.question.take(180),
-                            expectedAnswer = probe.expectedAnchors.take(3).joinToString(","),
-                            ifThenRule = ruleText,
-                            stabilityHours = 48.0,
-                            difficulty = 4.8,
-                            reps = 1,
-                            lapses = 0,
-                            nextDueWallMs = now + 48 * UnifiedFsrsMemoryEngine.HOUR_MS,
-                            createdAtWallMs = now,
-                        )
+                handleStage2VerdictOnUi(probe, verdict, elapsed, System.currentTimeMillis())
+            }
+        }
+    }
+
+    private fun handleStage2VerdictOnUi(
+        probe: AdversarialProbe,
+        verdict: io.github.ccch1mneyyy.dsh_app.fish.anchor.core.Stage2Verdict,
+        elapsed: Int,
+        now: Long,
+    ) {
+        stage2Et.resetPasteFlag()
+        val db = YumaoDb.get(this)
+        val today = YumaoDb.todayKey(now)
+        val strictModeNow = YumaoPrefs.sanctuaryMode(this) == SanctuaryEnforcementMode.STRICT_PORTAL
+        when (verdict.category) {
+            GymAttemptCategory.INDEPENDENT_PASS -> {
+                val ruleText = verdict.extractedIfThenRule.ifBlank { "IF 验收反考 -> THEN 先圈死边界前提" }
+                val newAsset = FsrsCognitiveAsset(
+                    id = "fsrs_v23_${now}",
+                    kind = MemoryAssetKind.VERIFY_WEAKNESS,
+                    topic = probe.sourceTopic.ifBlank { activeSliceProofSpec.take(16) },
+                    promptStem = probe.question.take(180),
+                    variantQuestion = probe.question.take(180),
+                    expectedAnswer = probe.expectedAnchors.take(3).joinToString(","),
+                    ifThenRule = ruleText,
+                    stabilityHours = 48.0,
+                    difficulty = 4.8,
+                    reps = 1,
+                    lapses = 0,
+                    nextDueWallMs = now + 48 * UnifiedFsrsMemoryEngine.HOUR_MS,
+                    createdAtWallMs = now,
+                )
+                bgExec.execute {
+                    runCatching {
                         db.upsertFsrsAsset(newAsset)
                         db.logThinkingSession(
                             dayKey = today,
@@ -1459,39 +1567,42 @@ class VerificationSubmitActivity : Activity() {
                             scaffoldUsed = usedScaffoldInSession,
                             independentPass = true,
                         )
-                        val fakeOneBox = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.OneBoxVerificationResult(
-                            passed = true,
-                            needsRandomAudit = false,
-                            auditPrompt = "",
-                            bonusBankMin = verdict.bonusBankMin,
-                            reason = verdict.feedback,
-                        )
-                        commitVerifiedUnit(
-                            fakeOneBox,
-                            pickedSha256.isNotEmpty(),
-                            lastSubmittedBodyClean.ifBlank { bodyEt.text.toString().trim() },
-                            now,
-                            " · Stage2通关(+${verdict.bonusBankMin}m)",
-                        )
                     }
-                    GymAttemptCategory.GENUINE_MISCONCEPTION -> {
-                        // Split teaching & grading: 0 bank, open inline scaffold recovery, save misconception to FSRS
-                        val ruleText = verdict.extractedIfThenRule.ifBlank { "IF ${probe.sourceTopic} 卡住 -> THEN ${probe.scaffoldHint.take(50)}" }
-                        val missAsset = FsrsCognitiveAsset(
-                            id = "fsrs_miss_${now}",
-                            kind = MemoryAssetKind.VERIFY_WEAKNESS,
-                            topic = probe.sourceTopic.ifBlank { activeSliceProofSpec.take(16) },
-                            promptStem = probe.question.take(180),
-                            variantQuestion = probe.question.take(180),
-                            expectedAnswer = probe.expectedAnchors.take(3).joinToString(","),
-                            ifThenRule = ruleText,
-                            stabilityHours = 2.0,
-                            difficulty = 6.2,
-                            reps = 0,
-                            lapses = 1,
-                            nextDueWallMs = now + 2 * UnifiedFsrsMemoryEngine.HOUR_MS,
-                            createdAtWallMs = now,
-                        )
+                }
+                val fakeOneBox = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.OneBoxVerificationResult(
+                    passed = true,
+                    needsRandomAudit = false,
+                    auditPrompt = "",
+                    bonusBankMin = verdict.bonusBankMin,
+                    reason = verdict.feedback,
+                )
+                commitVerifiedUnit(
+                    fakeOneBox,
+                    pickedSha256.isNotEmpty(),
+                    lastSubmittedBodyClean.ifBlank { bodyEt.text.toString().trim() },
+                    now,
+                    " · Stage2通关(+${verdict.bonusBankMin}m)",
+                )
+            }
+            GymAttemptCategory.GENUINE_MISCONCEPTION -> {
+                val ruleText = verdict.extractedIfThenRule.ifBlank { "IF ${probe.sourceTopic} 卡住 -> THEN ${probe.scaffoldHint.take(50)}" }
+                val missAsset = FsrsCognitiveAsset(
+                    id = "fsrs_miss_${now}",
+                    kind = MemoryAssetKind.VERIFY_WEAKNESS,
+                    topic = probe.sourceTopic.ifBlank { activeSliceProofSpec.take(16) },
+                    promptStem = probe.question.take(180),
+                    variantQuestion = probe.question.take(180),
+                    expectedAnswer = probe.expectedAnchors.take(3).joinToString(","),
+                    ifThenRule = ruleText,
+                    stabilityHours = 2.0,
+                    difficulty = 6.2,
+                    reps = 0,
+                    lapses = 1,
+                    nextDueWallMs = now + 2 * UnifiedFsrsMemoryEngine.HOUR_MS,
+                    createdAtWallMs = now,
+                )
+                bgExec.execute {
+                    runCatching {
                         db.upsertFsrsAsset(missAsset)
                         db.logThinkingSession(
                             dayKey = today,
@@ -1502,29 +1613,29 @@ class VerificationSubmitActivity : Activity() {
                             scaffoldUsed = true,
                             independentPass = false,
                         )
-                        currentVerifyStage = VerifyStage.SCAFFOLD_RECOVERY
-                        scaffoldBox.visibility = View.VISIBLE
-                        scaffoldHintTv.text = "【脚手架拆步补课 · 0 存款不扣款】\n${verdict.feedback}\n提示：${probe.scaffoldHint}\n已存 FSRS：${ruleText}"
-                        scaffoldChoicesCol.removeAllViews()
-                        probe.scaffoldChoices.forEachIndexed { idx, ch ->
-                            val btn = ClaudeTheme.makeGhostChip(this, false, "${idx + 1}. $ch") {
-                                if (idx == probe.scaffoldCorrectIndex) {
-                                    Toast.makeText(this, "✓ 脚手架拆步选对！请点下方按钮独立过 1 道新变式", Toast.LENGTH_SHORT).show()
-                                } else {
-                                    Toast.makeText(this, "再看一眼提示：${probe.scaffoldHint}", Toast.LENGTH_LONG).show()
-                                }
-                            }
-                            scaffoldChoicesCol.addView(btn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = ClaudeTheme.dp(this@VerificationSubmitActivity, 4) })
-                        }
-                        feedbackTv.visibility = View.GONE
-                    }
-                    GymAttemptCategory.BLUFF_OR_RUSH -> {
-                        val nextFails = YumaoPrefs.consecutiveVerifyFailCount(this) + 1
-                        YumaoPrefs.setConsecutiveVerifyFailCount(this, nextFails)
-                        val sv = StrictEnforcementEngine.evaluateVerifyFailure(nextFails, strictModeNow)
-                        applyStrictFailureVerdict(sv, verdict.feedback)
                     }
                 }
+                currentVerifyStage = VerifyStage.SCAFFOLD_RECOVERY
+                scaffoldBox.visibility = View.VISIBLE
+                scaffoldHintTv.text = "【脚手架拆步补课 · 0 存款不扣款】\n${verdict.feedback}\n提示：${probe.scaffoldHint}\n已存 FSRS：${ruleText}"
+                scaffoldChoicesCol.removeAllViews()
+                probe.scaffoldChoices.forEachIndexed { idx, ch ->
+                    val btn = ClaudeTheme.makeGhostChip(this, false, "${idx + 1}. $ch") {
+                        if (idx == probe.scaffoldCorrectIndex) {
+                            Toast.makeText(this, "✓ 脚手架拆步选对！请点下方按钮独立过 1 道新变式", Toast.LENGTH_SHORT).show()
+                        } else {
+                            Toast.makeText(this, "再看一眼提示：${probe.scaffoldHint}", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                    scaffoldChoicesCol.addView(btn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = ClaudeTheme.dp(this@VerificationSubmitActivity, 4) })
+                }
+                feedbackTv.visibility = View.GONE
+            }
+            GymAttemptCategory.BLUFF_OR_RUSH -> {
+                val nextFails = YumaoPrefs.consecutiveVerifyFailCount(this) + 1
+                YumaoPrefs.setConsecutiveVerifyFailCount(this, nextFails)
+                val sv = StrictEnforcementEngine.evaluateVerifyFailure(nextFails, strictModeNow)
+                applyStrictFailureVerdict(sv, verdict.feedback)
             }
         }
     }
@@ -1543,55 +1654,23 @@ class VerificationSubmitActivity : Activity() {
         now: Long,
         dsTag: String,
     ) {
-        val db = YumaoDb.get(this)
+        val app = applicationContext ?: this
         val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai")).apply { timeInMillis = now }
         val period = if (cal.get(Calendar.HOUR_OF_DAY) < 14) "am" else "pm"
         val auditClean = auditEt.text.toString().trim()
-
-        db.recordVerificationUnit(
-            period = period,
-            noteText = bodyClean,
-            screenshotUri = pickedUri?.toString().orEmpty(),
-            screenshotHash = pickedSha256,
-            unitMinutes = 10,
-            bankAwardMin = res.bonusBankMin,
-            nowWallMs = now,
-        )
-        db.insertLifeLedgerEntry(
-            entryType = LedgerEntryType.VERIFY_10M,
-            category = selectedCategory,
-            title = bodyClean.take(44),
-            doneSlot = bodyClean,
-            thoughtSlot = auditClean,
-            nextSlot = "",
-            screenshotUri = pickedUri?.toString().orEmpty(),
-            screenshotAHash = pickedAHash,
-            durationMin = 10,
-            nowWallMs = now,
-        )
-        db.incrementStarNodeOnVerification(nodeId = selectedStarId, addLiveMin = 10)
-        YumaoPrefs.advanceActiveHorizonSlots(this, deltaSlots = 1, newBreakpoint10s = bodyClean.take(48))
+        val picUriStr = pickedUri?.toString().orEmpty()
+        val picShaSnap = pickedSha256
+        val picAHashSnap = pickedAHash
         val activeSliceId = YumaoPrefs.activeFocusSliceId(this)
-        if (activeSliceId.isNotBlank()) {
-            db.markPlanSliceDone(activeSliceId, true)
-            YumaoPrefs.setActiveFocusSliceId(this, "")
-            YumaoPrefs.setActiveFocusSliceStarNodeId(this, "")
-        } else {
-            val firstOpen = db.listTodaySlices().firstOrNull { it.status == "open" }
-            if (firstOpen != null) {
-                db.markPlanSliceDone(firstOpen.id, true)
-            }
-        }
-        // Stop finished countdown timer cleanly on checkout so it never keeps spinning idle
-        MicroBlockService.stop(this)
-        val nextOpen = db.listTodaySlices().firstOrNull { it.status == "open" }
+        val starIdSnap = selectedStarId
+        val catSnap = selectedCategory
+        val proofSpecSnap = activeSliceProofSpec
         val gemNext = geminiVerifiedReceipt?.nextAnchor12.orEmpty().trim()
-        if (gemNext.isNotEmpty()) {
-            YumaoPrefs.setPinnedFocusAnchor12(this, gemNext.take(12))
-        } else if (nextOpen != null) {
-            YumaoPrefs.setPinnedFocusAnchor12(this, nextOpen.title.take(12))
-        }
-        io.github.ccch1mneyyy.dsh_app.fish.anchor.service.ArbiterRuntimeCache.invalidateAndRefreshAsync(this)
+        val bpText = breakpointEt.text.toString().trim().ifBlank { bodyClean.take(48) }
+
+        // Instant synchronous state closure (zero main-thread blocking!)
+        MicroBlockService.stop(this)
+        YumaoPrefs.advanceActiveHorizonSlots(this, deltaSlots = 1, newBreakpoint10s = bodyClean.take(48))
         YumaoPrefs.recordVerificationVisualType(this, hasScreenshot = hasPic)
         YumaoPrefs.resetConsecutiveLockHits(this)
         YumaoPrefs.setSilentFlipUntilWallMs(this, 0L)
@@ -1606,9 +1685,8 @@ class VerificationSubmitActivity : Activity() {
         YumaoPrefs.setAiUnverifiedStreakSec(this, 0)
         YumaoPrefs.setLastProductiveProgressWallMs(this, now)
         YumaoPrefs.setActiveSliceProofSpec(this, "")
-        val bpText = breakpointEt.text.toString().trim().ifBlank { bodyClean.take(48) }
         val bpSnap = TaskBreakpointSnapshot(
-            taskTitle = activeSliceProofSpec.ifBlank { bodyClean.take(24) },
+            taskTitle = proofSpecSnap.ifBlank { bodyClean.take(24) },
             exactLocation = bodyClean.take(48),
             next10sAction = bpText,
             savedAtWallMs = now,
@@ -1629,23 +1707,67 @@ class VerificationSubmitActivity : Activity() {
                 challengeNote = "｜⚠️ ${chRes.reason}"
             }
         }
-        val newBal = if (actualAward > 0) YumaoPrefs.addBreakBankMinutes(this, actualAward) else YumaoPrefs.breakBankBalanceMin(this)
-        if (actualAward > 0) YumaoPrefs.addTodayEarnedTokenMin(this, YumaoDb.todayKey(now), actualAward)
-        db.logDispatchEvent(
-            channel = "one_box_verify_10m",
-            target = "${selectedCategory.tag} · ${bodyClean.take(24)}",
-            outcome = DispatchOutcome.COMPLETED,
-            durationSec = 600,
-            bankDeltaMin = actualAward,
-            verdictText = "$bodyClean$challengeNote",
-            nowWallMs = now,
-        )
-        LifeLedgerExporter.autoExportTodayAsync(this)
+        val finalAward = actualAward
+        val finalChNote = challengeNote
+        val newBal = if (finalAward > 0) YumaoPrefs.addBreakBankMinutes(this, finalAward) else YumaoPrefs.breakBankBalanceMin(this)
+        if (finalAward > 0) YumaoPrefs.addTodayEarnedTokenMin(this, YumaoDb.todayKey(now), finalAward)
+        if (gemNext.isNotEmpty()) YumaoPrefs.setPinnedFocusAnchor12(this, gemNext.take(12))
+
+        bgExec.execute {
+            runCatching {
+                val db = YumaoDb.get(app)
+                db.recordVerificationUnit(
+                    period = period,
+                    noteText = bodyClean,
+                    screenshotUri = picUriStr,
+                    screenshotHash = picShaSnap,
+                    unitMinutes = 10,
+                    bankAwardMin = res.bonusBankMin,
+                    nowWallMs = now,
+                )
+                db.insertLifeLedgerEntry(
+                    entryType = LedgerEntryType.VERIFY_10M,
+                    category = catSnap,
+                    title = bodyClean.take(44),
+                    doneSlot = bodyClean,
+                    thoughtSlot = auditClean,
+                    nextSlot = "",
+                    screenshotUri = picUriStr,
+                    screenshotAHash = picAHashSnap,
+                    durationMin = 10,
+                    nowWallMs = now,
+                )
+                db.incrementStarNodeOnVerification(nodeId = starIdSnap, addLiveMin = 10)
+                if (activeSliceId.isNotBlank()) {
+                    db.markPlanSliceDone(activeSliceId, true)
+                    YumaoPrefs.setActiveFocusSliceId(app, "")
+                    YumaoPrefs.setActiveFocusSliceStarNodeId(app, "")
+                } else {
+                    val firstOpen = db.listTodaySlices().firstOrNull { it.status == "open" }
+                    if (firstOpen != null) db.markPlanSliceDone(firstOpen.id, true)
+                }
+                val nextOpen = db.listTodaySlices().firstOrNull { it.status == "open" }
+                if (gemNext.isEmpty() && nextOpen != null) {
+                    YumaoPrefs.setPinnedFocusAnchor12(app, nextOpen.title.take(12))
+                }
+                db.logDispatchEvent(
+                    channel = "one_box_verify_10m",
+                    target = "${catSnap.tag} · ${bodyClean.take(24)}",
+                    outcome = DispatchOutcome.COMPLETED,
+                    durationSec = 600,
+                    bankDeltaMin = finalAward,
+                    verdictText = "$bodyClean$finalChNote",
+                    nowWallMs = now,
+                )
+                io.github.ccch1mneyyy.dsh_app.fish.anchor.service.ArbiterRuntimeCache.invalidateAndRefreshAsync(app)
+                LifeLedgerExporter.autoExportTodayAsync(app)
+            }
+        }
         WindowOverlayGuard.showOrUpdateCapsule(this)
 
         feedbackTv.visibility = View.GONE
         MotionKit.animateStampSlam(stampBadge)
-        Toast.makeText(this, "${res.reason}$challengeNote$dsTag（存款余 ${newBal}m）", Toast.LENGTH_LONG).show()
+        Toast.makeText(this, "${res.reason}$finalChNote$dsTag（存款余 ${newBal}m）", Toast.LENGTH_LONG).show()
         setResult(RESULT_OK)
         bodyEt.postDelayed({ if (!isFinishing) finish() }, 550L)
     }
@@ -1683,6 +1805,7 @@ class VerificationSubmitActivity : Activity() {
         private const val REQ_PICK_IMAGE = 8101
         private const val REQ_CAPTURE_CAMERA = 8103
         private const val REQ_SPEECH_INPUT = 8104
+        private const val REQ_QUIZ_SPRINT_VERIFY = 8105
         const val EXTRA_PREFILL_NOTE = "prefill_note"
         const val EXTRA_TARGET_STAR_ID = "target_star_id"
     }

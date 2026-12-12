@@ -226,7 +226,7 @@ class V240CurfewBudgetAntiSelfLockAndSkillsTest {
     fun `warm linen ui tokens keepalive watchdog and static asset invariants hold`() {
         val root = findProjectRoot()
         val gradleText = File(root, "app/build.gradle.kts").readText()
-        assertTrue(gradleText.contains("\"24.0.0-fish-anchor\""))
+        assertTrue(Regex("\"(2[4-9]|[3-9]\\d)\\.\\d+\\.\\d+-fish-anchor\"").containsMatchIn(gradleText))
 
         val manifestText = File(root, "app/src/main/AndroidManifest.xml").readText()
         assertTrue(manifestText.contains("YumaoKeepAliveJobService"))

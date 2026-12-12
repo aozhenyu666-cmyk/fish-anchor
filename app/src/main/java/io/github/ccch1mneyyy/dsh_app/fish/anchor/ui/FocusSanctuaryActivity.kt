@@ -1434,6 +1434,18 @@ class FocusSanctuaryActivity : Activity() {
         }
 
         @JavascriptInterface
+        fun openQuizSprintVerify(targetCount: Int) {
+            notifyUserInteraction()
+            mainHandler.post {
+                QuizGateActivity.launchVerifySprint(
+                    this@FocusSanctuaryActivity,
+                    targetCount = targetCount.coerceIn(3, 30),
+                    anchorTitle = YumaoPrefs.pinnedFocusAnchor12(this@FocusSanctuaryActivity),
+                )
+            }
+        }
+
+        @JavascriptInterface
         fun fireGeminiAudit() {
             val app = applicationContext ?: this@FocusSanctuaryActivity
             mainHandler.post {
