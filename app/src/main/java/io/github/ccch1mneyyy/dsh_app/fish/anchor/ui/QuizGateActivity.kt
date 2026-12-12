@@ -59,6 +59,8 @@ class QuizGateActivity : Activity() {
     private var verifySprintMode = false
     private var sprintAnchor = ""
     private var sprintSettled = false
+    private var activeTopicFilter = ""
+    private var mistakesOnlyFilter = false
     private var passTargetPkg = ""
     private var passTargetLabel = ""
     private var passTargetMinutes = 0
@@ -217,9 +219,59 @@ class QuizGateActivity : Activity() {
         topBar.addView(fontBtn)
         rootCol.addView(topBar)
 
+        if (verifySprintMode) {
+            val filterScroll = android.widget.HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+            }
+            val filterRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, 0, 0, dp(10))
+            }
+            val chipSpecs = listOf(
+                Triple("全部随机", "", false),
+                Triple("资料分析", "资料分析", false),
+                Triple("判断推理", "判断推理", false),
+                Triple("言语理解", "言语理解", false),
+                Triple("数量常识", "数量常识", false),
+                Triple("专刷错题", "", true),
+            )
+            chipSpecs.forEach { (label, topicVal, mistFlag) ->
+                val isSelected = if (mistFlag) mistakesOnlyFilter else (!mistakesOnlyFilter && activeTopicFilter == topicVal)
+                val chip = TextView(this).apply {
+                    text = label
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    typeface = ClaudeTheme.thickTitleTypeface()
+                    setTextColor(if (isSelected) Color.WHITE else Color.parseColor("#1C1917"))
+                    setPadding(dp(11), dp(6), dp(11), dp(6))
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(999).toFloat()
+                        setColor(if (isSelected) Color.parseColor("#254EDB") else Color.parseColor("#EFECE4"))
+                        if (!isSelected) setStroke(dp(1), Color.parseColor("#DDD6C8"))
+                    }
+                    setOnClickListener {
+                        activeTopicFilter = topicVal
+                        mistakesOnlyFilter = mistFlag
+                        renderCurrentState()
+                    }
+                }
+                filterRow.addView(
+                    chip,
+                    LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                        marginEnd = dp(6)
+                    },
+                )
+            }
+            filterScroll.addView(filterRow)
+            rootCol.addView(filterScroll)
+        }
+
         val (shizukuReady, _) = EntertainmentFreezeController.isShizukuReady()
 
-        val q = YumaoDb.get(this).pickNextQuizQuestion(seenIds)
+        val q = YumaoDb.get(this).pickNextQuizQuestion(
+            excludeIds = seenIds,
+            topicFilter = if (verifySprintMode) activeTopicFilter else "",
+            mistakesOnly = if (verifySprintMode) mistakesOnlyFilter else false,
+        )
         currentQ = q
         seenIds.add(q.id)
 
@@ -460,7 +512,7 @@ class QuizGateActivity : Activity() {
         }
 
         val app = applicationContext ?: this
-        bgExec.execute {
+        YumaoDb.persistAsync {
             runCatching {
                 val db = YumaoDb.get(app)
                 val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai")).apply { timeInMillis = now }
@@ -526,7 +578,7 @@ class QuizGateActivity : Activity() {
         }
         val correct = selectedLetter.equals(q.answer.trim().take(1), ignoreCase = true)
         val app = applicationContext ?: this
-        bgExec.execute {
+        YumaoDb.persistAsync {
             runCatching {
                 val db = YumaoDb.get(app)
                 db.recordQuizAttempt(q.id, correct)

@@ -223,6 +223,12 @@ object TailscaleBridgeClient {
                     "phone_study_min" to (todaySum?.studyMin ?: 0),
                     "phone_ent_min" to (todaySum?.entertainmentMin ?: 0),
                     "phone_live_min" to (YumaoPrefs.todayLiveOnlineSec(app) / 60),
+                    "quiz_bank_count" to runCatching { db.quizBankCount() }.getOrDefault(0),
+                    "recent_mistakes" to runCatching {
+                        db.listQuizQuestionsPaged(mistakesOnly = true, limit = 12).first.map {
+                            mapOf("id" to it.id, "topic" to it.topic, "stem" to it.stem.take(90), "wrongCount" to it.wrongCount)
+                        }
+                    }.getOrDefault(emptyList<Any>()),
                 ),
             )
 
@@ -521,7 +527,7 @@ object TailscaleBridgeClient {
             val code = conn.responseCode
             conn.disconnect()
             val ms = (System.currentTimeMillis() - start).toInt().coerceAtLeast(1)
-            (code in 100..499) to ms
+            (code in 200..299) to ms
         }.getOrDefault(false to null)
     }
 

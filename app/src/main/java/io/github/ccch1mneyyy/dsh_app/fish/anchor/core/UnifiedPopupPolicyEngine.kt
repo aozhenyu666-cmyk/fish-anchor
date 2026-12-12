@@ -105,8 +105,13 @@ object UnifiedPopupPolicyEngine {
             )
         }
 
-        // U0.5: Night Hard Curfew (23:30-06:30) — lock down all non-survival apps including browsers & close trial pause
-        if (input.nightCurfewStage == NightCurfewStage.NIGHT_HARD_CURFEW) {
+        // U0.5: Night Hard Curfew (23:30-06:30) — lock down non-survival, non-study, non-pass distractions when sanctuary guard is active
+        if (input.nightCurfewStage == NightCurfewStage.NIGHT_HARD_CURFEW &&
+            input.sanctuaryMode != SanctuaryEnforcementMode.OFF &&
+            !input.activePassValid &&
+            !input.anyActiveBreakPass &&
+            !input.isStudyOrExtraSafe
+        ) {
             if (input.isImePackage || input.isHardCurfewSurvivalEssential) {
                 return UnifiedPolicyDecision(
                     action = UnifiedPolicyAction.ALLOW_CONSTITUTIONAL,
@@ -155,8 +160,8 @@ object UnifiedPopupPolicyEngine {
 
         val hasLegalPass = input.activePassValid || input.anyActiveBreakPass
 
-        // U1.5: AI Continuous Escape Landing Valve / Evening Wind-Down Gemini Cap
-        if (!hasLegalPass && (input.aiLandingValveDue || input.geminiCurfewBlocked)) {
+        // U1.5: AI Continuous Escape Landing Valve / Evening Wind-Down Gemini Cap (ONLY gates Gemini/AI packages!)
+        if (!hasLegalPass && input.isGeminiOrHelper && (input.aiLandingValveDue || input.geminiCurfewBlocked)) {
             return UnifiedPolicyDecision(
                 action = UnifiedPolicyAction.SANCTUARY_AI_LANDING_VALVE,
                 priority = 1,

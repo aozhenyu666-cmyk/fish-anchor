@@ -118,6 +118,17 @@ object ThinkingGymEngine {
     )
 
     fun resolveSkillForDrill(drill: ThinkingDrillItem): CognitiveSkillCode {
+        val tagLower = drill.sourceTag.trim().lowercase()
+        val idLower = drill.id.trim().lowercase()
+        val dimUpper = drill.dimension.trim().uppercase()
+        when {
+            tagLower == "v26_s1" || idLower.startsWith("tg_v26_s1_") || dimUpper.startsWith("S1 ") -> return CognitiveSkillCode.S1_BASE_RATE
+            tagLower == "v26_s2" || idLower.startsWith("tg_v26_s2_") || dimUpper.startsWith("S2 ") -> return CognitiveSkillCode.S2_COSTLY_SIGNAL
+            tagLower == "v26_s3" || idLower.startsWith("tg_v26_s3_") || dimUpper.startsWith("S3 ") -> return CognitiveSkillCode.S3_MIN_PROBE
+            tagLower == "v26_s4" || idLower.startsWith("tg_v26_s4_") || dimUpper.startsWith("S4 ") -> return CognitiveSkillCode.S4_FIRST_PRINCIPLES
+            tagLower == "v26_s5" || idLower.startsWith("tg_v26_s5_") || dimUpper.startsWith("S5 ") -> return CognitiveSkillCode.S5_PREMORTEM_72H
+            tagLower == "v26_s6" || idLower.startsWith("tg_v26_s6_") || dimUpper.startsWith("S6 ") -> return CognitiveSkillCode.S6_SUNK_COST_CUT
+        }
         val text = "${drill.id} ${drill.dimension} ${drill.domain} ${drill.shortMaterial} ${drill.defaultIfThenRule}"
         return when {
             text.contains("基准") || text.contains("反事实") || text.contains("胜率") || text.contains("概率") -> CognitiveSkillCode.S1_BASE_RATE

@@ -227,7 +227,7 @@ class VerificationSubmitActivity : Activity() {
 
         val dp = { v: Int -> ClaudeTheme.dp(this, v) }
         val scroll = ScrollView(this).apply {
-            background = ClaudeTheme.canvasGradientDrawable()
+            setBackgroundColor(Color.parseColor("#F4F1EA"))
             isFillViewport = true
         }
         val root = LinearLayout(this).apply {
@@ -290,7 +290,13 @@ class VerificationSubmitActivity : Activity() {
             )
         }
 
-        val card = ClaudeTheme.makePorcelainCard(this, topAccentColor = ClaudeTheme.signalAccent())
+        val card = ClaudeTheme.makePorcelainCard(this, topAccentColor = ClaudeTheme.signalAccent()).apply {
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#FCFBF8"))
+                cornerRadius = dp(18).toFloat()
+                setStroke(dp(1), Color.parseColor("#E2DCD0"))
+            }
+        }
         val activeChallenge = YumaoPrefs.activeChallengeState(this)
         val challengePillText = when {
             activeChallenge == null -> "待签发挑战码"
@@ -1555,7 +1561,7 @@ class VerificationSubmitActivity : Activity() {
                     nextDueWallMs = now + 48 * UnifiedFsrsMemoryEngine.HOUR_MS,
                     createdAtWallMs = now,
                 )
-                bgExec.execute {
+                YumaoDb.persistAsync {
                     runCatching {
                         db.upsertFsrsAsset(newAsset)
                         db.logThinkingSession(
@@ -1601,7 +1607,7 @@ class VerificationSubmitActivity : Activity() {
                     nextDueWallMs = now + 2 * UnifiedFsrsMemoryEngine.HOUR_MS,
                     createdAtWallMs = now,
                 )
-                bgExec.execute {
+                YumaoDb.persistAsync {
                     runCatching {
                         db.upsertFsrsAsset(missAsset)
                         db.logThinkingSession(
@@ -1713,7 +1719,7 @@ class VerificationSubmitActivity : Activity() {
         if (finalAward > 0) YumaoPrefs.addTodayEarnedTokenMin(this, YumaoDb.todayKey(now), finalAward)
         if (gemNext.isNotEmpty()) YumaoPrefs.setPinnedFocusAnchor12(this, gemNext.take(12))
 
-        bgExec.execute {
+        YumaoDb.persistAsync {
             runCatching {
                 val db = YumaoDb.get(app)
                 db.recordVerificationUnit(

@@ -165,7 +165,8 @@ class MainActivity : Activity() {
             isHorizontalScrollBarEnabled = false
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
-            settings.allowFileAccess = true
+            settings.allowFileAccess = false
+            settings.allowContentAccess = false
             settings.textZoom = 100
             addJavascriptInterface(YumaoJsBridge(), "YumaoBridge")
             webChromeClient = object : WebChromeClient() {
@@ -178,6 +179,11 @@ class MainActivity : Activity() {
                 }
             }
             webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                    val u = request?.url?.toString().orEmpty()
+                    return !u.startsWith("file:///android_asset/")
+                }
+
                 override fun onPageFinished(view: WebView?, url: String?) {
                     webReady = true
                     pushStateToWebView()
@@ -2140,8 +2146,10 @@ class MainActivity : Activity() {
 
         @JavascriptInterface
         fun getSmartImportDraftJson(): String {
-            val clip = (getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
-                ?.primaryClip?.getItemAt(0)?.coerceToText(this@MainActivity)?.toString().orEmpty()
+            val clip = runCatching {
+                (getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
+                    ?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this@MainActivity)?.toString().orEmpty()
+            }.getOrDefault("")
             val harvested = YumaoPrefs.lastHarvestedRawText(this@MainActivity)
             val source = clip.ifBlank { harvested }
             val draft = GeminiBridgeParser.draftSmartImport(source)

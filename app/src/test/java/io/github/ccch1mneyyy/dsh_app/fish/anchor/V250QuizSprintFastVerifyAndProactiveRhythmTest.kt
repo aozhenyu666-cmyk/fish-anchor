@@ -140,7 +140,7 @@ class V250QuizSprintFastVerifyAndProactiveRhythmTest {
     fun `v25 zero lag verification surgery proactive overlay and release version checks hold`() {
         val root = findProjectRoot()
         val gradleText = File(root, "app/build.gradle.kts").readText()
-        assertTrue(gradleText.contains("\"25.0.0-fish-anchor\""))
+        assertTrue(Regex("\"(2[5-9]|[3-9]\\d)\\.\\d+\\.\\d+-fish-anchor\"").containsMatchIn(gradleText))
 
         val apiAgent = File(root, "app/src/main/java/io/github/ccch1mneyyy/dsh_app/fish/anchor/service/YumaoApiAgent.kt").readText()
         assertTrue(apiAgent.contains("4_000L"))

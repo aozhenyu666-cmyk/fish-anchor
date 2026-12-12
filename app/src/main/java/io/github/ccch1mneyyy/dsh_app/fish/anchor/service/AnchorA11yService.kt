@@ -559,7 +559,9 @@ class AnchorA11yService : AccessibilityService() {
                 isBlacklist = frontInBlacklist,
                 isUnclassified = if (allowFriction) isUnclassifiedNow else false,
                 activePassValid = activePassValidNow,
-                anyActiveBreakPass = (YumaoPrefs.activeBreakPkg(app).isNotBlank() && nowWall < YumaoPrefs.tempUnfreezeUntilWallMs(app)),
+                anyActiveBreakPass = YumaoPrefs.activeBreakPkg(app).let { bp ->
+                    (bp == "*" || bp == "com.yumao.companion_pause") && nowWall < YumaoPrefs.tempUnfreezeUntilWallMs(app)
+                },
                 sanctuaryMode = sanctuaryMode,
                 sanctuaryTrialPaused = sanctuaryPaused,
                 desktopReclaimEnabled = YumaoPrefs.desktopReclaimEnabled(app),
@@ -597,7 +599,12 @@ class AnchorA11yService : AccessibilityService() {
                 }
                 return
             }
-            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UnifiedPolicyAction.ALLOW_CONSTITUTIONAL -> return
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UnifiedPolicyAction.ALLOW_CONSTITUTIONAL -> {
+                if (WindowOverlayGuard.isGuardLockShowing() && !isHomeLauncherNow) {
+                    runOnMain { WindowOverlayGuard.dismissGuardLockOverlays() }
+                }
+                return
+            }
             io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UnifiedPolicyAction.SANCTUARY_AI_LANDING_VALVE -> {
                 if (nowWall - lastGateLaunchWallMs >= 3_000L && !io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.isShowing) {
                     lastGateLaunchWallMs = nowWall

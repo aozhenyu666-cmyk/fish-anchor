@@ -233,9 +233,15 @@ class FocusSanctuaryActivity : Activity() {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = false
             settings.cacheMode = WebSettings.LOAD_NO_CACHE
-            settings.allowFileAccess = true
+            settings.allowFileAccess = false
+            settings.allowContentAccess = false
             addJavascriptInterface(SanctuaryBridge(), "SanctuaryBridge")
             webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: WebView?, request: android.webkit.WebResourceRequest?): Boolean {
+                    val u = request?.url?.toString().orEmpty()
+                    return !u.startsWith("file:///android_asset/")
+                }
+
                 override fun onPageFinished(view: WebView?, url: String?) {
                     webReady = true
                     lastPushedHash = 0

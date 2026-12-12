@@ -100,18 +100,18 @@ class MicroBlockService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val endWall = YumaoPrefs.microBlockEndWallMs(this)
-        if (endWall <= 0L) {
-            stopForegroundCompat()
-            stopSelf()
-            return START_NOT_STICKY
-        }
         ensureChannel()
+        val endWall = YumaoPrefs.microBlockEndWallMs(this)
         val notif = buildRunningNotification((endWall - System.currentTimeMillis()).coerceAtLeast(0L))
         if (Build.VERSION.SDK_INT >= 34) {
             startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         } else {
             startForeground(NOTIF_ID, notif)
+        }
+        if (endWall <= 0L) {
+            stopForegroundCompat()
+            stopSelf()
+            return START_NOT_STICKY
         }
         main.removeCallbacks(ticker)
         main.post(ticker)

@@ -297,17 +297,17 @@ class AnchorGuardianService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (!YumaoPrefs.guardianEnabled(this)) {
-            stopForegroundCompat()
-            stopSelf()
-            return START_NOT_STICKY
-        }
         ensureChannel()
         val notif = buildNotification()
         if (Build.VERSION.SDK_INT >= 34) {
             startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         } else {
             startForeground(NOTIF_ID, notif)
+        }
+        if (!YumaoPrefs.guardianEnabled(this)) {
+            stopForegroundCompat()
+            stopSelf()
+            return START_NOT_STICKY
         }
         main.removeCallbacks(periodicCheck)
         main.removeCallbacks(liveHeartbeat)

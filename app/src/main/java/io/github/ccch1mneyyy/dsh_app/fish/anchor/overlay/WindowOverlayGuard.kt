@@ -537,8 +537,10 @@ object WindowOverlayGuard {
             makeTile(R.drawable.ic_v10_verify, "#0D7D8C", "收割 Gemini 决定", "自动抓") {
                 collapseDrawer()
                 val order = AnchorA11yService.harvestNow(app) ?: run {
-                    val clip = (app.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager)
-                        ?.primaryClip?.getItemAt(0)?.coerceToText(app)?.toString().orEmpty()
+                    val clip = runCatching {
+                        (app.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager)
+                            ?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(app)?.toString().orEmpty()
+                    }.getOrDefault("")
                     GeminiBridgeParser.parseDispatchOrder(clip)
                 }
                 if (order != null) {
@@ -1327,6 +1329,7 @@ object WindowOverlayGuard {
             )
             card.addView(
                 buildPorcelainBtn(ctx, "刷 5 道题换 15 分钟免抓回", "#F4F5F8", PorcelainTokens.INK_SECONDARY) {
+                    AnchorA11yService.armOwnTransitionGrace(2_000L)
                     dismissGuardLockInternal()
                     runCatching {
                         app.startActivity(
@@ -1490,6 +1493,7 @@ object WindowOverlayGuard {
             val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
             row.addView(
                 buildPorcelainBtn(ctx, "秒刷 5 题换 3m", "#EFF8F3", PorcelainTokens.SIGNAL_SAGE) {
+                    AnchorA11yService.armOwnTransitionGrace(2_000L)
                     dismissGuardLockInternal()
                     runCatching {
                         app.startActivity(Intent(app, QuizGateActivity::class.java).apply {
@@ -1667,6 +1671,7 @@ object WindowOverlayGuard {
                 val rowQ = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
                 rowQ.addView(
                     buildPorcelainBtn(ctx, "2 · 刷 5 题换 3m", "#EFF8F3", PorcelainTokens.SIGNAL_SAGE) {
+                        AnchorA11yService.armOwnTransitionGrace(2_000L)
                         dismissGuardLockInternal()
                         runCatching {
                             app.startActivity(Intent(app, QuizGateActivity::class.java).apply {
@@ -1684,6 +1689,7 @@ object WindowOverlayGuard {
                 )
                 rowQ.addView(
                     buildPorcelainBtn(ctx, "刷 10 题换 15m", "#EEF3FC", PorcelainTokens.ACCENT_SAPPHIRE) {
+                        AnchorA11yService.armOwnTransitionGrace(2_000L)
                         dismissGuardLockInternal()
                         runCatching {
                             app.startActivity(Intent(app, QuizGateActivity::class.java).apply {
@@ -1939,8 +1945,10 @@ object WindowOverlayGuard {
             )
             card.addView(
                 buildPorcelainBtn(ctx, "提取最近排班文本入今日15m队列（弱API）", "#EEF3FC", PorcelainTokens.ACCENT_SAPPHIRE) {
-                    val clip = (app.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager)
-                        ?.primaryClip?.getItemAt(0)?.coerceToText(app)?.toString().orEmpty()
+                    val clip = runCatching {
+                        (app.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager)
+                            ?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(app)?.toString().orEmpty()
+                    }.getOrDefault("")
                     val candidate = if (clip.contains("15m") || clip.contains("切片") || clip.length > 30) clip else order.rawLine
                     YumaoApiAgent.parseGeminiReplyToRelaySlicesAsync(app, candidate) { parsed, note ->
                         main.post {

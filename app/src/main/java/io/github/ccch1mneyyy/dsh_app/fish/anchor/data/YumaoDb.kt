@@ -102,6 +102,11 @@ data class MemoryEntryRow(
  * long-term memories/fragments, and pure-local quiz bank questions.
  */
 class YumaoDb private constructor(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERSION) {
+    private val appCtx: Context = context.applicationContext ?: context
+
+    init {
+        runCatching { setWriteAheadLoggingEnabled(true) }
+    }
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -524,6 +529,64 @@ class YumaoDb private constructor(context: Context) : SQLiteOpenHelper(context, 
             }
         }
         seedThinkingDrillsIfEmpty(db, now)
+        seedV26OfflineAssetsIfNeeded(db, now)
+    }
+
+    private fun seedV26OfflineAssetsIfNeeded(db: SQLiteDatabase, now: Long) {
+        val quizJson = runCatching {
+            appCtx.assets.open("quiz/offline_bank_v26.json").bufferedReader(Charsets.UTF_8).use { it.readText() }
+        }.getOrDefault("")
+        val v26Questions = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.V26OfflineAssetLoader.parseQuizBankJson(quizJson)
+
+        val drillJson = runCatching {
+            appCtx.assets.open("quiz/thinking_drills_v26.json").bufferedReader(Charsets.UTF_8).use { it.readText() }
+        }.getOrDefault("")
+        val v26Drills = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.V26OfflineAssetLoader.parseThinkingDrillsJson(drillJson)
+
+        if (v26Questions.isEmpty() && v26Drills.isEmpty()) return
+        db.beginTransaction()
+        try {
+            for (q in v26Questions) {
+                val cv = ContentValues().apply {
+                    put("id", q.id)
+                    put("bank_name", "V26 行测全科离线大题库")
+                    put("topic", q.topic)
+                    put("stem", q.stem)
+                    put("options_json", AnchorJson.encode(q.options))
+                    put("answer", q.answer)
+                    put("analysis", q.analysis)
+                    put("wrong_count", 0)
+                    put("last_seen_at", 0L)
+                }
+                db.insertWithOnConflict("quiz_questions", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
+            }
+            for (d in v26Drills) {
+                val cv = ContentValues().apply {
+                    put("id", d.id)
+                    put("tier", d.tier.code)
+                    put("dimension", d.dimension)
+                    put("domain", d.domain)
+                    put("short_material", d.shortMaterial)
+                    put("step1_fact_prompt", d.step1FactPrompt)
+                    put("step2_choices_json", AnchorJson.encode(d.step2Choices))
+                    put("step2_correct_idx", d.step2CorrectIndex)
+                    put("step3_whatif_prompt", d.step3WhatIfPrompt)
+                    put("expected_anchors_json", AnchorJson.encode(d.expectedAnchors))
+                    put("scaffold_hint", d.scaffoldStepAHint)
+                    put("scaffold_choices_json", AnchorJson.encode(d.scaffoldStepBChoices))
+                    put("scaffold_correct_idx", d.scaffoldStepBCorrectIndex)
+                    put("default_ifthen", d.defaultIfThenRule)
+                    put("standard_breakdown", d.standardBreakdown)
+                    put("source_tag", d.sourceTag)
+                    put("used_count", 0)
+                    put("created_at_ms", now)
+                }
+                db.insertWithOnConflict("thinking_drill_pool", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
     }
 
     private fun seedThinkingDrillsIfEmpty(db: SQLiteDatabase, now: Long = System.currentTimeMillis()) {
@@ -1068,11 +1131,26 @@ class YumaoDb private constructor(context: Context) : SQLiteOpenHelper(context, 
         }
     }
 
-    fun pickNextQuizQuestion(excludeIds: Set<String>): OfflineSeedBank.SeedQuestion {
+    fun pickNextQuizQuestion(
+        excludeIds: Set<String>,
+        topicFilter: String = "",
+        mistakesOnly: Boolean = false,
+    ): OfflineSeedBank.SeedQuestion {
         val all = ArrayList<OfflineSeedBank.SeedQuestion>()
+        val cleanTopic = topicFilter.trim()
+        val whereParts = ArrayList<String>()
+        val args = ArrayList<String>()
+        if (cleanTopic.isNotEmpty() && cleanTopic != "全部") {
+            whereParts.add("topic = ?")
+            args.add(cleanTopic)
+        }
+        if (mistakesOnly) {
+            whereParts.add("wrong_count > 0")
+        }
+        val whereSql = if (whereParts.isEmpty()) "" else "WHERE ${whereParts.joinToString(" AND ")} "
         readableDatabase.rawQuery(
-            "SELECT id, topic, stem, options_json, answer, analysis FROM quiz_questions ORDER BY wrong_count DESC, last_seen_at ASC LIMIT 80",
-            null,
+            "SELECT id, topic, stem, options_json, answer, analysis FROM quiz_questions ${whereSql}ORDER BY wrong_count DESC, last_seen_at ASC LIMIT 120",
+            args.toTypedArray(),
         ).use { c ->
             while (c.moveToNext()) {
                 val opts = (runCatching { AnchorJson.parse(c.getString(3)) as? List<*> }.getOrNull() ?: emptyList<Any?>())
@@ -1091,9 +1169,22 @@ class YumaoDb private constructor(context: Context) : SQLiteOpenHelper(context, 
                 }
             }
         }
+        if (all.isEmpty() && (cleanTopic.isNotEmpty() || mistakesOnly)) {
+            return pickNextQuizQuestion(excludeIds, topicFilter = "", mistakesOnly = false)
+        }
         val pool = all.ifEmpty { OfflineSeedBank.QUESTIONS }
         val unseen = pool.filterNot { it.id in excludeIds }
         return (if (unseen.isNotEmpty()) unseen else pool).random()
+    }
+
+    fun countQuizTopicsSummary(): Map<String, Int> {
+        val out = LinkedHashMap<String, Int>()
+        readableDatabase.rawQuery("SELECT topic, COUNT(*) FROM quiz_questions GROUP BY topic ORDER BY COUNT(*) DESC", null).use { c ->
+            while (c.moveToNext()) {
+                out[c.getString(0)] = c.getInt(1)
+            }
+        }
+        return out
     }
 
     fun recordQuizAttempt(id: String, correct: Boolean) {
@@ -2451,9 +2542,21 @@ class YumaoDb private constructor(context: Context) : SQLiteOpenHelper(context, 
 
     companion object {
         private const val DB_NAME = "yumao_v7.db"
-        private const val DB_VERSION = 11
+        private const val DB_VERSION = 12
 
         @Volatile private var instance: YumaoDb? = null
+
+        private val persistExec: java.util.concurrent.ExecutorService by lazy {
+            java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+                Thread(r, "YumaoDbPersist").apply { isDaemon = false }
+            }
+        }
+
+        fun persistAsync(task: () -> Unit) {
+            runCatching {
+                persistExec.execute { runCatching(task) }
+            }
+        }
 
         fun get(context: Context): YumaoDb =
             instance ?: synchronized(this) {
