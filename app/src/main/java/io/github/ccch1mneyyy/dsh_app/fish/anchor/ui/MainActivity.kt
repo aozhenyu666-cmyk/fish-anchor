@@ -42,6 +42,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ActionBrickTemplate
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorJson
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AppTierGuardEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ArchiveLogFormatter
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AvoidanceFlexAndChiefOfStaffEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.BreakBankPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.CatchUpStrategyKind
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ChallengeCodeStatus
@@ -63,6 +64,9 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LegoBlockSchedulerEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LifeLedgerModels
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MultiHorizonDagEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NegotiationRequest
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProofOfThoughtVerifierEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ThinkingTier
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoDeviceAdminReceiver
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveEscalatorEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SelfCheckReport
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.StabilityCheckInput
@@ -264,6 +268,10 @@ class MainActivity : Activity() {
             }
         }
         TelemetryBlackbox.pushTodayToGitHubAsync(this, force = false)
+        io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoApiAgent.prefetchThinkingDrillsIfNeededAsync(
+            this,
+            ThinkingTier.fromCode(YumaoPrefs.currentThinkingTierCode(this)),
+        ) {}
         main.removeCallbacks(telemetryTicker)
         main.postDelayed(telemetryTicker, 2_500L)
     }
@@ -470,10 +478,12 @@ class MainActivity : Activity() {
             slotsByDay = slotsByDayMap,
             annualTargetSlots = primaryAnnualTarget,
         )
+        val floorDaysSet = db.listFloorKeptDays(90)
         val githubGrid12w = MultiHorizonDagEngine.buildGitHubContributionGrid(
             dailySlotCounts = slotsByDayMap,
             todayDateStr = todayKeyStr,
             weeks = 12,
+            floorKeptDays = floorDaysSet,
         )
         val todayLocal = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HierarchicalHorizonEngine.parseDayOrToday(todayKeyStr)
         val curMonthKey = selectedHorizonMonth.ifBlank { todayKeyStr.take(7) }
@@ -741,7 +751,57 @@ class MainActivity : Activity() {
                 sseOrRecentPcSyncOk = sseLiveOrRecent,
             ),
         )
+        val gymDoneToday = YumaoPrefs.todayThinkingGymDoneCount(this, todayKeyStr)
+        val floorStatus = AvoidanceFlexAndChiefOfStaffEngine.evaluateDailyFloor(gymDoneToday, vTotal)
+        var floorStreakDays = 0
+        var streakCursor = if (todayKeyStr in floorDaysSet) todayLocal else todayLocal.minusDays(1)
+        while (streakCursor.toString() in floorDaysSet && floorStreakDays < 90) {
+            floorStreakDays++
+            streakCursor = streakCursor.minusDays(1)
+        }
+        val activeTierObj = ThinkingTier.fromCode(YumaoPrefs.currentThinkingTierCode(this))
+        val fsrsSummary = db.countFsrsAssetsSummary()
+        val gymStats7d = db.getThinkingStatsSummary(7)
+        val evoSnap = AvoidanceFlexAndChiefOfStaffEngine.buildEvolutionSnapshot(
+            floorStatus = floorStatus,
+            streakDays = floorStreakDays,
+            thinkingTierCode = activeTierObj.code,
+            totalGymSessions = gymStats7d.first,
+            independentGymPasses = gymStats7d.second,
+            ifThenRuleCount = fsrsSummary.third,
+            fsrsMasteredCount = (fsrsSummary.first - fsrsSummary.second).coerceAtLeast(0),
+            dueReviewCount = fsrsSummary.second,
+            flexUsedToday = YumaoPrefs.todayFlexUsedCount(this, todayKeyStr),
+            consecutiveZeroFloorDays = db.countConsecutiveZeroFloorDays(todayKeyStr),
+        )
+        val maintChallenge = YumaoPrefs.activeMaintenanceChallenge24(this).ifBlank {
+            ProofOfThoughtVerifierEngine.generateMaintenanceChallenge24(now).also {
+                YumaoPrefs.setActiveMaintenanceChallenge24(this, it)
+            }
+        }
+        val delayedAt = YumaoPrefs.pendingDelayedUnlockWallMs(this)
         val state = linkedMapOf<String, Any?>(
+            "evolutionSnapshot" to linkedMapOf(
+                "floorKept" to evoSnap.floorKept,
+                "floorHeadline" to floorStatus.headline,
+                "streakDays" to evoSnap.streakDays,
+                "thinkingTierCode" to evoSnap.thinkingTierCode,
+                "tierLabel" to activeTierObj.label,
+                "independentPassRatePct" to evoSnap.independentPassRatePct,
+                "ifThenRuleCount" to evoSnap.ifThenRuleCount,
+                "fsrsMasteredCount" to evoSnap.fsrsMasteredCount,
+                "dueReviewCount" to evoSnap.dueReviewCount,
+                "flexRemainingToday" to evoSnap.flexRemainingToday,
+                "consecutiveZeroFloorDays" to evoSnap.consecutiveZeroFloorDays,
+                "softwareCeilingAlert" to evoSnap.softwareCeilingAlert,
+            ),
+            "antiTamper" to linkedMapOf(
+                "deviceAdminActive" to YumaoDeviceAdminReceiver.isAdminActive(this),
+                "maintenanceWindowActive" to YumaoPrefs.isMaintenanceWindowActive(this, now),
+                "maintenanceRemainingMin" to ((YumaoPrefs.maintenanceWindowUntilWallMs(this) - now).coerceAtLeast(0L) / 60_000L).toInt(),
+                "delayedUnlockScheduled" to (delayedAt > now),
+                "challenge24" to maintChallenge,
+            ),
             "simpleFlowMode" to YumaoPrefs.simpleFlowModeEnabled(this),
             "bjHour" to bjCal.get(java.util.Calendar.HOUR_OF_DAY),
             "pendingVerifyRequired" to YumaoPrefs.pendingVerifyRequired(this),
@@ -1131,30 +1191,8 @@ class MainActivity : Activity() {
             main.post {
                 val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                 val clip = cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this@MainActivity)?.toString().orEmpty().trim()
-                if (clip.isEmpty()) {
-                    Toast.makeText(this@MainActivity, "剪贴板为空：请在电脑驾驶舱点「复制三元组」后再点此键", Toast.LENGTH_LONG).show()
-                    return@post
-                }
-                val cur = YumaoPrefs.tailscaleBridgeConfig(this@MainActivity)
-                val parsed = TailscaleBridgeProtocol.parseQuickPairingInput(
-                    raw = clip,
-                    fallbackHost = cur.host.ifBlank { "laptop-hanac4q6.tailc51dda.ts.net" },
-                    fallbackPort = 443,
-                )
-                if (parsed.token.isBlank()) {
-                    Toast.makeText(this@MainActivity, "剪贴板未识别到配对 Token/链接，请从电脑驾驶舱复制三元组", Toast.LENGTH_LONG).show()
-                    return@post
-                }
-                val next = cur.copy(
-                    host = parsed.host,
-                    obsidianBridgePort = parsed.port,
-                    authToken = parsed.token,
-                    autoSyncEnabled = true,
-                )
-                YumaoPrefs.saveTailscaleBridgeConfig(this@MainActivity, next)
-                TailscaleBridgeClient.ensureSseStreamRunning(this@MainActivity)
-                Toast.makeText(this@MainActivity, "✓ 剪贴板识别成功 (${next.host}:${next.obsidianBridgePort})，正在首次同步…", Toast.LENGTH_SHORT).show()
-                TailscaleBridgeClient.syncToObsidianPcAsync(this@MainActivity) { _, msg ->
+                Toast.makeText(this@MainActivity, "正在自动探测电脑端点并拉取密钥/SSE/15题…", Toast.LENGTH_SHORT).show()
+                TailscaleBridgeClient.autoDiscoverAndPairPcAsync(this@MainActivity, clip) { _, msg ->
                     main.post {
                         Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
                         pushStateToWebView(force = true)
@@ -1174,6 +1212,12 @@ class MainActivity : Activity() {
                     val realTasks = db.listOpenRealTasks(4).map { "[${it.dueLabel}] ${it.title}" }
                     val wrongList = db.listQuizQuestionsPaged(mistakesOnly = true, offset = 0, limit = 2).first
                         .map { q -> io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HeadsetMistakeSnippet(q.topic, q.stem, q.answer, q.analysis) }
+                    val fsrsDue = db.listDueFsrsAssets(System.currentTimeMillis(), 4)
+                        .ifEmpty { db.listAllFsrsAssets(4) }
+                    val dueRules = fsrsDue.mapNotNull { a ->
+                        val r = a.ifThenRule.trim().ifBlank { a.topic }
+                        if (r.isNotEmpty()) "${a.topic}：$r" else null
+                    }
                     val segs = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.CognitiveWarmupEngine.buildHeadsetAudioBriefingScript(
                         studyMin = usage?.studyMin ?: 0,
                         aiMin = usage?.aiMin ?: 0,
@@ -1184,6 +1228,7 @@ class MainActivity : Activity() {
                         openRealTasks = realTasks,
                         recentMistakes = wrongList,
                         tomorrowFirst10s = YumaoPrefs.lastTomorrowFirst10s(app),
+                        dueIfThenRules = dueRules,
                     )
                     io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoVoiceSpeaker.speakBriefingSegments(app, segs)
                     main.post {
@@ -1438,9 +1483,79 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
+        fun openSanctuaryCard(cardCode: String) {
+            main.post { FocusSanctuaryActivity.launchWithCard(this@MainActivity, cardCode.trim(), "从主驾驶舱直入") }
+        }
+
+        @JavascriptInterface
+        fun enableDeviceAdminProtection() {
+            main.post {
+                runCatching { startActivity(YumaoDeviceAdminReceiver.buildActivateIntent(this@MainActivity)) }
+                    .onFailure { Toast.makeText(this@MainActivity, "无法打开设备管理器激活页面：${it.message}", Toast.LENGTH_SHORT).show() }
+            }
+        }
+
+        @JavascriptInterface
+        fun verifyMaintenanceChallengeAndOpenWindow(typed24: String) {
+            main.post {
+                val now = System.currentTimeMillis()
+                val expected = YumaoPrefs.activeMaintenanceChallenge24(this@MainActivity)
+                if (expected.length < 12 || typed24.trim() != expected) {
+                    Toast.makeText(this@MainActivity, "24 位核验码不匹配，维护窗保持锁定（严禁粘贴）", Toast.LENGTH_LONG).show()
+                    return@post
+                }
+                YumaoPrefs.setMaintenanceWindowUntilWallMs(this@MainActivity, now + 15 * 60_000L)
+                YumaoPrefs.setPendingDelayedUnlockWallMs(this@MainActivity, 0L)
+                val nextCode = ProofOfThoughtVerifierEngine.generateMaintenanceChallenge24(now + 1337L)
+                YumaoPrefs.setActiveMaintenanceChallenge24(this@MainActivity, nextCode)
+                Toast.makeText(this@MainActivity, "已开启 15 分钟安全维护窗（可修改防线或停用防卸载）", Toast.LENGTH_LONG).show()
+                pushStateToWebView(force = true)
+            }
+        }
+
+        @JavascriptInterface
+        fun scheduleNextDayMaintenanceUnlock() {
+            main.post {
+                val cal = java.util.Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai")).apply {
+                    timeInMillis = System.currentTimeMillis()
+                    if (get(java.util.Calendar.HOUR_OF_DAY) >= 4) {
+                        add(java.util.Calendar.DAY_OF_MONTH, 1)
+                    }
+                    set(java.util.Calendar.HOUR_OF_DAY, 4)
+                    set(java.util.Calendar.MINUTE, 0)
+                    set(java.util.Calendar.SECOND, 0)
+                    set(java.util.Calendar.MILLISECOND, 0)
+                }
+                YumaoPrefs.setPendingDelayedUnlockWallMs(this@MainActivity, cal.timeInMillis)
+                Toast.makeText(this@MainActivity, "已预约次日 04:00 自动开启 15 分钟维护窗，今晚先守住底线！", Toast.LENGTH_LONG).show()
+                pushStateToWebView(force = true)
+            }
+        }
+
+        @JavascriptInterface
+        fun deactivateDeviceAdminNow() {
+            main.post {
+                if (!YumaoPrefs.isMaintenanceWindowActive(this@MainActivity)) {
+                    Toast.makeText(this@MainActivity, "仅维护窗开启期间允许停用防卸载保护！请先输完 24 位码", Toast.LENGTH_LONG).show()
+                    return@post
+                }
+                val ok = YumaoDeviceAdminReceiver.deactivateInMaintenanceWindow(this@MainActivity)
+                Toast.makeText(this@MainActivity, if (ok) "已在维护窗内停用防卸载保护" else "停用失败或本就未激活", Toast.LENGTH_SHORT).show()
+                pushStateToWebView(force = true)
+            }
+        }
+
+        @JavascriptInterface
         fun setSanctuaryMode(modeCode: String) {
             main.post {
                 val m = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryEnforcementMode.fromCode(modeCode)
+                if (m == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryEnforcementMode.OFF &&
+                    YumaoDeviceAdminReceiver.isAdminActive(this@MainActivity) &&
+                    !YumaoPrefs.isMaintenanceWindowActive(this@MainActivity)
+                ) {
+                    Toast.makeText(this@MainActivity, "防卸载守护激活中：撤回「传统守卫」需先在下方解锁 15m 维护窗", Toast.LENGTH_LONG).show()
+                    return@post
+                }
                 YumaoPrefs.setSanctuaryMode(this@MainActivity, m)
                 if (m != io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryEnforcementMode.OFF) {
                     YumaoPrefs.setSanctuaryTrialPausedForMinutes(this@MainActivity, 0)

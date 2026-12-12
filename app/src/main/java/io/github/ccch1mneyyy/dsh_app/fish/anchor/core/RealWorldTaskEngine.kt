@@ -189,5 +189,23 @@ object RealWorldTaskEngine {
 
     fun isThreeStrikeZombie(task: RealWorldTaskRow): Boolean = task.deferCount >= 2
 
+    /**
+     * Lightweight anti-bluff closure check for 72h real-world tasks:
+     * Rejects secondhand reassurance ("听说没事/应该来得及") and requires >=6 chars of first-hand evidence.
+     */
+    fun validateFirstHandClosure(rawEvidence: String): Pair<Boolean, String> {
+        val clean = rawEvidence.trim()
+        val substantive = clean.replace(Regex("[\\s\\p{Punct}，。！？、；：“”‘’（）【】《》…—·]+"), "")
+        if (substantive.length < 6) {
+            return false to "销账前需写 1 句一手核实结果（≥6字，如：已打社保电话确认截止5月20日 / 已挂号周三上午）。"
+        }
+        val secondhandRe = Regex("(?:听说|应该没事|家里人说|朋友说|大概行|差不多|好像可以|先不管)")
+        val hasConcreteProof = Regex("(?:[0-9]|官网|电话|窗口|医生|化验|单据|短信|截图|回执|已买|已交|已挂号|已投|已签)").containsMatchIn(clean)
+        if (secondhandRe.containsMatchIn(clean) && !hasConcreteProof) {
+            return false to "拦截二手口头安慰：请写明电话/官网/单据/医生本人给出的一手结论或明确日期金额。"
+        }
+        return true to "一手核实已留档"
+    }
+
     private fun String.containsAny(vararg needles: String): Boolean = needles.any { this.contains(it) }
 }

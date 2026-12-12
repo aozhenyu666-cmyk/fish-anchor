@@ -16,6 +16,8 @@ package io.github.ccch1mneyyy.dsh_app.fish.anchor.core
 enum class UnifiedPolicyAction {
     SUPPRESS_OWN_UI,
     ALLOW_CONSTITUTIONAL,
+    SANCTUARY_AI_LANDING_VALVE,
+    SANCTUARY_MORNING_THINKING_GATE,
     SANCTUARY_MANDATORY_TAKEOVER,
     SANCTUARY_LIVE_PULLBACK,
     SANCTUARY_DESKTOP_RECLAIM,
@@ -24,6 +26,7 @@ enum class UnifiedPolicyAction {
     EXIT_CATCHBACK_RING,
     HARD_BLOCK_OVERLAY,
     HOPPING_SANCTUARY_RESET,
+    SANCTUARY_SOLITUDE_BREAKPOINT,
     ALLOW_SAFE,
 }
 
@@ -58,6 +61,10 @@ data class UnifiedPolicyInput(
     val liveGateShouldTrigger: Boolean = false,
     val hoppingDetected: Boolean = false,
     val recentAppAttempts: Int = 0,
+    val aiLandingValveDue: Boolean = false,
+    val morningThinkingGateRequired: Boolean = false,
+    val solitudeBreakpointDue: Boolean = false,
+    val inL0RecoveryWindow: Boolean = false,
 )
 
 data class UnifiedPolicyDecision(
@@ -101,6 +108,38 @@ object UnifiedPopupPolicyEngine {
         }
 
         val hasLegalPass = input.activePassValid || input.anyActiveBreakPass
+
+        // U1.5: AI 20m Continuous Escape Landing Valve (overrides isGeminiOrHelper blanket immunity!)
+        if (!hasLegalPass && input.aiLandingValveDue) {
+            return UnifiedPolicyDecision(
+                action = UnifiedPolicyAction.SANCTUARY_AI_LANDING_VALVE,
+                priority = 1,
+                reason = "已连续停留在 Gemini/AI 满 20 分钟且无真产出验收：强制切入 30 秒落地压缩卡",
+                shouldDismissGuardOverlays = true,
+                preferredSanctuaryCardCode = SanctuaryCardKind.AI_LANDING_VALVE.code,
+            )
+        }
+
+        // U1.8: Morning Thinking Gym Gate (1st unlock of active day)
+        if (!hasLegalPass && !input.inL0RecoveryWindow && input.morningThinkingGateRequired && !input.isHomeLauncher && !input.isGeminiOrHelper) {
+            return UnifiedPolicyDecision(
+                action = UnifiedPolicyAction.SANCTUARY_MORNING_THINKING_GATE,
+                priority = 1,
+                reason = "今日第 1 局基础思维健身房门禁未过（3 分钟 L0-L3 推演 + 锁今日首步）",
+                shouldDismissGuardOverlays = true,
+                preferredSanctuaryCardCode = SanctuaryCardKind.COGNITIVE_WARMUP.code,
+            )
+        }
+
+        // L0 Guilt-free Recovery Window: suppress non-blacklist nagging pullbacks
+        if (input.inL0RecoveryWindow && !input.isBlacklist) {
+            return UnifiedPolicyDecision(
+                action = UnifiedPolicyAction.ALLOW_SAFE,
+                priority = 7,
+                reason = "处于刷题后 L0 无罪恢复窗，免催促放行（黑名单仍锁定）",
+                shouldDismissGuardOverlays = true,
+            )
+        }
 
         // U2: Unresolved S1-S3 Mandatory Takeover (never hijack an active paid break pass!)
         if (!hasLegalPass && (input.mandatoryTakeoverPending || input.escalationStage >= 1) && !input.isGeminiOrHelper) {
@@ -212,6 +251,17 @@ object UnifiedPopupPolicyEngine {
                 reason = "检测到连续切屏空转漂移，切回时之轮低阻力断点重置",
                 shouldDismissGuardOverlays = true,
                 preferredSanctuaryCardCode = SanctuaryCardKind.LOW_RESISTANCE_RESET.code,
+            )
+        }
+
+        // U6.5: 25-minute Solitude Breakpoint Resume
+        if (!hasLegalPass && input.solitudeBreakpointDue && !input.isGeminiOrHelper && portalActive) {
+            return UnifiedPolicyDecision(
+                action = UnifiedPolicyAction.SANCTUARY_SOLITUDE_BREAKPOINT,
+                priority = 6,
+                reason = "独处空转满 25 分钟：切回圣殿置顶上次原停点并递上最小第 1 步",
+                shouldDismissGuardOverlays = true,
+                preferredSanctuaryCardCode = SanctuaryCardKind.WHEEL_IGNITE.code,
             )
         }
 

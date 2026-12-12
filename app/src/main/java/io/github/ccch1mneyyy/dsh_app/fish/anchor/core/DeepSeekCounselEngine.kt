@@ -204,6 +204,22 @@ object DeepSeekCounselEngine {
         "你是严格锚定历史真实数据的长短期收敛外骨骼，只输出严格 JSON。绝不可给用户排超过其近7天真实日均槽数 120% 的幻想计划。" +
             "JSON Schema: {\"daySummary60\":\"<=55字实证小结\",\"tomorrowFirst10s\":\"明早坐桌前前10秒第一物理动作\",\"weekWin\":\"本周已稳住的赢面\",\"weekBlocker\":\"头号漏电阻塞点\",\"weekPlanByDay\":{\"YYYY-MM-DD\":\"<=18字单日微目标\"}}"
 
+    const val SYS_ADVERSARIAL_PROBE_GEN =
+        "你是极严格的二阶段「思维证明」出题裁判，只输出严格 JSON。根据用户提交的草稿/图/笔记与验收目标(proofSpec)，若附有手写暗号要求先核对暗号是否可见；然后必须针对其刚学或刚做的具体内容，现场出 1 道「改条件会怎样 / 举反例 / 为什么不选另一项」的追问反考题（禁止问空洞感受）。" +
+            "JSON Schema: {\"nonceVerified\":true,\"probeType\":\"what_if|counterexample\",\"question\":\"<=95字具体反考追问\",\"expectedAnchors\":[\"关键因果词1\",\"关键数值或条件2\"],\"scaffoldHint\":\"<=60字两步提示\",\"scaffoldChoices\":[\"正确因果路径\",\"直觉干扰误区\"],\"scaffoldCorrectIndex\":0,\"sourceTopic\":\"<=12字\"}"
+
+    const val SYS_ADVERSARIAL_PROBE_GRADE =
+        "你是教学与考核分离的冷裁判，只输出严格 JSON。判断用户在 Stage 2 反考的作答属于三类中的哪一类：independent_pass(独立抓到因果或边界)、genuine_misconception(有认真推演但核心概念/前提搞偏，需脚手架教学)、bluff_or_rush(明显水字/套话/抄题干/敷衍)。同时压出 1 条可入库的 IF-THEN 规律。" +
+            "JSON Schema: {\"category\":\"independent_pass|genuine_misconception|bluff_or_rush\",\"score\":85,\"feedback\":\"<=60字一针见血点评\",\"ifThenRule\":\"IF 特征 -> THEN 动作\"}"
+
+    const val SYS_THINKING_DRILL_BATCH_GEN =
+        "你是思维健身房教练，只输出严格 JSON。围绕指定阶梯(L0_SCAFFOLD/L1_REFLEX/L2_MULTIFACTOR/L3_ADVERSARIAL)及用户近期错题/现实任务，生成 5 道同屏极短材料(<=100字)的四步原子推理题（行测资料/言语判断/现实排雷/局势博弈/工程排错），每题含2选1或3选1核心判断、1个变更要素追问及脚手架。" +
+            "JSON Schema: {\"drills\":[{\"dimension\":\"<=10字\",\"domain\":\"<=10字\",\"shortMaterial\":\"<=100字\",\"step1FactPrompt\":\"<=30字\",\"step2Choices\":[\"正解\",\"干扰1\",\"干扰2\"],\"step2CorrectIndex\":0,\"step3WhatIfPrompt\":\"<=45字\",\"expectedAnchors\":[\"词1\",\"词2\"],\"scaffoldStepAHint\":\"<=50字\",\"scaffoldStepBChoices\":[\"脚手架正解\",\"误区\"],\"scaffoldStepBCorrectIndex\":0,\"defaultIfThenRule\":\"IF ... -> THEN ...\",\"standardBreakdown\":\"<=55字\"}]}"
+
+    const val SYS_PHOTO_MISTAKE_TO_FSRS =
+        "你是纸质错题视觉解析与变式生成器，只输出严格 JSON。从拍摄的题目照片中提取核心题干、选项、正确答案、最易踩的坑（写成 IF-THEN 规则），并立刻出一道数字/条件微调的同构变式题，存入 FSRS 记忆库。" +
+            "JSON Schema: {\"topic\":\"<=12字\",\"stem\":\"<=110字原题干\",\"options\":[\"A\",\"B\",\"C\",\"D\"],\"answer\":\"A\",\"analysis\":\"<=60字错因解析\",\"ifThenRule\":\"IF 看到特征 -> THEN 避坑动作\",\"variantQuestion\":\"<=100字改条件变式追问\",\"variantExpected\":\"<=24字变式关键答案\"}"
+
     fun isToolBlockedByConstitution(call: AgentToolCall): String? {
         return when (call.tool) {
             AgentToolType.APPROVE_BREAK_PASS ->
@@ -405,5 +421,149 @@ object DeepSeekCounselEngine {
             weekBlocker = blk,
             weekPlanByDay = dayMap,
         )
+    }
+
+    fun parseAdversarialProbe(rawJson: String, seedMs: Long = System.currentTimeMillis()): AdversarialProbe? {
+        val m = runCatching { AnchorJson.parse(AgentProtocol.extractJsonObject(rawJson)) as? Map<*, *> }.getOrNull()
+            ?: return null
+        val q = (m["question"] as? String).orEmpty().trim().take(160)
+        if (q.length < 8) return null
+        val anchors = (m["expectedAnchors"] as? List<*>)
+            ?.mapNotNull { (it as? String)?.trim()?.takeIf { s -> s.isNotEmpty() } }
+            .orEmpty()
+            .ifEmpty { listOf("因为", "所以", "如果", "条件") }
+        val choices = (m["scaffoldChoices"] as? List<*>)
+            ?.mapNotNull { (it as? String)?.trim()?.takeIf { s -> s.isNotEmpty() } }
+            .orEmpty()
+            .ifEmpty { listOf("先圈出前提与变量变化再推导", "靠直觉直接套老答案") }
+        val cIdx = ((m["scaffoldCorrectIndex"] as? Number)?.toInt() ?: 0).coerceIn(0, choices.lastIndex)
+        return AdversarialProbe(
+            probeId = "ai_probe_$seedMs",
+            probeType = (m["probeType"] as? String).orEmpty().ifBlank { "what_if" },
+            question = q,
+            expectedAnchors = anchors,
+            scaffoldHint = (m["scaffoldHint"] as? String).orEmpty().trim().take(100)
+                .ifBlank { "先确认修改后的关键前提，再看哪一项直接受影响。" },
+            scaffoldChoices = choices.take(3),
+            scaffoldCorrectIndex = cIdx,
+            minThinkSec = ProofOfThoughtVerifierEngine.MIN_STAGE2_THINK_SEC,
+            isOfflineFallback = false,
+            sourceTopic = (m["sourceTopic"] as? String).orEmpty().trim().take(20).ifBlank { "现场追问" },
+        )
+    }
+
+    fun parseAdversarialProbeGrade(rawJson: String): Triple<GymAttemptCategory, String, String>? {
+        val m = runCatching { AnchorJson.parse(AgentProtocol.extractJsonObject(rawJson)) as? Map<*, *> }.getOrNull()
+            ?: return null
+        val catStr = (m["category"] as? String).orEmpty().trim().lowercase()
+        val cat = when (catStr) {
+            "independent_pass", "pass" -> GymAttemptCategory.INDEPENDENT_PASS
+            "genuine_misconception", "misconception" -> GymAttemptCategory.GENUINE_MISCONCEPTION
+            else -> GymAttemptCategory.BLUFF_OR_RUSH
+        }
+        val feedback = (m["feedback"] as? String).orEmpty().trim().take(100).ifBlank { "已完成反考判定" }
+        val rule = (m["ifThenRule"] as? String).orEmpty().trim().take(120)
+        return Triple(cat, feedback, rule)
+    }
+
+    fun parseThinkingDrillBatch(
+        rawJson: String,
+        targetTier: ThinkingTier,
+        idSeed: Long = System.currentTimeMillis(),
+    ): List<ThinkingDrillItem> {
+        val m = runCatching { AnchorJson.parse(AgentProtocol.extractJsonObject(rawJson)) as? Map<*, *> }.getOrNull()
+            ?: return emptyList()
+        val rawList = (m["drills"] as? List<*>).orEmpty()
+        return rawList.mapIndexedNotNull { idx, item ->
+            val dm = item as? Map<*, *> ?: return@mapIndexedNotNull null
+            val material = (dm["shortMaterial"] as? String).orEmpty().trim().take(160)
+            val qPrompt = (dm["step3WhatIfPrompt"] as? String).orEmpty().trim().take(100)
+            val choices = (dm["step2Choices"] as? List<*>)
+                ?.mapNotNull { (it as? String)?.trim()?.takeIf { s -> s.isNotEmpty() } }
+                .orEmpty()
+            if (material.length < 10 || qPrompt.length < 6 || choices.size < 2) return@mapIndexedNotNull null
+            val cIdx = ((dm["step2CorrectIndex"] as? Number)?.toInt() ?: 0).coerceIn(0, choices.lastIndex)
+            val anchors = (dm["expectedAnchors"] as? List<*>)
+                ?.mapNotNull { (it as? String)?.trim()?.takeIf { s -> s.isNotEmpty() } }
+                .orEmpty()
+                .ifEmpty { listOf("因为", "如果", "所以", "条件") }
+            val scChoices = (dm["scaffoldStepBChoices"] as? List<*>)
+                ?.mapNotNull { (it as? String)?.trim()?.takeIf { s -> s.isNotEmpty() } }
+                .orEmpty()
+                .ifEmpty { listOf(choices[cIdx], "盲猜") }
+            val scIdx = ((dm["scaffoldStepBCorrectIndex"] as? Number)?.toInt() ?: 0).coerceIn(0, scChoices.lastIndex)
+            ThinkingDrillItem(
+                id = "ai_${targetTier.code.lowercase()}_${idSeed}_$idx",
+                tier = targetTier,
+                dimension = (dm["dimension"] as? String).orEmpty().trim().take(16).ifBlank { "动态推演" },
+                domain = (dm["domain"] as? String).orEmpty().trim().take(16).ifBlank { "个性化靶子" },
+                shortMaterial = material,
+                step1FactPrompt = (dm["step1FactPrompt"] as? String).orEmpty().trim().take(60).ifBlank { "先圈死题干中的时间/主体/硬边界" },
+                step2Choices = choices.take(3),
+                step2CorrectIndex = cIdx,
+                step3WhatIfPrompt = qPrompt,
+                expectedAnchors = anchors,
+                scaffoldStepAHint = (dm["scaffoldStepAHint"] as? String).orEmpty().trim().take(80).ifBlank { "先退回核心变量对比" },
+                scaffoldStepBChoices = scChoices.take(3),
+                scaffoldStepBCorrectIndex = scIdx,
+                defaultIfThenRule = (dm["defaultIfThenRule"] as? String).orEmpty().trim().take(120)
+                    .ifBlank { "IF 遇到同类题目 -> THEN 先核查核心边界再推导" },
+                standardBreakdown = (dm["standardBreakdown"] as? String).orEmpty().trim().take(100)
+                    .ifBlank { "抓住一阶约束与变化方向即可破局。" },
+                sourceTag = "ai_cache",
+            )
+        }
+    }
+
+    data class PhotoMistakeFsrsBundle(
+        val seedQuestion: OfflineSeedBank.SeedQuestion,
+        val fsrsAsset: FsrsCognitiveAsset,
+    )
+
+    fun parsePhotoMistakeToFsrs(
+        rawJson: String,
+        idSeed: Long = System.currentTimeMillis(),
+    ): PhotoMistakeFsrsBundle? {
+        val m = runCatching { AnchorJson.parse(AgentProtocol.extractJsonObject(rawJson)) as? Map<*, *> }.getOrNull()
+            ?: return null
+        val topic = (m["topic"] as? String).orEmpty().trim().take(16).ifBlank { "拍照错题" }
+        val stem = (m["stem"] as? String).orEmpty().trim().take(180)
+        if (stem.length < 6) return null
+        val opts = (m["options"] as? List<*>)
+            ?.mapNotNull { (it as? String)?.trim()?.takeIf { s -> s.isNotEmpty() } }
+            .orEmpty()
+            .ifEmpty { listOf("A 见解析", "B 干扰项1", "C 干扰项2", "D 干扰项3") }
+        val ans = (m["answer"] as? String).orEmpty().trim().uppercase().firstOrNull()?.takeIf { it in 'A'..'D' }?.toString() ?: "A"
+        val analysis = (m["analysis"] as? String).orEmpty().trim().take(120).ifBlank { "拍照录入错因待复核" }
+        val rule = (m["ifThenRule"] as? String).orEmpty().trim().take(120)
+            .ifBlank { "IF 遇到「$topic」 -> THEN 先避开上述错因再动笔" }
+        val variantQ = (m["variantQuestion"] as? String).orEmpty().trim().take(160)
+            .ifBlank { "【变式复核 · $topic】若题干核心条件反转，第一步如何判断？" }
+        val variantAns = (m["variantExpected"] as? String).orEmpty().trim().take(48).ifBlank { analysis.take(16) }
+
+        val seedQ = OfflineSeedBank.SeedQuestion(
+            id = "photo_q_$idSeed",
+            topic = topic,
+            stem = stem,
+            options = opts.take(4),
+            answer = ans,
+            analysis = "$analysis｜$rule",
+        )
+        val asset = FsrsCognitiveAsset(
+            id = "fsrs_photo_$idSeed",
+            kind = MemoryAssetKind.PHOTO_MISTAKE,
+            topic = topic,
+            promptStem = stem,
+            variantQuestion = variantQ,
+            expectedAnswer = variantAns,
+            ifThenRule = rule,
+            stabilityHours = 2.0,
+            difficulty = 5.5,
+            reps = 0,
+            lapses = 0,
+            nextDueWallMs = idSeed + 2 * UnifiedFsrsMemoryEngine.HOUR_MS,
+            createdAtWallMs = idSeed,
+        )
+        return PhotoMistakeFsrsBundle(seedQ, asset)
     }
 }

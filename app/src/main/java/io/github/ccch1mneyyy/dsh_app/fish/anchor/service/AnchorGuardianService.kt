@@ -115,8 +115,9 @@ class AnchorGuardianService : Service() {
     private fun runLiveHeartbeatTickInner(now: Long) {
         ArbiterRuntimeCache.refreshIfStaleSync(this, now)
         if (YumaoPrefs.a11yGuardEnabled(this) && AnchorA11yService.instance == null) {
-            A11ySelfHealer.attemptAutoHealIfCooledDown(this, now)
-            TelemetryBlackbox.recordEvent(this, "a11y_self_heal_triggered")
+            if (A11ySelfHealer.attemptAutoHealIfCooledDown(this, now)) {
+                TelemetryBlackbox.recordEvent(this, "a11y_self_heal_triggered")
+            }
             val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
             if ((pm?.isInteractive != false) &&
                 !AnchorA11yService.ownUiResumed &&

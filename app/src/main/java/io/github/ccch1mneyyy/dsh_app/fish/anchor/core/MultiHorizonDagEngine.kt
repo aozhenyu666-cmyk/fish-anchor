@@ -587,6 +587,7 @@ object MultiHorizonDagEngine {
         dailySlotCounts: Map<String, Int>,
         todayDateStr: String,
         weeks: Int = 12,
+        floorKeptDays: Set<String> = emptySet(),
     ): List<GitHubHeatmapCell> {
         val safeWeeks = weeks.coerceIn(4, 26)
         val today = runCatching { LocalDate.parse(todayDateStr) }.getOrElse { LocalDate.now() }
@@ -598,16 +599,39 @@ object MultiHorizonDagEngine {
             val d = gridStart.plusDays(i.toLong())
             val key = d.toString()
             val c = (dailySlotCounts[key] ?: 0).coerceAtLeast(0)
+            val floorKept = key in floorKeptDays
             val lvl = when {
-                c <= 0 -> 0
-                c <= 2 -> 1
+                c <= 0 && !floorKept -> 0
+                c <= 2 || (floorKept && c < 3) -> 1
                 c <= 5 -> 2
                 c <= 9 -> 3
                 else -> 4
             }
-            out += GitHubHeatmapCell(dayKey = key, slots = c, level = lvl)
+            out += GitHubHeatmapCell(dayKey = key, slots = if (c == 0 && floorKept) 1 else c, level = lvl)
         }
         return out
+    }
+
+    /**
+     * Finds active tracks whose pace gap exceeds `thresholdPct` (default 20%) so Chief-of-Staff
+     * can replace intimidating red warnings with a 1-tap A/B re-plan card.
+     */
+    fun findLaggingTracksOverThreshold(
+        tracks: List<HorizonTrackItem>,
+        recent7dVerifiedSlots: Int,
+        todayDateStr: String,
+        thresholdPct: Int = AvoidanceFlexAndChiefOfStaffEngine.TRACK_LAG_REPLAN_THRESHOLD_PCT,
+    ): List<Pair<HorizonTrackItem, Int>> {
+        return tracks.filter { it.active && it.remainingSlots > 0 }.mapNotNull { t ->
+            val fc = forecastTrack(t, recent7dVerifiedSlots, todayDateStr)
+            if (fc.requiredDailySlots <= 0.0) null
+            else {
+                val lagPct = (((fc.requiredDailySlots - fc.actualDailyPace7d) / fc.requiredDailySlots) * 100.0)
+                    .toInt()
+                    .coerceIn(0, 100)
+                if (lagPct > thresholdPct) t to lagPct else null
+            }
+        }.sortedByDescending { it.second }
     }
 
     fun addMilestoneToTrack(

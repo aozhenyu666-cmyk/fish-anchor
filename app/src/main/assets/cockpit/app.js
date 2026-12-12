@@ -517,6 +517,21 @@
       html.push('</section>');
     }
     if (s.simpleFlowMode) {
+      var evo = s.evolutionSnapshot || {};
+      html.push('<section class="porcelain-card" style="padding:11px 14px;">');
+      html.push('<div class="row-between"><span class="tile-title" style="font-size:13.5px;">进化资产飞轮 · 连亮 ' + (evo.streakDays || 0) + ' 天</span><span class="pill ' + (evo.floorKept ? "pill-sage" : "pill-amber") + '">' + (evo.floorKept ? "地板已亮" : "今日地板待亮") + "</span></div>");
+      html.push('<p class="hero-sub" style="margin-top:4px;">' + esc(evo.tierLabel || "L0") + " · 独立率 " + (evo.independentPassRatePct || 0) + "% · IF-THEN " + (evo.ifThenRuleCount || 0) + " 条 · FSRS " + (evo.fsrsMasteredCount || 0) + "/" + (evo.dueReviewCount || 0) + "待 · 泄压余 " + (evo.flexRemainingToday != null ? evo.flexRemainingToday : 2) + "/2</p>");
+      if (evo.softwareCeilingAlert) {
+        html.push('<p class="hero-sub" style="color:#C83E37;font-weight:700;">已连 3 天零地板：建议今晚设实体手机隔离或 15m 线下共学</p>');
+      }
+      html.push('<div class="micro-grid" style="margin-top:8px;">');
+      html.push('<button type="button" class="micro-chip" style="color:#5B21B6;" data-act="openThinkingGymDirect">阶梯思维健身房</button>');
+      html.push('<button type="button" class="micro-chip" data-act="openQuizStudio">拍照扫错题入FSRS</button>');
+      html.push('<button type="button" class="micro-chip" style="color:#0D8A6A;" data-act="openVerify">10m 伪证硬验收</button>');
+      html.push('<button type="button" class="micro-chip" style="color:#2F5AF6;" data-act="fireBrainOsTrigger" data-val="chief_of_staff_replan">请 Gemini 参谋长重排</button>');
+      html.push("</div>");
+      html.push("</section>");
+
       html.push('<section class="porcelain-card" style="padding:11px 14px;">');
       html.push('<div class="row-between"><span class="tile-title" style="font-size:13.5px;">双端协同 · ' + (pb.deepTutorOnline ? "DeepTutor在线" : "PC连线就绪") + '</span><span class="sub" style="margin:0;">PC正事 ' + (pb.pcWorkMin || 0) + 'm / 红区 ' + (pb.pcEntMin || 0) + 'm</span></div>');
       html.push('<div class="chip-group" style="margin-top:8px;">');
@@ -927,6 +942,29 @@
     html.push('<button type="button" class="btn btn-sapphire btn-sm" data-act="openOemAutostartSettings">iQOO自启动/高耗电</button>');
     html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="openExactAlarmSettings">精确闹钟</button>');
     html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="grantA11ySelfHeal">全权防杀固化</button>');
+    html.push("</div>");
+    html.push("</section>");
+
+    // Card 0.3: V23 Anti-Uninstall DeviceAdmin + 24-Char Maintenance Window Guard
+    var at = s.antiTamper || {};
+    var atActive = !!at.deviceAdminActive;
+    var atMaintOn = !!at.maintenanceWindowActive;
+    html.push('<section class="porcelain-card">');
+    html.push('<div class="row-between"><span class="tile-title" style="font-size:16px;">防卸载守护与 24 位维护窗</span><span class="pill ' + (atMaintOn ? "pill-amber" : (atActive ? "pill-sage" : "pill-neutral")) + '">' + (atMaintOn ? ("维护窗剩 " + (at.maintenanceRemainingMin || 0) + "m") : (atActive ? "防卸载已激活" : "未开防卸载")) + "</span></div>");
+    html.push('<p class="hero-sub" style="margin-top:6px;">主动倒逼防冲动毁系统：开启 DeviceAdmin 后系统设置无法直接卸载，退出严格守卫或撤回保护需手敲 24 位禁粘贴维护码，或等次日 04:00 解锁。</p>');
+    if (at.challenge24) {
+      html.push('<div class="well-box" style="margin-top:8px;user-select:none;-webkit-user-select:none;"><div class="well-text"><div class="well-title" style="font-family:monospace;letter-spacing:0.06em;">' + esc(at.challenge24) + '</div><div class="well-sub">核验码每轮刷新 · 禁止长按复制</div></div></div>');
+    }
+    html.push('<input id="maint-24-in" class="field-input" style="margin-top:8px;" type="text" maxlength="32" onpaste="return false;" placeholder="手敲上方 24 位核验码开启 15 分钟维护窗（禁粘贴）" />');
+    html.push('<div class="chip-group" style="margin-top:10px;">');
+    if (!atActive) {
+      html.push('<button type="button" class="btn btn-obsidian btn-sm" data-act="enableDeviceAdminProtection">开启防卸载保护</button>');
+    }
+    html.push('<button type="button" class="btn btn-sapphire btn-sm" data-act="verifyMaintenanceWindow">验证开启 15m 维护窗</button>');
+    html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="scheduleNextDayUnlock">' + (at.delayedUnlockScheduled ? "已约明早04:00解锁" : "约次日04:00自动解锁") + "</button>");
+    if (atMaintOn && atActive) {
+      html.push('<button type="button" class="btn btn-vermilion btn-sm" data-act="deactivateDeviceAdminNow">维护窗内停用防卸载</button>');
+    }
     html.push("</div>");
     html.push("</section>");
 
@@ -1401,6 +1439,10 @@
     ["mistake_drill", "4. 错题/薄弱点炼题灌库", "出3道变式题+15m切片，调 brain_push_drills 秒推手机题库"],
     ["four_dept_inbox", "5. 四部门清淤入 Obsidian", "压碎碎念与72h急办为物理首步并写回四部门流水账"],
     ["evening_verdict", "6. 晚间对账与放风裁决", "拉齐双端整天实测，达标直批 45m 双端无罪放风"],
+    ["chief_of_staff_replan", "7. 参谋长管帐与灵活重排", "只做梳理拆解与 A/B 拍板回写切片，严禁代思考代做题"],
+    ["weekly_flywheel_evolution", "8. 周度资产飞轮复盘迭代", "汇报思维阶梯/独立率/规避热区与 FSRS，由参谋长调整下周轨道"],
+    ["real_world_intel_scout", "9. 现实排雷一手情报侦察", "外包列出必查3硬参数 + 官方渠道 + 3句可照念核实话术"],
+    ["errand_grocery_checklist", "10. 60秒买菜/出门视觉清单", "按街区动线输出极简 3-6 样必买清单与预算，防下楼干逛"],
   ];
 
   function openBrainOsTriggersSheet() {
@@ -1420,9 +1462,9 @@
     var html = [];
     html.push(renderSubpageBar("低频收纳盒 & @BrainOS 调度总台", "4组分类收纳"));
 
-    // Group 1 (Default open): @BrainOS 6 Super Triggers
+    // Group 1 (Default open): @BrainOS Super Triggers
     html.push('<details class="fold-day" open>');
-    html.push('<summary><span>1. @BrainOS 6 大超级触发器</span><span class="pill pill-sapphire">闭环核心</span></summary>');
+    html.push('<summary><span>1. @BrainOS 6 大超级触发器（含 V23 参谋扩展）</span><span class="pill pill-sapphire">闭环核心</span></summary>');
     html.push('<div style="margin-top:10px;">');
     html.push('<div class="row-between"><span class="hero-sub" style="margin:0;">自带双端实测+90s免误拦；Gemini 调 MCP 工具自动回写。</span><button type="button" class="btn btn-sapphire btn-sm" data-act="openSmartImport">3秒导入</button></div>');
     html.push('<div class="list-col" style="margin-top:10px;">');
@@ -1594,7 +1636,7 @@
     var html = [];
     html.push('<h2 class="sheet-title">配置全端中枢 · BrainOS + DeepTutor</h2>');
     html.push('<p class="sheet-sub">电脑本机直开：<br/>• BrainOS 驾驶舱：127.0.0.1:8765/ui<br/>• DeepTutor 教材库：127.0.0.1:3782<br/>在电脑驾驶舱点「复制三元组说明」后回到手机点下方一键识别！</p>');
-    html.push('<button type="button" class="btn btn-sapphire btn-full" id="pc-clip-pair-btn" style="margin-bottom:10px;">📋 一键识别剪贴板三元组并首次同步</button>');
+    html.push('<button type="button" class="btn btn-sapphire btn-full" id="pc-clip-pair-btn" style="margin-bottom:10px;">⚡ 一键全自动探测 PC / Agent2API / SSE / 15题</button>');
     html.push('<label class="field-label">电脑 Funnel 域名 或 Tailscale IP</label>');
     html.push('<input id="pc-host-in" class="field-input" value="' + esc(pb.host || "laptop-hanac4q6.tailc51dda.ts.net") + '" placeholder="laptop-hanac4q6.tailc51dda.ts.net 或 100.77.226.124" />');
     html.push('<label class="field-label">同步端口（Funnel 公网走 443，私网直连走 8765）</label>');
@@ -2464,6 +2506,22 @@
         return;
       case "openSanctuaryNow":
         callNative("openSanctuaryNow");
+        return;
+      case "openThinkingGymDirect":
+        callNative("openSanctuaryCard", "cognitive_warmup");
+        return;
+      case "enableDeviceAdminProtection":
+        callNative("enableDeviceAdminProtection");
+        return;
+      case "verifyMaintenanceWindow":
+        var m24El = document.getElementById("maint-24-in");
+        callNative("verifyMaintenanceChallengeAndOpenWindow", m24El ? String(m24El.value || "").trim() : "");
+        return;
+      case "scheduleNextDayUnlock":
+        callNative("scheduleNextDayMaintenanceUnlock");
+        return;
+      case "deactivateDeviceAdminNow":
+        callNative("deactivateDeviceAdminNow");
         return;
       case "setSanctuaryMode":
         callNative("setSanctuaryMode", val);

@@ -22,6 +22,52 @@
       </div>
     </header>
 
+    <!-- V23 Evolution Asset Flywheel Strip -->
+    <section id="evolutionStrip" class="porcelain-card v23-evo-strip">
+      <div class="v23-evo-row">
+        <span id="evoFloorBadge" class="evo-floor-pill">地板待亮</span>
+        <span id="evoTierBadge" class="evo-meta-pill">L0 · 独立 0%</span>
+        <span id="evoAssetBadge" class="evo-meta-pill">IF-THEN 0 · FSRS 0</span>
+        <span id="evoFlexBadge" class="evo-meta-pill">泄压余 2/2</span>
+      </div>
+      <div id="softwareCeilingBanner" class="v23-ceiling-alert hidden">
+        已连续 3 天未亮起不断链地板（软件调节已逼近物理极限）：建议今晚约定明早实体手机隔离或 15m 线下共学桌。
+      </div>
+    </section>
+
+    <!-- V23 Chief-of-Staff Banner -->
+    <section id="chiefOfStaffBanner" class="takeover-banner hidden" style="background:#EFF6FF;border-color:#93C5FD;">
+      <div class="takeover-row">
+        <div class="takeover-copy">
+          <div class="takeover-title" style="color:#1D4ED8;">Gemini 参谋长介入建议（只管梳理重拆 · 严禁代思考）</div>
+          <div id="chiefOfStaffReason" class="takeover-reason" style="color:#1E40AF;">检测到长期轨道落后或早晚空队列。</div>
+        </div>
+        <button class="takeover-cta" style="background:#2563EB;" type="button" onclick="onFireChiefOfStaffReplan()">请参谋长重排</button>
+      </div>
+    </section>
+
+    <!-- V23 Energy 3-Tier + L0 Recovery + Pinned Breakpoint Bar -->
+    <section class="porcelain-card v23-energy-bp-card">
+      <div class="v23-energy-row">
+        <div class="v23-energy-pills">
+          <button type="button" class="energy-band-pill" data-band="low" onclick="onSetEnergyBand('low')">低电 10m</button>
+          <button type="button" class="energy-band-pill" data-band="mid" onclick="onSetEnergyBand('mid')">中电 15m</button>
+          <button type="button" class="energy-band-pill" data-band="high" onclick="onSetEnergyBand('high')">高电 25m</button>
+        </div>
+        <button id="l0RecoveryBtn" type="button" class="ghost-mini-btn" onclick="onActivateL0Recovery()">L0 恢复10m</button>
+      </div>
+      <div id="energyHintText" class="v23-energy-hint">中电稳推：15m 标准切片 + L1 单步限时</div>
+      <div class="v23-bp-row">
+        <span id="pinnedBreakpointLine" class="v23-bp-text">断点：先翻开手头第 1 页做 1 题</span>
+        <button type="button" class="ghost-mini-btn" onclick="onToggleBreakpointEdit()">改断点</button>
+      </div>
+      <div id="bpEditorRow" class="v23-bp-editor hidden">
+        <input id="bpLocIn" class="thought-input" type="text" maxlength="60" placeholder="做到哪页/哪题（如：资料P14第5题）" />
+        <input id="bpActIn" class="thought-input" type="text" maxlength="60" placeholder="下回 10s 起手动作（如：只列公式第1行）" />
+        <button type="button" class="mini-pill-btn primary" onclick="onSavePinnedBreakpoint()">钉牢断点</button>
+      </div>
+    </section>
+
     <!-- Mandatory Takeover Banner (shown when S1/S2/S3 not cleared) -->
     <section id="takeoverBanner" class="takeover-banner hidden">
       <div class="takeover-title">主动强接管待解除 · 三选一物理起手即可放行</div>
@@ -84,6 +130,17 @@
         <button class="preset-chip" data-min="15" type="button" onclick="selectWheelMinutes(15)">15m 标准</button>
         <button class="preset-chip" data-min="20" type="button" onclick="selectWheelMinutes(20)">20m 推进</button>
         <button class="preset-chip" data-min="25" type="button" onclick="selectWheelMinutes(25)">25m 深度</button>
+      </div>
+
+      <div class="v23-flex-row">
+        <button id="flexDownscaleBtn" type="button" class="mini-pill-btn" onclick="onApplyFlexDownscale()">缩半破冰 (余2)</button>
+        <select id="flexPivotSelect" class="v23-flex-select">
+          <option value="thinking_gym">横向换轨：阶梯思维课</option>
+          <option value="photo_mistake">横向换轨：拍照扫错题</option>
+          <option value="headset_review">横向换轨：耳机复盘抽考</option>
+          <option value="real_task_5m">横向换轨：5m 现实排雷</option>
+        </select>
+        <button type="button" class="mini-pill-btn primary" onclick="onApplyFlexLateralPivot()">换正事</button>
       </div>
     </section>
 

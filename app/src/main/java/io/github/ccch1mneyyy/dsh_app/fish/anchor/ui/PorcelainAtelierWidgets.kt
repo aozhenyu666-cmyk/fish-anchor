@@ -43,13 +43,38 @@ import kotlin.math.sin
  */
 class NoPasteEditText(context: Context) : EditText(context) {
     private var lastClipboardWarnMs = 0L
+    @Volatile var pastedSuspected: Boolean = false
+        private set
 
     init {
         isLongClickable = true
+        val stripPasteCallback = object : android.view.ActionMode.Callback {
+            override fun onCreateActionMode(mode: android.view.ActionMode?, menu: android.view.Menu?): Boolean {
+                menu?.removeItem(android.R.id.paste)
+                menu?.removeItem(android.R.id.pasteAsPlainText)
+                return true
+            }
+            override fun onPrepareActionMode(mode: android.view.ActionMode?, menu: android.view.Menu?): Boolean {
+                menu?.removeItem(android.R.id.paste)
+                menu?.removeItem(android.R.id.pasteAsPlainText)
+                return false
+            }
+            override fun onActionItemClicked(mode: android.view.ActionMode?, item: android.view.MenuItem?): Boolean = false
+            override fun onDestroyActionMode(mode: android.view.ActionMode?) = Unit
+        }
+        customSelectionActionModeCallback = stripPasteCallback
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+            customInsertionActionModeCallback = stripPasteCallback
+        }
+    }
+
+    fun resetPasteFlag() {
+        pastedSuspected = false
     }
 
     override fun onTextContextMenuItem(id: Int): Boolean {
         if (id == android.R.id.paste || id == android.R.id.pasteAsPlainText) {
+            pastedSuspected = true
             notifyPasteBlocked()
             return true
         }

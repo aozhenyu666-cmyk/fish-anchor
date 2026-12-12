@@ -32,6 +32,7 @@ enum class SanctuaryCardKind(
     GEMINI_HARVEST_EXEC("gemini_harvest_exec", "外脑收割直执", "#0F766E", "plan"),
     GEMINI_PLAN_COBUILD("gemini_plan_cobuild", "强制共建计划", "#2F5AF6", "plan"),
     SPACED_RECALL_AUDIT("spaced_recall_audit", "2h回马枪复核", "#D97706", "mind"),
+    AI_LANDING_VALVE("ai_landing_valve", "AI 20m落地压缩", "#B91C1C", "audit"),
 }
 
 data class SanctuarySpotlightCard(
@@ -82,6 +83,8 @@ data class SanctuaryWheelContext(
     val userRequestedShuffle: Boolean = false,
     val warmupCase: CognitiveWarmupCase? = null,
     val warmupDoneToday: Boolean = false,
+    val aiValveDue: Boolean = false,
+    val aiUnverifiedStreakMin: Int = 0,
 )
 
 object SanctuaryWheelEngine {
@@ -252,7 +255,7 @@ object SanctuaryWheelEngine {
         list.add(
             SanctuarySpotlightCard(
                 kind = SanctuaryCardKind.COGNITIVE_WARMUP,
-                title = "3分钟前额叶热身 · ${warmCase.domainBadge}",
+                title = "阶梯思维健身房 · ${warmCase.domainBadge}",
                 subtitle = "${warmCase.scenario} —— ${warmCase.question}",
                 primaryActionLabel = "提交推演并拉活思维",
                 suggestedMinutes = 10,
@@ -261,6 +264,17 @@ object SanctuaryWheelEngine {
                 quizChoices = warmCase.choices,
                 quizCorrectIndex = warmCase.correctIndex,
                 quizExplain = warmCase.firstPrinciplesBreakdown,
+            ),
+        )
+
+        list.add(
+            SanctuarySpotlightCard(
+                kind = SanctuaryCardKind.AI_LANDING_VALVE,
+                title = "AI 20m 空聊落地压缩（已连用 ${ctx.aiUnverifiedStreakMin}m）",
+                subtitle = "停掉继续泛聊：用 30 秒把刚跟 Gemini 聊的内容压成 1 条「IF-THEN」规则或直接切 10m 物理真题切片。",
+                primaryActionLabel = "压成 IF-THEN / 切 10m 切片",
+                suggestedMinutes = 10,
+                requiresTyping = true,
             ),
         )
 
@@ -292,6 +306,10 @@ object SanctuaryWheelEngine {
         if (forced.isNotEmpty()) {
             val matched = candidates.firstOrNull { it.kind.code == forced }
             if (matched != null) return matched
+        }
+
+        if (ctx.aiValveDue) {
+            candidates.firstOrNull { it.kind == SanctuaryCardKind.AI_LANDING_VALVE }?.let { return it }
         }
 
         val recentSet = ctx.recentCardCodes.takeLast(2).toSet()

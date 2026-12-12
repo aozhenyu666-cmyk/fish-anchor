@@ -126,7 +126,7 @@ object ProactivePushRouter {
         val pm = app.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
         val interactive = pm?.isInteractive ?: true
         val sanctuaryMode = YumaoPrefs.sanctuaryMode(app)
-        if (interactive && sanctuaryMode != io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryEnforcementMode.OFF && !AnchorA11yService.ownUiResumed) {
+        if (interactive && !AnchorA11yService.ownUiResumed && !AnchorA11yService.verificationOrQuizShowing) {
             RefreezeAlarmReceiver.triggerGentleChimeAndVibrate(app)
             val cardCode = when {
                 queuedItem != null -> io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryCardKind.GEMINI_HARVEST_EXEC.code
@@ -137,6 +137,8 @@ object ProactivePushRouter {
                 decision.cognitiveKind == ProactiveCardKind.QUIZ_FLASH -> io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryCardKind.ONE_QUIZ_SPARK.code
                 decision.cognitiveKind == ProactiveCardKind.USAGE_MIRROR -> io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryCardKind.FOUR_BUCKET_RESULT.code
                 decision.cognitiveKind == ProactiveCardKind.REAL_TASK_PUSH -> io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryCardKind.ONE_THOUGHT_HARVEST.code
+                sanctuaryMode == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryEnforcementMode.OFF ->
+                    io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryCardKind.COGNITIVE_WARMUP.code
                 else -> ""
             }
             io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.launchWithCard(

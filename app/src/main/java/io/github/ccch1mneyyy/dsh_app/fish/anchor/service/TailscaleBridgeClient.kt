@@ -627,4 +627,80 @@ object TailscaleBridgeClient {
         }
         sseThread = th
     }
+
+    /**
+     * V23.0 Zero-friction 1-tap pairing & full-stack linkup:
+     * 1) Parses clipboard triad OR probes saved Funnel/Tailscale `:8765`
+     * 2) On HTTP 200, automatically starts SSE listener, applies PC Agent2API preset if key is blank,
+     *    prefetches 15 thinking drills in background, and runs immediate sync.
+     */
+    fun autoDiscoverAndPairPcAsync(
+        context: Context,
+        clipboardRaw: String = "",
+        onResult: (Boolean, String) -> Unit,
+    ) {
+        val app = context.applicationContext ?: context
+        exec.execute {
+            val curCfg = YumaoPrefs.tailscaleBridgeConfig(app)
+            val parsed = if (clipboardRaw.isNotBlank()) {
+                TailscaleBridgeProtocol.parseQuickPairingInput(clipboardRaw, curCfg.host, curCfg.obsidianBridgePort)
+            } else null
+
+            val candidateCfg = if (parsed != null && (parsed.matchedTriadOrUrl || parsed.token.isNotBlank())) {
+                curCfg.copy(
+                    host = parsed.host,
+                    obsidianBridgePort = parsed.port,
+                    authToken = parsed.token.ifBlank { curCfg.authToken },
+                )
+            } else {
+                curCfg
+            }
+            val healthUrl = TailscaleBridgeProtocol.obsidianHealthUrl(candidateCfg)
+            if (healthUrl.isEmpty()) {
+                onResult(false, "请先在电脑中枢点「复制配对三元组」或填入电脑 Funnel/Tailscale 地址")
+                return@execute
+            }
+            val (ok, ms) = probeHttp(healthUrl)
+            if (!ok) {
+                onResult(false, "PC 中枢未连上 ($healthUrl)，请确认电脑已启动 BrainOS :8765 与 Funnel")
+                return@execute
+            }
+            val finalCfg = candidateCfg.copy(autoSyncEnabled = true)
+            YumaoPrefs.saveTailscaleBridgeConfig(app, finalCfg)
+            YumaoPrefs.setLastTailscaleOnlineWallMs(app, System.currentTimeMillis())
+
+            // Chain 1: Activate SSE stream
+            ensureSseStreamRunning(app)
+
+            // Chain 2: Auto-apply PC Agent2API relay if phone has no API key yet
+            var apiMsg = ""
+            if (YumaoPrefs.apiKey(app).isBlank()) {
+                val baseRelay = if (finalCfg.obsidianBridgePort == 443 || finalCfg.host.endsWith(".ts.net", true)) {
+                    "https://${TailscaleBridgeProtocol.normalizeHost(finalCfg.host)}/api/a2a/v1"
+                } else {
+                    "http://${TailscaleBridgeProtocol.normalizeHost(finalCfg.host)}:${finalCfg.obsidianBridgePort}/api/a2a/v1"
+                }
+                YumaoPrefs.saveApiConfig(
+                    app,
+                    baseRelay,
+                    finalCfg.authToken.ifBlank { "brainos-relay" },
+                    YumaoPrefs.apiModel(app).ifBlank { "gemini-2.5-flash" },
+                )
+                apiMsg = " + 自动接通 PC Agent2API"
+            }
+
+            // Chain 3: Background prefetch 15 thinking drills
+            YumaoApiAgent.prefetchThinkingDrillsIfNeededAsync(app)
+
+            // Chain 4: Immediate sync
+            syncToObsidianPcAsync(app) { syncOk, syncMsg ->
+                val msg = if (syncOk) {
+                    "全链路配对成功 (${ms}ms) · SSE 已连$apiMsg + 题池后台补齐中"
+                } else {
+                    "健康探针通 (${ms}ms) 但同步提示：$syncMsg"
+                }
+                onResult(true, msg)
+            }
+        }
+    }
 }

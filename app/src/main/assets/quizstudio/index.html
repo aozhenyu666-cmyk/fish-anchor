@@ -35,7 +35,7 @@
     .pill.dark { background: var(--ink); color: #fff; border-color: var(--ink); }
     .pill.blue { background: var(--sapphire); color: #fff; border-color: var(--sapphire); }
     .tabs {
-      display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px;
+      display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px;
       background: #E4E9F2; padding: 4px; border-radius: 14px;
     }
     .tab-btn {
@@ -89,20 +89,24 @@
     <div class="sub" id="summaryLine" style="padding:0 4px;">正在加载本地题库与错题计数...</div>
 
     <div class="tabs">
-      <button type="button" class="tab-btn active" id="tabBtnImport" onclick="switchTab('import')">导入与清洗</button>
+      <button type="button" class="tab-btn active" id="tabBtnImport" onclick="switchTab('import')">导入与扫错题</button>
       <button type="button" class="tab-btn" id="tabBtnMistakes" onclick="switchTab('mistakes')">错题本(分页)</button>
+      <button type="button" class="tab-btn" id="tabBtnFsrs" onclick="switchTab('fsrs')">FSRS血脉</button>
       <button type="button" class="tab-btn" id="tabBtnBanks" onclick="switchTab('banks')">题库管理</button>
     </div>
 
     <!-- Tab 1: Import & Clean -->
     <section id="paneImport" class="card">
-      <div style="font-size:14px;font-weight:800;margin-bottom:4px;">多格式题库 / 错题笔记导入</div>
+      <div style="font-size:14px;font-weight:800;margin-bottom:4px;">📷 拍照秒扫纸质错题 / 多格式导入</div>
       <div class="sub">
-        已兼容：<code>1.</code>/<code>1、</code>/<code>第1题</code>/<code>(1)</code>（免空格）、<code>Q:/A:</code> 问答、JSON 数组，以及带「错因/解析/公式/要点」的纯文本段落（自动转闪卡）。
+        拍照或选图直接视觉抽题、提炼 <code>IF-THEN</code> 规则并出 1 道同构变式进 FSRS 血脉；也支持 PDF/TXT/MD/JSON。
       </div>
       <div class="btn-row">
-        <button type="button" class="btn btn-dark" onclick="pickDoc()">选择 PDF / TXT / MD / JSON 文件</button>
+        <button type="button" class="btn btn-blue" onclick="captureMistakePhoto()">📷 拍照秒扫错题入 FSRS</button>
+        <button type="button" class="btn btn-sage" onclick="pickMistakePhoto()">🖼️ 选错题照片入 FSRS</button>
+        <button type="button" class="btn btn-dark" onclick="pickDoc()">选择 PDF/TXT/MD</button>
       </div>
+      <div id="photoScanBox" class="preview-box hidden"></div>
       <label for="bankNameIn">目标题库名称</label>
       <input id="bankNameIn" value="我的错题本" placeholder="例如：资料分析错题 / 行测真题" />
       <label for="rawQuizIn">粘贴或预览待导入文本</label>
@@ -133,7 +137,14 @@
       <div id="questionListBox"></div>
     </section>
 
-    <!-- Tab 3: Bank Overview -->
+    <!-- Tab 3: FSRS Bloodstream & IF-THEN Rules -->
+    <section id="paneFsrs" class="card hidden">
+      <div style="font-size:14px;font-weight:800;margin-bottom:4px;">统一 FSRS 认知资产血脉 &amp; IF-THEN 规则树</div>
+      <div class="sub" id="fsrsSummaryLine" style="margin-bottom:8px;">正在加载 FSRS 调度队列...</div>
+      <div id="fsrsListBox"></div>
+    </section>
+
+    <!-- Tab 4: Bank Overview -->
     <section id="paneBanks" class="card hidden">
       <div style="font-size:14px;font-weight:800;margin-bottom:8px;">本机题库清单（可按库筛选或清理）</div>
       <div id="bankListBox"></div>

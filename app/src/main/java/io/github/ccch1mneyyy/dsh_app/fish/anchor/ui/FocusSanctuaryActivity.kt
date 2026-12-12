@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.speech.RecognizerIntent
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
 import android.webkit.WebSettings
@@ -16,19 +17,33 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import android.widget.Toast
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ActiveBackpressureEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AiDriftValveEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorJson
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AvoidanceFlexAndChiefOfStaffEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.BackpressureStage
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.CognitiveWarmupEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayJournalNote
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DeepSeekCounselEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchOutcome
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EnergyAndBreakpointEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EnergyBand
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.FlexOpKind
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.FsrsCognitiveAsset
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.FsrsRating
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiBridgeParser
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GymAttemptCategory
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HierarchicalHorizonEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HeadsetMistakeSnippet
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LateralPivotTarget
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LegalNegotiationOp
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LegoBlockSchedulerEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MemoryAssetKind
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MultiHorizonDagEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NegotiationRequest
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.OfflineSeedBank
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RealWorldTaskEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RelayQueueAndNegotiator
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryCardKind
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryEnforcementMode
@@ -36,6 +51,11 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuarySpotlightCard
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryWheelContext
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryWheelEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.StrictEnforcementEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TaskBreakpointSnapshot
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ThinkingDrillItem
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ThinkingGymEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ThinkingTier
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UnifiedFsrsMemoryEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.WeekPlanRecord
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
@@ -81,6 +101,16 @@ class FocusSanctuaryActivity : Activity() {
     @Volatile private var lastUserInteractionWallMs = System.currentTimeMillis()
     @Volatile private var lastFiredStallTier = 0
     @Volatile private var warmupOffset = 0
+    @Volatile private var lastBackpressureDebtTicks = 0
+    @Volatile private var lastSpokenBpStage = 0
+    @Volatile private var currentDrill: ThinkingDrillItem? = null
+    @Volatile private var currentDrillShownMs = 0L
+    @Volatile private var drillScaffoldMode = false
+    @Volatile private var awaitingFreshVariant = false
+    @Volatile private var drillPasteSuspected = false
+    @Volatile private var lastThinkingVerdictMap: Map<String, Any?>? = null
+    @Volatile private var pendingSpeechField = "warmupWhatIfIn"
+    private val recentDrillAnswers = ArrayList<String>()
 
     private val tickerRunnable = object : Runnable {
         override fun run() {
@@ -90,7 +120,48 @@ class FocusSanctuaryActivity : Activity() {
                 val microRunning = YumaoPrefs.microBlockEndWallMs(app) > now
                 if (!microRunning) {
                     val stallSec = ((now - lastUserInteractionWallMs) / 1000L).toInt().coerceAtLeast(0)
-                    val strictOrMandatory = mandatoryTakeover || YumaoPrefs.sanctuaryMode(app) == SanctuaryEnforcementMode.STRICT_PORTAL
+                    val inThinkingCard = currentCard?.kind == SanctuaryCardKind.COGNITIVE_WARMUP
+                    val strictOrMandatory = mandatoryTakeover ||
+                        YumaoPrefs.sanctuaryMode(app) == SanctuaryEnforcementMode.STRICT_PORTAL ||
+                        inThinkingCard
+                    val bp = ActiveBackpressureEngine.evaluateStall(
+                        stallSec = stallSec,
+                        alreadyDeductedDebtTicks = lastBackpressureDebtTicks,
+                        currentBankMin = YumaoPrefs.breakBankBalanceMin(app),
+                        isMandatoryContext = strictOrMandatory,
+                    )
+                    if (bp.bankDebtDeltaMin < 0) {
+                        lastBackpressureDebtTicks = bp.totalDebtTicksNow
+                        val nextBal = YumaoPrefs.applyBackpressureDebtMinutes(app, bp.bankDebtDeltaMin)
+                        bgExec.execute {
+                            runCatching {
+                                YumaoDb.get(app).logDispatchEvent(
+                                    channel = "active_backpressure_debt",
+                                    target = "sanctuary_stall_${stallSec}s",
+                                    outcome = DispatchOutcome.PENALIZED,
+                                    durationSec = stallSec,
+                                    bankDeltaMin = bp.bankDebtDeltaMin,
+                                    verdictText = "静止空转满 ${stallSec}s 主动倒逼扣 ${bp.bankDebtDeltaMin}m（余 ${nextBal}m）",
+                                    nowWallMs = now,
+                                )
+                            }
+                        }
+                        Toast.makeText(
+                            this@FocusSanctuaryActivity,
+                            "已空转 ${stallSec}s 倒逼扣 ${bp.bankDebtDeltaMin}m（当前余额 ${nextBal}m）",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                    if (bp.speakPromptAloud && bp.stage.level > lastSpokenBpStage) {
+                        lastSpokenBpStage = bp.stage.level
+                        if (bp.stage == BackpressureStage.STAGE1_ZERO_TYPING_VOICE) {
+                            io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoVoiceSpeaker.speakPrivateHeadsetCoach(
+                                app,
+                                "已卡四十五秒，别硬打字憋着，直接点二选一或语音口述一句因果。",
+                                forceSpeakerIfStrict = true,
+                            )
+                        }
+                    }
                     val tier = StrictEnforcementEngine.evaluateStallTier(stallSec, strictOrMandatory)
                     if (tier > lastFiredStallTier) {
                         lastFiredStallTier = tier
@@ -109,7 +180,7 @@ class FocusSanctuaryActivity : Activity() {
                                 if (io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoVoiceSpeaker.isHeadsetConnected(app)) {
                                     io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoVoiceSpeaker.speakPrivateHeadsetCoach(
                                         app,
-                                        "圣殿静止六十秒，请立即选一块积木或做一题思维热身打破发呆。",
+                                        "圣殿静止六十秒，请立即选一块积木或用语音口述打破发呆。",
                                     )
                                 } else {
                                     val noPlan = runCatching { YumaoDb.get(app).listTodaySlices().none { it.status != "done" } }.getOrDefault(false)
@@ -127,15 +198,9 @@ class FocusSanctuaryActivity : Activity() {
                                     longArrayOf(0L, 360L, 100L, 360L, 100L, 360L),
                                     toneLevel = 3,
                                 )
-                                val newBal = YumaoPrefs.addBreakBankMinutes(app, -2)
-                                YumaoDb.get(app).saveMemory(
-                                    kind = "system_audit",
-                                    title = "⚠️ 圣殿僵持超 120s 声震扣款 -2m",
-                                    content = "强制切回前额叶思维热身卡（余额 ${newBal}m）。",
-                                )
                                 io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoVoiceSpeaker.speakPrivateHeadsetCoach(
                                     app,
-                                    "已僵持两分钟，扣减两分钟存款，先完成眼前一题思维热身再出发。",
+                                    "已僵持两分钟，先完成眼前一步思维健身房再出发。",
                                     forceSpeakerIfStrict = true,
                                 )
                                 forcedCardCode = SanctuaryCardKind.COGNITIVE_WARMUP.code
@@ -209,6 +274,8 @@ class FocusSanctuaryActivity : Activity() {
         forcedCardCode = src.getStringExtra(EXTRA_FORCE_CARD_CODE).orEmpty().trim()
         lastUserInteractionWallMs = System.currentTimeMillis()
         lastFiredStallTier = 0
+        lastBackpressureDebtTicks = 0
+        lastSpokenBpStage = 0
     }
 
     override fun onResume() {
@@ -216,12 +283,36 @@ class FocusSanctuaryActivity : Activity() {
         isShowing = true
         lastUserInteractionWallMs = System.currentTimeMillis()
         lastFiredStallTier = 0
+        lastBackpressureDebtTicks = 0
+        lastSpokenBpStage = 0
         AnchorA11yService.sanctuaryResumed = true
         WindowOverlayGuard.dismissGuardLockOverlays()
         mainHandler.removeCallbacks(tickerRunnable)
         mainHandler.post(tickerRunnable)
         io.github.ccch1mneyyy.dsh_app.fish.anchor.service.TailscaleBridgeClient.syncIfStaleOnResume(this) {
             mainHandler.post { pushStateAsync(shuffle = false) }
+        }
+        YumaoApiAgent.prefetchThinkingDrillsIfNeededAsync(
+            this,
+            ThinkingTier.fromCode(YumaoPrefs.currentThinkingTierCode(this)),
+        ) {}
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_SPEECH_INPUT && resultCode == RESULT_OK) {
+            val spoken = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()?.trim().orEmpty()
+            if (spoken.isNotEmpty()) {
+                val fieldJson = AnchorJson.encode(pendingSpeechField)
+                val textJson = AnchorJson.encode(spoken)
+                mainHandler.post {
+                    if (webReady && !isDestroyed) {
+                        webView.evaluateJavascript("window.onSanctuaryVoiceText($fieldJson, $textJson)", null)
+                    }
+                }
+            }
         }
     }
 
@@ -310,6 +401,44 @@ class FocusSanctuaryActivity : Activity() {
 
                     val warmupItem = CognitiveWarmupEngine.pickDailyWarmup(todayKey, warmupOffset)
                     val warmupDone = YumaoPrefs.lastWarmupDoneDay(app) == todayKey
+                    val energyBand = EnergyBand.fromCode(YumaoPrefs.energyBandCode(app))
+                    val adaptivePlan = EnergyAndBreakpointEngine.recommendAdaptivePlan(
+                        band = energyBand,
+                        baseTargetSlots = YumaoPrefs.dailyTargetSlots(app),
+                    )
+                    val recoveryVerdict = EnergyAndBreakpointEngine.evaluateRecoveryWindow(
+                        recoveryUntilWallMs = YumaoPrefs.l0RecoveryUntilWallMs(app),
+                        nowWallMs = now,
+                    )
+                    val bpSnap = EnergyAndBreakpointEngine.decodeBreakpoint(YumaoPrefs.lastBreakpointJson(app))
+                    val thinkingTier = ThinkingTier.fromCode(YumaoPrefs.currentThinkingTierCode(app))
+                    if (currentDrill == null || (shuffle && !awaitingFreshVariant)) {
+                        currentDrill = db.pickNextThinkingDrill(thinkingTier, excludeId = currentDrill?.id.orEmpty())
+                        currentDrillShownMs = now
+                        drillScaffoldMode = false
+                        drillPasteSuspected = false
+                        lastThinkingVerdictMap = null
+                    }
+                    val activeDrill = currentDrill ?: db.pickNextThinkingDrill(thinkingTier, "")
+                    if (currentDrillShownMs <= 0L) currentDrillShownMs = now
+
+                    val aiStreakSec = YumaoPrefs.aiUnverifiedStreakSec(app)
+                    val shanghaiCal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Shanghai")).apply {
+                        timeInMillis = now
+                    }
+                    val hourOfDay = shanghaiCal.get(java.util.Calendar.HOUR_OF_DAY)
+                    val inBreakPass = YumaoPrefs.tempUnfreezeUntilWallMs(app) > now
+                    val aiValveDecision = AiDriftValveEngine.evaluate(
+                        aiUnverifiedStreakSec = aiStreakSec,
+                        enabled = YumaoPrefs.aiDriftValveEnabled(app),
+                        inBreakPass = inBreakPass,
+                        inBedtimeOrMidday = hourOfDay >= 23 || hourOfDay < 6,
+                        inL0Recovery = recoveryVerdict.active,
+                        lastResolvedWallMs = YumaoPrefs.lastAiValveResolvedWallMs(app),
+                        nowWallMs = now,
+                        extensionsUsedToday = YumaoPrefs.aiValveExtensionsUsedToday(app, todayKey),
+                    )
+
                     val effectiveForce = if (shuffle) forcedCardCode else ""
                     val card = if (shuffle || currentCard == null) {
                         val picked = SanctuaryWheelEngine.pickNextSpotlightCard(
@@ -332,7 +461,7 @@ class FocusSanctuaryActivity : Activity() {
                                 openSliceCount = openSlices.size,
                                 weekOneThing = weekRec?.focusOneThing.orEmpty(),
                                 todayPlanNote = weekRec?.dayNotes?.get(todayKey).orEmpty(),
-                                breakpoint10s = activeTrack?.lastBreakpoint10s.orEmpty(),
+                                breakpoint10s = bpSnap?.toDisplayLine() ?: activeTrack?.lastBreakpoint10s.orEmpty(),
                                 urgentRealTaskCount = real72h.size,
                                 urgentRealTaskTitle = real72h.firstOrNull()?.title.orEmpty(),
                                 studyMin = usage?.studyMin ?: 0,
@@ -348,6 +477,8 @@ class FocusSanctuaryActivity : Activity() {
                                 userRequestedShuffle = shuffle && userShuffleRequested,
                                 warmupCase = warmupItem,
                                 warmupDoneToday = warmupDone,
+                                aiValveDue = aiValveDecision.shouldTrigger,
+                                aiUnverifiedStreakMin = aiValveDecision.streakMin,
                             ),
                         )
                         if (shuffle) {
@@ -476,6 +607,128 @@ class FocusSanctuaryActivity : Activity() {
                             ((now - lastUserInteractionWallMs) / 1000L).toInt().coerceAtLeast(0),
                             mandatoryTakeover || YumaoPrefs.sanctuaryMode(app) == SanctuaryEnforcementMode.STRICT_PORTAL,
                         ),
+                        "energyBand" to mapOf(
+                            "code" to energyBand.code,
+                            "label" to energyBand.label,
+                            "recommendedSliceMin" to adaptivePlan.recommendedSliceMin,
+                            "scaledTargetSlots" to adaptivePlan.scaledTargetSlots,
+                            "hint" to adaptivePlan.hint,
+                        ),
+                        "l0Recovery" to mapOf(
+                            "active" to recoveryVerdict.active,
+                            "remainingSec" to recoveryVerdict.remainingSec,
+                            "reason" to recoveryVerdict.reason,
+                            "canActivate" to EnergyAndBreakpointEngine.canActivateL0Recovery(doneSlices, energyBand == EnergyBand.LOW_1_3),
+                        ),
+                        "pinnedBreakpoint" to mapOf(
+                            "line" to (bpSnap?.toDisplayLine() ?: activeTrack?.lastBreakpoint10s.orEmpty().ifBlank { "先翻开手头第 1 页做 1 题" }),
+                            "exactLocation" to (bpSnap?.exactLocation.orEmpty()),
+                            "next10sAction" to (bpSnap?.next10sAction.orEmpty()),
+                        ),
+                        "activeSliceProofSpec" to YumaoPrefs.activeSliceProofSpec(app),
+                    )
+                    val gymDoneToday = YumaoPrefs.todayThinkingGymDoneCount(app, todayKey)
+                    val floorStatus = AvoidanceFlexAndChiefOfStaffEngine.evaluateDailyFloor(gymDoneToday, doneSlices)
+                    val floorDays = db.listFloorKeptDays(90)
+                    var streakDays = 0
+                    var cursorDay = if (todayKey in floorDays) todayLocal else todayLocal.minusDays(1)
+                    while (cursorDay.toString() in floorDays && streakDays < 90) {
+                        streakDays++
+                        cursorDay = cursorDay.minusDays(1)
+                    }
+                    val fsrsSum = db.countFsrsAssetsSummary()
+                    val gymStats = db.getThinkingStatsSummary(7)
+                    val flexUsed = YumaoPrefs.todayFlexUsedCount(app, todayKey)
+                    val zeroFloorDays = db.countConsecutiveZeroFloorDays(todayKey)
+                    val evoSnap = AvoidanceFlexAndChiefOfStaffEngine.buildEvolutionSnapshot(
+                        floorStatus = floorStatus,
+                        streakDays = streakDays,
+                        thinkingTierCode = thinkingTier.code,
+                        totalGymSessions = gymStats.first,
+                        independentGymPasses = gymStats.second,
+                        ifThenRuleCount = fsrsSum.third,
+                        fsrsMasteredCount = (fsrsSum.first - fsrsSum.second).coerceAtLeast(0),
+                        dueReviewCount = fsrsSum.second,
+                        flexUsedToday = flexUsed,
+                        consecutiveZeroFloorDays = zeroFloorDays,
+                    )
+                    val recent7dSlots = db.countVerifiedSlotsByDay(7).values.sum()
+                    val laggingTracks = MultiHorizonDagEngine.findLaggingTracksOverThreshold(tracks, recent7dSlots, todayKey)
+                    val maxAvoidTrack = tracks.maxByOrNull { db.countConsecutiveDaysAvoided(it.title, todayKey) }
+                    val maxAvoidDays = maxAvoidTrack?.let { db.countConsecutiveDaysAvoided(it.title, todayKey) } ?: 0
+                    val chiefTrigger = AvoidanceFlexAndChiefOfStaffEngine.evaluateChiefOfStaffTrigger(
+                        hourOfDay = hourOfDay,
+                        openSlicesCount = openSlices.size,
+                        eveningSettledToday = dayJournal != null && dayJournal.summaryLine.isNotBlank(),
+                        tomorrowFirstStep = YumaoPrefs.lastTomorrowFirst10s(app),
+                        maxTrackLagPct = laggingTracks.maxOfOrNull { it.second } ?: 0,
+                        repeatedAvoidedTrackTitle = maxAvoidTrack?.title ?: activeTrack?.title.orEmpty(),
+                        consecutiveDaysAvoided = maxAvoidDays,
+                    )
+                    val stallSecNow = if (microEnd > now) 0 else ((now - lastUserInteractionWallMs) / 1000L).toInt().coerceAtLeast(0)
+                    val bpVerdict = ActiveBackpressureEngine.evaluateStall(
+                        stallSec = stallSecNow,
+                        alreadyDeductedDebtTicks = lastBackpressureDebtTicks,
+                        currentBankMin = YumaoPrefs.breakBankBalanceMin(app),
+                        isMandatoryContext = mandatoryTakeover ||
+                            YumaoPrefs.sanctuaryMode(app) == SanctuaryEnforcementMode.STRICT_PORTAL ||
+                            card.kind == SanctuaryCardKind.COGNITIVE_WARMUP,
+                    )
+                    payload["evolutionSnapshot"] = mapOf(
+                        "floorKept" to evoSnap.floorKept,
+                        "floorHeadline" to floorStatus.headline,
+                        "streakDays" to evoSnap.streakDays,
+                        "thinkingTierCode" to evoSnap.thinkingTierCode,
+                        "tierLabel" to thinkingTier.label,
+                        "independentPassRatePct" to evoSnap.independentPassRatePct,
+                        "ifThenRuleCount" to evoSnap.ifThenRuleCount,
+                        "fsrsMasteredCount" to evoSnap.fsrsMasteredCount,
+                        "dueReviewCount" to evoSnap.dueReviewCount,
+                        "flexRemainingToday" to evoSnap.flexRemainingToday,
+                        "consecutiveZeroFloorDays" to evoSnap.consecutiveZeroFloorDays,
+                        "softwareCeilingAlert" to evoSnap.softwareCeilingAlert,
+                    )
+                    payload["chiefOfStaff"] = mapOf(
+                        "triggered" to chiefTrigger.triggered,
+                        "kind" to chiefTrigger.kind.code,
+                        "targetTrackTitle" to chiefTrigger.targetTrackTitle,
+                        "headline" to chiefTrigger.headline,
+                    )
+                    payload["aiValve"] = mapOf(
+                        "due" to aiValveDecision.shouldTrigger,
+                        "streakMin" to aiValveDecision.streakMin,
+                        "reason" to aiValveDecision.reason,
+                        "freeExtensionAvailable" to aiValveDecision.freeExtensionAvailable,
+                        "extensionsUsedToday" to YumaoPrefs.aiValveExtensionsUsedToday(app, todayKey),
+                    )
+                    payload["thinkingGym"] = mapOf(
+                        "tierCode" to activeDrill.tier.code,
+                        "tierLabel" to activeDrill.tier.label,
+                        "minSec" to activeDrill.tier.minSec,
+                        "maxSec" to activeDrill.tier.maxSec,
+                        "elapsedSec" to ((now - currentDrillShownMs) / 1000L).toInt().coerceAtLeast(0),
+                        "scaffoldMode" to drillScaffoldMode,
+                        "awaitingFreshVariant" to awaitingFreshVariant,
+                        "drill" to mapOf(
+                            "id" to activeDrill.id,
+                            "dimension" to activeDrill.dimension,
+                            "domain" to activeDrill.domain,
+                            "shortMaterial" to activeDrill.shortMaterial,
+                            "step1FactPrompt" to activeDrill.step1FactPrompt,
+                            "step2Choices" to activeDrill.step2Choices,
+                            "step3WhatIfPrompt" to activeDrill.step3WhatIfPrompt,
+                            "scaffoldStepAHint" to activeDrill.scaffoldStepAHint,
+                            "scaffoldStepBChoices" to activeDrill.scaffoldStepBChoices,
+                            "defaultIfThenRule" to activeDrill.defaultIfThenRule,
+                        ),
+                        "lastVerdict" to lastThinkingVerdictMap,
+                        "backpressure" to mapOf(
+                            "stageLevel" to bpVerdict.stage.level,
+                            "collapseTypingToBinaryVoice" to bpVerdict.collapseTypingToBinaryVoice,
+                            "showGeminiLiveRescueBtn" to bpVerdict.showGeminiLiveRescueBtn,
+                            "statusBanner" to bpVerdict.statusBanner,
+                            "bankMin" to YumaoPrefs.breakBankBalanceMin(app),
+                        ),
                     )
                     val json = AnchorJson.encode(payload)
                     val h = json.hashCode()
@@ -568,6 +821,8 @@ class FocusSanctuaryActivity : Activity() {
         fun notifyUserInteraction() {
             lastUserInteractionWallMs = System.currentTimeMillis()
             lastFiredStallTier = 0
+            lastBackpressureDebtTicks = 0
+            lastSpokenBpStage = 0
         }
 
         @JavascriptInterface
@@ -646,6 +901,12 @@ class FocusSanctuaryActivity : Activity() {
                     val realTasks = db.listOpenRealTasks(4).map { "[${it.dueLabel}] ${it.title}" }
                     val wrongList = db.listQuizQuestionsPaged(mistakesOnly = true, offset = 0, limit = 2).first
                         .map { q -> HeadsetMistakeSnippet(q.topic, q.stem, q.answer, q.analysis) }
+                    val fsrsDue = db.listDueFsrsAssets(System.currentTimeMillis(), 4)
+                        .ifEmpty { db.listAllFsrsAssets(4) }
+                    val dueRules = fsrsDue.mapNotNull { a ->
+                        val rule = a.ifThenRule.trim().ifBlank { a.topic }
+                        if (rule.isNotEmpty()) "${a.topic}：$rule" else null
+                    }
                     val segs = CognitiveWarmupEngine.buildHeadsetAudioBriefingScript(
                         studyMin = usage?.studyMin ?: 0,
                         aiMin = usage?.aiMin ?: 0,
@@ -656,6 +917,7 @@ class FocusSanctuaryActivity : Activity() {
                         openRealTasks = realTasks,
                         recentMistakes = wrongList,
                         tomorrowFirst10s = YumaoPrefs.lastTomorrowFirst10s(app),
+                        dueIfThenRules = dueRules,
                     )
                     io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoVoiceSpeaker.speakBriefingSegments(app, segs)
                     mainHandler.post {
@@ -716,6 +978,10 @@ class FocusSanctuaryActivity : Activity() {
         fun selectCardKind(kindCode: String) {
             forcedCardCode = kindCode.trim()
             userShuffleRequested = false
+            if (forcedCardCode == SanctuaryCardKind.COGNITIVE_WARMUP.code) {
+                currentDrillShownMs = System.currentTimeMillis()
+                notifyUserInteraction()
+            }
             lastPushedHash = 0
             pushStateAsync(shuffle = true)
         }
@@ -1343,6 +1609,552 @@ class FocusSanctuaryActivity : Activity() {
         }
 
         @JavascriptInterface
+        fun setEnergyBand(bandCode: String) {
+            notifyUserInteraction()
+            val app = applicationContext ?: this@FocusSanctuaryActivity
+            val band = EnergyBand.fromCode(bandCode)
+            YumaoPrefs.setEnergyBandCode(app, band.code)
+            mainHandler.post {
+                Toast.makeText(this@FocusSanctuaryActivity, "精力档位已切至「${band.label}」", Toast.LENGTH_SHORT).show()
+                lastPushedHash = 0
+                pushStateAsync(shuffle = false)
+            }
+        }
+
+        @JavascriptInterface
+        fun activateL0Recovery() {
+            notifyUserInteraction()
+            val app = applicationContext ?: this@FocusSanctuaryActivity
+            val now = System.currentTimeMillis()
+            bgExec.execute {
+                val today = YumaoDb.todayKey(now)
+                val doneSlots = YumaoDb.get(app).countTodayVerificationUnits(today).first
+                val band = EnergyBand.fromCode(YumaoPrefs.energyBandCode(app))
+                if (!EnergyAndBreakpointEngine.canActivateL0Recovery(doneSlots, band == EnergyBand.LOW_1_3)) {
+                    mainHandler.post {
+                        Toast.makeText(this@FocusSanctuaryActivity, "完成 2 槽硬验收或切「低电 1-3」后可开 10m 无罪恢复期", Toast.LENGTH_LONG).show()
+                    }
+                    return@execute
+                }
+                YumaoPrefs.setL0RecoveryUntilWallMs(app, now + EnergyAndBreakpointEngine.L0_RECOVERY_DURATION_MS)
+                YumaoDb.get(app).logDispatchEvent(
+                    channel = "l0_recovery_window",
+                    target = band.code,
+                    outcome = DispatchOutcome.COMPLETED,
+                    durationSec = 600,
+                    bankDeltaMin = 0,
+                    verdictText = "开启 10m L0 无罪恢复期（暂停催促与弹窗）",
+                    nowWallMs = now,
+                )
+                mainHandler.post {
+                    Toast.makeText(this@FocusSanctuaryActivity, "已开启 10m L0 无罪恢复期 · 好好放空喝水", Toast.LENGTH_SHORT).show()
+                    lastPushedHash = 0
+                    pushStateAsync(shuffle = false)
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun savePinnedBreakpoint(exactLocation: String, next10sAction: String) {
+            notifyUserInteraction()
+            val app = applicationContext ?: this@FocusSanctuaryActivity
+            val loc = exactLocation.trim()
+            val act = next10sAction.trim()
+            if (loc.length < 2 && act.length < 2) {
+                mainHandler.post {
+                    Toast.makeText(this@FocusSanctuaryActivity, "请至少写清页码题号或下一拍 10s 动作", Toast.LENGTH_SHORT).show()
+                }
+                return
+            }
+            val now = System.currentTimeMillis()
+            val snap = TaskBreakpointSnapshot(
+                taskTitle = YumaoPrefs.pinnedFocusAnchor12(app).ifBlank { "当前任务" },
+                exactLocation = loc,
+                next10sAction = act,
+                savedAtWallMs = now,
+            )
+            YumaoPrefs.setLastBreakpointJson(app, EnergyAndBreakpointEngine.encodeBreakpoint(snap))
+            YumaoPrefs.setPinnedFocusAnchor12(app, snap.toDisplayLine().take(12))
+            YumaoPrefs.setLastProductiveProgressWallMs(app, now)
+            mainHandler.post {
+                Toast.makeText(this@FocusSanctuaryActivity, "断点已钉牢：${snap.toDisplayLine()}", Toast.LENGTH_SHORT).show()
+                lastPushedHash = 0
+                pushStateAsync(shuffle = false)
+            }
+        }
+
+        @JavascriptInterface
+        fun applyFlexDownscale() {
+            notifyUserInteraction()
+            val app = applicationContext ?: this@FocusSanctuaryActivity
+            val now = System.currentTimeMillis()
+            bgExec.execute {
+                runCatching {
+                    val db = YumaoDb.get(app)
+                    val today = YumaoDb.todayKey(now)
+                    val tracks = YumaoPrefs.longHorizonTracks(app)
+                    val activeTrack = tracks.firstOrNull { it.id == YumaoPrefs.activeHorizonTrackId(app) } ?: tracks.firstOrNull()
+                    val openSlices = db.listPlanSlices(today).filter { it.status != "done" }
+                    val targetSlice = openSlices.firstOrNull()
+                    val trackKey = activeTrack?.title ?: targetSlice?.title ?: "主线推进"
+                    val avoidDays = db.countConsecutiveDaysAvoided(trackKey, today)
+                    val flexUsed = YumaoPrefs.todayFlexUsedCount(app, today)
+                    val decision = AvoidanceFlexAndChiefOfStaffEngine.evaluateFlexRequest(
+                        op = FlexOpKind.DOWNSCALE_HALF,
+                        currentSliceMin = targetSlice?.durationMin ?: 15,
+                        flexUsedToday = flexUsed,
+                        consecutiveDaysAvoidedSameTrack = avoidDays,
+                    )
+                    if (!decision.allowed) {
+                        mainHandler.post {
+                            Toast.makeText(this@FocusSanctuaryActivity, decision.reason, Toast.LENGTH_LONG).show()
+                        }
+                        return@runCatching
+                    }
+                    YumaoPrefs.incrementTodayFlexUsedCount(app, today)
+                    db.logAvoidanceFlex(today, trackKey, FlexOpKind.DOWNSCALE_HALF.code, targetSlice?.id.orEmpty())
+                    val nextSlices = if (targetSlice != null) {
+                        db.listPlanSlices(today).map { sl ->
+                            if (sl.id == targetSlice.id) sl.copy(durationMin = decision.newDurationMin) else sl
+                        }
+                    } else null
+                    if (nextSlices != null) db.replaceTodaySlices(nextSlices, today)
+                    val anchor = targetSlice?.title?.take(12) ?: YumaoPrefs.pinnedFocusAnchor12(app).ifBlank { "5m 破冰起手" }
+                    YumaoPrefs.setPinnedFocusAnchor12(app, anchor)
+                    YumaoPrefs.setMandatoryTakeoverPending(app, false)
+                    YumaoPrefs.clearEscalationState(app, now)
+                    mandatoryTakeover = false
+                    mainHandler.post {
+                        MicroBlockService.startOrResume(this@FocusSanctuaryActivity, decision.newDurationMin, anchor)
+                        Toast.makeText(this@FocusSanctuaryActivity, decision.reason, Toast.LENGTH_LONG).show()
+                        lastPushedHash = 0
+                        pushStateAsync(shuffle = false)
+                    }
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun applyFlexLateralPivot(targetCode: String) {
+            notifyUserInteraction()
+            val app = applicationContext ?: this@FocusSanctuaryActivity
+            val now = System.currentTimeMillis()
+            bgExec.execute {
+                runCatching {
+                    val db = YumaoDb.get(app)
+                    val today = YumaoDb.todayKey(now)
+                    val tracks = YumaoPrefs.longHorizonTracks(app)
+                    val activeTrack = tracks.firstOrNull { it.id == YumaoPrefs.activeHorizonTrackId(app) } ?: tracks.firstOrNull()
+                    val trackKey = activeTrack?.title ?: YumaoPrefs.pinnedFocusAnchor12(app).ifBlank { "主线推进" }
+                    val avoidDays = db.countConsecutiveDaysAvoided(trackKey, today)
+                    val target = LateralPivotTarget.fromCode(targetCode)
+                    val decision = AvoidanceFlexAndChiefOfStaffEngine.evaluateFlexRequest(
+                        op = FlexOpKind.LATERAL_PIVOT,
+                        currentSliceMin = 15,
+                        flexUsedToday = YumaoPrefs.todayFlexUsedCount(app, today),
+                        consecutiveDaysAvoidedSameTrack = avoidDays,
+                        pivotTarget = target,
+                    )
+                    if (!decision.allowed) {
+                        mainHandler.post {
+                            Toast.makeText(this@FocusSanctuaryActivity, decision.reason, Toast.LENGTH_LONG).show()
+                        }
+                        return@runCatching
+                    }
+                    YumaoPrefs.incrementTodayFlexUsedCount(app, today)
+                    db.logAvoidanceFlex(today, trackKey, FlexOpKind.LATERAL_PIVOT.code, target.code)
+                    YumaoPrefs.setPinnedFocusAnchor12(app, target.label.take(12))
+                    YumaoPrefs.setMandatoryTakeoverPending(app, false)
+                    mandatoryTakeover = false
+                    mainHandler.post {
+                        Toast.makeText(this@FocusSanctuaryActivity, decision.reason, Toast.LENGTH_LONG).show()
+                        when (target) {
+                            LateralPivotTarget.THINKING_GYM -> selectCardKind(SanctuaryCardKind.COGNITIVE_WARMUP.code)
+                            LateralPivotTarget.PHOTO_MISTAKE_SCAN -> {
+                                startActivity(Intent(this@FocusSanctuaryActivity, QuizStudioActivity::class.java))
+                            }
+                            LateralPivotTarget.HEADSET_REVIEW -> playHeadsetBriefing()
+                            LateralPivotTarget.REAL_TASK_5M -> selectCardKind(SanctuaryCardKind.ONE_THOUGHT_HARVEST.code)
+                        }
+                    }
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun fireChiefOfStaffReplan() {
+            notifyUserInteraction()
+            val app = applicationContext ?: this@FocusSanctuaryActivity
+            bgExec.execute {
+                val (_, msg) = GeminiLiveProbe.launchBrainOsTrigger(
+                    app,
+                    scenarioCode = "chief_of_staff_replan",
+                    extraNote = "请按刚性脊柱×弹性关节原则梳理我今天切片/长周期轨道并出 A/B 拍板方案",
+                )
+                mainHandler.post {
+                    Toast.makeText(this@FocusSanctuaryActivity, msg, Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun startSanctuaryVoiceInput(targetField: String) {
+            notifyUserInteraction()
+            pendingSpeechField = targetField.ifBlank { "warmupWhatIfIn" }
+            mainHandler.post {
+                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, "zh-CN")
+                    putExtra(RecognizerIntent.EXTRA_PROMPT, "大白话口述 1 句原因或动作即可")
+                }
+                val started = runCatching {
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(intent, REQ_SPEECH_INPUT)
+                }.isSuccess
+                if (!started) {
+                    Toast.makeText(this@FocusSanctuaryActivity, "当前设备未检测到系统语音识别服务，可直接点键盘麦克风输入", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun markThinkingPasteDetected() {
+            drillPasteSuspected = true
+            mainHandler.post {
+                Toast.makeText(this@FocusSanctuaryActivity, "禁止粘贴外部文本！请用自己的话写出思路", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        @JavascriptInterface
+        fun submitThinkingDrill(
+            chosenStep2Index: Int,
+            whatIfAnswer: String,
+            ifThenDraft: String,
+            clientPasteFlag: Boolean,
+        ) {
+            notifyUserInteraction()
+            val app = applicationContext ?: this@FocusSanctuaryActivity
+            val now = System.currentTimeMillis()
+            bgExec.execute {
+                runCatching {
+                    val db = YumaoDb.get(app)
+                    val today = YumaoDb.todayKey(now)
+                    val tier = ThinkingTier.fromCode(YumaoPrefs.currentThinkingTierCode(app))
+                    val drill = currentDrill ?: db.pickNextThinkingDrill(tier, "")
+                    val shownAt = if (currentDrillShownMs > 0L) currentDrillShownMs else now - 15_000L
+                    val elapsedSec = ((now - shownAt) / 1000L).toInt().coerceAtLeast(1)
+                    val pasted = drillPasteSuspected || clientPasteFlag
+                    val history = YumaoPrefs.recentThinkingPassHistory(app)
+                    val verdict = ThinkingGymEngine.evaluateDrillAttempt(
+                        drill = drill,
+                        chosenStep2Index = chosenStep2Index,
+                        whatIfAnswer = whatIfAnswer,
+                        ifThenDraft = ifThenDraft,
+                        elapsedSec = elapsedSec,
+                        usedScaffold = drillScaffoldMode || awaitingFreshVariant,
+                        pastedSuspected = pasted,
+                        recentSubmissions = recentDrillAnswers.takeLast(6),
+                        recentIndependentResults = history,
+                    )
+                    drillPasteSuspected = false
+                    if (whatIfAnswer.trim().length >= 6) {
+                        recentDrillAnswers.add(whatIfAnswer.trim())
+                        if (recentDrillAnswers.size > 12) recentDrillAnswers.removeAt(0)
+                    }
+                    when (verdict.category) {
+                        GymAttemptCategory.INDEPENDENT_PASS -> {
+                            val countsAsIndependent = !drillScaffoldMode && !awaitingFreshVariant
+                            val bonus = if (awaitingFreshVariant) 0 else verdict.bonusBankMin
+                            if (bonus > 0) YumaoPrefs.addBreakBankMinutes(app, bonus)
+                            if (countsAsIndependent) {
+                                YumaoPrefs.appendThinkingPassHistory(app, true)
+                                YumaoPrefs.setCurrentThinkingTierCode(app, verdict.nextTier.code)
+                            }
+                            YumaoPrefs.incrementTodayThinkingGymDoneCount(app, today)
+                            YumaoPrefs.setLastWarmupDoneDay(app, today)
+                            YumaoPrefs.setLastProductiveProgressWallMs(app, now)
+                            db.markThinkingDrillUsed(drill.id)
+                            db.logThinkingSession(
+                                dayKey = today,
+                                mode = if (awaitingFreshVariant) "variant_retest" else "independent",
+                                tier = drill.tier.code,
+                                elapsedSec = elapsedSec,
+                                timingVerdict = verdict.timingVerdict.name,
+                                scaffoldUsed = awaitingFreshVariant,
+                                independentPass = countsAsIndependent,
+                            )
+                            val fsrsId = "fsrs_ifthen_${drill.id}_${now / 86_400_000L}"
+                            val seededAsset = FsrsCognitiveAsset(
+                                id = fsrsId,
+                                kind = MemoryAssetKind.THINKING_IF_THEN,
+                                topic = "${drill.domain}·${drill.dimension}",
+                                promptStem = drill.step1FactPrompt,
+                                variantQuestion = drill.step3WhatIfPrompt,
+                                expectedAnswer = verdict.extractedIfThenRule,
+                                ifThenRule = verdict.extractedIfThenRule,
+                                stabilityHours = 2.0,
+                                nextDueWallMs = now + 2 * UnifiedFsrsMemoryEngine.HOUR_MS,
+                                createdAtWallMs = now,
+                            )
+                            db.upsertFsrsAsset(
+                                UnifiedFsrsMemoryEngine.scheduleNext(
+                                    seededAsset,
+                                    if (countsAsIndependent) FsrsRating.GOOD else FsrsRating.HARD,
+                                    now,
+                                ),
+                            )
+                            db.logDispatchEvent(
+                                channel = "thinking_gym",
+                                target = drill.tier.code,
+                                outcome = DispatchOutcome.COMPLETED,
+                                durationSec = elapsedSec,
+                                bankDeltaMin = bonus,
+                                verdictText = "思维过关 (${drill.tier.label})：${verdict.extractedIfThenRule.take(40)}",
+                                nowWallMs = now,
+                            )
+                            awaitingFreshVariant = false
+                            drillScaffoldMode = false
+                            currentDrill = null
+                        }
+                        GymAttemptCategory.GENUINE_MISCONCEPTION -> {
+                            YumaoPrefs.appendThinkingPassHistory(app, false)
+                            YumaoPrefs.setCurrentThinkingTierCode(app, verdict.nextTier.code)
+                            drillScaffoldMode = true
+                            db.logThinkingSession(
+                                dayKey = today,
+                                mode = "misconception",
+                                tier = drill.tier.code,
+                                elapsedSec = elapsedSec,
+                                timingVerdict = verdict.timingVerdict.name,
+                                scaffoldUsed = true,
+                                independentPass = false,
+                            )
+                        }
+                        GymAttemptCategory.BLUFF_OR_RUSH -> {
+                            io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoVoiceSpeaker.triggerAlertFeedback(
+                                app,
+                                longArrayOf(0L, 140L, 70L, 140L),
+                                toneLevel = 2,
+                            )
+                            db.logThinkingSession(
+                                dayKey = today,
+                                mode = "bluff_reject",
+                                tier = drill.tier.code,
+                                elapsedSec = elapsedSec,
+                                timingVerdict = verdict.timingVerdict.name,
+                                scaffoldUsed = false,
+                                independentPass = false,
+                            )
+                        }
+                    }
+                    lastThinkingVerdictMap = mapOf(
+                        "category" to verdict.category.name,
+                        "timingLabel" to verdict.timingVerdict.label,
+                        "bonusBankMin" to if (awaitingFreshVariant) 0 else verdict.bonusBankMin,
+                        "headline" to verdict.headline,
+                        "detailFeedback" to verdict.detailFeedback,
+                        "extractedIfThenRule" to verdict.extractedIfThenRule,
+                        "nextTierLabel" to verdict.nextTier.label,
+                    )
+                    val vJson = AnchorJson.encode(lastThinkingVerdictMap!!)
+                    mainHandler.post {
+                        if (webReady && !isDestroyed) {
+                            webView.evaluateJavascript("window.onThinkingDrillVerdict($vJson)", null)
+                        }
+                        lastPushedHash = 0
+                        pushStateAsync(shuffle = false)
+                    }
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun completeScaffoldAndLoadVariant(chosenScaffoldIndex: Int) {
+            notifyUserInteraction()
+            val app = applicationContext ?: this@FocusSanctuaryActivity
+            val now = System.currentTimeMillis()
+            bgExec.execute {
+                val db = YumaoDb.get(app)
+                val tier = ThinkingTier.fromCode(YumaoPrefs.currentThinkingTierCode(app))
+                val drill = currentDrill ?: db.pickNextThinkingDrill(tier, "")
+                if (chosenScaffoldIndex != drill.scaffoldStepBCorrectIndex) {
+                    mainHandler.post {
+                        io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoVoiceSpeaker.triggerAlertFeedback(
+                            app,
+                            longArrayOf(0L, 120L, 60L, 120L),
+                            toneLevel = 1,
+                        )
+                        Toast.makeText(this@FocusSanctuaryActivity, "请再看拆解提示：${drill.scaffoldStepAHint}", Toast.LENGTH_LONG).show()
+                    }
+                    return@execute
+                }
+                db.upsertFsrsAsset(
+                    FsrsCognitiveAsset(
+                        id = "fsrs_scaffold_${drill.id}_${now / 86_400_000L}",
+                        kind = MemoryAssetKind.THINKING_IF_THEN,
+                        topic = "${drill.domain}·补底",
+                        promptStem = drill.step1FactPrompt,
+                        variantQuestion = drill.step3WhatIfPrompt,
+                        expectedAnswer = drill.defaultIfThenRule,
+                        ifThenRule = drill.defaultIfThenRule,
+                        stabilityHours = 2.0,
+                        nextDueWallMs = now + 2 * UnifiedFsrsMemoryEngine.HOUR_MS,
+                        createdAtWallMs = now,
+                    ),
+                )
+                drillScaffoldMode = false
+                awaitingFreshVariant = true
+                currentDrill = db.pickNextThinkingDrill(drill.tier, excludeId = drill.id)
+                currentDrillShownMs = now
+                lastThinkingVerdictMap = null
+                mainHandler.post {
+                    Toast.makeText(this@FocusSanctuaryActivity, "脚手架 2 步通关（+0m）！请再独立过 1 道新变式题", Toast.LENGTH_LONG).show()
+                    lastPushedHash = 0
+                    pushStateAsync(shuffle = false)
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun submitAiLandingCompression(rawInput: String) {
+            notifyUserInteraction()
+            val app = applicationContext ?: this@FocusSanctuaryActivity
+            val now = System.currentTimeMillis()
+            val res = AiDriftValveEngine.validateLandingCompression(rawInput)
+            if (!res.accepted) {
+                mainHandler.post {
+                    Toast.makeText(this@FocusSanctuaryActivity, res.reason, Toast.LENGTH_LONG).show()
+                }
+                return
+            }
+            bgExec.execute {
+                val db = YumaoDb.get(app)
+                YumaoPrefs.setAiUnverifiedStreakSec(app, 0)
+                YumaoPrefs.setLastAiValveResolvedWallMs(app, now)
+                YumaoPrefs.setLastProductiveProgressWallMs(app, now)
+                if (res.mode == "if_then_rule") {
+                    db.upsertFsrsAsset(
+                        FsrsCognitiveAsset(
+                            id = "fsrs_aivalve_${now.toString(36)}",
+                            kind = MemoryAssetKind.THINKING_IF_THEN,
+                            topic = "AI共脑提炼",
+                            promptStem = "从连续 AI 共脑中压缩的决策规则",
+                            variantQuestion = "下一次遇到同样卡点应优先执行哪步动作？",
+                            expectedAnswer = res.normalizedOutput,
+                            ifThenRule = res.normalizedOutput,
+                            stabilityHours = 2.0,
+                            nextDueWallMs = now + 2 * UnifiedFsrsMemoryEngine.HOUR_MS,
+                            createdAtWallMs = now,
+                        ),
+                    )
+                } else {
+                    YumaoPrefs.setPinnedFocusAnchor12(app, res.normalizedOutput.take(12))
+                }
+                db.logDispatchEvent(
+                    channel = "ai_drift_valve",
+                    target = res.mode,
+                    outcome = DispatchOutcome.COMPLETED,
+                    durationSec = 30,
+                    bankDeltaMin = 0,
+                    verdictText = "AI 20m 落地压缩成功：${res.normalizedOutput.take(40)}",
+                    nowWallMs = now,
+                )
+                mainHandler.post {
+                    Toast.makeText(this@FocusSanctuaryActivity, res.reason, Toast.LENGTH_LONG).show()
+                    if (res.mode == "action_slice_10m") {
+                        MicroBlockService.startOrResume(this@FocusSanctuaryActivity, 10, res.normalizedOutput.take(12))
+                    }
+                    forcedCardCode = SanctuaryCardKind.WHEEL_IGNITE.code
+                    lastPushedHash = 0
+                    pushStateAsync(shuffle = true)
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun extendAiValve15m() {
+            notifyUserInteraction()
+            val app = applicationContext ?: this@FocusSanctuaryActivity
+            val now = System.currentTimeMillis()
+            val today = YumaoDb.todayKey(now)
+            if (YumaoPrefs.aiValveExtensionsUsedToday(app, today) >= AiDriftValveEngine.MAX_FREE_EXTENSIONS_PER_DAY) {
+                mainHandler.post {
+                    Toast.makeText(this@FocusSanctuaryActivity, "今日仅允许延长 AI 共脑 1 次，请用 30 秒交出 1 条 IF-THEN 或 10m 动作！", Toast.LENGTH_LONG).show()
+                }
+                return
+            }
+            YumaoPrefs.incrementAiValveExtensionsToday(app, today)
+            YumaoPrefs.setAiUnverifiedStreakSec(app, 5 * 60)
+            YumaoPrefs.setLastAiValveResolvedWallMs(app, now)
+            mainHandler.post {
+                Toast.makeText(this@FocusSanctuaryActivity, "已批今日唯一 1 次 +15m 深度共脑（用完需交规律卡）", Toast.LENGTH_LONG).show()
+                lastPushedHash = 0
+                pushStateAsync(shuffle = false)
+            }
+        }
+
+        @JavascriptInterface
+        fun validateAndStartSliceWithProof(sliceId: String, proofSpec: String) {
+            notifyUserInteraction()
+            val app = applicationContext ?: this@FocusSanctuaryActivity
+            bgExec.execute {
+                runCatching {
+                    val db = YumaoDb.get(app)
+                    val sl = db.listTodaySlices().firstOrNull { it.id == sliceId } ?: return@runCatching
+                    val effectiveSpec = proofSpec.trim()
+                    val check = StrictEnforcementEngine.validateSliceProofSpec(effectiveSpec, sl.title)
+                    if (!check.valid) {
+                        mainHandler.post {
+                            Toast.makeText(this@FocusSanctuaryActivity, check.reason, Toast.LENGTH_LONG).show()
+                        }
+                        return@runCatching
+                    }
+                    YumaoPrefs.setActiveSliceProofSpec(app, check.normalizedAnchor)
+                    YumaoPrefs.setPinnedFocusAnchor12(app, sl.title.take(12))
+                    YumaoPrefs.setActiveFocusSliceId(app, sl.id)
+                    YumaoPrefs.setMandatoryTakeoverPending(app, false)
+                    YumaoPrefs.clearEscalationState(app, System.currentTimeMillis())
+                    mandatoryTakeover = false
+                    mainHandler.post {
+                        MicroBlockService.startOrResume(this@FocusSanctuaryActivity, sl.durationMin.coerceIn(10, 25), sl.title)
+                        Toast.makeText(this@FocusSanctuaryActivity, "切片已起跑 · ${check.reason}", Toast.LENGTH_SHORT).show()
+                        lastPushedHash = 0
+                        pushStateAsync(shuffle = false)
+                    }
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun completeRealTaskWithEvidence(taskId: String, evidenceText: String) {
+            notifyUserInteraction()
+            val app = applicationContext ?: this@FocusSanctuaryActivity
+            val (ok, reason) = RealWorldTaskEngine.validateFirstHandClosure(evidenceText)
+            if (!ok) {
+                mainHandler.post {
+                    Toast.makeText(this@FocusSanctuaryActivity, reason, Toast.LENGTH_LONG).show()
+                }
+                return
+            }
+            bgExec.execute {
+                runCatching {
+                    val db = YumaoDb.get(app)
+                    db.completeRealWorldTask(taskId)
+                    db.saveMemory(
+                        kind = "real_world_evidence",
+                        title = "72h 一手核实销账",
+                        content = evidenceText.trim(),
+                    )
+                    mainHandler.post {
+                        Toast.makeText(this@FocusSanctuaryActivity, "一手核实已留档并销账：$reason", Toast.LENGTH_SHORT).show()
+                        lastPushedHash = 0
+                        pushStateAsync(shuffle = false)
+                    }
+                }
+            }
+        }
+
+        @JavascriptInterface
         fun returnToCockpit() {
             mainHandler.post {
                 if (mandatoryTakeover && YumaoPrefs.mandatoryTakeoverPending(this@FocusSanctuaryActivity)) {
@@ -1361,6 +2173,7 @@ class FocusSanctuaryActivity : Activity() {
 
     companion object {
         @Volatile var isShowing: Boolean = false
+        private const val REQ_SPEECH_INPUT = 8205
         const val EXTRA_MANDATORY_TAKEOVER = "mandatory_takeover"
         const val EXTRA_STAGE_LEVEL = "stage_level"
         const val EXTRA_REASON = "reason"

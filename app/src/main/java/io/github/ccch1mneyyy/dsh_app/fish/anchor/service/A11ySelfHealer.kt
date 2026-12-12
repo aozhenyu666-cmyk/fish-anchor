@@ -91,13 +91,14 @@ object A11ySelfHealer {
         }
     }
 
-    fun attemptAutoHealIfCooledDown(context: Context, nowMs: Long = System.currentTimeMillis()) {
+    fun attemptAutoHealIfCooledDown(context: Context, nowMs: Long = System.currentTimeMillis()): Boolean {
         val app = context.applicationContext ?: context
-        if (AnchorA11yService.instance != null) return
-        if (!YumaoPrefs.a11yGuardEnabled(app)) return
+        if (AnchorA11yService.instance != null) return false
+        if (!YumaoPrefs.a11yGuardEnabled(app)) return false
         val lastMs = YumaoPrefs.lastA11ySelfHealWallMs(app)
-        if (lastMs > 0L && (nowMs - lastMs) < AUTO_HEAL_COOLDOWN_MS) return
+        if (lastMs > 0L && (nowMs - lastMs) < AUTO_HEAL_COOLDOWN_MS) return false
         attemptSoftRestartA11y(app, triggerReason = "watchdog_auto_heal", onDone = null)
+        return true
     }
 
     fun attemptSoftRestartA11y(

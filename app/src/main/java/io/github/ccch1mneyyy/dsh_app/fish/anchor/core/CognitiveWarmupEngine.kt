@@ -250,6 +250,7 @@ object CognitiveWarmupEngine {
         openRealTasks: List<String>,
         recentMistakes: List<HeadsetMistakeSnippet>,
         tomorrowFirst10s: String,
+        dueIfThenRules: List<String> = emptyList(),
     ): List<String> {
         val segments = ArrayList<String>()
         segments += buildString {
@@ -274,6 +275,17 @@ object CognitiveWarmupEngine {
             }
         } else {
             segments += "目前错题库暂无待抽考错题，睡前可以想一遍今天做的最卡的一道题为什么卡住。"
+        }
+        val rulePicks = dueIfThenRules.map { it.trim() }.filter { it.isNotEmpty() }.take(2)
+        rulePicks.forEachIndexed { idx, rule ->
+            val parts = rule.split("->", "→", limit = 2)
+            if (parts.size == 2) {
+                segments += "个人思维规则抽考第 ${idx + 1} 条：如果 ${parts[0].removePrefix("IF").trim()}，你第一步该怎么做？默想四秒。"
+                segments += "__PAUSE_4500__"
+                segments += "标准条件反射动作：${parts[1].removePrefix("THEN").trim()}"
+            } else {
+                segments += "今日沉淀规则提醒：$rule"
+            }
         }
         val cleanTom = tomorrowFirst10s.trim()
         segments += if (cleanTom.isNotEmpty()) {

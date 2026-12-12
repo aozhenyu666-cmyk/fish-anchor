@@ -32,6 +32,11 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RuleAuditRow
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.StaleFragmentItem
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TaskOrchestratorEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TimeSlotTrack
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.FsrsCognitiveAsset
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MemoryAssetKind
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ThinkingDrillItem
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ThinkingGymEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ThinkingTier
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UsageBucket
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.VerificationUnitRow
 import java.text.SimpleDateFormat
@@ -359,6 +364,78 @@ class YumaoDb private constructor(context: Context) : SQLiteOpenHelper(context, 
             )
             """.trimIndent(),
         )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS thinking_drill_pool (
+                id TEXT PRIMARY KEY,
+                tier TEXT NOT NULL,
+                dimension TEXT NOT NULL,
+                domain TEXT NOT NULL,
+                short_material TEXT NOT NULL,
+                step1_fact_prompt TEXT NOT NULL,
+                step2_choices_json TEXT NOT NULL,
+                step2_correct_idx INTEGER NOT NULL DEFAULT 0,
+                step3_whatif_prompt TEXT NOT NULL,
+                expected_anchors_json TEXT NOT NULL,
+                scaffold_hint TEXT NOT NULL,
+                scaffold_choices_json TEXT NOT NULL,
+                scaffold_correct_idx INTEGER NOT NULL DEFAULT 0,
+                default_ifthen TEXT NOT NULL,
+                standard_breakdown TEXT NOT NULL,
+                source_tag TEXT NOT NULL DEFAULT 'seed',
+                used_count INTEGER NOT NULL DEFAULT 0,
+                created_at_ms INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_thinking_drill_tier ON thinking_drill_pool(tier, used_count ASC, created_at_ms ASC)")
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS fsrs_cognitive_assets (
+                id TEXT PRIMARY KEY,
+                kind TEXT NOT NULL,
+                topic TEXT NOT NULL,
+                prompt_stem TEXT NOT NULL,
+                variant_question TEXT NOT NULL,
+                expected_answer TEXT NOT NULL,
+                ifthen_rule TEXT NOT NULL,
+                stability_hours REAL NOT NULL DEFAULT 2.0,
+                difficulty REAL NOT NULL DEFAULT 5.0,
+                reps INTEGER NOT NULL DEFAULT 0,
+                lapses INTEGER NOT NULL DEFAULT 0,
+                next_due_wall_ms INTEGER NOT NULL,
+                created_at_ms INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_fsrs_due ON fsrs_cognitive_assets(next_due_wall_ms ASC)")
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS thinking_session_log (
+                id TEXT PRIMARY KEY,
+                day_key TEXT NOT NULL,
+                mode TEXT NOT NULL,
+                tier TEXT NOT NULL,
+                elapsed_sec INTEGER NOT NULL DEFAULT 0,
+                timing_verdict TEXT NOT NULL,
+                scaffold_used INTEGER NOT NULL DEFAULT 0,
+                independent_pass INTEGER NOT NULL DEFAULT 0,
+                created_at_ms INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS avoidance_flex_log (
+                id TEXT PRIMARY KEY,
+                day_key TEXT NOT NULL,
+                track_or_title TEXT NOT NULL,
+                op_kind TEXT NOT NULL,
+                target_code TEXT NOT NULL DEFAULT '',
+                created_at_ms INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
         seedInitialData(db)
     }
 
@@ -445,6 +522,33 @@ class YumaoDb private constructor(context: Context) : SQLiteOpenHelper(context, 
                 }
                 db.insertWithOnConflict("starmap_nodes", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
             }
+        }
+        seedThinkingDrillsIfEmpty(db, now)
+    }
+
+    private fun seedThinkingDrillsIfEmpty(db: SQLiteDatabase, now: Long = System.currentTimeMillis()) {
+        for (d in ThinkingGymEngine.SEED_DRILLS) {
+            val cv = ContentValues().apply {
+                put("id", d.id)
+                put("tier", d.tier.code)
+                put("dimension", d.dimension)
+                put("domain", d.domain)
+                put("short_material", d.shortMaterial)
+                put("step1_fact_prompt", d.step1FactPrompt)
+                put("step2_choices_json", AnchorJson.encode(d.step2Choices))
+                put("step2_correct_idx", d.step2CorrectIndex)
+                put("step3_whatif_prompt", d.step3WhatIfPrompt)
+                put("expected_anchors_json", AnchorJson.encode(d.expectedAnchors))
+                put("scaffold_hint", d.scaffoldStepAHint)
+                put("scaffold_choices_json", AnchorJson.encode(d.scaffoldStepBChoices))
+                put("scaffold_correct_idx", d.scaffoldStepBCorrectIndex)
+                put("default_ifthen", d.defaultIfThenRule)
+                put("standard_breakdown", d.standardBreakdown)
+                put("source_tag", d.sourceTag)
+                put("used_count", 0)
+                put("created_at_ms", now)
+            }
+            db.insertWithOnConflict("thinking_drill_pool", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
         }
     }
 
@@ -1997,9 +2101,357 @@ class YumaoDb private constructor(context: Context) : SQLiteOpenHelper(context, 
         )
     }
 
+    // ==================== V23.0 Thinking Gym, FSRS Bloodstream & Avoidance Flex DAOs ====================
+
+    fun countUnusedThinkingDrills(tier: ThinkingTier): Int {
+        readableDatabase.rawQuery(
+            "SELECT COUNT(*) FROM thinking_drill_pool WHERE tier = ? AND used_count = 0",
+            arrayOf(tier.code),
+        ).use { c ->
+            return if (c.moveToFirst()) c.getInt(0) else 0
+        }
+    }
+
+    fun countAllUnusedThinkingDrills(): Int {
+        readableDatabase.rawQuery(
+            "SELECT COUNT(*) FROM thinking_drill_pool WHERE used_count = 0",
+            null,
+        ).use { c ->
+            return if (c.moveToFirst()) c.getInt(0) else 0
+        }
+    }
+
+    fun insertThinkingDrills(drills: List<ThinkingDrillItem>) {
+        if (drills.isEmpty()) return
+        val db = writableDatabase
+        val now = System.currentTimeMillis()
+        db.beginTransaction()
+        try {
+            for (d in drills) {
+                val cv = ContentValues().apply {
+                    put("id", d.id)
+                    put("tier", d.tier.code)
+                    put("dimension", d.dimension)
+                    put("domain", d.domain)
+                    put("short_material", d.shortMaterial)
+                    put("step1_fact_prompt", d.step1FactPrompt)
+                    put("step2_choices_json", AnchorJson.encode(d.step2Choices))
+                    put("step2_correct_idx", d.step2CorrectIndex)
+                    put("step3_whatif_prompt", d.step3WhatIfPrompt)
+                    put("expected_anchors_json", AnchorJson.encode(d.expectedAnchors))
+                    put("scaffold_hint", d.scaffoldStepAHint)
+                    put("scaffold_choices_json", AnchorJson.encode(d.scaffoldStepBChoices))
+                    put("scaffold_correct_idx", d.scaffoldStepBCorrectIndex)
+                    put("default_ifthen", d.defaultIfThenRule)
+                    put("standard_breakdown", d.standardBreakdown)
+                    put("source_tag", d.sourceTag)
+                    put("used_count", 0)
+                    put("created_at_ms", now)
+                }
+                db.insertWithOnConflict("thinking_drill_pool", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    fun pickNextThinkingDrill(tier: ThinkingTier, excludeId: String = ""): ThinkingDrillItem {
+        val db = readableDatabase
+        fun queryRow(sql: String, args: Array<String>): ThinkingDrillItem? {
+            db.rawQuery(sql, args).use { c ->
+                if (!c.moveToFirst()) return null
+                val step2Choices = (runCatching { AnchorJson.parse(c.getString(6)) as? List<*> }.getOrNull() ?: emptyList<Any?>())
+                    .mapNotNull { it as? String }
+                val anchors = (runCatching { AnchorJson.parse(c.getString(9)) as? List<*> }.getOrNull() ?: emptyList<Any?>())
+                    .mapNotNull { it as? String }
+                val scChoices = (runCatching { AnchorJson.parse(c.getString(11)) as? List<*> }.getOrNull() ?: emptyList<Any?>())
+                    .mapNotNull { it as? String }
+                return ThinkingDrillItem(
+                    id = c.getString(0),
+                    tier = ThinkingTier.fromCode(c.getString(1)),
+                    dimension = c.getString(2),
+                    domain = c.getString(3),
+                    shortMaterial = c.getString(4),
+                    step1FactPrompt = c.getString(5),
+                    step2Choices = step2Choices,
+                    step2CorrectIndex = c.getInt(7),
+                    step3WhatIfPrompt = c.getString(8),
+                    expectedAnchors = anchors,
+                    scaffoldStepAHint = c.getString(10),
+                    scaffoldStepBChoices = scChoices,
+                    scaffoldStepBCorrectIndex = c.getInt(12),
+                    defaultIfThenRule = c.getString(13),
+                    standardBreakdown = c.getString(14),
+                    sourceTag = c.getString(15),
+                )
+            }
+        }
+        val cols = "id, tier, dimension, domain, short_material, step1_fact_prompt, step2_choices_json, step2_correct_idx, step3_whatif_prompt, expected_anchors_json, scaffold_hint, scaffold_choices_json, scaffold_correct_idx, default_ifthen, standard_breakdown, source_tag"
+        val picked = queryRow(
+            "SELECT $cols FROM thinking_drill_pool WHERE tier = ? AND id != ? ORDER BY used_count ASC, created_at_ms DESC LIMIT 1",
+            arrayOf(tier.code, excludeId),
+        ) ?: queryRow(
+            "SELECT $cols FROM thinking_drill_pool WHERE id != ? ORDER BY used_count ASC, created_at_ms DESC LIMIT 1",
+            arrayOf(excludeId),
+        )
+        return picked ?: ThinkingGymEngine.SEED_DRILLS.first { it.tier == tier }
+    }
+
+    fun listThinkingDrillsForTier(tier: ThinkingTier, limit: Int = 8): List<ThinkingDrillItem> {
+        val out = ArrayList<ThinkingDrillItem>()
+        val cols = "id, tier, dimension, domain, short_material, step1_fact_prompt, step2_choices_json, step2_correct_idx, step3_whatif_prompt, expected_anchors_json, scaffold_hint, scaffold_choices_json, scaffold_correct_idx, default_ifthen, standard_breakdown, source_tag"
+        readableDatabase.rawQuery(
+            "SELECT $cols FROM thinking_drill_pool WHERE tier = ? ORDER BY used_count ASC, created_at_ms DESC LIMIT ?",
+            arrayOf(tier.code, limit.coerceIn(1, 30).toString()),
+        ).use { c ->
+            while (c.moveToNext()) {
+                val step2Choices = (runCatching { AnchorJson.parse(c.getString(6)) as? List<*> }.getOrNull() ?: emptyList<Any?>())
+                    .mapNotNull { it as? String }
+                val anchors = (runCatching { AnchorJson.parse(c.getString(9)) as? List<*> }.getOrNull() ?: emptyList<Any?>())
+                    .mapNotNull { it as? String }
+                val scChoices = (runCatching { AnchorJson.parse(c.getString(11)) as? List<*> }.getOrNull() ?: emptyList<Any?>())
+                    .mapNotNull { it as? String }
+                out.add(
+                    ThinkingDrillItem(
+                        id = c.getString(0),
+                        tier = ThinkingTier.fromCode(c.getString(1)),
+                        dimension = c.getString(2),
+                        domain = c.getString(3),
+                        shortMaterial = c.getString(4),
+                        step1FactPrompt = c.getString(5),
+                        step2Choices = step2Choices,
+                        step2CorrectIndex = c.getInt(7),
+                        step3WhatIfPrompt = c.getString(8),
+                        expectedAnchors = anchors,
+                        scaffoldStepAHint = c.getString(10),
+                        scaffoldStepBChoices = scChoices,
+                        scaffoldStepBCorrectIndex = c.getInt(12),
+                        defaultIfThenRule = c.getString(13),
+                        standardBreakdown = c.getString(14),
+                        sourceTag = c.getString(15),
+                    ),
+                )
+            }
+        }
+        return out.ifEmpty { ThinkingGymEngine.SEED_DRILLS.filter { it.tier == tier } }
+    }
+
+    fun markThinkingDrillUsed(id: String) {
+        if (id.isBlank()) return
+        writableDatabase.execSQL("UPDATE thinking_drill_pool SET used_count = used_count + 1 WHERE id = ?", arrayOf(id))
+    }
+
+    fun upsertFsrsAsset(asset: FsrsCognitiveAsset) {
+        val cv = ContentValues().apply {
+            put("id", asset.id)
+            put("kind", asset.kind.code)
+            put("topic", asset.topic.take(32))
+            put("prompt_stem", asset.promptStem.take(220))
+            put("variant_question", asset.variantQuestion.take(220))
+            put("expected_answer", asset.expectedAnswer.take(80))
+            put("ifthen_rule", asset.ifThenRule.take(160))
+            put("stability_hours", asset.stabilityHours)
+            put("difficulty", asset.difficulty)
+            put("reps", asset.reps)
+            put("lapses", asset.lapses)
+            put("next_due_wall_ms", asset.nextDueWallMs)
+            put("created_at_ms", asset.createdAtWallMs)
+        }
+        writableDatabase.insertWithOnConflict("fsrs_cognitive_assets", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    fun listAllFsrsAssets(limit: Int = 60): List<FsrsCognitiveAsset> {
+        val out = ArrayList<FsrsCognitiveAsset>()
+        readableDatabase.rawQuery(
+            "SELECT id, kind, topic, prompt_stem, variant_question, expected_answer, ifthen_rule, stability_hours, difficulty, reps, lapses, next_due_wall_ms, created_at_ms FROM fsrs_cognitive_assets ORDER BY next_due_wall_ms ASC LIMIT ?",
+            arrayOf(limit.coerceIn(1, 200).toString()),
+        ).use { c ->
+            while (c.moveToNext()) {
+                out.add(
+                    FsrsCognitiveAsset(
+                        id = c.getString(0),
+                        kind = MemoryAssetKind.fromCode(c.getString(1)),
+                        topic = c.getString(2),
+                        promptStem = c.getString(3),
+                        variantQuestion = c.getString(4),
+                        expectedAnswer = c.getString(5),
+                        ifThenRule = c.getString(6),
+                        stabilityHours = c.getDouble(7),
+                        difficulty = c.getDouble(8),
+                        reps = c.getInt(9),
+                        lapses = c.getInt(10),
+                        nextDueWallMs = c.getLong(11),
+                        createdAtWallMs = c.getLong(12),
+                    ),
+                )
+            }
+        }
+        return out
+    }
+
+    fun listDueFsrsAssets(nowMs: Long = System.currentTimeMillis(), limit: Int = 10): List<FsrsCognitiveAsset> {
+        val out = ArrayList<FsrsCognitiveAsset>()
+        readableDatabase.rawQuery(
+            "SELECT id, kind, topic, prompt_stem, variant_question, expected_answer, ifthen_rule, stability_hours, difficulty, reps, lapses, next_due_wall_ms, created_at_ms FROM fsrs_cognitive_assets WHERE next_due_wall_ms <= ? ORDER BY next_due_wall_ms ASC LIMIT ?",
+            arrayOf(nowMs.toString(), limit.coerceIn(1, 50).toString()),
+        ).use { c ->
+            while (c.moveToNext()) {
+                out.add(
+                    FsrsCognitiveAsset(
+                        id = c.getString(0),
+                        kind = MemoryAssetKind.fromCode(c.getString(1)),
+                        topic = c.getString(2),
+                        promptStem = c.getString(3),
+                        variantQuestion = c.getString(4),
+                        expectedAnswer = c.getString(5),
+                        ifThenRule = c.getString(6),
+                        stabilityHours = c.getDouble(7),
+                        difficulty = c.getDouble(8),
+                        reps = c.getInt(9),
+                        lapses = c.getInt(10),
+                        nextDueWallMs = c.getLong(11),
+                        createdAtWallMs = c.getLong(12),
+                    ),
+                )
+            }
+        }
+        return out
+    }
+
+    fun countFsrsAssetsSummary(): Triple<Int, Int, Int> {
+        val now = System.currentTimeMillis()
+        var total = 0
+        var due = 0
+        var ifThenCount = 0
+        readableDatabase.rawQuery("SELECT COUNT(*), SUM(CASE WHEN next_due_wall_ms <= ? THEN 1 ELSE 0 END), SUM(CASE WHEN length(ifthen_rule) > 4 THEN 1 ELSE 0 END) FROM fsrs_cognitive_assets", arrayOf(now.toString())).use { c ->
+            if (c.moveToFirst()) {
+                total = c.getInt(0)
+                due = c.getInt(1)
+                ifThenCount = c.getInt(2)
+            }
+        }
+        return Triple(total, due, ifThenCount)
+    }
+
+    fun logThinkingSession(
+        dayKey: String,
+        mode: String,
+        tier: String,
+        elapsedSec: Int,
+        timingVerdict: String,
+        scaffoldUsed: Boolean,
+        independentPass: Boolean,
+    ) {
+        val now = System.currentTimeMillis()
+        val cv = ContentValues().apply {
+            put("id", "ts_${now}_${(Math.random() * 9999).toInt()}")
+            put("day_key", dayKey)
+            put("mode", mode)
+            put("tier", tier)
+            put("elapsed_sec", elapsedSec.coerceAtLeast(0))
+            put("timing_verdict", timingVerdict)
+            put("scaffold_used", if (scaffoldUsed) 1 else 0)
+            put("independent_pass", if (independentPass) 1 else 0)
+            put("created_at_ms", now)
+        }
+        writableDatabase.insert("thinking_session_log", null, cv)
+    }
+
+    fun getThinkingStatsSummary(daysBack: Int = 7): Pair<Int, Int> {
+        val cutoff = System.currentTimeMillis() - daysBack.coerceIn(1, 30) * 86_400_000L
+        readableDatabase.rawQuery(
+            "SELECT COUNT(*), SUM(CASE WHEN independent_pass = 1 THEN 1 ELSE 0 END) FROM thinking_session_log WHERE created_at_ms >= ?",
+            arrayOf(cutoff.toString()),
+        ).use { c ->
+            if (c.moveToFirst()) {
+                return c.getInt(0) to c.getInt(1)
+            }
+        }
+        return 0 to 0
+    }
+
+    fun listThinkingGymDoneDays(days: Int = 90): Set<String> {
+        val out = LinkedHashSet<String>()
+        val cutoff = System.currentTimeMillis() - days.coerceIn(7, 180) * 86_400_000L
+        readableDatabase.rawQuery(
+            "SELECT DISTINCT day_key FROM thinking_session_log WHERE created_at_ms >= ? AND (independent_pass = 1 OR scaffold_used = 1)",
+            arrayOf(cutoff.toString()),
+        ).use { c ->
+            while (c.moveToNext()) {
+                val dk = c.getString(0).orEmpty().trim()
+                if (dk.isNotEmpty()) out.add(dk)
+            }
+        }
+        return out
+    }
+
+    fun logAvoidanceFlex(dayKey: String, trackOrTitle: String, opKind: String, targetCode: String = "") {
+        val now = System.currentTimeMillis()
+        val cv = ContentValues().apply {
+            put("id", "af_${now}_${(Math.random() * 9999).toInt()}")
+            put("day_key", dayKey)
+            put("track_or_title", trackOrTitle.trim().take(60))
+            put("op_kind", opKind)
+            put("target_code", targetCode)
+            put("created_at_ms", now)
+        }
+        writableDatabase.insert("avoidance_flex_log", null, cv)
+    }
+
+    fun countConsecutiveDaysAvoided(trackOrTitle: String, todayKeyStr: String = todayKey()): Int {
+        val clean = trackOrTitle.trim()
+        if (clean.isEmpty()) return 0
+        val days = LinkedHashSet<String>()
+        readableDatabase.rawQuery(
+            "SELECT DISTINCT day_key FROM avoidance_flex_log WHERE track_or_title = ? ORDER BY day_key DESC LIMIT 7",
+            arrayOf(clean),
+        ).use { c ->
+            while (c.moveToNext()) {
+                c.getString(0)?.takeIf { it.isNotBlank() }?.let { days.add(it) }
+            }
+        }
+        if (days.isEmpty()) return 0
+        var streak = 0
+        var d = runCatching { java.time.LocalDate.parse(todayKeyStr) }.getOrNull() ?: return days.size
+        for (i in 0 until 7) {
+            if (d.toString() in days) {
+                streak++
+                d = d.minusDays(1)
+            } else if (i == 0) {
+                // check starting yesterday
+                d = d.minusDays(1)
+                continue
+            } else {
+                break
+            }
+        }
+        return streak
+    }
+
+    fun listFloorKeptDays(days: Int = 90): Set<String> {
+        val verifiedMap = countVerifiedSlotsByDay(days)
+        val gymDays = listThinkingGymDoneDays(days)
+        return gymDays.filter { (verifiedMap[it] ?: 0) >= 1 }.toSet()
+    }
+
+    fun countConsecutiveZeroFloorDays(todayKeyStr: String = todayKey()): Int {
+        val floorDays = listFloorKeptDays(14)
+        val verifiedMap = countVerifiedSlotsByDay(14)
+        if (verifiedMap.isEmpty() && floorDays.isEmpty()) return 0
+        val today = runCatching { java.time.LocalDate.parse(todayKeyStr) }.getOrNull() ?: return 0
+        var zeros = 0
+        for (offset in 1..7) {
+            val dk = today.minusDays(offset.toLong()).toString()
+            if (dk in floorDays) break
+            zeros++
+        }
+        return zeros
+    }
+
     companion object {
         private const val DB_NAME = "yumao_v7.db"
-        private const val DB_VERSION = 9
+        private const val DB_VERSION = 10
 
         @Volatile private var instance: YumaoDb? = null
 

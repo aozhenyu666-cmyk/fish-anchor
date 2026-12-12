@@ -2,26 +2,32 @@ package io.github.ccch1mneyyy.dsh_app.fish.anchor.ui
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.ClipData
 import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.MediaStore
 import android.webkit.JavascriptInterface
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorJson
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.FsrsRating
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.OfflineSeedBank
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.QuizDocumentParserEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UnifiedFsrsMemoryEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.overlay.WindowOverlayGuard
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorA11yService
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorLiveSignalSensor
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.LifeLedgerExporter
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.QuizBankImportHelper
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.ScreenshotHandoffHelper
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoApiAgent
 import java.util.concurrent.Executors
 
@@ -45,6 +51,8 @@ class QuizStudioActivity : Activity() {
     private var pageIndex: Int = 0
     private val pageSize: Int = 8
     private var workingBusy: Boolean = false
+    private var pendingMistakeCameraUri: Uri? = null
+    private var lastPhotoScanNote: String = ""
 
     @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -108,9 +116,34 @@ class QuizStudioActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == REQ_PICK_DOC && resultCode == RESULT_OK) {
+        if (resultCode != RESULT_OK) return
+        if (requestCode == REQ_PICK_DOC) {
             val uri = data?.data ?: return
             loadUriTextIntoComposerAsync(uri)
+        } else if (requestCode == REQ_CAPTURE_MISTAKE_PHOTO) {
+            val uri = pendingMistakeCameraUri ?: data?.data ?: return
+            scanMistakePhotoIntoFsrs(uri)
+        } else if (requestCode == REQ_PICK_MISTAKE_PHOTO) {
+            val uri = data?.data ?: return
+            scanMistakePhotoIntoFsrs(uri)
+        }
+    }
+
+    private fun scanMistakePhotoIntoFsrs(uri: Uri) {
+        workingBusy = true
+        lastPhotoScanNote = "正在视觉识别错题、提炼 IF-THEN 与出变式题…"
+        pushStateAsync()
+        YumaoApiAgent.extractPhotoMistakeAndVariantAsync(this, uri, "拍照秒扫错题本") { ok, msg, asset ->
+            main.post {
+                workingBusy = false
+                lastPhotoScanNote = if (ok && asset != null) {
+                    "✓ $msg｜规则：${asset.ifThenRule}｜变式：${asset.variantQuestion}"
+                } else {
+                    "⚠️ $msg"
+                }
+                Toast.makeText(this@QuizStudioActivity, msg, Toast.LENGTH_LONG).show()
+                pushStateAsync()
+            }
         }
     }
 
@@ -160,6 +193,9 @@ class QuizStudioActivity : Activity() {
                 )
                 val totalPages = ((matchedTotal + pageSize - 1) / pageSize).coerceAtLeast(1)
                 if (pageIndex >= totalPages) pageIndex = totalPages - 1
+                val (fsrsTotal, fsrsDue, ifThenCount) = db.countFsrsAssetsSummary()
+                val fsrsRows = db.listAllFsrsAssets(40)
+                val now = System.currentTimeMillis()
 
                 val payload = linkedMapOf<String, Any?>(
                     "busy" to workingBusy,
@@ -174,6 +210,24 @@ class QuizStudioActivity : Activity() {
                     "pageIndex" to pageIndex,
                     "totalPages" to totalPages,
                     "matchedTotal" to matchedTotal,
+                    "lastPhotoScanNote" to lastPhotoScanNote,
+                    "fsrsTotal" to fsrsTotal,
+                    "fsrsDue" to fsrsDue,
+                    "ifThenCount" to ifThenCount,
+                    "fsrsAssets" to fsrsRows.map { a ->
+                        linkedMapOf(
+                            "id" to a.id,
+                            "kindLabel" to a.kind.label,
+                            "topic" to a.topic,
+                            "promptStem" to a.promptStem,
+                            "variantQuestion" to a.variantQuestion,
+                            "expectedAnswer" to a.expectedAnswer,
+                            "ifThenRule" to a.ifThenRule,
+                            "stabilityHours" to a.stabilityHours.toInt(),
+                            "reps" to a.reps,
+                            "dueNow" to (a.nextDueWallMs <= now),
+                        )
+                    },
                     "banks" to banks.map { b ->
                         linkedMapOf(
                             "bankName" to b.bankName,
@@ -396,10 +450,71 @@ class QuizStudioActivity : Activity() {
                 )
             }
         }
+
+        @JavascriptInterface
+        fun captureMistakePhoto() {
+            main.post {
+                val hw = AnchorLiveSignalSensor.collectCachedFast(this@QuizStudioActivity)
+                if (hw.cameraBusy || hw.effectiveCamera) {
+                    Toast.makeText(this@QuizStudioActivity, "检测到 Live 正在用摄像头，建议先关 Live 画面或点右侧选相册图", Toast.LENGTH_LONG).show()
+                }
+                WindowOverlayGuard.dismissCapsule()
+                val outUri = ScreenshotHandoffHelper.createCameraCaptureUri(this@QuizStudioActivity)
+                pendingMistakeCameraUri = outUri
+                YumaoPrefs.armConnectingProtectWindow(this@QuizStudioActivity, 45)
+                val camIntent = Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
+                    if (outUri != null) {
+                        putExtra(MediaStore.EXTRA_OUTPUT, outUri)
+                        clipData = ClipData.newRawUri("yumao_mistake", outUri)
+                        addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                }
+                runCatching { startActivityForResult(camIntent, REQ_CAPTURE_MISTAKE_PHOTO) }.onFailure {
+                    Toast.makeText(this@QuizStudioActivity, "未检测到相机，请点右侧选图", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun pickMistakePhoto() {
+            main.post {
+                YumaoPrefs.armConnectingProtectWindow(this@QuizStudioActivity, 45)
+                val pick = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "image/*"
+                }
+                runCatching { startActivityForResult(pick, REQ_PICK_MISTAKE_PHOTO) }.onFailure {
+                    Toast.makeText(this@QuizStudioActivity, "未检测到相册选择器", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun reviewFsrsAsset(id: String, gradeCode: String) {
+            val app = applicationContext ?: this@QuizStudioActivity
+            bgExec.execute {
+                val db = YumaoDb.get(app)
+                val item = db.listAllFsrsAssets(100).firstOrNull { it.id == id } ?: return@execute
+                val rating = when (gradeCode.lowercase()) {
+                    "again" -> FsrsRating.AGAIN
+                    "hard" -> FsrsRating.HARD
+                    "easy" -> FsrsRating.EASY
+                    else -> FsrsRating.GOOD
+                }
+                val updated = UnifiedFsrsMemoryEngine.scheduleNext(item, rating, System.currentTimeMillis())
+                db.upsertFsrsAsset(updated)
+                main.post {
+                    Toast.makeText(this@QuizStudioActivity, "FSRS 已排期：下次约 ${updated.stabilityHours.toInt()} 小时后回马枪", Toast.LENGTH_SHORT).show()
+                    pushStateAsync()
+                }
+            }
+        }
     }
 
     companion object {
         private const val REQ_PICK_DOC = 8301
+        private const val REQ_CAPTURE_MISTAKE_PHOTO = 8302
+        private const val REQ_PICK_MISTAKE_PHOTO = 8303
         const val EXTRA_MISTAKES_ONLY = "mistakes_only"
     }
 }

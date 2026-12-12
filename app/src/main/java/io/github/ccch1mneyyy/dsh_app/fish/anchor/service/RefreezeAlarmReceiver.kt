@@ -315,7 +315,9 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                     AnchorGuardianService.startIfEnabled(app)
                 }
                 if (YumaoPrefs.a11yGuardEnabled(app) && AnchorA11yService.instance == null) {
-                    A11ySelfHealer.attemptAutoHealIfCooledDown(app, now)
+                    if (A11ySelfHealer.attemptAutoHealIfCooledDown(app, now)) {
+                        TelemetryBlackbox.recordEvent(app, "a11y_self_heal_triggered")
+                    }
                     if (!AnchorA11yService.isEnabledInSettings(app)) {
                         postNotification(
                             app,
@@ -485,6 +487,14 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
             }
             YumaoPrefs.setPinnedFocusAnchor12(app, nextSeed)
             YumaoPrefs.setActiveDynamicContractJson(app, "")
+            YumaoPrefs.setAiUnverifiedStreakSec(app, 0)
+            YumaoPrefs.setL0RecoveryUntilWallMs(app, 0L)
+            YumaoPrefs.setConsecutiveVerifyFailCount(app, 0)
+            val delayedUnlock = YumaoPrefs.pendingDelayedUnlockWallMs(app)
+            if (delayedUnlock > 0L && nowMs >= delayedUnlock) {
+                YumaoPrefs.setPendingDelayedUnlockWallMs(app, 0L)
+                YumaoPrefs.setMaintenanceWindowUntilWallMs(app, nowMs + 10 * 60_000L)
+            }
         }
 
         fun scheduleNextDayPhaseAlarm(context: Context, nowMs: Long = System.currentTimeMillis()) {

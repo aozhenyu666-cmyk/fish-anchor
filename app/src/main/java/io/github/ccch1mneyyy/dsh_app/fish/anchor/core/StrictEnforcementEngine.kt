@@ -46,6 +46,8 @@ data class PlanAnchorValidationResult(
  * - Quantizes popup stall duration into discrete tiers (0..3) to prevent 1.5s UI full-DOM jitter.
  */
 object StrictEnforcementEngine {
+    const val MAX_HONEST_STOPS_PER_DAY = 2
+
     private val PLACEHOLDER_ANCHORS = setOf(
         "",
         "此刻焦点",
@@ -171,5 +173,36 @@ object StrictEnforcementEngine {
             sec >= 30 -> 1
             else -> 0
         }
+    }
+
+    fun validateSliceProofSpec(
+        rawSpec: String,
+        titleAnchor: String = "",
+    ): PlanAnchorValidationResult {
+        val spec = rawSpec.trim()
+        val compact = spec.replace(" ", "")
+        if (compact.length < 6 || spec in PLACEHOLDER_ANCHORS || compact in PLACEHOLDER_ANCHORS) {
+            return PlanAnchorValidationResult(
+                valid = false,
+                normalizedAnchor = "",
+                reason = "切片验收标准（proofSpec）过空：起手须先写明「完槽交什么可检查实物」（如：拍P14前5题草稿图/错因写进3句），至少 6 字。",
+            )
+        }
+        val combined = "$titleAnchor $spec"
+        val hasConcrete = CONCRETE_ANCHOR_RE.containsMatchIn(combined) ||
+            spec.contains("图") || spec.contains("草稿") || spec.contains("题") ||
+            spec.contains("行") || spec.contains("字") || spec.contains("页") || spec.contains("电话")
+        if (!hasConcrete) {
+            return PlanAnchorValidationResult(
+                valid = false,
+                normalizedAnchor = spec,
+                reason = "验收标准缺硬交付物：请写清「页码/题数/草稿图/通话结论」之一，避免到期糊弄。",
+            )
+        }
+        return PlanAnchorValidationResult(
+            valid = true,
+            normalizedAnchor = spec.take(36),
+            reason = "验收靶子已锁定：${spec.take(24)}",
+        )
     }
 }

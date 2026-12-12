@@ -12,6 +12,11 @@
     pageIndex: 0,
     totalPages: 1,
     matchedTotal: 0,
+    lastPhotoScanNote: '',
+    fsrsTotal: 0,
+    fsrsDue: 0,
+    ifThenCount: 0,
+    fsrsAssets: [],
     banks: [],
     rows: [],
   };
@@ -37,13 +42,25 @@
 
   window.switchTab = function (tab) {
     activeTab = tab;
-    ['import', 'mistakes', 'banks'].forEach(function (t) {
+    ['import', 'mistakes', 'fsrs', 'banks'].forEach(function (t) {
       var cap = t.charAt(0).toUpperCase() + t.slice(1);
       var btn = document.getElementById('tabBtn' + cap);
       var pane = document.getElementById('pane' + cap);
       if (btn) btn.classList.toggle('active', t === tab);
       if (pane) pane.classList.toggle('hidden', t !== tab);
     });
+  };
+
+  window.captureMistakePhoto = function () {
+    if (bridge() && bridge().captureMistakePhoto) bridge().captureMistakePhoto();
+  };
+
+  window.pickMistakePhoto = function () {
+    if (bridge() && bridge().pickMistakePhoto) bridge().pickMistakePhoto();
+  };
+
+  window.reviewFsrs = function (id, grade) {
+    if (bridge() && bridge().reviewFsrsAsset) bridge().reviewFsrsAsset(id, grade);
   };
 
   window.pickDoc = function () {
@@ -150,7 +167,42 @@
       var apiNote = state.apiConfigured
         ? ('主模型 ' + state.apiModel + (state.apiFallbackModel ? (' / 备 ' + state.apiFallbackModel) : ''))
         : 'API 未配置（可先本地无损导入）';
-      sum.textContent = '总题库 ' + Number(state.totalAll || 0) + ' 题 · 错题 ' + Number(state.totalMistakes || 0) + ' 题 · ' + apiNote + (state.busy ? ' · 处理中...' : '');
+      sum.textContent = '总题库 ' + Number(state.totalAll || 0) + ' 题 · 错题 ' + Number(state.totalMistakes || 0) + ' 题 · FSRS资产 ' + Number(state.fsrsTotal || 0) + ' (待考 ' + Number(state.fsrsDue || 0) + ') · ' + apiNote + (state.busy ? ' · 处理中...' : '');
+    }
+
+    var psBox = document.getElementById('photoScanBox');
+    if (psBox) {
+      if (state.lastPhotoScanNote) {
+        psBox.classList.remove('hidden');
+        psBox.textContent = state.lastPhotoScanNote;
+      } else {
+        psBox.classList.add('hidden');
+      }
+    }
+
+    var fSum = document.getElementById('fsrsSummaryLine');
+    if (fSum) {
+      fSum.textContent = '共 ' + Number(state.fsrsTotal || 0) + ' 条认知资产 · 待复考 ' + Number(state.fsrsDue || 0) + ' 条 · IF-THEN 规则 ' + Number(state.ifThenCount || 0) + ' 条（自动供血圣殿、验收与耳机电台）';
+    }
+    var fBox = document.getElementById('fsrsListBox');
+    if (fBox) {
+      var assets = Array.isArray(state.fsrsAssets) ? state.fsrsAssets : [];
+      if (!assets.length) {
+        fBox.innerHTML = '<div class="sub">暂无 FSRS 资产：去完成 1 局思维健身房、过 1 轮 Stage 2 验收或拍照扫 1 道错题即自动生成！</div>';
+      } else {
+        fBox.innerHTML = assets.map(function (a) {
+          return '<div class="q-item">' +
+            '<div class="q-meta"><span>[' + esc(a.kindLabel) + ' · ' + esc(a.topic) + ']</span><span style="color:' + (a.dueNow ? '#D65A38' : '#0D8A6A') + ';">' + (a.dueNow ? '🔥 已到期' : ('稳固 ' + Number(a.stabilityHours || 2) + 'h')) + ' · ' + Number(a.reps || 0) + '轮</span></div>' +
+            '<div class="q-stem">' + esc(a.promptStem) + '</div>' +
+            (a.variantQuestion ? '<div class="sub" style="color:#2F5AF6;margin-top:4px;">变式反考：' + esc(a.variantQuestion) + '</div>' : '') +
+            (a.ifThenRule ? '<div class="sub" style="margin-top:4px;font-weight:700;">' + esc(a.ifThenRule) + '</div>' : '') +
+            '<div class="btn-row">' +
+            '<button type="button" class="btn btn-warn" onclick="reviewFsrs(\'' + esc(a.id) + '\',\'again\')">忘了(2h后)</button>' +
+            '<button type="button" class="btn btn-sage" onclick="reviewFsrs(\'' + esc(a.id) + '\',\'good\')">答对了(升阶)</button>' +
+            '<button type="button" class="btn btn-blue" onclick="reviewFsrs(\'' + esc(a.id) + '\',\'easy\')">秒懂(跳档)</button>' +
+            '</div></div>';
+        }).join('');
+      }
     }
 
     var mBtn = document.getElementById('btnOnlyMistakes');

@@ -49,7 +49,16 @@
       { code: 'one_quiz_spark', label: '一题破冰', group: 'mind' },
       { code: 'gemini_live_bridge', label: 'Live 伴航点火', group: 'ignite' },
       { code: 'low_resistance_reset', label: '10s 止损断点', group: 'ignite' },
+      { code: 'ai_landing_valve', label: 'AI 20m落地压缩', group: 'audit' },
     ],
+    energyBand: { code: 'mid', label: '中电 4-6', recommendedSliceMin: 15, scaledTargetSlots: 20, hint: '中电稳推：15m 标准切片' },
+    l0Recovery: { active: false, remainingSec: 0, reason: '', canActivate: false },
+    pinnedBreakpoint: { line: '先翻开手头第 1 页做 1 题', exactLocation: '', next10sAction: '' },
+    evolutionSnapshot: { floorKept: false, floorHeadline: '', streakDays: 0, thinkingTierCode: 'L0_SCAFFOLD', tierLabel: 'L0 脚手架入门', independentPassRatePct: 0, ifThenRuleCount: 0, fsrsMasteredCount: 0, dueReviewCount: 0, flexRemainingToday: 2, consecutiveZeroFloorDays: 0, softwareCeilingAlert: false },
+    chiefOfStaff: { triggered: false, kind: 'none', targetTrackTitle: '', headline: '' },
+    aiValve: { due: false, streakMin: 0, reason: '', freeExtensionAvailable: true, extensionsUsedToday: 0 },
+    thinkingGym: null,
+    activeSliceProofSpec: '',
   };
 
   var displayMinutes = 10;
@@ -65,6 +74,10 @@
   var briefingPlaying = false;
   var warmupChosenIdx = -1;
   var warmupLastResult = null;
+  var thinkingPasteFlag = false;
+  var forceShowThinkingTyping = false;
+  var lastThinkingVerdict = null;
+  var bpEditorOpen = false;
   var lastRenderedCardSig = '';
   var lastAppsSig = '';
   var lastDrawerSig = '';
@@ -292,9 +305,11 @@
       var parts = [];
       (state.openSlices || []).slice(0, 4).forEach(function (sl) {
         parts.push(
-          '<div class="mini-row-card"><div class="mini-row-title">' + escapeHtml(sl.title) + ' (' + sl.durationMin + 'm)</div>' +
+          '<div class="mini-row-card" style="flex-direction:column;align-items:stretch;gap:6px;">' +
+          '<div class="mini-row-title">' + escapeHtml(sl.title) + ' (' + sl.durationMin + 'm)</div>' +
+          '<input id="sliceProof_' + escapeHtml(sl.id) + '" class="thought-input" value="' + escapeHtml(state.activeSliceProofSpec || '') + '" placeholder="起手验收靶(≥6字，如：拍P14前5题草稿)" maxlength="50" />' +
           '<div class="mini-row-actions">' +
-          '<button type="button" class="mini-pill-btn primary" onclick="onQuickStartSlice(\'' + escapeHtml(sl.id) + '\')">开跑</button>' +
+          '<button type="button" class="mini-pill-btn primary" onclick="onStartSliceWithProof(\'' + escapeHtml(sl.id) + '\')">定靶开跑</button>' +
           '<button type="button" class="mini-pill-btn" onclick="onQuickDownscaleSlice(\'' + escapeHtml(sl.id) + '\')">降10m</button>' +
           '</div></div>'
         );
@@ -364,9 +379,30 @@
     if (kind === 'one_thought_harvest' && Array.isArray(state.realTasks) && state.realTasks.length > 0) {
       box.classList.remove('hidden');
       box.innerHTML = state.realTasks.slice(0, 3).map(function (rt) {
-        return '<div class="mini-row-card"><div class="mini-row-title">[' + escapeHtml(rt.dueLabel) + '] ' + escapeHtml(rt.title) + '</div>' +
-          '<button type="button" class="mini-pill-btn primary" onclick="onCompleteRealTaskQuick(\'' + escapeHtml(rt.id) + '\')">销账</button></div>';
+        return '<div class="mini-row-card" style="flex-direction:column;align-items:stretch;gap:6px;">' +
+          '<div class="mini-row-title">[' + escapeHtml(rt.dueLabel) + '] ' + escapeHtml(rt.title) + '</div>' +
+          '<div class="v23-voice-row">' +
+          '<input id="realEvIn_' + escapeHtml(rt.id) + '" class="thought-input" style="flex:1;" placeholder="一手核实结果(电话/官网/单据/日期≥6字)" maxlength="90" />' +
+          '<button type="button" class="mini-pill-btn primary" onclick="onCompleteRealTaskQuick(\'' + escapeHtml(rt.id) + '\')">核实销账</button>' +
+          '</div></div>';
       }).join('');
+      return;
+    }
+
+    if (kind === 'ai_landing_valve') {
+      box.classList.remove('hidden');
+      var av = state.aiValve || {};
+      var avParts = [
+        '<div class="v23-bp-alert">已连续在 AI/Gemini 共脑 <strong>' + (av.streakMin || 0) + ' 分钟</strong>（零实操核销）</div>',
+        '<div class="v23-voice-row">' +
+        '<input id="aiValveInput" class="thought-input" style="flex:1;" type="text" maxlength="120" onpaste="window.onThinkingPasteAttempt(event); return false;" placeholder="压出1条 IF-THEN 规律，或具体动作「翻开P14做5题」" />' +
+        '<button type="button" class="mini-pill-btn" onclick="onStartVoiceFor(\'aiValveInput\')">语音</button>' +
+        '</div>',
+      ];
+      if (av.freeExtensionAvailable !== false) {
+        avParts.push('<button type="button" class="mini-pill-btn" onclick="onExtendAiValve15m()">申请 +15m 深度共脑（今日限 1 次）</button>');
+      }
+      box.innerHTML = avParts.join('');
       return;
     }
 
@@ -387,8 +423,65 @@
 
     if (kind === 'cognitive_warmup') {
       box.classList.remove('hidden');
+      var tg = state.thinkingGym;
+      if (tg && tg.drill) {
+        var d = tg.drill;
+        var bp = tg.backpressure || {};
+        var h = [];
+        h.push('<div class="v23-gym-meta"><span>' + escapeHtml(tg.tierLabel || 'L0') + ' · ' + escapeHtml(d.domain || '') + ' · ' + escapeHtml(d.dimension || '') + '</span><span>' + (tg.elapsedSec || 0) + 's / ' + (tg.minSec || 5) + '-' + (tg.maxSec || 180) + 's</span></div>');
+        if (bp.stageLevel >= 1 && bp.statusBanner) {
+          h.push('<div class="v23-bp-alert">' + escapeHtml(bp.statusBanner) + '</div>');
+        }
+        if (tg.awaitingFreshVariant) {
+          h.push('<div class="v23-bp-alert" style="background:#EEF2FF;border-color:#C7D2FE;color:#3730A3;">补底重测：脚手架已通（+0m），请独立做完这道同原理新变式</div>');
+        }
+        h.push('<div class="v23-gym-material"><strong>材料：</strong>' + escapeHtml(d.shortMaterial || '') + '<br/><strong>第1步·先抽事实：</strong>' + escapeHtml(d.step1FactPrompt || '') + '</div>');
+        (d.step2Choices || []).forEach(function (ch, idx) {
+          var cls = 'quiz-choice' + (idx === warmupChosenIdx ? ' correct' : '');
+          h.push('<button type="button" class="' + cls + '" onclick="onPickWarmupChoice(' + idx + ')">' + String.fromCharCode(65 + idx) + '. ' + escapeHtml(ch) + '</button>');
+        });
+        h.push('<div style="font-size:12px;font-weight:700;color:#111622;margin-top:4px;">第3步·变更要素推演：' + escapeHtml(d.step3WhatIfPrompt || '') + '</div>');
+        if (bp.collapseTypingToBinaryVoice && !forceShowThinkingTyping) {
+          h.push(
+            '<div class="v23-voice-row">' +
+            '<button type="button" class="mini-pill-btn primary" style="flex:1;padding:10px;" onclick="onStartVoiceFor(\'warmupWhatIfIn\')">45s 零打字救场 · 点此口述 1 句因果</button>' +
+            '<button type="button" class="mini-pill-btn" onclick="onRevealThinkingTyping()">仍要打字</button>' +
+            '</div>' +
+            '<input id="warmupWhatIfIn" class="thought-input hidden" type="text" maxlength="160" onpaste="window.onThinkingPasteAttempt(event); return false;" />'
+          );
+        } else {
+          h.push(
+            '<div class="v23-voice-row">' +
+            '<input id="warmupWhatIfIn" class="thought-input" style="flex:1;" type="text" maxlength="160" onpaste="window.onThinkingPasteAttempt(event); return false;" placeholder="写「如果条件变了会怎样」(禁止粘贴，≥6字)" />' +
+            '<button type="button" class="mini-pill-btn" onclick="onStartVoiceFor(\'warmupWhatIfIn\')">语音</button>' +
+            '</div>'
+          );
+        }
+        h.push(
+          '<div class="v23-voice-row">' +
+          '<input id="warmupIfThenIn" class="thought-input" style="flex:1;" type="text" maxlength="140" onpaste="window.onThinkingPasteAttempt(event); return false;" placeholder="第4步 IF-THEN 规律（留空按默认：' + escapeHtml((d.defaultIfThenRule || '').slice(0, 32)) + '）" />' +
+          '<button type="button" class="mini-pill-btn" onclick="onStartVoiceFor(\'warmupIfThenIn\')">语音</button>' +
+          '</div>'
+        );
+        if (bp.showGeminiLiveRescueBtn) {
+          h.push('<button type="button" class="mini-pill-btn" style="background:#FEE2E2;border-color:#FCA5A5;color:#991B1B;padding:9px 12px;" onclick="onTapLivePill()">90s 卡死救场 · 一键拉 Gemini Live 带练本题</button>');
+        }
+        if (tg.scaffoldMode && Array.isArray(d.scaffoldStepBChoices) && d.scaffoldStepBChoices.length > 0) {
+          h.push('<div class="v23-scaffold-box"><div style="font-size:12px;font-weight:800;color:#065F46;">双步脚手架补底（+0m · 通关后给新变式）：' + escapeHtml(d.scaffoldStepAHint || '') + '</div>');
+          d.scaffoldStepBChoices.forEach(function (sc, sIdx) {
+            h.push('<button type="button" class="quiz-choice" onclick="onCompleteScaffoldChoice(' + sIdx + ')">脚手架选 ' + String.fromCharCode(65 + sIdx) + '：' + escapeHtml(sc) + '</button>');
+          });
+          h.push('</div>');
+        }
+        var tv = lastThinkingVerdict || tg.lastVerdict;
+        if (tv && tv.headline) {
+          h.push('<div class="warmup-breakdown"><strong>' + escapeHtml(tv.headline) + '</strong> · ' + escapeHtml(tv.timingLabel || '') + '<br/>' + escapeHtml(tv.detailFeedback || '') + '<br/>规律沉淀：' + escapeHtml(tv.extractedIfThenRule || '') + '</div>');
+        }
+        box.innerHTML = h.join('');
+        return;
+      }
       var choices = Array.isArray(card.quizChoices) ? card.quizChoices : [];
-      var h = [];
+      var hFallback = [];
       choices.forEach(function (ch, idx) {
         var cls = 'quiz-choice';
         if (warmupLastResult && warmupLastResult.accepted) {
@@ -397,16 +490,16 @@
         } else if (idx === warmupChosenIdx) {
           cls += ' correct';
         }
-        h.push('<button type="button" class="' + cls + '" onclick="onPickWarmupChoice(' + idx + ')">' + String.fromCharCode(65 + idx) + '. ' + escapeHtml(ch) + '</button>');
+        hFallback.push('<button type="button" class="' + cls + '" onclick="onPickWarmupChoice(' + idx + ')">' + String.fromCharCode(65 + idx) + '. ' + escapeHtml(ch) + '</button>');
       });
-      h.push('<input id="warmupReasonIn" class="thought-input" type="text" maxlength="120" placeholder="' + escapeHtml(card.quizPrompt || '写1句因果依据（支持豆包语音，≥6字）') + '" />');
+      hFallback.push('<input id="warmupReasonIn" class="thought-input" type="text" maxlength="120" placeholder="' + escapeHtml(card.quizPrompt || '写1句因果依据（支持豆包语音，≥6字）') + '" />');
       if (warmupLastResult && warmupLastResult.accepted) {
-        h.push('<div class="warmup-breakdown"><strong>' + escapeHtml(warmupLastResult.feedbackHeadline || '') + '</strong><br/>' + escapeHtml(warmupLastResult.breakdownText || '') + '</div>');
+        hFallback.push('<div class="warmup-breakdown"><strong>' + escapeHtml(warmupLastResult.feedbackHeadline || '') + '</strong><br/>' + escapeHtml(warmupLastResult.breakdownText || '') + '</div>');
         if (warmupLastResult.geminiFollowUpBrief) {
-          h.push('<button type="button" class="mini-pill-btn primary" style="padding:9px 12px;" onclick="onSendWarmupGemini()">发给 @BrainOS Gemini 乒乓追问 1 轮</button>');
+          hFallback.push('<button type="button" class="mini-pill-btn primary" style="padding:9px 12px;" onclick="onSendWarmupGemini()">发给 @BrainOS Gemini 乒乓追问 1 轮</button>');
         }
       }
-      box.innerHTML = h.join('');
+      box.innerHTML = hFallback.join('');
       return;
     }
 
@@ -416,7 +509,69 @@
 
   function renderDom() {
     var activeInput = document.activeElement;
-    var typingInInput = activeInput && (activeInput.id === 'thoughtInput' || activeInput.id === 'negotiateInput');
+    var typingInInput = activeInput && (
+      activeInput.id === 'thoughtInput' ||
+      activeInput.id === 'negotiateInput' ||
+      activeInput.id === 'bpLocIn' ||
+      activeInput.id === 'bpActIn'
+    );
+
+    var evo = state.evolutionSnapshot || {};
+    var evoFloorEl = document.getElementById('evoFloorBadge');
+    var evoTierEl = document.getElementById('evoTierBadge');
+    var evoAssetEl = document.getElementById('evoAssetBadge');
+    var evoFlexEl = document.getElementById('evoFlexBadge');
+    var ceilingEl = document.getElementById('softwareCeilingBanner');
+    if (evoFloorEl) {
+      evoFloorEl.textContent = (evo.floorKept ? '地板已亮' : '地板待亮') + ' · 连' + (evo.streakDays || 0) + '天';
+      evoFloorEl.classList.toggle('kept', !!evo.floorKept);
+    }
+    if (evoTierEl) evoTierEl.textContent = (evo.tierLabel || 'L0') + ' · 独立 ' + (evo.independentPassRatePct || 0) + '%';
+    if (evoAssetEl) evoAssetEl.textContent = 'IF-THEN ' + (evo.ifThenRuleCount || 0) + ' · FSRS ' + (evo.fsrsMasteredCount || 0) + '/' + (evo.dueReviewCount || 0) + '待';
+    if (evoFlexEl) evoFlexEl.textContent = '泄压余 ' + (evo.flexRemainingToday != null ? evo.flexRemainingToday : 2) + '/2';
+    if (ceilingEl) ceilingEl.classList.toggle('hidden', !evo.softwareCeilingAlert);
+
+    var chief = state.chiefOfStaff || {};
+    var chiefBanner = document.getElementById('chiefOfStaffBanner');
+    var chiefReason = document.getElementById('chiefOfStaffReason');
+    if (chiefBanner) chiefBanner.classList.toggle('hidden', !chief.triggered);
+    if (chiefReason && chief.headline) chiefReason.textContent = chief.headline;
+
+    var eb = state.energyBand || {};
+    var bandPills = document.querySelectorAll('.energy-band-pill');
+    for (var bpi = 0; bpi < bandPills.length; bpi++) {
+      var bCode = bandPills[bpi].getAttribute('data-band');
+      bandPills[bpi].classList.toggle('active', bCode === (eb.code || 'mid'));
+    }
+    var energyHintEl = document.getElementById('energyHintText');
+    if (energyHintEl && eb.hint) energyHintEl.textContent = eb.hint + ' · 今日适应靶 ' + (eb.scaledTargetSlots || state.dailyTargetSlots || 20) + ' 槽';
+
+    var l0 = state.l0Recovery || {};
+    var l0Btn = document.getElementById('l0RecoveryBtn');
+    if (l0Btn) {
+      if (l0.active) {
+        var rmm = Math.floor((l0.remainingSec || 0) / 60);
+        var rss = (l0.remainingSec || 0) % 60;
+        l0Btn.textContent = '恢复期 ' + rmm + ':' + (rss < 10 ? '0' + rss : rss);
+        l0Btn.style.borderColor = '#10B981';
+        l0Btn.style.color = '#065F46';
+      } else {
+        l0Btn.textContent = 'L0 恢复10m';
+        l0Btn.style.borderColor = '';
+        l0Btn.style.color = '';
+      }
+    }
+
+    var bpSnap = state.pinnedBreakpoint || {};
+    var bpLineEl = document.getElementById('pinnedBreakpointLine');
+    if (bpLineEl && !typingInInput) {
+      bpLineEl.textContent = '断点：' + (bpSnap.line || '先翻开手头第 1 页做 1 题');
+    }
+
+    var flexDownBtn = document.getElementById('flexDownscaleBtn');
+    if (flexDownBtn) {
+      flexDownBtn.textContent = '缩半破冰 (余' + (evo.flexRemainingToday != null ? evo.flexRemainingToday : 2) + ')';
+    }
 
     var liveDot = document.getElementById('liveDot');
     var liveTxt = document.getElementById('livePillText');
@@ -521,6 +676,8 @@
     var card = state.card || {};
     renderToolDrawer(card.kind || '');
 
+    var tgSigObj = state.thinkingGym || {};
+    var bpUi = tgSigObj.backpressure || {};
     var cardSig = [
       card.kind || '',
       card.title || '',
@@ -533,6 +690,13 @@
       (state.horizonEdit && state.horizonEdit.weekOneThing) || '',
       (state.journal && state.journal.summaryLine) || '',
       (state.pendingHarvest && state.pendingHarvest.summary) || '',
+      (tgSigObj.drill && tgSigObj.drill.id) || '',
+      String(!!tgSigObj.scaffoldMode) + ':' + String(!!tgSigObj.awaitingFreshVariant),
+      String(bpUi.stageLevel || 0) + ':' + String(!!bpUi.collapseTypingToBinaryVoice) + ':' + String(!!bpUi.showGeminiLiveRescueBtn),
+      String(forceShowThinkingTyping),
+      String(warmupChosenIdx),
+      (lastThinkingVerdict && lastThinkingVerdict.headline) || '',
+      String((state.aiValve && state.aiValve.due) || false) + ':' + String((state.aiValve && state.aiValve.streakMin) || 0),
     ].join('::');
 
     if (cardSig !== lastRenderedCardSig) {
@@ -730,8 +894,97 @@
   window.onQuickDownscaleSlice = function (sliceId) {
     if (bridge() && bridge().quickDownscaleSlice) bridge().quickDownscaleSlice(sliceId);
   };
+  window.onStartSliceWithProof = function (sliceId) {
+    var el = document.getElementById('sliceProof_' + sliceId);
+    var spec = el ? String(el.value || '').trim() : '';
+    if (bridge() && bridge().validateAndStartSliceWithProof) {
+      bridge().validateAndStartSliceWithProof(sliceId, spec);
+    } else if (bridge() && bridge().quickStartSlice) {
+      bridge().quickStartSlice(sliceId);
+    }
+  };
   window.onCompleteRealTaskQuick = function (taskId) {
-    if (bridge() && bridge().completeRealTaskQuick) bridge().completeRealTaskQuick(taskId);
+    var evEl = document.getElementById('realEvIn_' + taskId);
+    var evText = evEl ? String(evEl.value || '').trim() : '';
+    if (bridge() && bridge().completeRealTaskWithEvidence) {
+      bridge().completeRealTaskWithEvidence(taskId, evText);
+    } else if (bridge() && bridge().completeRealTaskQuick) {
+      bridge().completeRealTaskQuick(taskId);
+    }
+  };
+  window.onSetEnergyBand = function (code) {
+    if (bridge() && bridge().setEnergyBand) bridge().setEnergyBand(code);
+  };
+  window.onActivateL0Recovery = function () {
+    if (bridge() && bridge().activateL0Recovery) bridge().activateL0Recovery();
+  };
+  window.onToggleBreakpointEdit = function () {
+    bpEditorOpen = !bpEditorOpen;
+    var row = document.getElementById('bpEditorRow');
+    if (row) row.classList.toggle('hidden', !bpEditorOpen);
+  };
+  window.onSavePinnedBreakpoint = function () {
+    var locEl = document.getElementById('bpLocIn');
+    var actEl = document.getElementById('bpActIn');
+    var loc = locEl ? String(locEl.value || '').trim() : '';
+    var act = actEl ? String(actEl.value || '').trim() : '';
+    if (bridge() && bridge().savePinnedBreakpoint) bridge().savePinnedBreakpoint(loc, act);
+    bpEditorOpen = false;
+    var row = document.getElementById('bpEditorRow');
+    if (row) row.classList.add('hidden');
+  };
+  window.onApplyFlexDownscale = function () {
+    if (bridge() && bridge().applyFlexDownscale) bridge().applyFlexDownscale();
+  };
+  window.onApplyFlexLateralPivot = function () {
+    var sel = document.getElementById('flexPivotSelect');
+    var targetCode = sel ? String(sel.value || 'thinking_gym') : 'thinking_gym';
+    if (bridge() && bridge().applyFlexLateralPivot) bridge().applyFlexLateralPivot(targetCode);
+  };
+  window.onFireChiefOfStaffReplan = function () {
+    if (bridge() && bridge().fireChiefOfStaffReplan) bridge().fireChiefOfStaffReplan();
+  };
+  window.onThinkingPasteAttempt = function (ev) {
+    thinkingPasteFlag = true;
+    if (ev && ev.preventDefault) ev.preventDefault();
+    if (bridge() && bridge().markThinkingPasteDetected) bridge().markThinkingPasteDetected();
+    showToast('禁止粘贴！请用自己的话写出思考');
+    return false;
+  };
+  window.onStartVoiceFor = function (fieldId) {
+    if (bridge() && bridge().startSanctuaryVoiceInput) bridge().startSanctuaryVoiceInput(fieldId);
+  };
+  window.onSanctuaryVoiceText = function (fieldId, spokenText) {
+    var el = document.getElementById(fieldId);
+    if (!el) return;
+    el.classList.remove('hidden');
+    var cur = String(el.value || '').trim();
+    el.value = cur ? (cur + '，' + spokenText) : spokenText;
+    showToast('语音识别已填入：' + spokenText.slice(0, 18));
+  };
+  window.onRevealThinkingTyping = function () {
+    forceShowThinkingTyping = true;
+    lastRenderedCardSig = '';
+    renderDom();
+  };
+  window.onCompleteScaffoldChoice = function (idx) {
+    if (bridge() && bridge().completeScaffoldAndLoadVariant) {
+      bridge().completeScaffoldAndLoadVariant(idx);
+    }
+  };
+  window.onThinkingDrillVerdict = function (v) {
+    lastThinkingVerdict = v;
+    if (v && v.headline) showToast(v.headline);
+    if (v && v.category === 'INDEPENDENT_PASS') {
+      warmupChosenIdx = -1;
+      forceShowThinkingTyping = false;
+      thinkingPasteFlag = false;
+    }
+    lastRenderedCardSig = '';
+    renderDom();
+  };
+  window.onExtendAiValve15m = function () {
+    if (bridge() && bridge().extendAiValve15m) bridge().extendAiValve15m();
   };
   window.onPickEnergy = function (sc) {
     selectedEnergy = sc;
@@ -859,6 +1112,9 @@
     quizSolved = false;
     warmupChosenIdx = -1;
     warmupLastResult = null;
+    lastThinkingVerdict = null;
+    thinkingPasteFlag = false;
+    forceShowThinkingTyping = false;
     lastRenderedCardSig = '';
     if (bridge() && bridge().shuffleCard) {
       bridge().shuffleCard();
@@ -867,7 +1123,29 @@
 
   window.onPrimaryCardAction = function () {
     var kind = (state.card && state.card.kind) || 'wheel_ignite';
+    if (kind === 'ai_landing_valve') {
+      var avEl = document.getElementById('aiValveInput');
+      var avText = avEl ? String(avEl.value || '').trim() : '';
+      if (bridge() && bridge().submitAiLandingCompression) {
+        bridge().submitAiLandingCompression(avText);
+      }
+      return;
+    }
     if (kind === 'cognitive_warmup') {
+      if (state.thinkingGym && state.thinkingGym.drill) {
+        if (state.thinkingGym.scaffoldMode) {
+          showToast('请先完成上方绿色双步脚手架补底（+0m）');
+          return;
+        }
+        var wfEl = document.getElementById('warmupWhatIfIn');
+        var itEl = document.getElementById('warmupIfThenIn');
+        var wfText = wfEl ? String(wfEl.value || '').trim() : '';
+        var itText = itEl ? String(itEl.value || '').trim() : '';
+        if (bridge() && bridge().submitThinkingDrill) {
+          bridge().submitThinkingDrill(warmupChosenIdx, wfText, itText, !!thinkingPasteFlag);
+        }
+        return;
+      }
       var wIn = document.getElementById('warmupReasonIn');
       var rText = wIn ? String(wIn.value || '').trim() : '';
       if (bridge() && bridge().submitWarmupCase) {

@@ -33,6 +33,7 @@ object TelemetryBlackbox {
     private val fileLock = Any()
     private val crashHandlerInstalled = AtomicBoolean(false)
     @Volatile private var prevWatchdogTickWallMs: Long = 0L
+    @Volatile private var resetGapOnNextWake: Boolean = false
 
     private fun telemetryFile(app: Context, day: String): File {
         val dir = File(app.filesDir, "telemetry")
@@ -145,9 +146,15 @@ object TelemetryBlackbox {
 
     fun recordScreenOff() {
         prevWatchdogTickWallMs = 0L
+        resetGapOnNextWake = true
     }
 
     fun recordWatchdogTick(context: Context, nowMs: Long = System.currentTimeMillis()) {
+        if (resetGapOnNextWake) {
+            resetGapOnNextWake = false
+            prevWatchdogTickWallMs = nowMs
+            return
+        }
         val prev = prevWatchdogTickWallMs
         prevWatchdogTickWallMs = nowMs
         if (prev <= 0L) return

@@ -30,6 +30,17 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryNegotiationOutcome
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SpacedRecallQueueEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.WeekPlanRecord
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AdversarialProbe
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.FsrsCognitiveAsset
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.FsrsOutlet
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GymAttemptCategory
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HardVerificationEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProofOfThoughtVerifierEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.Stage2Verdict
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ThinkingGymEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ThinkingTier
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UnifiedFsrsMemoryEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.VerifyStage
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.YumaoDirective
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.CampaignRow
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
@@ -1313,6 +1324,10 @@ object YumaoApiAgent {
             val userPrompt = buildString {
                 append("此刻任务=").append(YumaoPrefs.pinnedFocusAnchor12(app))
                 if (proofSpec.isNotBlank()) append("\n切片原定验收标准(proofSpec)=").append(proofSpec.take(60))
+                val nonce = YumaoPrefs.activeVerificationHandwrittenNonce(app)
+                if (nonce.isNotBlank() && imgB64 != null) {
+                    append("\n要求核对图中草稿纸角落手写动态暗号=").append(nonce)
+                }
                 if (resolvedUsageSummary.isNotBlank()) append("\n近10m客观行为与App用时=").append(resolvedUsageSummary.take(120))
                 append("\n今日前序已交记录(严禁复读雷同)=").append(recentBlock)
                 if (visualSignalHint.isNotBlank()) append("\n本地图像纹理检测=").append(visualSignalHint)
@@ -1485,6 +1500,233 @@ object YumaoApiAgent {
                 ),
             )
             onDone(true, if (mode == "week_autofill") "✓ DS 已按实干基准率铺排本周 ${digest.weekPlanByDay.size} 天" else "✓ 已生成今日小结与明早 10s 第 1 步")
+        }
+    }
+
+    // ==================== V23.0 Two-Stage Proof-of-Thought, Prefetch Drills & Photo-to-FSRS ====================
+
+    fun generateAdversarialProbeAsync(
+        context: Context,
+        noteText: String,
+        imageUri: Uri?,
+        proofSpec: String,
+        expectedHandwrittenNonce: String,
+        onResult: (AdversarialProbe) -> Unit,
+    ) {
+        val app = context.applicationContext ?: context
+        val db = YumaoDb.get(app)
+        val now = System.currentTimeMillis()
+        val dueAssets = runCatching {
+            val all = db.listAllFsrsAssets(40)
+            UnifiedFsrsMemoryEngine.pickDueAssets(all, now, FsrsOutlet.VERIFY_STAGE2_FALLBACK, 5)
+        }.getOrDefault(emptyList())
+        val currentTier = ThinkingTier.fromCode(YumaoPrefs.currentThinkingTierCode(app))
+        val localDrills = runCatching { db.listThinkingDrillsForTier(currentTier, 8) }.getOrDefault(emptyList())
+        val fallbackProbe = ProofOfThoughtVerifierEngine.buildOfflineFallbackProbe(
+            topic = YumaoPrefs.pinnedFocusAnchor12(app).ifBlank { proofSpec },
+            dueFsrsAssets = dueAssets,
+            localDrills = localDrills,
+            seed = (now / 1000L).toInt(),
+        )
+        val hasAnyKey = YumaoPrefs.apiKey(app).isNotBlank() ||
+            (YumaoPrefs.apiVisionBaseUrl(app).isNotBlank() && YumaoPrefs.apiVisionApiKey(app).isNotBlank())
+        if (!hasAnyKey) {
+            onResult(fallbackProbe)
+            return
+        }
+        fastExec.execute {
+            val imgB64 = encodeUriToJpegBase64(app, imageUri)
+            val userPrompt = buildString {
+                append("此刻任务=").append(YumaoPrefs.pinnedFocusAnchor12(app))
+                if (proofSpec.isNotBlank()) append("\n原定验收标准(proofSpec)=").append(proofSpec.take(80))
+                if (expectedHandwrittenNonce.isNotBlank() && imgB64 != null) {
+                    append("\n附图需核对手写动态暗号=").append(expectedHandwrittenNonce)
+                }
+                append("\nStage1用户提交=").append(noteText.trim().take(280))
+                append("\n请针对其刚提交内容现场出一道改条件/找反例/为什么不选B的Stage2反考题。")
+            }
+            val (resTriple, _) = callVisionAwareJson(
+                app = app,
+                systemStaticPrompt = DeepSeekCounselEngine.SYS_ADVERSARIAL_PROBE_GEN,
+                userText = userPrompt,
+                imageBase64Jpeg = imgB64,
+                maxTokens = 380,
+                readTimeoutMs = 8_000,
+            )
+            val parsed = if (resTriple.first) {
+                DeepSeekCounselEngine.parseAdversarialProbe(resTriple.second, System.currentTimeMillis())
+            } else {
+                null
+            }
+            onResult(parsed ?: fallbackProbe)
+        }
+    }
+
+    fun gradeAdversarialProbeAsync(
+        context: Context,
+        probe: AdversarialProbe,
+        userAnswer: String,
+        elapsedSec: Int,
+        pastedSuspected: Boolean,
+        usedScaffoldPreviously: Boolean,
+        strictMode: Boolean,
+        onResult: (Stage2Verdict) -> Unit,
+    ) {
+        val app = context.applicationContext ?: context
+        val localVerdict = ProofOfThoughtVerifierEngine.evaluateStage2ProbeAnswer(
+            probe = probe,
+            userAnswer = userAnswer,
+            elapsedSec = elapsedSec,
+            pastedSuspected = pastedSuspected,
+            usedScaffoldPreviously = usedScaffoldPreviously,
+            strictMode = strictMode,
+        )
+        if (localVerdict.category == GymAttemptCategory.BLUFF_OR_RUSH || probe.isOfflineFallback || YumaoPrefs.apiKey(app).isBlank()) {
+            onResult(localVerdict)
+            return
+        }
+        fastExec.execute {
+            val userPrompt = buildString {
+                append("反考题=").append(probe.question)
+                append("\n参考因果锚点=").append(probe.expectedAnchors.joinToString(","))
+                append("\n耗时=").append(elapsedSec).append("秒")
+                append("\n用户回答=").append(userAnswer.trim().take(280))
+            }
+            val (ok, raw, _) = callDeepSeekJson(
+                app = app,
+                systemStaticPrompt = DeepSeekCounselEngine.SYS_ADVERSARIAL_PROBE_GRADE,
+                userText = userPrompt,
+                maxTokens = 260,
+                readTimeoutMs = 7_500,
+            )
+            val aiParsed = if (ok) DeepSeekCounselEngine.parseAdversarialProbeGrade(raw) else null
+            if (aiParsed == null) {
+                onResult(localVerdict)
+                return@execute
+            }
+            val (cat, fb, rule) = aiParsed
+            val resolvedRule = ThinkingGymEngine.normalizeIfThenRule(
+                rule,
+                "IF 遇到「${probe.sourceTopic.ifBlank { "同类难点" }}」 -> THEN 先核查 ${probe.expectedAnchors.take(2).joinToString("+")}",
+            )
+            val verdict = when (cat) {
+                GymAttemptCategory.INDEPENDENT_PASS -> Stage2Verdict(
+                    category = cat,
+                    passedAll = true,
+                    bonusBankMin = if (usedScaffoldPreviously) 2 else HardVerificationEngine.BONUS_BANK_PER_10M_MIN,
+                    nextStage = VerifyStage.VERIFIED,
+                    feedback = "AI冷裁判通过：$fb",
+                    extractedIfThenRule = resolvedRule,
+                )
+                GymAttemptCategory.GENUINE_MISCONCEPTION -> Stage2Verdict(
+                    category = cat,
+                    passedAll = false,
+                    bonusBankMin = 0,
+                    nextStage = VerifyStage.SCAFFOLD_RECOVERY,
+                    feedback = "真卡点分流教学（0存款）：$fb",
+                    extractedIfThenRule = resolvedRule,
+                )
+                GymAttemptCategory.BLUFF_OR_RUSH -> Stage2Verdict(
+                    category = cat,
+                    passedAll = false,
+                    bonusBankMin = 0,
+                    nextStage = VerifyStage.STAGE2_ADVERSARIAL_PROBE,
+                    feedback = "AI冷裁判驳回套话：$fb",
+                    extractedIfThenRule = "",
+                )
+            }
+            onResult(verdict)
+        }
+    }
+
+    fun prefetchThinkingDrillsIfNeededAsync(
+        context: Context,
+        targetTier: ThinkingTier = ThinkingTier.fromCode(YumaoPrefs.currentThinkingTierCode(context)),
+        onDone: ((Int) -> Unit)? = null,
+    ) {
+        val app = context.applicationContext ?: context
+        if (YumaoPrefs.apiKey(app).isBlank()) {
+            onDone?.invoke(0)
+            return
+        }
+        bgExec.execute {
+            val db = YumaoDb.get(app)
+            val unusedCount = db.countUnusedThinkingDrills(targetTier)
+            if (unusedCount >= 8) {
+                onDone?.invoke(0)
+                return@execute
+            }
+            val openReal = db.listOpenRealTasks(3).joinToString("；") { it.title }
+            val recentMistakes = db.listAllFsrsAssets(6).joinToString("；") { "${it.topic}:${it.ifThenRule}" }
+            var inserted = 0
+            repeat(2) { batchIdx ->
+                if (db.countUnusedThinkingDrills(targetTier) >= 15) return@repeat
+                val userPrompt = buildString {
+                    append("目标阶梯=").append(targetTier.code).append(" (").append(targetTier.label).append(")")
+                    append("\n第").append(batchIdx + 1).append("批生成 5 道高度贴近真实情景的4步原子推理题。")
+                    if (openReal.isNotBlank()) append("\n近期挂起现实任务=").append(openReal.take(120))
+                    if (recentMistakes.isNotBlank()) append("\n近期错因规则=").append(recentMistakes.take(140))
+                }
+                val (ok, raw, _) = callDeepSeekJson(
+                    app = app,
+                    systemStaticPrompt = DeepSeekCounselEngine.SYS_THINKING_DRILL_BATCH_GEN,
+                    userText = userPrompt,
+                    maxTokens = 1400,
+                    readTimeoutMs = 15_000,
+                )
+                if (ok) {
+                    val items = DeepSeekCounselEngine.parseThinkingDrillBatch(raw, targetTier, System.currentTimeMillis() + batchIdx * 100L)
+                    if (items.isNotEmpty()) {
+                        db.insertThinkingDrills(items)
+                        inserted += items.size
+                    }
+                }
+            }
+            onDone?.invoke(inserted)
+        }
+    }
+
+    fun extractPhotoMistakeAndVariantAsync(
+        context: Context,
+        imageUri: Uri,
+        bankName: String = "拍照秒扫错题本",
+        onResult: (Boolean, String, FsrsCognitiveAsset?) -> Unit,
+    ) {
+        val app = context.applicationContext ?: context
+        val hasAnyKey = YumaoPrefs.apiKey(app).isNotBlank() ||
+            (YumaoPrefs.apiVisionBaseUrl(app).isNotBlank() && YumaoPrefs.apiVisionApiKey(app).isNotBlank())
+        if (!hasAnyKey) {
+            onResult(false, "请先在主台一键接通电脑 Agent2API 或填写视觉 API Key", null)
+            return
+        }
+        fastExec.execute {
+            val imgB64 = encodeUriToJpegBase64(app, imageUri)
+            if (imgB64 == null) {
+                onResult(false, "图片读取失败，请重拍或换一张清晰错题照", null)
+                return@execute
+            }
+            val (resTriple, _) = callVisionAwareJson(
+                app = app,
+                systemStaticPrompt = DeepSeekCounselEngine.SYS_PHOTO_MISTAKE_TO_FSRS,
+                userText = "请识别照片中的题目与错点，提炼 IF-THEN 避坑规则并出 1 道同构变式追问。",
+                imageBase64Jpeg = imgB64,
+                maxTokens = 650,
+                readTimeoutMs = 14_000,
+            )
+            val (ok, raw, err) = resTriple
+            if (!ok) {
+                onResult(false, "视觉解析失败：$err", null)
+                return@execute
+            }
+            val bundle = DeepSeekCounselEngine.parsePhotoMistakeToFsrs(raw, System.currentTimeMillis())
+            if (bundle == null) {
+                onResult(false, "模型返回无法解析为错题结构，请拍更正一点的题干照片", null)
+                return@execute
+            }
+            val db = YumaoDb.get(app)
+            db.upsertQuizQuestions(bankName.ifBlank { "拍照秒扫错题本" }, listOf(bundle.seedQuestion))
+            db.upsertFsrsAsset(bundle.fsrsAsset)
+            onResult(true, "已入库「${bundle.fsrsAsset.topic}」+ 变式追问 + FSRS 2h回马枪", bundle.fsrsAsset)
         }
     }
 }

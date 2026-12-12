@@ -416,6 +416,30 @@ object GeminiLiveProbe {
         } else ""
         val activeCh = YumaoPrefs.activeChallengeState(app)?.code.orEmpty()
         val finalCode = challengeCode.ifBlank { activeCh }
+        val bpLine = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EnergyAndBreakpointEngine
+            .decodeBreakpoint(YumaoPrefs.lastBreakpointJson(app))?.toDisplayLine().orEmpty()
+        val tracks = YumaoPrefs.longHorizonTracks(app)
+        val recent7dSlots = db.countVerifiedSlotsByDay(7).values.sum()
+        val laggingTracks = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MultiHorizonDagEngine
+            .findLaggingTracksOverThreshold(tracks, recent7dSlots, logicalDay)
+        val maxAvoidTrack = tracks.maxByOrNull { db.countConsecutiveDaysAvoided(it.title) }
+        val maxAvoidDays = maxAvoidTrack?.let { db.countConsecutiveDaysAvoided(it.title) } ?: 0
+        val avoidSummary = buildString {
+            if (maxAvoidDays >= 2 && maxAvoidTrack != null) {
+                append("连躲「").append(maxAvoidTrack.title).append("」").append(maxAvoidDays).append("天 ")
+            }
+            if (laggingTracks.isNotEmpty()) {
+                append("落后轨:")
+                append(laggingTracks.joinToString(",") { "${it.first.title}(-${it.second}%)" })
+            }
+        }.trim()
+        val gymDoneToday = YumaoPrefs.todayThinkingGymDoneCount(app)
+        val floor = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AvoidanceFlexAndChiefOfStaffEngine
+            .evaluateDailyFloor(gymDoneToday, verifiedCount)
+        val fsrsSum = db.countFsrsAssetsSummary()
+        val gymStats = db.getThinkingStatsSummary(7)
+        val flexRem = (io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AvoidanceFlexAndChiefOfStaffEngine.MAX_FREE_FLEX_PER_DAY - YumaoPrefs.todayFlexUsedCount(app)).coerceAtLeast(0)
+        val flywheelLine = "地板=${if (floor.floorKept) "已亮" else "未亮"} | 阶梯=${YumaoPrefs.currentThinkingTierCode(app)}(独立${gymStats.second}/${gymStats.first}) | IF-THEN=${fsrsSum.third} | FSRS=${fsrsSum.first}(待温${fsrsSum.second}) | 泄压余${flexRem}次"
         return GeminiTriggerPacketEngine.buildPacket(
             scenario = scenario,
             ctx = GeminiTriggerContext(
@@ -439,6 +463,9 @@ object GeminiLiveProbe {
                 challengeCode = finalCode,
                 userDraftNote = userDraftNote,
                 proofSpec = proofSpec,
+                lastBreakpointLine = bpLine,
+                avoidanceOrLagSummary = avoidSummary,
+                flywheelSummary = flywheelLine,
             ),
         )
     }

@@ -153,9 +153,9 @@ object YumaoPrefs {
         prefs(context).edit().putLong("last_screen_off_wall_ms", wallMs).apply()
     }
 
-    // Break-time bank (earned via micro-blocks / 45m sessions / thinking popups)
+    // Break-time bank (earned via micro-blocks / 45m sessions / thinking popups; allows debt down to -10m under back-pressure)
     fun breakBankBalanceMin(context: Context): Int =
-        prefs(context).getInt("break_bank_balance_min", 0).coerceIn(0, BreakBankPolicy.MAX_BANK_CAP_MIN)
+        prefs(context).getInt("break_bank_balance_min", 0).coerceIn(-10, BreakBankPolicy.MAX_BANK_CAP_MIN)
 
     fun setBreakBankBalanceMin(context: Context, mins: Int) {
         prefs(context).edit()
@@ -166,11 +166,19 @@ object YumaoPrefs {
     fun addBreakBankMinutes(context: Context, deltaMin: Int): Int {
         val cur = breakBankBalanceMin(context)
         val next = if (deltaMin >= 0) {
-            BreakBankPolicy.earnMinutes(cur, deltaMin)
+            if (cur < 0) (cur + deltaMin).coerceAtMost(BreakBankPolicy.MAX_BANK_CAP_MIN)
+            else BreakBankPolicy.earnMinutes(cur, deltaMin)
         } else {
-            BreakBankPolicy.deductMinutes(cur, -deltaMin)
+            BreakBankPolicy.deductMinutes(cur.coerceAtLeast(0), -deltaMin)
         }
-        setBreakBankBalanceMin(context, next)
+        prefs(context).edit().putInt("break_bank_balance_min", next.coerceIn(-10, BreakBankPolicy.MAX_BANK_CAP_MIN)).apply()
+        return next
+    }
+
+    fun applyBackpressureDebtMinutes(context: Context, deltaMin: Int): Int {
+        val cur = breakBankBalanceMin(context)
+        val next = (cur + deltaMin).coerceIn(-10, BreakBankPolicy.MAX_BANK_CAP_MIN)
+        prefs(context).edit().putInt("break_bank_balance_min", next).apply()
         return next
     }
 
@@ -1952,5 +1960,176 @@ object YumaoPrefs {
 
     fun setHeadsetPrivateCoachEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean("v222_headset_private_coach", enabled).apply()
+    }
+
+    // ==================== V23.0 7-Layer Personal OS, Chief-of-Staff, Rigid-Flex & Anti-Tamper ====================
+
+    fun energyBandCode(context: Context): String =
+        prefs(context).getString("v23_energy_band", "mid").orEmpty().ifBlank { "mid" }
+
+    fun setEnergyBandCode(context: Context, code: String) {
+        prefs(context).edit().putString("v23_energy_band", code.trim()).apply()
+    }
+
+    fun l0RecoveryUntilWallMs(context: Context): Long =
+        prefs(context).getLong("v23_l0_recovery_until_ms", 0L)
+
+    fun setL0RecoveryUntilWallMs(context: Context, untilMs: Long) {
+        prefs(context).edit().putLong("v23_l0_recovery_until_ms", untilMs).apply()
+    }
+
+    fun lastBreakpointJson(context: Context): String =
+        prefs(context).getString("v23_last_breakpoint_json", "").orEmpty()
+
+    fun setLastBreakpointJson(context: Context, json: String) {
+        prefs(context).edit().putString("v23_last_breakpoint_json", json).apply()
+    }
+
+    fun lastProductiveProgressWallMs(context: Context): Long =
+        prefs(context).getLong("v23_last_progress_wall_ms", 0L)
+
+    fun setLastProductiveProgressWallMs(context: Context, wallMs: Long) {
+        prefs(context).edit().putLong("v23_last_progress_wall_ms", wallMs).apply()
+    }
+
+    fun currentThinkingTierCode(context: Context): String =
+        prefs(context).getString("v23_thinking_tier", "L0_SCAFFOLD").orEmpty().ifBlank { "L0_SCAFFOLD" }
+
+    fun setCurrentThinkingTierCode(context: Context, tierCode: String) {
+        prefs(context).edit().putString("v23_thinking_tier", tierCode.trim()).apply()
+    }
+
+    fun todayThinkingGymDoneCount(context: Context, dayKey: String = YumaoDb.todayKey()): Int {
+        val p = prefs(context)
+        return if (p.getString("v23_gym_day", "") == dayKey) p.getInt("v23_gym_cnt", 0) else 0
+    }
+
+    fun incrementTodayThinkingGymDoneCount(context: Context, dayKey: String = YumaoDb.todayKey()): Int {
+        val next = todayThinkingGymDoneCount(context, dayKey) + 1
+        prefs(context).edit().putString("v23_gym_day", dayKey).putInt("v23_gym_cnt", next).apply()
+        return next
+    }
+
+    fun recentThinkingPassHistory(context: Context): List<Boolean> {
+        val raw = prefs(context).getString("v23_recent_pass_hist", "").orEmpty()
+        if (raw.isBlank()) return emptyList()
+        return raw.split(",").mapNotNull {
+            when (it.trim()) {
+                "1" -> true
+                "0" -> false
+                else -> null
+            }
+        }.takeLast(8)
+    }
+
+    fun appendThinkingPassHistory(context: Context, independentPass: Boolean) {
+        val next = (recentThinkingPassHistory(context) + independentPass).takeLast(6)
+        val encoded = next.joinToString(",") { if (it) "1" else "0" }
+        prefs(context).edit().putString("v23_recent_pass_hist", encoded).apply()
+    }
+
+    fun todayHonestStopCount(context: Context, dayKey: String = YumaoDb.todayKey()): Int {
+        val p = prefs(context)
+        return if (p.getString("v23_honest_day", "") == dayKey) p.getInt("v23_honest_cnt", 0) else 0
+    }
+
+    fun incrementTodayHonestStopCount(context: Context, dayKey: String = YumaoDb.todayKey()): Int {
+        val next = todayHonestStopCount(context, dayKey) + 1
+        prefs(context).edit().putString("v23_honest_day", dayKey).putInt("v23_honest_cnt", next).apply()
+        return next
+    }
+
+    fun todayFlexUsedCount(context: Context, dayKey: String = YumaoDb.todayKey()): Int {
+        val p = prefs(context)
+        return if (p.getString("v23_flex_day", "") == dayKey) p.getInt("v23_flex_cnt", 0) else 0
+    }
+
+    fun incrementTodayFlexUsedCount(context: Context, dayKey: String = YumaoDb.todayKey()): Int {
+        val next = todayFlexUsedCount(context, dayKey) + 1
+        prefs(context).edit().putString("v23_flex_day", dayKey).putInt("v23_flex_cnt", next).apply()
+        return next
+    }
+
+    fun aiUnverifiedStreakSec(context: Context): Int =
+        prefs(context).getInt("v23_ai_unverified_sec", 0).coerceAtLeast(0)
+
+    fun setAiUnverifiedStreakSec(context: Context, sec: Int) {
+        prefs(context).edit().putInt("v23_ai_unverified_sec", sec.coerceAtLeast(0)).apply()
+    }
+
+    fun addAiUnverifiedStreakSec(context: Context, deltaSec: Int): Int {
+        val next = (aiUnverifiedStreakSec(context) + deltaSec).coerceAtLeast(0)
+        setAiUnverifiedStreakSec(context, next)
+        return next
+    }
+
+    fun lastAiValveResolvedWallMs(context: Context): Long =
+        prefs(context).getLong("v23_ai_valve_resolved_ms", 0L)
+
+    fun setLastAiValveResolvedWallMs(context: Context, wallMs: Long) {
+        prefs(context).edit().putLong("v23_ai_valve_resolved_ms", wallMs).apply()
+    }
+
+    fun aiValveExtensionsUsedToday(context: Context, dayKey: String = YumaoDb.todayKey()): Int {
+        val p = prefs(context)
+        return if (p.getString("v23_ai_ext_day", "") == dayKey) p.getInt("v23_ai_ext_cnt", 0) else 0
+    }
+
+    fun incrementAiValveExtensionsToday(context: Context, dayKey: String = YumaoDb.todayKey()): Int {
+        val next = aiValveExtensionsUsedToday(context, dayKey) + 1
+        prefs(context).edit().putString("v23_ai_ext_day", dayKey).putInt("v23_ai_ext_cnt", next).apply()
+        return next
+    }
+
+    fun aiDriftValveEnabled(context: Context): Boolean =
+        prefs(context).getBoolean("v23_ai_drift_valve_enabled", true)
+
+    fun setAiDriftValveEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean("v23_ai_drift_valve_enabled", enabled).apply()
+    }
+
+    fun morningThinkingGateEnabled(context: Context): Boolean =
+        prefs(context).getBoolean("v23_morning_thinking_gate", true)
+
+    fun setMorningThinkingGateEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean("v23_morning_thinking_gate", enabled).apply()
+    }
+
+    fun activeVerificationHandwrittenNonce(context: Context): String =
+        prefs(context).getString("v23_verify_nonce", "").orEmpty()
+
+    fun setActiveVerificationHandwrittenNonce(context: Context, nonce: String) {
+        prefs(context).edit().putString("v23_verify_nonce", nonce.trim()).apply()
+    }
+
+    fun activeSliceProofSpec(context: Context): String =
+        prefs(context).getString("v23_slice_proof_spec", "").orEmpty()
+
+    fun setActiveSliceProofSpec(context: Context, spec: String) {
+        prefs(context).edit().putString("v23_slice_proof_spec", spec.trim().take(60)).apply()
+    }
+
+    fun maintenanceWindowUntilWallMs(context: Context): Long =
+        prefs(context).getLong("v23_maintenance_until_ms", 0L)
+
+    fun setMaintenanceWindowUntilWallMs(context: Context, untilMs: Long) {
+        prefs(context).edit().putLong("v23_maintenance_until_ms", untilMs).apply()
+    }
+
+    fun isMaintenanceWindowActive(context: Context, nowMs: Long = System.currentTimeMillis()): Boolean =
+        maintenanceWindowUntilWallMs(context) > nowMs
+
+    fun activeMaintenanceChallenge24(context: Context): String =
+        prefs(context).getString("v23_maint_challenge_24", "").orEmpty()
+
+    fun setActiveMaintenanceChallenge24(context: Context, code: String) {
+        prefs(context).edit().putString("v23_maint_challenge_24", code.trim()).apply()
+    }
+
+    fun pendingDelayedUnlockWallMs(context: Context): Long =
+        prefs(context).getLong("v23_pending_delayed_unlock_ms", 0L)
+
+    fun setPendingDelayedUnlockWallMs(context: Context, wallMs: Long) {
+        prefs(context).edit().putLong("v23_pending_delayed_unlock_ms", wallMs).apply()
     }
 }
