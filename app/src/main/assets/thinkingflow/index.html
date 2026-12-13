@@ -9,17 +9,26 @@
 <body>
   <div class="flow-shell">
     <header class="top-bar">
-      <button type="button" class="icon-btn" aria-label="关闭返回" onclick="onGoBack()">✕</button>
+      <button type="button" class="icon-btn" aria-label="关闭返回" onclick="onGoBack()">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+      </button>
       <div class="progress-wrap">
         <div class="progress-track">
           <div id="stepProgressFill" class="progress-fill" style="width: 33%;"></div>
         </div>
-        <div id="stepMetaLabel" class="progress-meta">卡 1/3 · 盯住现场</div>
+        <div id="stepMetaLabel" class="progress-meta">01 / 03 · 盯住现场</div>
       </div>
       <div class="top-actions">
-        <button type="button" id="headsetToggleBtn" class="top-btn" onclick="onToggleHeadset()">🎧</button>
-        <button type="button" class="top-btn" onclick="onSpeakStep()">🔊</button>
-        <button type="button" id="drawerToggleBtn" class="top-btn pill-btn" onclick="onToggleDeckSheet()">筛选 ▾</button>
+        <button type="button" id="headsetToggleBtn" class="top-btn" aria-label="耳机伴随开关" onclick="onToggleHeadset()">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3"/></svg>
+        </button>
+        <button type="button" class="top-btn" aria-label="朗读当前卡" onclick="onSpeakStep()">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+        </button>
+        <button type="button" id="drawerToggleBtn" class="top-btn pill-btn" onclick="onToggleDeckSheet()">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></svg>
+          <span>切换</span>
+        </button>
       </div>
     </header>
 
@@ -41,11 +50,11 @@
     </div>
 
     <div class="mode-seg" role="tablist">
-      <button type="button" id="modeBtnSpar" class="mode-tab active" onclick="onSwitchTopMode('spar', true)">🥊 实战过招 (零打字)</button>
-      <button type="button" id="modeBtnSelf" class="mode-tab" onclick="onSwitchTopMode('self', true)">📌 推进计划 (M1→M6)</button>
+      <button type="button" id="modeBtnSpar" class="mode-tab active" onclick="onSwitchTopMode('spar', true)">实战过招 · 零打字</button>
+      <button type="button" id="modeBtnSelf" class="mode-tab" onclick="onSwitchTopMode('self', true)">推进计划 · M1→M6</button>
     </div>
 
-    <div class="sheet-section-title">六维思考节点 (点击直切)</div>
+    <div class="sheet-section-title">六维思考节点（点击直切）</div>
     <div class="graph-rail" id="graphRail"></div>
 
     <div id="sheetDomainSection">

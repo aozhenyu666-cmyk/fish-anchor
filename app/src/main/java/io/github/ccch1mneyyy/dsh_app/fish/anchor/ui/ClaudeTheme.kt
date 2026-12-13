@@ -196,11 +196,86 @@ object ClaudeTheme {
         else Typeface.MONOSPACE
     }
 
+    private val cachedClaudeEditorialSerif: Typeface by lazy {
+        if (Build.VERSION.SDK_INT >= 28) Typeface.create(Typeface.SERIF, 700, false)
+        else Typeface.create(Typeface.SERIF, Typeface.BOLD)
+    }
+    private val cachedClaudeThickBody: Typeface by lazy {
+        if (Build.VERSION.SDK_INT >= 28) Typeface.create(Typeface.SANS_SERIF, 550, false)
+        else Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+    }
+
     // Thick editorial typefaces (cached once per process)
     fun serifDisplayTypeface(): Typeface = cachedSerifDisplay
     fun thickTitleTypeface(): Typeface = cachedThickTitle
     fun thickBodyTypeface(): Typeface = cachedThickBody
     fun monoBoldTypeface(): Typeface = cachedMonoBold
+    fun claudeEditorialSerifTypeface(): Typeface = cachedClaudeEditorialSerif
+    fun claudeThickBodyTypeface(): Typeface = cachedClaudeThickBody
+
+    fun claudeParchmentBg(): Int = Color.parseColor("#F5F3EE")
+    fun claudeCardSurface(): Int = Color.parseColor("#FCFBF8")
+    fun claudeHairline(): Int = Color.parseColor("#E3DDD1")
+    fun claudeInk(): Int = Color.parseColor("#1A1916")
+    fun claudeBodyInk(): Int = Color.parseColor("#2B2824")
+    fun claudeMutedInk(): Int = Color.parseColor("#666159")
+    fun claudeTerracotta(): Int = Color.parseColor("#C96442")
+
+    fun makeClaudeEditorialCard(
+        context: Context,
+        topAccentColor: Int = Color.TRANSPARENT,
+    ): LinearLayout = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        clipChildren = true
+        clipToPadding = true
+        background = PorcelainCardDrawable(
+            density = context.resources.displayMetrics.density,
+            cornerDp = 22,
+            topColor = claudeCardSurface(),
+            botColor = Color.parseColor("#F9F7F1"),
+            hairlineArgb = claudeHairline(),
+            ambientTintArgb = Color.argb(14, 26, 25, 22),
+            topAccentColor = topAccentColor,
+        )
+        elevation = dp(context, 2).toFloat()
+        if (Build.VERSION.SDK_INT >= 28) {
+            outlineAmbientShadowColor = Color.argb(20, 26, 25, 22)
+            outlineSpotShadowColor = Color.argb(26, 26, 25, 22)
+        }
+        setPadding(dp(context, 22), dp(context, 20), dp(context, 22), dp(context, 20))
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+        ).apply {
+            bottomMargin = dp(context, 16)
+        }
+    }
+
+    fun makeClaudeSerifTitle(context: Context, title: String, sizeSp: Float = 22f): TextView = TextView(context).apply {
+        text = title
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp)
+        typeface = claudeEditorialSerifTypeface()
+        setTextColor(claudeInk())
+        letterSpacing = -0.015f
+        setLineSpacing(dp(context, 5).toFloat(), 1.12f)
+    }
+
+    fun makeClaudeBody(context: Context, content: String = "", sizeSp: Float = 15f): TextView = TextView(context).apply {
+        text = formatEditorialSpan(content, claudeInk(), claudeTerracotta())
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp)
+        typeface = claudeThickBodyTypeface()
+        setTextColor(claudeBodyInk())
+        setLineSpacing(dp(context, 5).toFloat(), 1.2f)
+    }
+
+    fun makeClaudeEyebrow(context: Context, label: String): TextView = TextView(context).apply {
+        text = label
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+        typeface = monoBoldTypeface()
+        letterSpacing = 0.08f
+        setTextColor(claudeMutedInk())
+        setPadding(0, dp(context, 2), 0, dp(context, 8))
+    }
 
     fun applyEdgeBars(window: Window, dark: Boolean) {
         val bg = bgColor(dark)

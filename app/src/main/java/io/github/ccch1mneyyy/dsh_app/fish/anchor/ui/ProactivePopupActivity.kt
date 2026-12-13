@@ -92,6 +92,10 @@ class ProactivePopupActivity : Activity() {
         }
         val dark = ClaudeTheme.isDark(this)
         ClaudeTheme.applyEdgeBars(window, dark)
+        @Suppress("DEPRECATION")
+        window.statusBarColor = ClaudeTheme.claudeParchmentBg()
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = ClaudeTheme.claudeParchmentBg()
 
         val db = YumaoDb.get(this)
         val rules = db.rulesMap()
@@ -163,7 +167,7 @@ class ProactivePopupActivity : Activity() {
         val archetype = ProactiveCardEngine.visualArchetypeFor(card.kind)
         val dp = { v: Int -> ClaudeTheme.dp(this, v) }
         val root = ScrollView(this).apply {
-            setBackgroundColor(ClaudeTheme.bgColor(dark))
+            setBackgroundColor(ClaudeTheme.claudeParchmentBg())
             isFillViewport = true
         }
         val wrap = LinearLayout(this).apply {
@@ -179,13 +183,13 @@ class ProactivePopupActivity : Activity() {
             )
         }
 
-        val box = ClaudeTheme.makePorcelainCard(
+        val box = ClaudeTheme.makeClaudeEditorialCard(
             this,
-            topAccentColor = if (escalationStageLevel > 0) ClaudeTheme.vermilion() else ClaudeTheme.sapphire(),
+            topAccentColor = if (escalationStageLevel > 0) ClaudeTheme.claudeTerracotta() else ClaudeTheme.claudeInk(),
         )
         if (previewMode) {
             box.addView(
-                ClaudeTheme.makePillBadge(this, dark, "● 视觉预览 · 按返回键直接退出", ClaudeTheme.signalAccent()).apply {
+                ClaudeTheme.makePillBadge(this, dark, "00 · 视觉预览 · 返回键退出", ClaudeTheme.claudeTerracotta()).apply {
                     layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
                         .apply { bottomMargin = dp(8) }
                 },
@@ -194,7 +198,7 @@ class ProactivePopupActivity : Activity() {
         if (escalationStageLevel > 0 && !previewMode) {
             val st = EscalationStage.fromLevel(escalationStageLevel)
             box.addView(
-                ClaudeTheme.makePillBadge(this, dark, "⚡ 主动升级 ${st.label} · 禁止挂机发呆", ClaudeTheme.vermilion()).apply {
+                ClaudeTheme.makePillBadge(this, dark, "升级 ${st.label} · 暂停空转", ClaudeTheme.claudeTerracotta()).apply {
                     layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
                         .apply { bottomMargin = dp(6) }
                 },
@@ -206,7 +210,7 @@ class ProactivePopupActivity : Activity() {
         }
         if (triggerReason.isNotEmpty() && !previewMode) {
             box.addView(
-                ClaudeTheme.makePillBadge(this, dark, "● $triggerReason", ClaudeTheme.warnAmber()).apply {
+                ClaudeTheme.makePillBadge(this, dark, "触发 · $triggerReason", ClaudeTheme.warnAmber()).apply {
                     layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
                         .apply { bottomMargin = dp(8) }
                 },
@@ -217,6 +221,14 @@ class ProactivePopupActivity : Activity() {
         }
 
         inputEt = ClaudeTheme.makeNoPasteEditText(this, dark, "${card.inputHint}（禁粘贴，支持豆包语音直说）").apply {
+            typeface = ClaudeTheme.claudeThickBodyTypeface()
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setTextColor(ClaudeTheme.claudeInk())
+            background = GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat()
+                setColor(Color.WHITE)
+                setStroke(dp(1).coerceAtLeast(1), Color.parseColor("#DDD6C9"))
+            }
             minLines = when (archetype) {
                 PopupVisualArchetype.PULSE_STRIP_10M,
                 PopupVisualArchetype.FLASHCARD_QUIZ,
@@ -224,7 +236,7 @@ class ProactivePopupActivity : Activity() {
                 else -> 3
             }
         }
-        feedbackTv = ClaudeTheme.makeBodyText(this, dark, "", 13f).apply {
+        feedbackTv = ClaudeTheme.makeClaudeBody(this, "", 13.5f).apply {
             visibility = View.GONE
             setTextColor(ClaudeTheme.errRed())
             setPadding(dp(4), dp(4), dp(4), dp(8))
@@ -340,8 +352,8 @@ class ProactivePopupActivity : Activity() {
         val rescueBadge = ClaudeTheme.makePillBadge(
             this,
             dark,
-            "● 低门槛破冰抢救模式 · 先打破卡死",
-            ClaudeTheme.errRed(),
+            "破冰档 · 先打破卡死",
+            ClaudeTheme.claudeTerracotta(),
         )
         rescueCard.addView(
             rescueBadge,
@@ -557,6 +569,30 @@ class ProactivePopupActivity : Activity() {
     }
 
     private fun attachSecondaryDebateAndSnoozeRow(box: LinearLayout, dark: Boolean, dp: (Int) -> Int, usageLine: String) {
+        val secondaryDrawer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+        val toggleDrawerBtn = ClaudeTheme.makeGhostChip(this, dark, "更多处理方式（辩论 / 延后 / 打卡 / 协商） ▾") {
+            val expand = secondaryDrawer.visibility != View.VISIBLE
+            secondaryDrawer.visibility = if (expand) View.VISIBLE else View.GONE
+        }.apply {
+            setTextColor(ClaudeTheme.claudeMutedInk())
+        }
+        toggleDrawerBtn.setOnClickListener {
+            val expand = secondaryDrawer.visibility != View.VISIBLE
+            secondaryDrawer.visibility = if (expand) View.VISIBLE else View.GONE
+            toggleDrawerBtn.text = if (expand) {
+                "收起更多处理方式 ▴"
+            } else {
+                "更多处理方式（辩论 / 延后 / 打卡 / 协商） ▾"
+            }
+        }
+        box.addView(
+            toggleDrawerBtn,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) },
+        )
+
         val actionRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val debateBtn = ClaudeTheme.makeStoneButton(this, dark, "进 Gemini 辩论").apply {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
@@ -580,7 +616,7 @@ class ProactivePopupActivity : Activity() {
             },
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.85f),
         )
-        box.addView(actionRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) })
+        secondaryDrawer.addView(actionRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) })
 
         val v13Row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         v13Row.addView(
@@ -601,7 +637,8 @@ class ProactivePopupActivity : Activity() {
             },
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
         )
-        box.addView(v13Row)
+        secondaryDrawer.addView(v13Row)
+        box.addView(secondaryDrawer)
     }
 
     private fun injectStarterPrefix(prefix: String) {
@@ -633,7 +670,7 @@ class ProactivePopupActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         headerRow.addView(
-            ClaudeTheme.makeEyebrow(this, dark, "SESSION 45M · CHECKPOINT $ckIdx/4").apply {
+            ClaudeTheme.makeClaudeEyebrow(this, "SESSION 45M · CHECKPOINT $ckIdx/4").apply {
                 setPadding(0, 0, 0, 0)
             },
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
@@ -662,8 +699,8 @@ class ProactivePopupActivity : Activity() {
         }
         box.addView(segRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) })
 
-        box.addView(ClaudeTheme.makeDisplayTitle(this, dark, card.title, 19f).apply { setPadding(0, 0, 0, dp(6)) })
-        box.addView(ClaudeTheme.makeBodyText(this, dark, card.body, 13.5f).apply { setPadding(0, 0, 0, dp(10)) })
+        box.addView(ClaudeTheme.makeClaudeSerifTitle(this, card.title, 20.5f).apply { setPadding(0, 0, 0, dp(8)) })
+        box.addView(ClaudeTheme.makeClaudeBody(this, card.body, 14.5f).apply { setPadding(0, 0, 0, dp(10)) })
 
         val quickChips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val starters = listOf("推进顺利：" to "顺利", "卡在细节：" to "卡壳", "刚走神拉回：" to "拉回")
@@ -690,21 +727,21 @@ class ProactivePopupActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         topRow.addView(
-            ClaudeTheme.makeEyebrow(this, dark, "FLASH QUIZ · 1题讲理").apply { setPadding(0, 0, 0, 0) },
+            ClaudeTheme.makeClaudeEyebrow(this, "FLASH QUIZ · 1题讲理").apply { setPadding(0, 0, 0, 0) },
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
         )
-        topRow.addView(ClaudeTheme.makePillBadge(this, dark, qObj?.topic ?: "突击抽查", ClaudeTheme.signalAccent()))
+        topRow.addView(ClaudeTheme.makePillBadge(this, dark, qObj?.topic ?: "突击抽查", ClaudeTheme.claudeTerracotta()))
         box.addView(topRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) })
         box.addView(ClaudeTheme.makeHairlineDivider(this, dark))
 
         box.addView(
-            ClaudeTheme.makeDisplayTitle(this, dark, card.title, 18.5f).apply {
-                setPadding(0, dp(12), 0, dp(6))
+            ClaudeTheme.makeClaudeSerifTitle(this, card.title, 20.5f).apply {
+                setPadding(0, dp(12), 0, dp(8))
             },
         )
         box.addView(
-            ClaudeTheme.makeBodyText(this, dark, card.body, 15.5f).apply {
-                setLineSpacing(dp(6).toFloat(), 1.2f)
+            ClaudeTheme.makeClaudeBody(this, card.body, 15.5f).apply {
+                setLineSpacing(dp(6).toFloat(), 1.24f)
                 setPadding(0, dp(2), 0, dp(14))
             },
         )
@@ -754,7 +791,7 @@ class ProactivePopupActivity : Activity() {
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
                     typeface = ClaudeTheme.monoBoldTypeface()
                 }
-                val txtTv = ClaudeTheme.makeBodyText(this, dark, optTxt, 14f)
+                val txtTv = ClaudeTheme.makeClaudeBody(this, optTxt, 14.5f)
                 row.addView(badge, LinearLayout.LayoutParams(dp(28), dp(28)).apply { marginEnd = dp(10) })
                 row.addView(txtTv, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
                 val entry = OptionRowViews(letter, row, badge, txtTv)
@@ -815,14 +852,14 @@ class ProactivePopupActivity : Activity() {
             },
         )
         mainCol.addView(headRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
-        mainCol.addView(ClaudeTheme.makeDisplayTitle(this, dark, task.title, 20f).apply { setPadding(0, 0, 0, dp(10)) })
+        mainCol.addView(ClaudeTheme.makeClaudeSerifTitle(this, task.title, 21f).apply { setPadding(0, 0, 0, dp(10)) })
 
         val starterCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = ClaudeTheme.softCardDrawable(this@ProactivePopupActivity, dark, 14)
             setPadding(dp(12), dp(10), dp(12), dp(10))
-            addView(ClaudeTheme.makeEyebrow(this@ProactivePopupActivity, dark, "NEXT PHYSICAL ACTION · 2 MIN").apply { setPadding(0, 0, 0, dp(3)) })
-            addView(ClaudeTheme.makeBodyText(this@ProactivePopupActivity, dark, task.firstStep, 14f))
+            addView(ClaudeTheme.makeClaudeEyebrow(this@ProactivePopupActivity, "NEXT PHYSICAL ACTION · 2 MIN").apply { setPadding(0, 0, 0, dp(3)) })
+            addView(ClaudeTheme.makeClaudeBody(this@ProactivePopupActivity, task.firstStep, 14.5f))
         }
         mainCol.addView(starterCard, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
         if (RealWorldTaskEngine.isThreeStrikeZombie(task)) {
@@ -976,8 +1013,8 @@ class ProactivePopupActivity : Activity() {
         todaySum: DailyUsageSummary?,
         targetMin: Int,
     ) {
-        box.addView(ClaudeTheme.makeEyebrow(this, dark, "TELEMETRY MIRROR · 用时审计").apply { setPadding(0, 0, 0, dp(4)) })
-        box.addView(ClaudeTheme.makeDisplayTitle(this, dark, card.title, 19.5f).apply { setPadding(0, 0, 0, dp(10)) })
+        box.addView(ClaudeTheme.makeClaudeEyebrow(this, "TELEMETRY MIRROR · 用时审计").apply { setPadding(0, 0, 0, dp(4)) })
+        box.addView(ClaudeTheme.makeClaudeSerifTitle(this, card.title, 21f).apply { setPadding(0, 0, 0, dp(10)) })
 
         val coreMin = todaySum?.coreInvestedMin ?: 0
         val greyMin = todaySum?.effectiveGreyZoneMin ?: 0
@@ -1030,7 +1067,7 @@ class ProactivePopupActivity : Activity() {
         } else {
             card.body
         }
-        box.addView(ClaudeTheme.makeBodyText(this, dark, mirrorPrompt, 14f).apply { setPadding(dp(2), 0, dp(2), dp(6)) })
+        box.addView(ClaudeTheme.makeClaudeBody(this, mirrorPrompt, 14.5f).apply { setPadding(dp(2), 0, dp(2), dp(6)) })
 
         attachOfflineStudyToggle(box, dark, dp)
         attachInputWithReadiness(box, dark, dp)
@@ -1040,20 +1077,20 @@ class ProactivePopupActivity : Activity() {
 
     // 5. EDITORIAL_DEBATE: Vertical 3dp accent quote rail + 3 logic starter chips
     private fun buildEditorialDebateLayout(box: LinearLayout, dark: Boolean, dp: (Int) -> Int, todaySum: DailyUsageSummary?) {
-        box.addView(ClaudeTheme.makeEyebrow(this, dark, "SOCRATIC DEBATE · 反例拆解").apply { setPadding(0, 0, 0, dp(4)) })
-        box.addView(ClaudeTheme.makeDisplayTitle(this, dark, card.title, 21f).apply { setPadding(0, 0, 0, dp(12)) })
+        box.addView(ClaudeTheme.makeClaudeEyebrow(this, "SOCRATIC DEBATE · 反例拆解").apply { setPadding(0, 0, 0, dp(4)) })
+        box.addView(ClaudeTheme.makeClaudeSerifTitle(this, card.title, 22f).apply { setPadding(0, 0, 0, dp(12)) })
 
         val quoteBlock = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val bar = View(this).apply {
             background = GradientDrawable().apply {
                 cornerRadius = dp(99).toFloat()
-                setColor(ClaudeTheme.signalAccent())
+                setColor(ClaudeTheme.claudeTerracotta())
             }
         }
         quoteBlock.addView(bar, LinearLayout.LayoutParams(dp(3), LinearLayout.LayoutParams.MATCH_PARENT).apply { marginEnd = dp(12) })
         quoteBlock.addView(
-            ClaudeTheme.makeBodyText(this, dark, card.body, 14.5f).apply {
-                setLineSpacing(dp(5).toFloat(), 1.18f)
+            ClaudeTheme.makeClaudeBody(this, card.body, 15f).apply {
+                setLineSpacing(dp(5).toFloat(), 1.24f)
             },
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
         )
@@ -1087,13 +1124,12 @@ class ProactivePopupActivity : Activity() {
     ) {
         val isSchedule = card.kind == ProactiveCardKind.SCHEDULE_COMMIT
         box.addView(
-            ClaudeTheme.makeEyebrow(
+            ClaudeTheme.makeClaudeEyebrow(
                 this,
-                dark,
                 if (isSchedule) "MICRO SCHEDULE · 微排程锁定" else "RADAR 72H · 盲区防爆雷",
             ).apply { setPadding(0, 0, 0, dp(4)) },
         )
-        box.addView(ClaudeTheme.makeDisplayTitle(this, dark, card.title, 19.5f).apply { setPadding(0, 0, 0, dp(10)) })
+        box.addView(ClaudeTheme.makeClaudeSerifTitle(this, card.title, 21f).apply { setPadding(0, 0, 0, dp(10)) })
 
         val strip = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1114,7 +1150,7 @@ class ProactivePopupActivity : Activity() {
         )
         box.addView(strip, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) })
 
-        box.addView(ClaudeTheme.makeBodyText(this, dark, card.body, 14f).apply { setPadding(dp(2), 0, dp(2), dp(8)) })
+        box.addView(ClaudeTheme.makeClaudeBody(this, card.body, 14.5f).apply { setPadding(dp(2), 0, dp(2), dp(8)) })
 
         if (!isSchedule) {
             val cats = listOf("考务报名：" to "考务/准考证", "求职投递/回复：" to "求职/面试", "父母就医/缴费：" to "家人/缴费", "家务买菜/做饭：" to "买菜/家务")

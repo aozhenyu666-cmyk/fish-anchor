@@ -80,6 +80,10 @@ class FeaturePushActivity : Activity() {
 
         val dark = ClaudeTheme.isDark(this)
         ClaudeTheme.applyEdgeBars(window, dark)
+        @Suppress("DEPRECATION")
+        window.statusBarColor = ClaudeTheme.claudeParchmentBg()
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = ClaudeTheme.claudeParchmentBg()
 
         val db = YumaoDb.get(this)
         val rules = db.rulesMap()
@@ -91,7 +95,7 @@ class FeaturePushActivity : Activity() {
 
         val dp = { v: Int -> ClaudeTheme.dp(this, v) }
         val root = ScrollView(this).apply {
-            background = ClaudeTheme.canvasGradientDrawable()
+            setBackgroundColor(ClaudeTheme.claudeParchmentBg())
             isFillViewport = true
             clipChildren = false
             clipToPadding = false
@@ -103,24 +107,24 @@ class FeaturePushActivity : Activity() {
             clipToPadding = false
             setPadding(dp(18), dp(22), dp(18), dp(24))
         }
-        val box = ClaudeTheme.makePorcelainCard(this)
+        val box = ClaudeTheme.makeClaudeEditorialCard(this, topAccentColor = ClaudeTheme.claudeTerracotta())
 
         if (previewMode) {
             box.addView(
-                ClaudeTheme.makePillBadge(this, dark, "● 功能推面预览 · 按返回键退出", ClaudeTheme.signalAccent()).apply {
+                ClaudeTheme.makePillBadge(this, dark, "功能推面预览 · 返回键退出", ClaudeTheme.claudeTerracotta()).apply {
                     layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
                         .apply { bottomMargin = dp(8) }
                 },
             )
         } else if (triggerReason.isNotEmpty()) {
-            val badge = ClaudeTheme.makePillBadge(this, dark, "● $triggerReason", ClaudeTheme.signalAccent()).apply {
+            val badge = ClaudeTheme.makePillBadge(this, dark, "主动推送 · $triggerReason", ClaudeTheme.claudeTerracotta()).apply {
                 layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
                     .apply { bottomMargin = dp(8) }
             }
             box.addView(badge)
         }
 
-        val fbTv = ClaudeTheme.makeBodyText(this, dark, "", 13f).apply {
+        val fbTv = ClaudeTheme.makeClaudeBody(this, "", 13.5f).apply {
             visibility = View.GONE
             setTextColor(ClaudeTheme.errRed())
             setPadding(dp(4), dp(4), dp(4), dp(8))
@@ -293,8 +297,8 @@ class FeaturePushActivity : Activity() {
         dp: (Int) -> Int,
         campaign: CampaignRow,
     ) {
-        box.addView(ClaudeTheme.makeEyebrow(this, dark, "FOCUS LAUNCHPAD · 专注局启动台").apply { setPadding(0, 0, 0, dp(4)) })
-        box.addView(ClaudeTheme.makeDisplayTitle(this, dark, campaign.task3dTitle.ifBlank { campaign.name }, 19f).apply { setPadding(0, 0, 0, dp(10)) })
+        box.addView(ClaudeTheme.makeClaudeEyebrow(this, "FOCUS LAUNCHPAD · 专注局启动台").apply { setPadding(0, 0, 0, dp(4)) })
+        box.addView(ClaudeTheme.makeClaudeSerifTitle(this, campaign.task3dTitle.ifBlank { campaign.name }, 21f).apply { setPadding(0, 0, 0, dp(10)) })
 
         val dial = FocusDialView(this, dark)
         val defaultMin = when (campaign.energyMode) {
@@ -489,7 +493,7 @@ class FeaturePushActivity : Activity() {
             box.addView(debriefCard, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) })
         }
 
-        box.addView(ClaudeTheme.makeDisplayTitle(this, dark, "带今日实测数据，开口说 3 分钟", 19.5f).apply { setPadding(0, 0, 0, dp(4)) })
+        box.addView(ClaudeTheme.makeClaudeSerifTitle(this, "带今日实测数据，开口说 3 分钟", 21f).apply { setPadding(0, 0, 0, dp(4)) })
         box.addView(
             ClaudeTheme.makeMutedText(
                 this,
@@ -577,13 +581,13 @@ class FeaturePushActivity : Activity() {
         val maxRule = GovernanceRules.resolveInt(rules, GovernanceRules.KEY_MAX_BREAK_MIN, 20).coerceIn(5, 45)
         if (depositBonusMin > 0) {
             box.addView(
-                ClaudeTheme.makePillBadge(this, dark, "🎉 刚刚完工入账 +${depositBonusMin}m 放风存款", ClaudeTheme.okGreen()).apply {
+                ClaudeTheme.makePillBadge(this, dark, "刚刚完工入账 +${depositBonusMin}m 放风存款", ClaudeTheme.okGreen()).apply {
                     layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
                         .apply { bottomMargin = dp(8) }
                 },
             )
         }
-        box.addView(ClaudeTheme.makeEyebrow(this, dark, "BREAK BANK VAULT · 放风金库柜台").apply { setPadding(0, 0, 0, dp(4)) })
+        box.addView(ClaudeTheme.makeClaudeEyebrow(this, "BREAK BANK VAULT · 放风金库柜台").apply { setPadding(0, 0, 0, dp(4)) })
 
         val vaultHero = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -731,11 +735,10 @@ class FeaturePushActivity : Activity() {
             )
         } else {
             box.addView(
-                ClaudeTheme.makeBodyText(
+                ClaudeTheme.makeClaudeBody(
                     this,
-                    dark,
                     "攒放风攻略：完成 1 个 15–20m 微块 (+5m) · 完成 1 局 45m 专注 (+15m) · 思考弹窗过关 (+3m)。",
-                    13.5f,
+                    14f,
                 ).apply { setPadding(0, 0, 0, dp(10)) },
             )
             box.addView(feedbackTv)
@@ -771,8 +774,8 @@ class FeaturePushActivity : Activity() {
         todaySum: DailyUsageSummary?,
         targetMin: Int,
     ) {
-        box.addView(ClaudeTheme.makeEyebrow(this, dark, "24H RHYTHM STUDIO · 今日节律全景").apply { setPadding(0, 0, 0, dp(4)) })
-        box.addView(ClaudeTheme.makeDisplayTitle(this, dark, "今日用时实测分布（08h–22h）", 19f).apply { setPadding(0, 0, 0, dp(10)) })
+        box.addView(ClaudeTheme.makeClaudeEyebrow(this, "24H RHYTHM STUDIO · 今日节律全景").apply { setPadding(0, 0, 0, dp(4)) })
+        box.addView(ClaudeTheme.makeClaudeSerifTitle(this, "今日用时实测分布（08h–22h）", 20.5f).apply { setPadding(0, 0, 0, dp(10)) })
 
         val chartWrap = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -883,8 +886,8 @@ class FeaturePushActivity : Activity() {
         todaySum: DailyUsageSummary?,
     ) {
         val openRealCount = db.listOpenRealTasks(20).size
-        box.addView(ClaudeTheme.makeEyebrow(this, dark, "DAILY CLOSING · 晚间封账与明日锚定").apply { setPadding(0, 0, 0, dp(4)) })
-        box.addView(ClaudeTheme.makeDisplayTitle(this, dark, "花 30 秒锁好明早第 1 步", 19.5f).apply { setPadding(0, 0, 0, dp(6)) })
+        box.addView(ClaudeTheme.makeClaudeEyebrow(this, "DAILY CLOSING · 晚间封账与明日锚定").apply { setPadding(0, 0, 0, dp(4)) })
+        box.addView(ClaudeTheme.makeClaudeSerifTitle(this, "花 30 秒锁好明早第 1 步", 21f).apply { setPadding(0, 0, 0, dp(6)) })
 
         val summaryLine = if (todaySum != null) {
             "今日实测：${todaySum.toBriefLine()} ｜ 积压现实事 $openRealCount 项"
@@ -892,14 +895,14 @@ class FeaturePushActivity : Activity() {
             "今日战线：${campaign.name}（${campaign.doneUnits}/${campaign.targetUnits}${campaign.unitLabel}）｜ 积压现实事 $openRealCount 项"
         }
         box.addView(
-            ClaudeTheme.makeBodyText(this, dark, summaryLine, 13f).apply {
+            ClaudeTheme.makeClaudeBody(this, summaryLine, 14f).apply {
                 background = ClaudeTheme.softCardDrawable(this@FeaturePushActivity, dark, 12)
                 setPadding(dp(12), dp(9), dp(12), dp(9))
             },
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) },
         )
 
-        box.addView(ClaudeTheme.makeEyebrow(this, dark, "明天预期精力档位").apply { setPadding(0, 0, 0, dp(5)) })
+        box.addView(ClaudeTheme.makeClaudeEyebrow(this, "明天预期精力档位").apply { setPadding(0, 0, 0, dp(5)) })
         var pickedMode = campaign.energyMode
         val modeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val modeBtns = ArrayList<Pair<EnergyMode, Button>>()

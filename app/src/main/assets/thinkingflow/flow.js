@@ -54,6 +54,20 @@
 
   var DOMAINS = ['全部', '规则人性局', '职场求职', '消费防坑', '游戏竞技', '人际边界', '生活反直觉', '公考实战'];
 
+  // Crisp monochrome Lucide-style inline SVGs (no external URLs)
+  var ICONS = {
+    target: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5"/></svg>',
+    mic: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>',
+    arrowRight: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>',
+    refresh: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>',
+    eye: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>',
+    check: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>',
+    chat: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></svg>',
+    bolt: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>',
+    headset: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3"/></svg>',
+    lifebuoy: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="4"/><path d="m4.93 4.93 4.24 4.24"/><path d="m14.83 14.83 4.24 4.24"/><path d="m14.83 9.17 4.24-4.24"/><path d="m4.93 19.07 4.24-4.24"/></svg>',
+  };
+
   function bridge() {
     return typeof window.ThinkingFlowBridge !== 'undefined' ? window.ThinkingFlowBridge : null;
   }
@@ -80,7 +94,7 @@
     var fill = document.getElementById('stepProgressFill');
     var meta = document.getElementById('stepMetaLabel');
     var pct = '33%';
-    var label = '卡 1/3 · 盯住现场';
+    var label = '01 / 03 · 盯住现场';
 
     if (state.topMode === 'spar') {
       var c = state.sparringCase;
@@ -88,24 +102,24 @@
       var dom = (c && c.domain) ? c.domain : (state.domainFilter || '实战');
       if (state.sparringBeat === 1) {
         pct = '33%';
-        label = '卡 1/3 · ' + dom + ' · ' + (MOVE_NAMES[moveCode] || moveCode);
+        label = '01 / 03 · ' + dom + ' · ' + (MOVE_NAMES[moveCode] || moveCode);
       } else if (state.sparringBeat === 2) {
         pct = '66%';
-        label = '卡 2/3 · 教练接球追问';
+        label = '02 / 03 · 教练接球追问';
       } else {
         pct = '100%';
-        label = '卡 3/3 · X光算账 · 本组 ' + ((state.sparringRoundsToday || 0) % 3) + '/3';
+        label = '03 / 03 · 底层算账 · 本组 ' + ((state.sparringRoundsToday || 0) % 3) + '/3';
       }
     } else {
       if (state.stage === 1) {
         pct = '33%';
-        label = '卡 1/3 · 钉死下一步 · ' + (state.trackTitle || '当前主线');
+        label = '01 / 03 · 钉死下一步 · ' + (state.trackTitle || '当前主线');
       } else if (state.stage === 2) {
         pct = '66%';
-        label = '卡 2/3 · ' + (MOVE_NAMES[state.activeMove] || state.activeMove) + ' 单步推演';
+        label = '02 / 03 · ' + (MOVE_NAMES[state.activeMove] || state.activeMove) + ' 单步推演';
       } else {
         pct = '100%';
-        label = '卡 3/3 · 本拍沉淀收口';
+        label = '03 / 03 · 本拍沉淀收口';
       }
     }
 
@@ -159,7 +173,7 @@
     var hBtn = document.getElementById('headsetToggleBtn');
     if (hBtn) {
       if (hBtn.classList) hBtn.classList.toggle('active', !!state.headsetCoachEnabled);
-      hBtn.textContent = state.headsetCoachEnabled ? '🎧开' : '🎧';
+      hBtn.innerHTML = ICONS.headset + (state.headsetCoachEnabled ? '<span>开</span>' : '');
     }
 
     var backdrop = document.getElementById('deckSheetBackdrop');
@@ -176,7 +190,7 @@
     var c = state.sparringCase;
     var anim = cardAnimClass();
     var modStreak = (state.sparringRoundsToday || 0) % 3;
-    var streakText = '本组 ' + modStreak + '/3 局 · 练习不核销 (本次累计 ' + (state.sparringRoundsToday || 0) + ' 局)';
+    var streakText = '本组 ' + modStreak + '/3 局 · 练习不核销 (累计 ' + (state.sparringRoundsToday || 0) + ' 局)';
 
     if (!c) {
       host.innerHTML =
@@ -184,7 +198,7 @@
         '<div class="badge-row"><span class="pill blue">实战教练卡</span><span class="pill green">' + esc(streakText) + '</span></div>' +
         '<h2 class="stage-title">正在抽取 1 张现场博弈卡…</h2>' +
         '<p class="stage-sub">从 162 题生活博弈与认知素材库中抽题，一页只练 1 拍。</p>' +
-        '<button type="button" class="btn primary" onclick="onRequestNextCase()">立刻发一张卡 ›</button>' +
+        '<button type="button" class="btn primary" onclick="onRequestNextCase()">立刻发一张卡 ' + ICONS.arrowRight + '</button>' +
         '</section>';
       return;
     }
@@ -204,15 +218,15 @@
       host.innerHTML =
         '<section class="stage-card ' + anim + '">' +
         '<div class="mini-mission-strip">' +
-        '<span>🎯 眼前主线：' + esc(state.targetAnchor) + '</span>' +
-        '<button type="button" class="mini-link-btn" onclick="onSwitchTopMode(\'self\')">推进计划 →</button>' +
+        '<span>' + ICONS.target + ' 眼前主线：' + esc(state.targetAnchor) + '</span>' +
+        '<button type="button" class="mini-link-btn" onclick="onSwitchTopMode(\'self\')">推进计划 ' + ICONS.arrowRight + '</button>' +
         '</div>' +
         badgeRow +
         '<div class="scene-box">' + esc(c.scene) + '</div>' +
         '<h2 class="stage-title">' + esc(c.beat1Question) + '</h2>' +
         '<div class="choice-col">' + b1Opts + '</div>' +
         '<div class="row-btns">' +
-        '<button type="button" class="btn" onclick="onRequestNextCase()">换一卡 ›</button>' +
+        '<button type="button" class="btn" onclick="onRequestNextCase()">' + ICONS.refresh + ' 换一卡</button>' +
         '<button type="button" class="btn blue" style="flex:1;" onclick="onToggleDeckSheet(true)">切换维度 / 领域</button>' +
         '</div>' +
         '</section>';
@@ -245,22 +259,22 @@
     var scoreTone = (out.score === 2) ? 'green' : ((out.score === 1) ? 'blue' : 'amber');
     var b2CorrectText = (c.beat2Options && c.beat2Options[c.beat2CorrectIndex]) || '';
     var aiExtraHtml = state.sparAiFollowUp
-      ? '<div class="pingpong-bubble coach-slide-up"><strong>🎾 AI 延伸 1 问：</strong>' + esc(state.sparAiFollowUp) + '</div>'
+      ? '<div class="pingpong-bubble coach-slide-up"><strong>AI 延伸 1 问：</strong>' + esc(state.sparAiFollowUp) + '</div>'
       : '';
     var nextLabel = (state.sparringRoundsToday > 0 && state.sparringRoundsToday % 3 === 0)
-      ? '✓ 已练 3 局，翻到下一卡 ›'
-      : '翻到下一卡 (本组差 ' + (3 - ((state.sparringRoundsToday || 0) % 3)) + ' 局) ›';
+      ? '已练 3 局 · 翻到下一卡'
+      : '翻到下一卡（差 ' + (3 - ((state.sparringRoundsToday || 0) % 3)) + ' 局）';
 
     host.innerHTML =
       '<section class="stage-card ' + anim + '">' +
       '<div class="badge-row"><span class="pill ' + scoreTone + '">' + esc(out.coachVerdictTitle || '本局复盘') + '</span><span class="pill green">' + esc(streakText) + '</span></div>' +
       '<p class="stage-sub">' + esc(out.coachFeedbackLine || '') + '</p>' +
-      '<div class="xray-card"><strong>🔍 底层算账（第2拍正解：' + esc(b2CorrectText.slice(0, 42)) + '）：</strong><br/>' + esc(c.xrayMechanism) + '</div>' +
-      '<div class="action-cue-box">⚡ <strong>下回第 1 反应：</strong>' + esc(c.actionCue) + '</div>' +
+      '<div class="xray-card"><strong>底层算账（第 2 拍正解：' + esc(b2CorrectText.slice(0, 42)) + '）：</strong><br/>' + esc(c.xrayMechanism) + '</div>' +
+      '<div class="action-cue-box"><strong>下回第 1 反应：</strong>' + esc(c.actionCue) + '</div>' +
       aiExtraHtml +
       '<div class="row-btns">' +
-      '<button type="button" class="btn" onclick="onAskAiOnSparring()">🎾 让 AI 再追问1拍</button>' +
-      '<button type="button" class="btn green" onclick="onRequestNextCase()">' + esc(nextLabel) + '</button>' +
+      '<button type="button" class="btn" onclick="onAskAiOnSparring()">' + ICONS.chat + ' 让 AI 追问 1 拍</button>' +
+      '<button type="button" class="btn green" onclick="onRequestNextCase()">' + esc(nextLabel) + ' ' + ICONS.arrowRight + '</button>' +
       '</div>' +
       '</section>';
   }
@@ -272,11 +286,11 @@
       host.innerHTML =
         '<section class="stage-card ' + anim + '">' +
         '<div class="plan-anchor-card">' +
-        '<div class="plan-anchor-head"><span>📌 眼前计划靶心</span><span>' + esc(state.trackTitle) + '</span></div>' +
+        '<div class="plan-anchor-head"><span>ACTIVE PLAN TARGET · 眼前靶心</span><span>' + esc(state.trackTitle) + '</span></div>' +
         '<div class="plan-anchor-body">' + esc(state.targetAnchor) + '</div>' +
         '</div>' +
-        '<div class="badge-row"><span class="pill blue">第 1 步 · M1 精简定锚</span><button type="button" class="mini-link-btn" onclick="onSwitchTopMode(\'spar\')">← 切去热身对练</button></div>' +
-        '<h2 class="stage-title">盯住眼前这一小步，压出 1 句核心事实 + 卡点</h2>' +
+        '<div class="badge-row"><span class="pill blue">第 1 步 · M1 精简定锚</span><button type="button" class="mini-link-btn" onclick="onSwitchTopMode(\'spar\')">切去热身对练 ' + ICONS.arrowRight + '</button></div>' +
+        '<h2 class="stage-title">盯住眼前这一小步，压出 1 句核心事实与卡点</h2>' +
         '<div class="anchor-chips">' +
         '<button type="button" class="anchor-chip" onclick="onInsertRope(\'前因A：\')">+ 前因A：</button>' +
         '<button type="button" class="anchor-chip" onclick="onInsertRope(\'卡在B：\')">+ 卡在B：</button>' +
@@ -284,12 +298,12 @@
         '</div>' +
         '<textarea id="step1Input" class="input-box" rows="3" placeholder="例：刚才看资料分析比重差，关键要看部分增速 a 是否大于整体增速 b，卡在基期分母容易看串…">' + esc(state.step1Text) + '</textarea>' +
         '<div class="row-btns">' +
-        '<button type="button" class="btn blue" onclick="onVoiceFor(\'step1\')">🎤 语音口述</button>' +
-        '<button type="button" class="btn primary" onclick="onSubmitStep1()">翻到第 2 卡 ›</button>' +
+        '<button type="button" class="btn blue" onclick="onVoiceFor(\'step1\')">' + ICONS.mic + ' 语音口述</button>' +
+        '<button type="button" class="btn primary" onclick="onSubmitStep1()">翻到第 2 卡 ' + ICONS.arrowRight + '</button>' +
         '</div>' +
         '<div class="footer-quiet-row">' +
-        '<span class="stage-sub" style="font-size:12px;">只想直接闭卷刷题抽背？</span>' +
-        '<button type="button" class="btn" style="min-height:36px;padding:6px 11px;font-size:12px;" onclick="onOpenQuizSprint()">⚡ 连刷 6 题快通 (=M6)</button>' +
+        '<span class="stage-sub" style="font-size:12.5px;">只想直接闭卷刷题抽背？</span>' +
+        '<button type="button" class="btn" style="min-height:38px;padding:6px 11px;font-size:12.5px;" onclick="onOpenQuizSprint()">' + ICONS.bolt + ' 连刷 6 题快通 (=M6)</button>' +
         '</div>' +
         '</section>';
       return;
@@ -297,7 +311,7 @@
 
     if (state.stage === 2) {
       var spec = state.step2Spec || {};
-      var srcBadge = spec.aiGenerated ? '✨ AI 主动接球' : '🧠 知识图谱引擎';
+      var srcBadge = spec.aiGenerated ? 'AI 主动接球' : '知识图谱引擎';
       var toneMap = { M2: 'blue', M3: 'amber', M4: 'plum', M5: 'green', M6: 'terracotta' };
       var pillTone = toneMap[state.activeMove] || 'blue';
 
@@ -308,7 +322,7 @@
           '<div id="recallRefBox" class="' + maskCls + '">' +
           '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:4px;">' +
           '<strong>' + esc(spec.referenceCardTitle || '关联底账') + '</strong>' +
-          (spec.isRecallMasked ? '<button type="button" id="revealBtn" class="switch-chip" onclick="onToggleRevealRecall()">' + (state.recallRevealed ? '重新盖住' : '👁 揭晓对照') + '</button>' : '') +
+          (spec.isRecallMasked ? '<button type="button" id="revealBtn" class="switch-chip" onclick="onToggleRevealRecall()">' + ICONS.eye + ' <span>' + (state.recallRevealed ? '重新盖住' : '揭晓对照') + '</span></button>' : '') +
           '</div>' +
           '<div class="ref-body">' + esc(spec.referenceCardBody || '') + '</div>' +
           '</div>';
@@ -324,32 +338,32 @@
         var sBtns = (state.scaffoldSpec.scaffoldOptions || []).map(function (opt) {
           var pickedS = state.pickedChoice === opt;
           var shortOpt = opt.replace(/^台阶:/, '');
-          return '<button type="button" class="choice-btn ' + (pickedS ? 'picked' : '') + '" onclick="onPickScaffoldOption(\'' + esc(opt).replace(/'/g, "\\'") + '\')">' + (pickedS ? '✓ ' : '👉 ') + esc(shortOpt) + '</button>';
+          return '<button type="button" class="choice-btn ' + (pickedS ? 'picked' : '') + '" onclick="onPickScaffoldOption(\'' + esc(opt).replace(/'/g, "\\'") + '\')">' + (pickedS ? '✓ ' : '→ ') + esc(shortOpt) + '</button>';
         }).join('');
         scaffoldHtml =
           '<div class="scaffold-box coach-slide-up">' +
-          '<div class="scaffold-head">🛟 ' + esc(state.scaffoldSpec.scaffoldPrompt || '已连卡 2 次，自动降档给台阶：点 1 项记入练习') + '</div>' +
+          '<div class="scaffold-head">' + ICONS.lifebuoy + ' <span>' + esc(state.scaffoldSpec.scaffoldPrompt || '已连卡 2 次，自动降档给台阶：点 1 项记入练习') + '</span></div>' +
           sBtns +
           '</div>';
       }
 
       var pingPongHtml = state.pingPongBubble
-        ? '<div class="pingpong-bubble coach-slide-up"><strong>🎾 教练追问：</strong>' + esc(state.pingPongBubble) + '</div>'
+        ? '<div class="pingpong-bubble coach-slide-up"><strong>教练追问：</strong>' + esc(state.pingPongBubble) + '</div>'
         : '';
 
       var m5Extra = state.activeMove === 'M5'
-        ? '<input id="starNodeInput" class="input-box" style="padding:9px 11px;font-size:13px;" value="' + esc(state.newStarNodeName) + '" placeholder="可选：新建或指定星图节点名（如：资料分析比重陷阱）" />'
+        ? '<input id="starNodeInput" class="input-box" style="padding:9px 11px;font-size:13.5px;" value="' + esc(state.newStarNodeName) + '" placeholder="可选：新建或指定星图节点名（如：资料分析比重陷阱）" />'
         : '';
 
       host.innerHTML =
         '<section class="stage-card ' + anim + '">' +
-        '<div class="locked-summary" onclick="onBackToStep1()"><span>✓ 卡1：' + esc((state.step1Text || '').slice(0, 26)) + '</span><span>改写 ›</span></div>' +
+        '<div class="locked-summary" onclick="onBackToStep1()"><span>卡 1：' + esc((state.step1Text || '').slice(0, 26)) + '</span><span>改写 ›</span></div>' +
         '<div class="badge-row">' +
         '<button type="button" class="pill pill-action ' + pillTone + '" onclick="onToggleDeckSheet(true)">' + esc(spec.sotaTag || (MOVE_NAMES[state.activeMove] || state.activeMove)) + ' · 换动作 ▾</button>' +
         '<span class="pill amber">' + srcBadge + '</span>' +
         '</div>' +
         (state.loadingStep2
-          ? '<p class="stage-sub">正在联动历史断点 / AI 教练生成本拍单问…</p>'
+          ? '<p class="stage-sub">正在联动历史断点与教练上下文，生成本拍单问…</p>'
           : '<h2 class="stage-title">' + esc(spec.prompt || '') + '</h2>' +
             '<p class="stage-sub">' + esc(spec.hint || '') + '</p>' +
             refHtml +
@@ -359,9 +373,9 @@
             m5Extra +
             '<textarea id="step2Input" class="input-box" rows="2" placeholder="用 1 句大白话作答（≥6字，支持语音直接口述）">' + esc(state.step2Text) + '</textarea>' +
             '<div class="row-btns">' +
-            '<button type="button" class="btn blue" onclick="onVoiceFor(\'step2\')">🎤 语音</button>' +
-            '<button type="button" class="btn" onclick="onRequestPingPong()">🎾 再追问1拍</button>' +
-            '<button type="button" class="btn green" onclick="onSubmitStep2()">过卡记录 ✓</button>' +
+            '<button type="button" class="btn blue" onclick="onVoiceFor(\'step2\')">' + ICONS.mic + ' 语音</button>' +
+            '<button type="button" class="btn" onclick="onRequestPingPong()">' + ICONS.chat + ' 追问</button>' +
+            '<button type="button" class="btn green" onclick="onSubmitStep2()">' + ICONS.check + ' 过卡记录</button>' +
             '</div>') +
         '</section>';
       return;
@@ -370,13 +384,13 @@
     var res = state.settledResult || {};
     host.innerHTML =
       '<section class="stage-card ' + anim + '">' +
-      '<div class="badge-row"><span class="pill green">✓ 本轮联动已记录</span><span class="pill blue">M1 → ' + esc(state.activeMove) + '</span></div>' +
+      '<div class="badge-row"><span class="pill green">本轮联动已记录</span><span class="pill blue">M1 → ' + esc(state.activeMove) + '</span></div>' +
       '<h2 class="stage-title">' + esc(res.headline || '思考图谱 · 已记录') + '</h2>' +
       '<div class="ref-box"><strong>本次沉淀动作：</strong><br/>' + esc(res.takeawayRule || '') + '</div>' +
       '<p class="stage-sub">' + esc(res.bankNote || '已存本机复测。') + '</p>' +
       '<div class="row-btns">' +
-      '<button type="button" class="btn blue" onclick="onContinueAnotherMove()">继续下一拍 ›</button>' +
-      '<button type="button" class="btn primary" onclick="onGoBack()">回主页去执行 ✓</button>' +
+      '<button type="button" class="btn blue" onclick="onContinueAnotherMove()">继续下一拍 ' + ICONS.arrowRight + '</button>' +
+      '<button type="button" class="btn primary" onclick="onGoBack()">' + ICONS.check + ' 回主页去执行</button>' +
       '</div>' +
       '</section>';
   }
@@ -640,7 +654,7 @@
     var box = document.getElementById('recallRefBox');
     var btn = document.getElementById('revealBtn');
     if (box && box.classList) box.classList.toggle('masked', !state.recallRevealed);
-    if (btn) btn.textContent = state.recallRevealed ? '重新盖住' : '👁 揭晓对照';
+    if (btn) btn.textContent = state.recallRevealed ? '重新盖住' : '揭晓对照';
   };
 
   window.onSubmitStep2 = function () {
