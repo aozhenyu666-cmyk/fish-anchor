@@ -1036,6 +1036,7 @@ class VerificationSubmitActivity : Activity() {
         s2HelperRow.addView(
             ClaudeTheme.makeGhostChip(this, false, "💡 看合格示范") {
                 stage2DemoBox.visibility = if (stage2DemoBox.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+                if (stage2DemoBox.visibility == View.VISIBLE) usedScaffoldInSession = true
             },
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(4) },
         )
@@ -1928,7 +1929,6 @@ class VerificationSubmitActivity : Activity() {
                     return@post
                 }
                 lastSubmittedBodyClean = bodyClean
-                usedScaffoldInSession = false
                 enterStage2Probe(bodyClean, isFreshVariant = false)
             }
         }
@@ -2035,10 +2035,13 @@ class VerificationSubmitActivity : Activity() {
             Toast.makeText(this, "此轮已处理或焦点已变化，请核对当前任务", Toast.LENGTH_LONG).show()
             return
         }
-        if (verdict.retryCount > 0) rubricRetries = verdict.retryCount
+        if (!verdict.needsEvidence && verdict.retryCount > 0) {
+            rubricRetries = verdict.retryCount
+            usedScaffoldInSession = true
+        }
         if (verdict.needsEvidence || (verdict.retryCount == 1 && verdict.defectCodes.isNotEmpty())) {
             backpressureStartWallMs = now
-            showFeedback(verdict.feedback, isError = true, stepOverride = 2)
+            showFeedback(verdict.feedback, isError = !verdict.needsEvidence, stepOverride = 2)
             return
         }
         val db = YumaoDb.get(this)
@@ -2081,7 +2084,7 @@ class VerificationSubmitActivity : Activity() {
                     passed = true,
                     needsRandomAudit = false,
                     auditPrompt = "",
-                    bonusBankMin = verdict.bonusBankMin,
+                    bonusBankMin = if (usedScaffoldInSession) minOf(2, verdict.bonusBankMin) else verdict.bonusBankMin,
                     reason = verdict.feedback,
                 )
                 val track = if (usedScaffoldInSession) "understand" else "independent"

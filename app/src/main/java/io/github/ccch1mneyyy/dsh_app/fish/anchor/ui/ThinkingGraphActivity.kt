@@ -15,6 +15,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorJson
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ChallengeCodeStatus
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.FsrsCognitiveAsset
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MemoryAssetKind
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewAndBudgetEngine
@@ -52,6 +53,9 @@ class ThinkingGraphActivity : Activity() {
     @Volatile private var pendingVoiceTarget = "step1"
     @Volatile private var initialMoveExtra = "M1"
     @Volatile private var cachedCases: List<SparringCase> = emptyList()
+    // Accessed only on bgExec. One issued round can produce at most one result.
+    private var openCaseId: String? = null
+    private var openGraphRound: Pair<String, String>? = null
     private val seenCaseIds = LinkedHashSet<String>()
     @Volatile private var sessionSparringRounds = 0
 
@@ -138,6 +142,7 @@ class ThinkingGraphActivity : Activity() {
                     seenIds = seenCaseIds,
                     seed = System.currentTimeMillis(),
                 )
+                openCaseId = firstCase?.id
                 if (firstCase != null) seenCaseIds.add(firstCase.id)
                 val tracks = YumaoPrefs.longHorizonTracks(app)
                 val track = tracks.firstOrNull { it.active } ?: tracks.firstOrNull()
@@ -361,6 +366,7 @@ class ThinkingGraphActivity : Activity() {
                     seed = System.currentTimeMillis(),
                 ) ?: return@execute
                 seenCaseIds.add(picked.id)
+                openCaseId = picked.id
                 if (seenCaseIds.size >= cases.size) {
                     seenCaseIds.clear()
                     seenCaseIds.add(picked.id)
@@ -402,6 +408,9 @@ class ThinkingGraphActivity : Activity() {
             bgExec.execute {
                 val cases = ensureUnifiedCasesLoaded(app)
                 val caseObj = cases.firstOrNull { it.id == caseId } ?: return@execute
+                if (caseId != openCaseId || beat1Pick !in caseObj.beat1Options.indices ||
+                    beat2Pick !in caseObj.beat2Options.indices) return@execute
+                openCaseId = null
                 val out = SparringCoachEngine.evaluateSparringMatch(caseObj, beat1Pick, beat2Pick)
                 val now = System.currentTimeMillis()
                 val today = YumaoDb.todayKey(now)
@@ -409,56 +418,23 @@ class ThinkingGraphActivity : Activity() {
                 val countsAfter = YumaoPrefs.incrementThinkingGraphCount(app, caseObj.moveCode, today)
                 sessionSparringRounds += 1
 
-                db.upsertFsrsAsset(
+                db.insertGraphCardOnce(
                     FsrsCognitiveAsset(
                         id = "spar_${caseObj.id}",
                         kind = MemoryAssetKind.THINKING_IF_THEN,
                         topic = caseObj.title.take(44),
                         promptStem = caseObj.scene.take(120),
-                        variantQuestion = caseObj.beat2Question.take(120),
+                        variantQuestion = "「${caseObj.scene.take(92)}」${caseObj.beat2Question.take(80)}",
                         expectedAnswer = caseObj.actionCue.take(150),
                         ifThenRule = out.takeawayRule,
                         nextDueWallMs = now + out.nextFsrsHours * 3_600_000L,
                         createdAtWallMs = now,
                     ),
                 )
-
-                var creditedToast = ""
-                if (sessionSparringRounds % 3 == 0) {
-                    val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai")).apply { timeInMillis = now }
-                    val curfew = NightCurfewAndBudgetEngine.resolveStage(
-                        hourOfDay = cal.get(Calendar.HOUR_OF_DAY),
-                        minuteOfHour = cal.get(Calendar.MINUTE),
-                        policy = YumaoPrefs.nightCurfewPolicy(app).normalized(),
-                    )
-                    val lastVerWall = db.lastVerificationWallMs()
-                    val cooldownOk = lastVerWall <= 0L || (now - lastVerWall) >= 9 * 60_000L
-                    val awardMin = if (curfew == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewStage.DAYTIME && cooldownOk) 3 else 0
-                    val period = if (cal.get(Calendar.HOUR_OF_DAY) < 12) "am" else "pm"
-                    db.recordVerificationUnit(
-                        period = period,
-                        noteText = "[实战教练3连局·${caseObj.moveCode}] ${caseObj.title}",
-                        unitMinutes = 10,
-                        bankAwardMin = awardMin,
-                        nowWallMs = now,
-                    )
-                    if (awardMin > 0) YumaoPrefs.addBreakBankMinutes(app, awardMin)
-                    YumaoPrefs.setPendingVerifyRequired(app, false)
-                    creditedToast = if (awardMin > 0) "✓ 连过 3 局！已记入 1 验收槽 + ${awardMin}m 存款" else "✓ 连过 3 局！已记入 1 验收槽"
-
-                    io.github.ccch1mneyyy.dsh_app.fish.anchor.service.TailscaleBridgeClient.postBridgeJsonSync(
-                        context = app,
-                        path = "/api/inbox/distill-capture",
-                        payload = mapOf(
-                            "raw_text" to "【六思考实战3连局】${out.takeawayRule} ｜ 底层机制：${caseObj.xrayMechanism}",
-                            "source_app" to "yumao_sparring_coach",
-                            "topic" to caseObj.domain,
-                        ),
-                        connectTimeoutMs = 3_500,
-                        readTimeoutMs = 4_500,
-                    )
-                }
-
+                // Recognition practice never clears a pending proof or changes the bank.
+                val creditedToast = if (sessionSparringRounds % 3 == 0) {
+                    ThinkingGraphFlowEngine.transferPrompt(caseObj.moveCode)
+                } else ""
                 val payloadJson = AnchorJson.encode(
                     linkedMapOf<String, Any?>(
                         "caseId" to out.caseId,
@@ -524,6 +500,7 @@ class ThinkingGraphActivity : Activity() {
                 } else {
                     baseSpec
                 }
+                openGraphRound = finalSpec.moveCode to step1Text
                 if (YumaoPrefs.headsetPrivateCoachEnabled(app) && YumaoVoiceSpeaker.isHeadsetConnected(app)) {
                     YumaoVoiceSpeaker.speakPrivateHeadsetCoach(app, "${finalSpec.moveLabel}：${finalSpec.prompt}")
                 }
@@ -581,10 +558,13 @@ class ThinkingGraphActivity : Activity() {
             step2Text: String,
             pickedChoice: String,
             newStarNodeName: String,
-            attemptCount: Int = 0,
+            attemptCount: Int,
+            recallAssisted: Boolean,
         ) {
             val app = applicationContext ?: this@ThinkingGraphActivity
-            val v = ThinkingGraphFlowEngine.validateStep2Response(moveCode, step2Text, pickedChoice, attemptCount)
+            val v = ThinkingGraphFlowEngine.validateStep2Response(
+                moveCode, step2Text, pickedChoice, attemptCount, recallAssisted,
+            )
             if (!v.accepted) {
                 val errJson = AnchorJson.encode(
                     linkedMapOf<String, Any?>(
@@ -602,6 +582,15 @@ class ThinkingGraphActivity : Activity() {
                 return
             }
             bgExec.execute {
+                if (openGraphRound != (moveCode to step1Text)) return@execute
+                openGraphRound = null
+                val pendingProof = YumaoPrefs.pendingVerifyRequired(app)
+                val tainted = YumaoPrefs.activeChallengeState(app)?.status == ChallengeCodeStatus.TAINTED
+                val standalone = ThinkingGraphFlowEngine.allowsStandaloneCredit(v, step1Text, pendingProof, tainted)
+                val capture = ThinkingGraphFlowEngine.capture(moveCode, step1Text, v.takeawayRule)
+                val cardId = ThinkingGraphFlowEngine.captureId(capture)
+                val reviewPrompt = ThinkingGraphFlowEngine.transferPrompt(moveCode)
+                val response = step2Text.trim().ifBlank { v.takeawayRule }
                 val now = System.currentTimeMillis()
                 val db = YumaoDb.get(app)
                 val today = YumaoDb.todayKey(now)
@@ -613,38 +602,38 @@ class ThinkingGraphActivity : Activity() {
                 )
                 val lastVerWall = db.lastVerificationWallMs()
                 val cooldownOk = lastVerWall <= 0L || (now - lastVerWall) >= 9 * 60_000L
-                val awardMin = if (curfew == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewStage.DAYTIME && cooldownOk) 4 else 0
-                val period = if (cal.get(Calendar.HOUR_OF_DAY) < 12) "am" else "pm"
-
-                db.recordVerificationUnit(
-                    period = period,
-                    noteText = "[M1→$moveCode] ${step1Text.take(80)} ｜ ${v.takeawayRule.take(120)}",
-                    unitMinutes = 10,
-                    bankAwardMin = awardMin,
-                    nowWallMs = now,
-                )
-                if (awardMin > 0) YumaoPrefs.addBreakBankMinutes(app, awardMin)
-                YumaoPrefs.setPendingVerifyRequired(app, false)
-
-                db.saveMemory(
-                    kind = "thinking_graph",
-                    title = v.takeawayRule.take(40),
-                    content = "M1精简：${step1Text.trim()}\n$moveCode 联动：${step2Text.trim()}",
-                )
-                db.upsertFsrsAsset(
+                val fresh = db.insertGraphCardOnce(
                     FsrsCognitiveAsset(
-                        id = "tg_${now.toString(36)}",
+                        id = if (standalone) cardId else "practice_$cardId",
                         kind = MemoryAssetKind.THINKING_IF_THEN,
                         topic = step1Text.trim().take(44),
                         promptStem = step1Text.trim().take(120),
-                        variantQuestion = "围绕「${step1Text.trim().take(48)}」，再独立推演一遍关键判断",
-                        expectedAnswer = step2Text.trim().take(150),
+                        variantQuestion = "围绕「${step1Text.trim().take(36)}」，$reviewPrompt",
+                        expectedAnswer = response.take(150),
                         ifThenRule = v.takeawayRule,
                         nextDueWallMs = now + 2 * 3_600_000L,
                         createdAtWallMs = now,
                     ),
                 )
-                if (moveCode.equals("M5", ignoreCase = true)) {
+                val credit = standalone && fresh
+                val awardMin = if (credit && cooldownOk) YumaoPrefs.creditStudy(app, 4, now).second else 0
+                if (credit) {
+                    val period = if (cal.get(Calendar.HOUR_OF_DAY) < 14) "am" else "pm"
+
+                    db.recordVerificationUnit(
+                        period = period,
+                        noteText = "[M1→$moveCode] ${step1Text.take(80)} ｜ ${v.takeawayRule.take(120)}",
+                        unitMinutes = 10,
+                        bankAwardMin = awardMin,
+                        nowWallMs = now,
+                    )
+                }
+                db.saveMemory(
+                    kind = "thinking_graph",
+                    title = v.takeawayRule.take(40),
+                    content = "M1精简：${step1Text.trim()}\n$moveCode 联动：$response",
+                )
+                if (credit && moveCode.equals("M5", ignoreCase = true)) {
                     val customNode = newStarNodeName.trim().take(36)
                     if (customNode.isNotEmpty()) {
                         val existing = db.listStarNodes().firstOrNull { it.title.equals(customNode, ignoreCase = true) }
@@ -674,38 +663,18 @@ class ThinkingGraphActivity : Activity() {
                 YumaoPrefs.incrementThinkingGraphCount(app, "M1", today)
                 val countsAfter = YumaoPrefs.incrementThinkingGraphCount(app, moveCode, today)
 
-                // Best-effort push to PC Obsidian staging review & BrainOS 8-state
-                io.github.ccch1mneyyy.dsh_app.fish.anchor.service.TailscaleBridgeClient.postBridgeJsonSync(
-                    context = app,
-                    path = "/api/inbox/distill-capture",
-                    payload = mapOf(
-                        "raw_text" to "【六思考图谱核销 M1→$moveCode】M1: $step1Text ｜ $moveCode: ${v.takeawayRule}",
-                        "source_app" to "yumao_thinking_graph",
-                        "topic" to "M1->$moveCode",
-                    ),
-                    connectTimeoutMs = 4_000,
-                    readTimeoutMs = 5_000,
-                )
-                io.github.ccch1mneyyy.dsh_app.fish.anchor.service.TailscaleBridgeClient.postBridgeJsonSync(
-                    context = app,
-                    path = "/api/state/update",
-                    payload = mapOf(
-                        "current_breakpoint" to step1Text.trim().take(80),
-                        "current_mode" to "thinking_$moveCode",
-                    ),
-                    connectTimeoutMs = 3_500,
-                    readTimeoutMs = 4_000,
-                )
-
                 val bankText = when {
-                    awardMin > 0 -> "+1 验收槽 · +${awardMin}m 放风存款（已入 FSRS 回想与 Obsidian 待审）"
+                    !fresh -> "已有相同复测卡，保留原进度，不重复计奖。$reviewPrompt"
+                    pendingProof || tainted -> "练习已存，当前任务仍需单独验收。$reviewPrompt"
+                    !credit -> "已存本机复测，不计验收槽。$reviewPrompt"
+                    awardMin > 0 -> "+1 验收槽 · +${awardMin}m 放风存款（已存本机复测，电脑同步待确认）"
                     curfew != io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewStage.DAYTIME -> "+1 验收槽（22:30 后 0m 放风奖励，已入 FSRS 复测）"
-                    else -> "+1 验收槽（9 分钟冷却期内 0m 复奖，已入 FSRS 复测）"
+                    else -> "+1 验收槽（本轮无新增存款，已入 FSRS 复测）"
                 }
                 val outJson = AnchorJson.encode(
                     linkedMapOf<String, Any?>(
                         "accepted" to true,
-                        "headline" to "✓ M1 精简 → $moveCode 联动过关",
+                        "headline" to if (!credit) "已记录练习" else "✓ M1 精简 → $moveCode 联动过关",
                         "takeawayRule" to v.takeawayRule,
                         "bankNote" to bankText,
                         "countsToday" to countsAfter,
@@ -716,11 +685,41 @@ class ThinkingGraphActivity : Activity() {
                         webView.evaluateJavascript("window.onStep2Verdict($outJson)", null)
                     }
                 }
+                // Finish locally before best-effort network I/O. A scaffold is not the user's own claim.
+                if (standalone) syncExec.execute {
+                    // Replayed captures can repair a missed upload. Never rewind the current task on a replay.
+                    if (fresh) runCatching {
+                        io.github.ccch1mneyyy.dsh_app.fish.anchor.service.TailscaleBridgeClient.postBridgeJsonSync(
+                            context = app,
+                            path = "/api/state/update",
+                            payload = mapOf(
+                                "breakpoint_10s" to "$reviewPrompt 主题：${step1Text.trim().take(48)}",
+                                "current_mode" to "thinking_$moveCode",
+                            ),
+                            connectTimeoutMs = 3_500,
+                            readTimeoutMs = 4_000,
+                        )
+
+                    }
+                    runCatching {
+                        io.github.ccch1mneyyy.dsh_app.fish.anchor.service.TailscaleBridgeClient.postBridgeJsonSync(
+                            context = app,
+                            path = "/api/inbox/distill-capture",
+                            payload = capture,
+                            connectTimeoutMs = 4_000,
+                            readTimeoutMs = 5_000,
+                        )
+                    }
+                }
             }
         }
     }
 
     companion object {
+        private val syncExec = Executors.newSingleThreadExecutor { r ->
+            Thread(r, "YumaoGraphSync").apply { isDaemon = true }
+        }
+
         const val EXTRA_INITIAL_MOVE = "initial_move"
         private const val REQ_SPEECH_FLOW = 9411
 

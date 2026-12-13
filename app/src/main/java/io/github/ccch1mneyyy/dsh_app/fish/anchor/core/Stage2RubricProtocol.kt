@@ -38,7 +38,7 @@ object Stage2RubricProtocol {
         return when (kind) {
             "pass" -> Stage2Verdict(
                 GymAttemptCategory.INDEPENDENT_PASS, true,
-                if (assisted) 2 else HardVerificationEngine.BONUS_BANK_PER_10M_MIN,
+                if (assisted || attempts > 0) 2 else HardVerificationEngine.BONUS_BANK_PER_10M_MIN,
                 VerifyStage.VERIFIED, reason, ThinkingGymEngine.normalizeIfThenRule(
                     answer, "IF 遇到同类反考 THEN 回到原题检查推导依据"),
             )
@@ -72,68 +72,34 @@ object Stage2RubricProtocol {
             .removeSuffix("```")
             .trim()
         val obj = runCatching { AnchorJson.parse(trimmed) as? Map<*, *> }.getOrNull() ?: return null
-        val kindRaw = (obj["verdict"] as? String)?.trim()?.lowercase()
-            ?: if (obj["pass"] == true) "pass" else "retry"
-        val kind = when (kindRaw) {
-            "pass", "needs_evidence", "retry", "scaffold" -> kindRaw
-            else -> if (obj["pass"] == true) "pass" else "retry"
+        if (obj.keys.any { it !in keys && it != "quote" && it != "if_then_rule" }) return null
+        if (obj["verdict"] in listOf("pass", "retry")) {
+            val quote = obj["quote"] as? String ?: return null
+            if (!grounded(quote, answer)) return null
         }
-        val effectiveKind = if (kind == "retry" && attempts >= 2) "scaffold" else kind
-        val reason = (obj["reason"] as? String)?.trim().orEmpty()
-            .ifBlank { if (effectiveKind == "pass") "语义校验因果成立，放行结算。" else "请补足关键前提与因果链。" }
-        val next = (obj["next_probe"] as? String)?.trim().orEmpty()
-            .ifBlank { probe.scaffoldHint.ifBlank { "请写明谁导致了什么变化。" } }
-        val defects = ((obj["defect_codes"] as? List<*>) ?: emptyList<Any?>())
-            .mapNotNull { (it as? String)?.trim()?.takeIf { s -> s in codes } }
-            .distinct()
-        var choices = ((obj["downshift_choices"] as? List<*>) ?: emptyList<Any?>())
-            .mapNotNull { (it as? String)?.trim()?.takeIf { s -> s.isNotEmpty() } }
-            .distinct()
-            .take(2)
-        if (effectiveKind == "scaffold" && choices.size < 2) {
-            choices = probe.scaffoldChoices.take(2)
-        }
-        val extractedRule = (obj["if_then_rule"] as? String)?.trim().orEmpty()
-        val feedback = if (effectiveKind == "pass") reason else listOf(reason, next).joinToString("\n")
-        return when (effectiveKind) {
-            "pass" -> Stage2Verdict(
-                GymAttemptCategory.INDEPENDENT_PASS,
-                true,
-                if (assisted) 2 else HardVerificationEngine.BONUS_BANK_PER_10M_MIN,
-                VerifyStage.VERIFIED,
-                reason,
-                ThinkingGymEngine.normalizeIfThenRule(
-                    extractedRule.ifBlank { answer },
-                    "IF 遇到同类反考 THEN 回到原题检查推导依据",
-                ),
-            )
-            "needs_evidence" -> Stage2Verdict(
-                GymAttemptCategory.GENUINE_MISCONCEPTION,
-                false,
-                0,
-                VerifyStage.STAGE2_ADVERSARIAL_PROBE,
-                feedback,
-                "",
-                needsEvidence = true,
-                retryCount = attempts,
-                retainedAnswer = answer,
-            )
-            else -> {
-                val count = (attempts + 1).coerceAtMost(2)
-                Stage2Verdict(
-                    GymAttemptCategory.GENUINE_MISCONCEPTION,
-                    false,
-                    0,
-                    if (count >= 2 || effectiveKind == "scaffold") VerifyStage.SCAFFOLD_RECOVERY else VerifyStage.STAGE2_ADVERSARIAL_PROBE,
-                    feedback,
-                    "",
-                    retryCount = count,
-                    defectCodes = defects,
-                    downshiftChoices = if (count >= 2 || effectiveKind == "scaffold") choices else emptyList(),
-                    retainedAnswer = answer,
-                )
-            }
-        }
+        // Reuse the PC contract. Missing fields, contradictory passes and invented codes are not decisions.
+        val decision = parse(AnchorJson.encode(keys.associateWith { obj[it] }), probe, answer, attempts, assisted)
+            ?: return null
+        val rule = (obj["if_then_rule"] as? String)?.trim().orEmpty()
+        return if (decision.passedAll && rule.length in 1..240) {
+            decision.copy(extractedIfThenRule = ThinkingGymEngine.normalizeIfThenRule(rule, decision.extractedIfThenRule))
+        } else decision
+    }
+
+    // Compare whole numbers as single tokens so "4%" cannot be lifted from "-1.4%".
+    private val evidenceTokens = Regex("""[+-]?(?:[0-9]+(?:,[0-9]{3})*(?:\.[0-9]+)?|\.[0-9]+)[%‰]?|.""")
+    private const val punctuation = "，。！？、；：“”‘’（）,.!?;:\"'()-"
+    private fun tokens(text: String): List<String> {
+        val compact = java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFKC)
+            .replace('−', '-').filterNot { it.isWhitespace() }
+        return evidenceTokens.findAll(compact).map { it.value }
+            .filterNot { it.length == 1 && it[0] in punctuation }.toList()
+    }
+
+    internal fun grounded(quote: String, answer: String): Boolean {
+        val fragment = tokens(quote)
+        return fragment.any { token -> token.any { it.isLetterOrDigit() } } &&
+            java.util.Collections.indexOfSubList(tokens(answer), fragment) >= 0
     }
 
     /** Called only from a worker. The caller bounds the whole operation including queueing and DNS. */

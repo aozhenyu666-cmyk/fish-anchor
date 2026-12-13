@@ -3,31 +3,56 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>六思考教练 · 实战对练与核销</title>
+  <title>六思考教练 · 一页一卡对练</title>
   <link rel="stylesheet" href="flow.css" />
 </head>
 <body>
   <div class="flow-shell">
     <header class="top-bar">
-      <button type="button" class="top-btn" onclick="onGoBack()">‹ 返回</button>
-      <div class="top-title">六思考教练 · 实战过招</div>
+      <button type="button" class="icon-btn" aria-label="关闭返回" onclick="onGoBack()">✕</button>
+      <div class="progress-wrap">
+        <div class="progress-track">
+          <div id="stepProgressFill" class="progress-fill" style="width: 33%;"></div>
+        </div>
+        <div id="stepMetaLabel" class="progress-meta">卡 1/3 · 盯住现场</div>
+      </div>
       <div class="top-actions">
         <button type="button" id="headsetToggleBtn" class="top-btn" onclick="onToggleHeadset()">🎧</button>
         <button type="button" class="top-btn" onclick="onSpeakStep()">🔊</button>
+        <button type="button" id="drawerToggleBtn" class="top-btn pill-btn" onclick="onToggleDeckSheet()">筛选 ▾</button>
       </div>
     </header>
 
-    <div class="mode-seg" role="tablist">
-      <button type="button" id="modeBtnSpar" class="mode-tab active" onclick="onSwitchTopMode('spar')">🥊 实战教练局 (零卡顿)</button>
-      <button type="button" id="modeBtnSelf" class="mode-tab" onclick="onSwitchTopMode('self')">📝 拆解我做的事 (M1→M6)</button>
+    <main class="deck-viewport">
+      <div class="deck-stack">
+        <div class="deck-ghost ghost-2" aria-hidden="true"></div>
+        <div class="deck-ghost ghost-1" aria-hidden="true"></div>
+        <div id="stageHost" class="stage-host"></div>
+      </div>
+    </main>
+  </div>
+
+  <div id="deckSheetBackdrop" class="sheet-backdrop hidden" onclick="onToggleDeckSheet(false)"></div>
+  <aside id="deckSheet" class="deck-sheet hidden" aria-label="切换模式与训练维度">
+    <div class="sheet-handle"></div>
+    <div class="sheet-head">
+      <strong>切换训练模态与思考动作</strong>
+      <button type="button" class="sheet-close" onclick="onToggleDeckSheet(false)">完成</button>
     </div>
 
-    <section class="graph-rail-card" id="railCard">
-      <div class="graph-rail" id="graphRail"></div>
-    </section>
+    <div class="mode-seg" role="tablist">
+      <button type="button" id="modeBtnSpar" class="mode-tab active" onclick="onSwitchTopMode('spar', true)">🥊 实战过招 (零打字)</button>
+      <button type="button" id="modeBtnSelf" class="mode-tab" onclick="onSwitchTopMode('self', true)">📌 推进计划 (M1→M6)</button>
+    </div>
 
-    <main id="stageHost" class="stage-host"></main>
-  </div>
+    <div class="sheet-section-title">六维思考节点 (点击直切)</div>
+    <div class="graph-rail" id="graphRail"></div>
+
+    <div id="sheetDomainSection">
+      <div class="sheet-section-title">实战场景过滤</div>
+      <div class="domain-grid" id="sheetDomainStrip"></div>
+    </div>
+  </aside>
 
   <div id="toastBar" class="toast-bar hidden"></div>
   <script src="flow.js"></script>

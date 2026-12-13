@@ -67,11 +67,6 @@ object ProofOfThoughtVerifierEngine {
     const val MIN_STAGE2_THINK_SEC = 12
     const val MAX_HONEST_STOPS_PER_DAY = 2
 
-    private val VAGUE_STAGE2_RE = Regex("^(不知道|随便|感觉|猜的|大概|没错|完成了|挺好的|没问题|学习了)[。！!.]*$")
-    private val REASONING_ANCHOR_RE = Regex(
-        "(?:因为|所以|如果|否则|但是|前提|条件|基期|现期|时间|成本|收益|风险|变量|排除|错|对|增|减|先|再|[0-9])",
-    )
-
     fun generateLiveHandwrittenNonce(seedMs: Long = System.currentTimeMillis()): String {
         var v = kotlin.math.abs(seedMs xor (seedMs ushr 17) xor 0x5A3C9L)
         val chars = CharArray(4)
@@ -195,6 +190,7 @@ object ProofOfThoughtVerifierEngine {
         )
     }
 
+    @Suppress("UNUSED_PARAMETER") // Keep callers compatible. Local timing checks cannot grade free-form reasoning.
     fun evaluateStage2ProbeAnswer(
         probe: AdversarialProbe,
         userAnswer: String,
@@ -203,9 +199,6 @@ object ProofOfThoughtVerifierEngine {
         usedScaffoldPreviously: Boolean = false,
         strictMode: Boolean = true,
     ): Stage2Verdict {
-        val clean = userAnswer.trim()
-        val substantive = clean.replace(Regex("[\\s\\p{Punct}，。！？、；：“”‘’（）【】《》…—·]+"), "")
-
         if (pastedSuspected) {
             return Stage2Verdict(
                 category = GymAttemptCategory.BLUFF_OR_RUSH,
@@ -227,43 +220,21 @@ object ProofOfThoughtVerifierEngine {
                 extractedIfThenRule = "",
             )
         }
-        if (substantive.length < 6 || VAGUE_STAGE2_RE.matches(clean)) {
-            return Stage2Verdict(
-                category = GymAttemptCategory.BLUFF_OR_RUSH,
-                passedAll = false,
-                bonusBankMin = 0,
-                nextStage = VerifyStage.STAGE2_ADVERSARIAL_PROBE,
-                feedback = "Stage 2 拒绝水字或空话（需 ≥6 字真实因果/变量变化）。",
-                extractedIfThenRule = "",
-            )
+        // A lexical overlap is neither a correct derivation nor a proven misconception.
+        val cue = when (probe.skillCode) {
+            "S1" -> "换一个比较基准，原结论还成立吗？"
+            "S2" -> "哪一步要对方真的付出代价？"
+            "S3" -> "再拿到哪一个数，你就可能改变决定？"
+            "S5" -> "未来 72 小时，最早能看到哪个失败信号？"
+            "S6" -> "假如今天从零开始，你还会投入下一小时吗？"
+            else -> "删掉最关键的前提，你的结论还成立吗？"
         }
-
-        val hitExpected = probe.expectedAnchors.any { a ->
-            a.isNotBlank() && a.trim().lowercase() !in setOf("if", "因为", "所以", "如果", "先", "条件") &&
-                clean.contains(a, ignoreCase = true)
-        }
-        val hasReasoning = REASONING_ANCHOR_RE.containsMatchIn(clean) && substantive.length >= 10
-
-        if (!hitExpected || (strictMode && !hasReasoning && substantive.length < 12)) {
-            return Stage2Verdict(
-                category = GymAttemptCategory.GENUINE_MISCONCEPTION, passedAll = false, bonusBankMin = 0,
-                nextStage = VerifyStage.SCAFFOLD_RECOVERY, needsEvidence = true, retainedAnswer = userAnswer,
-                feedback = "本机暂时无法核实。保留你的回答，不记错、不扣时。可补充依据或做下面的变式。",
-                extractedIfThenRule = "",
-            )
-        }
-        val rule = ThinkingGymEngine.normalizeIfThenRule(
-            clean,
-            "IF 遇到「${probe.sourceTopic.ifBlank { "同类验收难点" }}」 -> THEN 先核查 ${probe.expectedAnchors.take(2).joinToString("+")}",
-        )
-        val bonus = if (usedScaffoldPreviously) 2 else HardVerificationEngine.BONUS_BANK_PER_10M_MIN
         return Stage2Verdict(
-            category = GymAttemptCategory.INDEPENDENT_PASS,
-            passedAll = true,
-            bonusBankMin = bonus,
-            nextStage = VerifyStage.VERIFIED,
-            feedback = if (usedScaffoldPreviously) "变式回答通过，等待结算。" else "回答通过，等待结算。",
-            extractedIfThenRule = rule,
+            category = GymAttemptCategory.GENUINE_MISCONCEPTION, passedAll = false, bonusBankMin = 0,
+            nextStage = VerifyStage.STAGE2_ADVERSARIAL_PROBE, needsEvidence = true, retainedAnswer = userAnswer,
+            feedback = if (userAnswer.isBlank()) "先说一句你的判断。$cue" else
+                "本机无法确认推导，原答已留在输入框，不记错、不扣时。$cue 可联网再交或走六题快通。",
+            extractedIfThenRule = "",
         )
     }
 

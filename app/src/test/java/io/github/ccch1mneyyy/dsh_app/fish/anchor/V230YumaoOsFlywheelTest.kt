@@ -276,15 +276,14 @@ class V230YumaoOsFlywheelTest {
         assertEquals(GymAttemptCategory.BLUFF_OR_RUSH, fastStage2.category)
         assertFalse(fastStage2.passedAll)
 
-        // Slow & accurate answer passes Stage 2 -> VERIFIED
-        val passStage2 = ProofOfThoughtVerifierEngine.evaluateStage2ProbeAnswer(
-            probe = offlineProbe,
-            userAnswer = "如果发生变式条件，因为 ${offlineProbe.expectedAnchors.firstOrNull().orEmpty()} 是限制边界，所以必须重新核对前一步公式",
-            elapsedSec = 18,
-        )
-        assertEquals(GymAttemptCategory.INDEPENDENT_PASS, passStage2.category)
-        assertTrue(passStage2.passedAll)
-        assertEquals(VerifyStage.VERIFIED, passStage2.nextStage)
+        // Slow keyword repetition cannot establish a valid inference without a semantic judge.
+        val echo = "如果发生变式条件，因为 ${offlineProbe.expectedAnchors.firstOrNull().orEmpty()} 是限制边界，所以必须重新核对前一步公式"
+        val local = ProofOfThoughtVerifierEngine.evaluateStage2ProbeAnswer(offlineProbe, echo, 18)
+        assertTrue(local.needsEvidence)
+        assertFalse(local.passedAll)
+        assertEquals(0, local.bonusBankMin)
+        assertEquals(echo, local.retainedAnswer)
+        assertEquals(VerifyStage.STAGE2_ADVERSARIAL_PROBE, local.nextStage)
 
         assertTrue(ProofOfThoughtVerifierEngine.canUseHonestStop(1))
         assertFalse(ProofOfThoughtVerifierEngine.canUseHonestStop(2))

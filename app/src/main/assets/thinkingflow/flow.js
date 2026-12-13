@@ -23,12 +23,15 @@
     step2Text: '',
     newStarNodeName: '',
     recallRevealed: false,
+    firstRecallDraft: null,
     loadingStep2: false,
     step2Spec: null,
     settledResult: null,
     step2Attempts: 0,
     scaffoldSpec: null,
     pingPongBubble: '',
+    sheetOpen: false,
+    transitionDir: 'next',
   };
 
   var MOVES = [
@@ -39,6 +42,15 @@
     { code: 'M5', label: '建网' },
     { code: 'M6', label: '回想' },
   ];
+
+  var MOVE_NAMES = {
+    M1: 'M1 精简',
+    M2: 'M2 预判',
+    M3: 'M3 联想',
+    M4: 'M4 提问',
+    M5: 'M5 建网',
+    M6: 'M6 回想',
+  };
 
   var DOMAINS = ['全部', '规则人性局', '职场求职', '消费防坑', '游戏竞技', '人际边界', '生活反直觉', '公考实战'];
 
@@ -56,17 +68,58 @@
 
   function showToast(msg) {
     var b = document.getElementById('toastBar');
-    if (!b) return;
+    if (!b || !b.classList) return;
     b.textContent = msg || '';
     b.classList.remove('hidden');
-    setTimeout(function () { b.classList.add('hidden'); }, 2600);
+    setTimeout(function () {
+      if (b.classList) b.classList.add('hidden');
+    }, 2600);
+  }
+
+  function updateProgressHeader() {
+    var fill = document.getElementById('stepProgressFill');
+    var meta = document.getElementById('stepMetaLabel');
+    var pct = '33%';
+    var label = '卡 1/3 · 盯住现场';
+
+    if (state.topMode === 'spar') {
+      var c = state.sparringCase;
+      var moveCode = (c && c.moveCode) ? c.moveCode : 'M2';
+      var dom = (c && c.domain) ? c.domain : (state.domainFilter || '实战');
+      if (state.sparringBeat === 1) {
+        pct = '33%';
+        label = '卡 1/3 · ' + dom + ' · ' + (MOVE_NAMES[moveCode] || moveCode);
+      } else if (state.sparringBeat === 2) {
+        pct = '66%';
+        label = '卡 2/3 · 教练接球追问';
+      } else {
+        pct = '100%';
+        label = '卡 3/3 · X光算账 · 本组 ' + ((state.sparringRoundsToday || 0) % 3) + '/3';
+      }
+    } else {
+      if (state.stage === 1) {
+        pct = '33%';
+        label = '卡 1/3 · 钉死下一步 · ' + (state.trackTitle || '当前主线');
+      } else if (state.stage === 2) {
+        pct = '66%';
+        label = '卡 2/3 · ' + (MOVE_NAMES[state.activeMove] || state.activeMove) + ' 单步推演';
+      } else {
+        pct = '100%';
+        label = '卡 3/3 · 本拍沉淀收口';
+      }
+    }
+
+    if (fill && fill.style) fill.style.width = pct;
+    if (meta) meta.textContent = label;
   }
 
   function renderHeaderControls() {
+    updateProgressHeader();
+
     var sBtn = document.getElementById('modeBtnSpar');
     var mBtn = document.getElementById('modeBtnSelf');
-    if (sBtn) sBtn.classList.toggle('active', state.topMode === 'spar');
-    if (mBtn) mBtn.classList.toggle('active', state.topMode === 'self');
+    if (sBtn && sBtn.classList) sBtn.classList.toggle('active', state.topMode === 'spar');
+    if (mBtn && mBtn.classList) mBtn.classList.toggle('active', state.topMode === 'self');
 
     var rail = document.getElementById('graphRail');
     if (rail) {
@@ -89,30 +142,49 @@
           '<strong>' + m.label + '</strong></button>';
       }).join('');
     }
+
+    var domSec = document.getElementById('sheetDomainSection');
+    if (domSec && domSec.classList) {
+      domSec.classList.toggle('hidden', state.topMode !== 'spar');
+    }
+
+    var domStrip = document.getElementById('sheetDomainStrip');
+    if (domStrip) {
+      domStrip.innerHTML = DOMAINS.map(function (d) {
+        var lbl = d === '全部' ? ('全部(' + (state.totalCases || 162) + ')') : d;
+        return '<button type="button" class="domain-chip ' + (state.domainFilter === d ? 'active' : '') + '" onclick="onSelectDomain(\'' + esc(d) + '\')">' + esc(lbl) + '</button>';
+      }).join('');
+    }
+
     var hBtn = document.getElementById('headsetToggleBtn');
     if (hBtn) {
-      hBtn.classList.toggle('active', !!state.headsetCoachEnabled);
+      if (hBtn.classList) hBtn.classList.toggle('active', !!state.headsetCoachEnabled);
       hBtn.textContent = state.headsetCoachEnabled ? '🎧开' : '🎧';
     }
+
+    var backdrop = document.getElementById('deckSheetBackdrop');
+    var sheet = document.getElementById('deckSheet');
+    if (backdrop && backdrop.classList) backdrop.classList.toggle('hidden', !state.sheetOpen);
+    if (sheet && sheet.classList) sheet.classList.toggle('hidden', !state.sheetOpen);
+  }
+
+  function cardAnimClass() {
+    return state.transitionDir === 'prev' ? 'anim-prev' : 'anim-next';
   }
 
   function renderSparringMode(host) {
     var c = state.sparringCase;
-    var domainHtml = DOMAINS.map(function (d) {
-      var lbl = d === '全部' ? ('全部(' + (state.totalCases || 162) + ')') : d;
-      return '<button type="button" class="domain-chip ' + (state.domainFilter === d ? 'active' : '') + '" onclick="onSelectDomain(\'' + esc(d) + '\')">' + esc(lbl) + '</button>';
-    }).join('');
-
+    var anim = cardAnimClass();
     var modStreak = (state.sparringRoundsToday || 0) % 3;
-    var streakText = '本组 ' + modStreak + '/3 局 · 满3局自动核销1槽 (今日累计 ' + (state.sparringRoundsToday || 0) + ' 局)';
+    var streakText = '本组 ' + modStreak + '/3 局 · 练习不核销 (本次累计 ' + (state.sparringRoundsToday || 0) + ' 局)';
 
     if (!c) {
       host.innerHTML =
-        '<div class="domain-strip">' + domainHtml + '</div>' +
-        '<section class="stage-card">' +
-        '<div class="badge-row"><span class="pill blue">实战教练局</span><span class="pill green">' + esc(streakText) + '</span></div>' +
-        '<p class="stage-sub">正在从 162 题生活博弈与认知素材库抽题…</p>' +
-        '<button type="button" class="btn primary" onclick="onRequestNextCase()">立刻发一局</button>' +
+        '<section class="stage-card ' + anim + '">' +
+        '<div class="badge-row"><span class="pill blue">实战教练卡</span><span class="pill green">' + esc(streakText) + '</span></div>' +
+        '<h2 class="stage-title">正在抽取 1 张现场博弈卡…</h2>' +
+        '<p class="stage-sub">从 162 题生活博弈与认知素材库中抽题，一页只练 1 拍。</p>' +
+        '<button type="button" class="btn primary" onclick="onRequestNextCase()">立刻发一张卡 ›</button>' +
         '</section>';
       return;
     }
@@ -130,15 +202,18 @@
       }).join('');
 
       host.innerHTML =
-        '<div class="domain-strip">' + domainHtml + '</div>' +
-        '<section class="stage-card">' +
+        '<section class="stage-card ' + anim + '">' +
+        '<div class="mini-mission-strip">' +
+        '<span>🎯 眼前主线：' + esc(state.targetAnchor) + '</span>' +
+        '<button type="button" class="mini-link-btn" onclick="onSwitchTopMode(\'self\')">推进计划 →</button>' +
+        '</div>' +
         badgeRow +
         '<div class="scene-box">' + esc(c.scene) + '</div>' +
         '<h2 class="stage-title">' + esc(c.beat1Question) + '</h2>' +
         '<div class="choice-col">' + b1Opts + '</div>' +
         '<div class="row-btns">' +
-        '<button type="button" class="btn" onclick="onRequestNextCase()">换一局 ›</button>' +
-        '<button type="button" class="btn blue" style="flex:1;" onclick="onSwitchTopMode(\'self\')">📝 改拆我刚做的事</button>' +
+        '<button type="button" class="btn" onclick="onRequestNextCase()">换一卡 ›</button>' +
+        '<button type="button" class="btn blue" style="flex:1;" onclick="onToggleDeckSheet(true)">切换维度 / 领域</button>' +
         '</div>' +
         '</section>';
       return;
@@ -146,7 +221,7 @@
 
     if (state.sparringBeat === 2) {
       var b1Ok = state.beat1Pick === c.beat1CorrectIndex;
-      var bubbleCls = b1Ok ? 'coach-bubble right' : 'coach-bubble wrong';
+      var bubbleCls = b1Ok ? 'coach-bubble coach-slide-up right' : 'coach-bubble coach-slide-up wrong';
       var bubbleText = b1Ok ? c.coachPushbackOnRight : c.coachPushbackOnWrong;
       var b2Opts = (c.beat2Options || []).map(function (opt, idx) {
         var letter = ['A', 'B', 'C'][idx] || String(idx + 1);
@@ -154,10 +229,9 @@
       }).join('');
 
       host.innerHTML =
-        '<div class="domain-strip">' + domainHtml + '</div>' +
-        '<section class="stage-card">' +
+        '<section class="stage-card ' + anim + '">' +
         badgeRow +
-        '<div class="locked-summary"><span>你选了：' + esc((c.beat1Options && c.beat1Options[state.beat1Pick]) || '') + '</span></div>' +
+        '<div class="locked-summary"><span>你刚选：' + esc((c.beat1Options && c.beat1Options[state.beat1Pick]) || '') + '</span></div>' +
         '<div class="' + bubbleCls + '">' + esc(bubbleText) + '</div>' +
         '<div class="badge-row"><span class="pill amber">' + esc(c.beat2MoveLabel || (c.moveCode + ' 变量推演')) + '</span></div>' +
         '<h2 class="stage-title">' + esc(c.beat2Question) + '</h2>' +
@@ -171,15 +245,14 @@
     var scoreTone = (out.score === 2) ? 'green' : ((out.score === 1) ? 'blue' : 'amber');
     var b2CorrectText = (c.beat2Options && c.beat2Options[c.beat2CorrectIndex]) || '';
     var aiExtraHtml = state.sparAiFollowUp
-      ? '<div class="pingpong-bubble"><strong>🎾 AI 延伸 1 问：</strong>' + esc(state.sparAiFollowUp) + '</div>'
+      ? '<div class="pingpong-bubble coach-slide-up"><strong>🎾 AI 延伸 1 问：</strong>' + esc(state.sparAiFollowUp) + '</div>'
       : '';
     var nextLabel = (state.sparringRoundsToday > 0 && state.sparringRoundsToday % 3 === 0)
-      ? '✓ 已凑满 3 局记入验收！再来下一局 ›'
-      : '继续下一局 (再练 ' + (3 - ((state.sparringRoundsToday || 0) % 3)) + ' 局自动核销 1 槽) ›';
+      ? '✓ 已练 3 局，翻到下一卡 ›'
+      : '翻到下一卡 (本组差 ' + (3 - ((state.sparringRoundsToday || 0) % 3)) + ' 局) ›';
 
     host.innerHTML =
-      '<div class="domain-strip">' + domainHtml + '</div>' +
-      '<section class="stage-card">' +
+      '<section class="stage-card ' + anim + '">' +
       '<div class="badge-row"><span class="pill ' + scoreTone + '">' + esc(out.coachVerdictTitle || '本局复盘') + '</span><span class="pill green">' + esc(streakText) + '</span></div>' +
       '<p class="stage-sub">' + esc(out.coachFeedbackLine || '') + '</p>' +
       '<div class="xray-card"><strong>🔍 底层算账（第2拍正解：' + esc(b2CorrectText.slice(0, 42)) + '）：</strong><br/>' + esc(c.xrayMechanism) + '</div>' +
@@ -193,25 +266,30 @@
   }
 
   function renderSelfDistillMode(host) {
+    var anim = cardAnimClass();
+
     if (state.stage === 1) {
       host.innerHTML =
-        '<section class="stage-card">' +
-        '<div class="badge-row"><span class="pill blue">第 1 步 · M1 精简汇报</span><span class="pill">' + esc(state.trackTitle) + '</span></div>' +
-        '<h2 class="stage-title">用自己的话压出 1 句核心收获 + 卡点</h2>' +
-        '<p class="stage-sub">当前靶子：' + esc(state.targetAnchor) + '。支持豆包语音直接输入或粘贴，点下方抓手词不会重刷丢失光标：</p>' +
+        '<section class="stage-card ' + anim + '">' +
+        '<div class="plan-anchor-card">' +
+        '<div class="plan-anchor-head"><span>📌 眼前计划靶心</span><span>' + esc(state.trackTitle) + '</span></div>' +
+        '<div class="plan-anchor-body">' + esc(state.targetAnchor) + '</div>' +
+        '</div>' +
+        '<div class="badge-row"><span class="pill blue">第 1 步 · M1 精简定锚</span><button type="button" class="mini-link-btn" onclick="onSwitchTopMode(\'spar\')">← 切去热身对练</button></div>' +
+        '<h2 class="stage-title">盯住眼前这一小步，压出 1 句核心事实 + 卡点</h2>' +
         '<div class="anchor-chips">' +
         '<button type="button" class="anchor-chip" onclick="onInsertRope(\'前因A：\')">+ 前因A：</button>' +
         '<button type="button" class="anchor-chip" onclick="onInsertRope(\'卡在B：\')">+ 卡在B：</button>' +
-        '<button type="button" class="anchor-chip" onclick="onInsertRope(\'改变量后：\')">+ 改变量后：</button>' +
+        '<button type="button" class="anchor-chip" onclick="onInsertRope(\'下一步10m动作：\')">+ 下一步10m动作：</button>' +
         '</div>' +
-        '<textarea id="step1Input" class="input-box" rows="3" placeholder="例：刚才看了资料分析比重差，关键要看部分增速 a 是否大于整体增速 b，还卡在基期分母易看串…">' + esc(state.step1Text) + '</textarea>' +
+        '<textarea id="step1Input" class="input-box" rows="3" placeholder="例：刚才看资料分析比重差，关键要看部分增速 a 是否大于整体增速 b，卡在基期分母容易看串…">' + esc(state.step1Text) + '</textarea>' +
         '<div class="row-btns">' +
         '<button type="button" class="btn blue" onclick="onVoiceFor(\'step1\')">🎤 语音口述</button>' +
-        '<button type="button" class="btn primary" onclick="onSubmitStep1()">提交精简 → 进入下一步 ›</button>' +
+        '<button type="button" class="btn primary" onclick="onSubmitStep1()">翻到第 2 卡 ›</button>' +
         '</div>' +
-        '<div style="border-top:1px dashed var(--line);padding-top:10px;display:flex;justify-content:space-between;align-items:center;gap:8px;">' +
-        '<span class="stage-sub" style="font-size:12px;">只想直接刷题闭卷抽背？</span>' +
-        '<button type="button" class="btn" style="padding:7px 11px;font-size:12px;" onclick="onOpenQuizSprint()">⚡ 连刷 6 题快通 (=M6回想)</button>' +
+        '<div class="footer-quiet-row">' +
+        '<span class="stage-sub" style="font-size:12px;">只想直接闭卷刷题抽背？</span>' +
+        '<button type="button" class="btn" style="min-height:36px;padding:6px 11px;font-size:12px;" onclick="onOpenQuizSprint()">⚡ 连刷 6 题快通 (=M6)</button>' +
         '</div>' +
         '</section>';
       return;
@@ -219,13 +297,9 @@
 
     if (state.stage === 2) {
       var spec = state.step2Spec || {};
-      var srcBadge = spec.aiGenerated ? '✨ AI 主动抛球' : '🧠 知识图谱引擎';
+      var srcBadge = spec.aiGenerated ? '✨ AI 主动接球' : '🧠 知识图谱引擎';
       var toneMap = { M2: 'blue', M3: 'amber', M4: 'plum', M5: 'green', M6: 'terracotta' };
       var pillTone = toneMap[state.activeMove] || 'blue';
-      var switcherHtml = ['M2', 'M3', 'M4', 'M5', 'M6'].map(function (c) {
-        var lbl = { M2: 'M2 预判', M3: 'M3 联想', M4: 'M4 提问', M5: 'M5 建网', M6: 'M6 回想' }[c];
-        return '<button type="button" class="switch-chip ' + (state.activeMove === c ? 'active' : '') + '" onclick="onSwitchStep2Move(\'' + c + '\')">' + lbl + '</button>';
-      }).join('');
 
       var refHtml = '';
       if (spec.referenceCardTitle || spec.referenceCardBody) {
@@ -234,7 +308,7 @@
           '<div id="recallRefBox" class="' + maskCls + '">' +
           '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:4px;">' +
           '<strong>' + esc(spec.referenceCardTitle || '关联底账') + '</strong>' +
-          (spec.isRecallMasked ? '<button type="button" id="revealBtn" class="switch-chip" style="padding:3px 9px;font-size:11px;" onclick="onToggleRevealRecall()">' + (state.recallRevealed ? '重新盖住' : '👁 揭晓对照') + '</button>' : '') +
+          (spec.isRecallMasked ? '<button type="button" id="revealBtn" class="switch-chip" onclick="onToggleRevealRecall()">' + (state.recallRevealed ? '重新盖住' : '👁 揭晓对照') + '</button>' : '') +
           '</div>' +
           '<div class="ref-body">' + esc(spec.referenceCardBody || '') + '</div>' +
           '</div>';
@@ -253,14 +327,14 @@
           return '<button type="button" class="choice-btn ' + (pickedS ? 'picked' : '') + '" onclick="onPickScaffoldOption(\'' + esc(opt).replace(/'/g, "\\'") + '\')">' + (pickedS ? '✓ ' : '👉 ') + esc(shortOpt) + '</button>';
         }).join('');
         scaffoldHtml =
-          '<div class="scaffold-box">' +
-          '<div class="scaffold-head">🛟 ' + esc(state.scaffoldSpec.scaffoldPrompt || '已连卡 2 次，自动降档给台阶：点 1 项直接过关') + '</div>' +
+          '<div class="scaffold-box coach-slide-up">' +
+          '<div class="scaffold-head">🛟 ' + esc(state.scaffoldSpec.scaffoldPrompt || '已连卡 2 次，自动降档给台阶：点 1 项记入练习') + '</div>' +
           sBtns +
           '</div>';
       }
 
       var pingPongHtml = state.pingPongBubble
-        ? '<div class="pingpong-bubble"><strong>🎾 教练追问：</strong>' + esc(state.pingPongBubble) + '</div>'
+        ? '<div class="pingpong-bubble coach-slide-up"><strong>🎾 教练追问：</strong>' + esc(state.pingPongBubble) + '</div>'
         : '';
 
       var m5Extra = state.activeMove === 'M5'
@@ -268,12 +342,14 @@
         : '';
 
       host.innerHTML =
-        '<section class="stage-card">' +
-        '<div class="locked-summary" onclick="onBackToStep1()"><span>✓ M1 精简：' + esc((state.step1Text || '').slice(0, 26)) + '</span><span>改写 ›</span></div>' +
-        '<div class="move-switcher">' + switcherHtml + '</div>' +
-        '<div class="badge-row"><span class="pill ' + pillTone + '">' + esc(spec.sotaTag || (state.activeMove + ' 联动思考')) + '</span><span class="pill amber">' + srcBadge + '</span></div>' +
+        '<section class="stage-card ' + anim + '">' +
+        '<div class="locked-summary" onclick="onBackToStep1()"><span>✓ 卡1：' + esc((state.step1Text || '').slice(0, 26)) + '</span><span>改写 ›</span></div>' +
+        '<div class="badge-row">' +
+        '<button type="button" class="pill pill-action ' + pillTone + '" onclick="onToggleDeckSheet(true)">' + esc(spec.sotaTag || (MOVE_NAMES[state.activeMove] || state.activeMove)) + ' · 换动作 ▾</button>' +
+        '<span class="pill amber">' + srcBadge + '</span>' +
+        '</div>' +
         (state.loadingStep2
-          ? '<p class="stage-sub">正在联动历史记忆 / AI 教练生成本拍追问…</p>'
+          ? '<p class="stage-sub">正在联动历史断点 / AI 教练生成本拍单问…</p>'
           : '<h2 class="stage-title">' + esc(spec.prompt || '') + '</h2>' +
             '<p class="stage-sub">' + esc(spec.hint || '') + '</p>' +
             refHtml +
@@ -285,7 +361,7 @@
             '<div class="row-btns">' +
             '<button type="button" class="btn blue" onclick="onVoiceFor(\'step2\')">🎤 语音</button>' +
             '<button type="button" class="btn" onclick="onRequestPingPong()">🎾 再追问1拍</button>' +
-            '<button type="button" class="btn green" onclick="onSubmitStep2()">过关核销 ✓</button>' +
+            '<button type="button" class="btn green" onclick="onSubmitStep2()">过卡记录 ✓</button>' +
             '</div>') +
         '</section>';
       return;
@@ -293,14 +369,14 @@
 
     var res = state.settledResult || {};
     host.innerHTML =
-      '<section class="stage-card">' +
-      '<div class="badge-row"><span class="pill green">✓ 本轮联动验收已核销落袋</span><span class="pill blue">M1 → ' + esc(state.activeMove) + '</span></div>' +
-      '<h2 class="stage-title">' + esc(res.headline || '思考图谱 +1 槽 · 已同步记忆与星图') + '</h2>' +
+      '<section class="stage-card ' + anim + '">' +
+      '<div class="badge-row"><span class="pill green">✓ 本轮联动已记录</span><span class="pill blue">M1 → ' + esc(state.activeMove) + '</span></div>' +
+      '<h2 class="stage-title">' + esc(res.headline || '思考图谱 · 已记录') + '</h2>' +
       '<div class="ref-box"><strong>本次沉淀动作：</strong><br/>' + esc(res.takeawayRule || '') + '</div>' +
-      '<p class="stage-sub">' + esc(res.bankNote || '已记入今日验收槽与 FSRS 未来回想队列，并尝试推送电脑端 Obsidian 待审区。') + '</p>' +
+      '<p class="stage-sub">' + esc(res.bankNote || '已存本机复测。') + '</p>' +
       '<div class="row-btns">' +
-      '<button type="button" class="btn blue" onclick="onContinueAnotherMove()">继续加练 1 拍 ›</button>' +
-      '<button type="button" class="btn primary" onclick="onGoBack()">完成返回主页</button>' +
+      '<button type="button" class="btn blue" onclick="onContinueAnotherMove()">继续下一拍 ›</button>' +
+      '<button type="button" class="btn primary" onclick="onGoBack()">回主页去执行 ✓</button>' +
       '</div>' +
       '</section>';
   }
@@ -316,8 +392,15 @@
     }
   }
 
-  window.onSwitchTopMode = function (mode) {
+  window.onToggleDeckSheet = function (forceOpen) {
+    state.sheetOpen = typeof forceOpen === 'boolean' ? forceOpen : !state.sheetOpen;
+    renderHeaderControls();
+  };
+
+  window.onSwitchTopMode = function (mode, closeSheet) {
     state.topMode = mode === 'self' ? 'self' : 'spar';
+    state.transitionDir = 'next';
+    if (closeSheet) state.sheetOpen = false;
     renderStage();
     if (state.topMode === 'spar' && !state.sparringCase) {
       window.onRequestNextCase();
@@ -326,10 +409,12 @@
 
   window.onSelectDomain = function (dom) {
     state.domainFilter = dom || '全部';
+    state.sheetOpen = false;
     window.onRequestNextCase();
   };
 
   window.onRequestNextCase = function (moveOverride) {
+    state.transitionDir = 'next';
     state.sparringBeat = 1;
     state.beat1Pick = -1;
     state.beat2Pick = -1;
@@ -342,6 +427,7 @@
 
   window.onSparringCaseLoaded = function (caseObj) {
     if (!caseObj || !caseObj.id) return;
+    state.transitionDir = 'next';
     state.sparringCase = caseObj;
     state.sparringBeat = 1;
     state.beat1Pick = -1;
@@ -352,6 +438,7 @@
   };
 
   window.onPickBeat1 = function (idx) {
+    state.transitionDir = 'next';
     state.beat1Pick = idx;
     state.sparringBeat = 2;
     renderStage();
@@ -366,6 +453,7 @@
   };
 
   window.onSparringOutcomeRecorded = function (res) {
+    state.transitionDir = 'next';
     state.sparringOutcome = res || null;
     if (res && typeof res.sparringRoundsToday === 'number') {
       state.sparringRoundsToday = res.sparringRoundsToday;
@@ -434,23 +522,27 @@
   };
 
   window.onTapRailNode = function (code) {
+    state.sheetOpen = false;
     if (state.topMode === 'spar') {
       window.onRequestNextCase(code);
       return;
     }
     if (code === 'M1') {
+      state.transitionDir = 'prev';
       state.stage = 1;
       renderStage();
       return;
     }
     if (!state.step1Text || state.step1Text.length < 8) {
       showToast('先写 1 句 M1 精简汇报，再点亮 ' + code);
+      renderHeaderControls();
       return;
     }
     window.onSwitchStep2Move(code);
   };
 
   window.onBackToStep1 = function () {
+    state.transitionDir = 'prev';
     state.stage = 1;
     renderStage();
   };
@@ -462,7 +554,7 @@
     state.step1Text = cur + sep + prefix;
     if (el1) {
       el1.value = state.step1Text;
-      el1.focus();
+      if (el1.focus) el1.focus();
     }
   };
 
@@ -476,7 +568,9 @@
   };
 
   window.onStep1Accepted = function (recommendedMove, cleanText) {
+    state.transitionDir = 'next';
     state.step1Text = cleanText;
+    state.firstRecallDraft = null;
     state.activeMove = recommendedMove || 'M2';
     state.pickedChoice = '';
     state.step2Text = '';
@@ -497,6 +591,7 @@
   };
 
   window.onSwitchStep2Move = function (code) {
+    state.transitionDir = 'next';
     state.activeMove = code;
     state.pickedChoice = '';
     state.step2Text = '';
@@ -523,23 +618,28 @@
   window.onPickChoice = function (ch, btnEl) {
     state.pickedChoice = ch;
     var col = document.getElementById('selfChoiceCol');
-    if (col) {
+    if (col && col.querySelectorAll) {
       var btns = col.querySelectorAll('.choice-btn');
       var specChoices = (state.step2Spec && state.step2Spec.choices) || [];
       for (var i = 0; i < btns.length; i++) {
         var rawTxt = specChoices[i] || btns[i].textContent.replace(/^✓\s*/, '');
         var isPicked = rawTxt === ch || btns[i] === btnEl;
-        btns[i].classList.toggle('picked', isPicked);
+        if (btns[i].classList) btns[i].classList.toggle('picked', isPicked);
         btns[i].textContent = (isPicked ? '✓ ' : '') + rawTxt;
       }
     }
   };
 
   window.onToggleRevealRecall = function () {
+    // Re-masking or switching tabs must not turn a revision into a blind recall.
+    if (state.firstRecallDraft === null) {
+      var draft = document.getElementById('step2Input');
+      state.firstRecallDraft = String(draft ? draft.value : state.step2Text || '').trim();
+    }
     state.recallRevealed = !state.recallRevealed;
     var box = document.getElementById('recallRefBox');
     var btn = document.getElementById('revealBtn');
-    if (box) box.classList.toggle('masked', !state.recallRevealed);
+    if (box && box.classList) box.classList.toggle('masked', !state.recallRevealed);
     if (btn) btn.textContent = state.recallRevealed ? '重新盖住' : '👁 揭晓对照';
   };
 
@@ -555,7 +655,8 @@
         state.step2Text,
         state.pickedChoice,
         state.newStarNodeName,
-        state.step2Attempts || 0
+        state.step2Attempts || 0,
+        state.activeMove === 'M6' && state.firstRecallDraft !== null && state.firstRecallDraft !== state.step2Text
       );
     }
   };
@@ -569,7 +670,8 @@
         state.step2Text || '',
         opt,
         state.newStarNodeName || '',
-        state.step2Attempts || 0
+        state.step2Attempts || 0,
+        true
       );
     }
   };
@@ -603,6 +705,7 @@
       showToast(res.reason || '再写 1 句具体推理');
       return;
     }
+    state.transitionDir = 'next';
     state.step2Attempts = 0;
     state.scaffoldSpec = null;
     state.settledResult = res;

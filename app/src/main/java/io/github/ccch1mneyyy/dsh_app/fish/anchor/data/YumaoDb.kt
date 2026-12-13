@@ -2356,7 +2356,11 @@ class YumaoDb private constructor(context: Context) : SQLiteOpenHelper(context, 
         }
     }
 
-    private fun storeFsrsAsset(asset: FsrsCognitiveAsset, conflict: Int) {
+    /** Replay of a graph capture must not restart learning or issue a second credit. */
+    fun insertGraphCardOnce(asset: FsrsCognitiveAsset): Boolean =
+        storeFsrsAsset(asset, SQLiteDatabase.CONFLICT_IGNORE) != -1L
+
+    private fun storeFsrsAsset(asset: FsrsCognitiveAsset, conflict: Int): Long {
         val cv = ContentValues().apply {
             put("id", asset.id)
             put("kind", asset.kind.code)
@@ -2372,7 +2376,7 @@ class YumaoDb private constructor(context: Context) : SQLiteOpenHelper(context, 
             put("next_due_wall_ms", asset.nextDueWallMs)
             put("created_at_ms", asset.createdAtWallMs)
         }
-        writableDatabase.insertWithOnConflict("fsrs_cognitive_assets", null, cv, conflict)
+        return writableDatabase.insertWithOnConflict("fsrs_cognitive_assets", null, cv, conflict)
     }
 
     fun listAllFsrsAssets(limit: Int = 60): List<FsrsCognitiveAsset> {

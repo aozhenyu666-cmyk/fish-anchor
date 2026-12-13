@@ -44,6 +44,7 @@ data class GraphStep2Verdict(
     val reason: String,
     val takeawayRule: String,
     val defectCode: String = "",
+    val creditEligible: Boolean = false,
     val scaffoldDowngraded: Boolean = false,
     val scaffoldPrompt: String = "",
     val scaffoldOptions: List<String> = emptyList(),
@@ -209,7 +210,7 @@ object ThinkingGraphFlowEngine {
                     hint = "点选 1 个星图节点（也可现场新建节点名），再用 1 句话定死下次触发动作。",
                     choices = nodes,
                     referenceCardTitle = "当前关联主线",
-                    referenceCardBody = "主线：$track · 将本次精简直接写入长期星图进度 +1",
+                    referenceCardBody = "主线：$track · 写清连线理由与下次动作",
                 )
             }
             else -> {
@@ -277,8 +278,39 @@ object ThinkingGraphFlowEngine {
         )
         else -> "已连卡 2 次，自动降档给台阶：如实点选闭卷回想结果即可过关：" to listOf(
             "台阶:能合书写出核心公式/因果，但边界细节略生疏",
-            "台阶:已揭晓对照看清断片位置，记入明早 FSRS 首题重测",
+            "台阶:已揭晓对照看清断片位置，记入 FSRS 稍后重测",
         )
+    }
+
+    fun allowsStandaloneCredit(
+        verdict: GraphStep2Verdict, summary: String, pendingProof: Boolean, tainted: Boolean,
+    ): Boolean = verdict.accepted && verdict.creditEligible && !pendingProof && !tainted &&
+        validateStep1Distill(summary).accepted
+
+    fun capture(move: String, summary: String, rule: String): Map<String, String> = mapOf(
+        "raw_text" to "【六思考图谱练习 M1→$move】M1: $summary ｜ $move: $rule",
+        "source_app" to "yumao_thinking_graph",
+        "topic" to "M1->$move",
+        "image_summary" to "",
+    )
+
+    /** Match server._distill_capture's sorted, UTF-8 JSON including separator spaces. */
+    fun captureId(fields: Map<String, String>): String {
+        val canonical = fields.toSortedMap().entries.joinToString(", ", "{", "}") { (key, value) ->
+            "${AnchorJson.encode(key)}: ${AnchorJson.encode(value)}"
+        }
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(canonical.toByteArray(Charsets.UTF_8))
+        return "capture_" + digest.joinToString("") { (it.toInt() and 255).toString(16).padStart(2, '0') }
+    }
+
+    // Give a task for a new example, never the old conclusion as a recall cue.
+    fun transferPrompt(moveCode: String): String = when (moveCode) {
+        "M2" -> "换一道同类题，遮住结果。先押一个方向，再说什么变化会让你改判。"
+        "M3" -> "找一个看似相同的例子。指出两者共用的条件，再指出一处不能照搬的地方。"
+        "M4" -> "换一条没核实的说法。你先问哪一个问题？两种回答会让你怎么选？"
+        "M5" -> "拿今天另一件事试用旧规则。说出它归哪一类，以及一个不适用的例子。"
+        "M6" -> "合上答案，从头推一遍。再对照原文，只补上第一处漏掉的条件。"
+        else -> "遮住原文，用一句话说清结论，再回去找一句支持它的原话。"
     }
 
     fun validateStep2Response(
@@ -286,6 +318,7 @@ object ThinkingGraphFlowEngine {
         userText: String,
         selectedOption: String = "",
         attemptCount: Int = 0,
+        recallAssisted: Boolean = false,
     ): GraphStep2Verdict {
         val norm = moveCode.trim().uppercase()
         val clean = userText.replace(Regex("\\s+"), " ").trim()
@@ -318,7 +351,7 @@ object ThinkingGraphFlowEngine {
         }
 
         if (rejectCodeAndMsg != null) {
-            if (attemptCount >= 2) {
+            if (attemptCount >= 1) { // JS passes failures before this answer.
                 val (sPrompt, sOpts) = buildTwoStrikeScaffold(norm)
                 return GraphStep2Verdict(
                     accepted = false,
@@ -343,6 +376,8 @@ object ThinkingGraphFlowEngine {
         return GraphStep2Verdict(
             accepted = true,
             reason = "✓ ${meta.label}过关！已记入今日思考图谱与 FSRS 间隔复测。",
+            creditEligible = !recallAssisted && attemptCount in 0..1 &&
+                norm in setOf("M2", "M3", "M4", "M5", "M6"),
             takeawayRule = rule,
         )
     }
