@@ -512,8 +512,17 @@ object YumaoPrefs {
 
     // Live AI popup queue (authored by Gemini share or PC Bridge)
     fun queuedAiPushes(context: Context): List<QueuedAiPush> {
-        val decoded = GeminiBridgeParser.decodeQueuedPushes(prefs(context).getString("queued_ai_pushes_json", null))
-        return GeminiBridgeParser.filterActiveQueuedPushes(decoded, System.currentTimeMillis())
+        val raw = prefs(context).getString("queued_ai_pushes_json", null)
+        val decoded = GeminiBridgeParser.decodeQueuedPushes(raw)
+        val filtered = GeminiBridgeParser.filterActiveQueuedPushes(decoded, System.currentTimeMillis())
+        if (decoded.size != filtered.size) {
+            prefs(context).edit().putString("queued_ai_pushes_json", GeminiBridgeParser.encodeQueuedPushes(filtered)).apply()
+        }
+        return filtered
+    }
+
+    fun clearQueuedAiPushes(context: Context) {
+        prefs(context).edit().remove("queued_ai_pushes_json").apply()
     }
 
     fun enqueueAiPushes(context: Context, items: List<QueuedAiPush>): Int {

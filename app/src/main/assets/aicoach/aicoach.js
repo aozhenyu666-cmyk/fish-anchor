@@ -283,12 +283,47 @@
     if (bridge() && bridge().saveFallbackModel) bridge().saveFallbackModel(mName);
   };
 
+  var apiTabMode = 'direct'; // 'direct' | 'pc_relay'
+
+  window.switchApiModeTab = function (tab) {
+    apiTabMode = tab === 'pc_relay' ? 'pc_relay' : 'direct';
+    var tDirect = document.getElementById('tabDirectBtn');
+    var tPc = document.getElementById('tabPcBtn');
+    var pDirect = document.getElementById('panelDirectApi');
+    var pPc = document.getElementById('panelPcRelay');
+    if (tDirect) tDirect.classList.toggle('active', apiTabMode === 'direct');
+    if (tPc) tPc.classList.toggle('active', apiTabMode === 'pc_relay');
+    if (pDirect) pDirect.style.display = apiTabMode === 'direct' ? 'block' : 'none';
+    if (pPc) pPc.style.display = apiTabMode === 'pc_relay' ? 'block' : 'none';
+    if (apiTabMode === 'direct') {
+      var b = document.getElementById('apiBaseIn');
+      if (b && (!b.value || b.value.indexOf('/api/ai') >= 0)) {
+        b.value = 'https://api.deepseek.com/v1';
+        var m = document.getElementById('apiModelIn');
+        if (m && (!m.value || m.value === 'gemini-3-flash')) m.value = 'deepseek-chat';
+      }
+    } else {
+      var b2 = document.getElementById('apiBaseIn');
+      if (b2 && state.pcHost) {
+        b2.value = state.isPcRelay && state.baseUrl ? state.baseUrl : ('https://' + state.pcHost + '/api/ai');
+      }
+    }
+  };
+
+  window.savePcGatewayKeyNow = function () {
+    var k = (document.getElementById('pcGwKeyIn') && document.getElementById('pcGwKeyIn').value || '').trim();
+    if (bridge() && bridge().savePcAgent2ApiGatewayKey) {
+      bridge().savePcAgent2ApiGatewayKey(k);
+    }
+  };
+
   window.openApiDrawer = function () {
     var titleEl = document.getElementById('sheetTitle');
     var bodyEl = document.getElementById('sheetBody');
     var bd = document.getElementById('sheetBackdrop');
     if (!bd || !bodyEl) return;
     if (titleEl) titleEl.textContent = '语锚 AI 模型与反代配置';
+    apiTabMode = state.isPcRelay ? 'pc_relay' : 'direct';
 
     var presetsHtml = (state.presets || []).map(function (p, i) {
       return '<button type="button" class="q-chip" onclick="applyPreset(' + i + ')">' + esc(p.name) + '</button>';
@@ -296,12 +331,26 @@
 
     bodyEl.innerHTML =
       '<p style="font-size:12px;color:#525E72;margin-top:0;">探活状态：<strong>' + esc(state.probeNote || '未测试') + '</strong></p>' +
-      '<button type="button" class="btn-block blue" style="margin-bottom:10px;" onclick="applyPcAgent2ApiRelayNow()">⚡ 一键接入电脑 Agent2API (:3065) 熔断网关</button>' +
+      '<div class="api-mode-tabs">' +
+      '<button type="button" id="tabDirectBtn" class="api-mode-tab ' + (apiTabMode === 'direct' ? 'active' : '') + '" onclick="switchApiModeTab(\'direct\')">直连第三方 API</button>' +
+      '<button type="button" id="tabPcBtn" class="api-mode-tab ' + (apiTabMode === 'pc_relay' ? 'active' : '') + '" onclick="switchApiModeTab(\'pc_relay\')">电脑 Agent2API 中枢</button>' +
+      '</div>' +
+      '<div id="panelPcRelay" style="display:' + (apiTabMode === 'pc_relay' ? 'block' : 'none') + ';margin-bottom:10px;padding:10px;border:1px solid #C7D7FE;background:#F4F7FF;border-radius:12px;">' +
+      '<div style="font-size:12px;color:#1E3A8A;line-height:1.5;margin-bottom:8px;">如报 <code>HTTP 401 model_api_key_required</code>，请在电脑 Agent2API「网关 Key」页新建一把 Key 粘到下方，点一次即可写入电脑并打通：</div>' +
+      '<label class="field-label" style="margin-top:2px;">电脑 Agent2API 网关 Key</label>' +
+      '<input id="pcGwKeyIn" type="password" class="field-input" placeholder="粘贴电脑 Agent2API 生成的网关 Key" />' +
+      '<div style="display:flex;gap:6px;margin-top:8px;">' +
+      '<button type="button" class="btn-block blue" style="flex:1;margin:0;" onclick="savePcGatewayKeyNow()">写入网关 Key 并测活</button>' +
+      '<button type="button" class="q-chip" style="padding:10px 12px;" onclick="applyPcAgent2ApiRelayNow()">直接连 :3065</button>' +
+      '</div>' +
+      '</div>' +
+      '<div id="panelDirectApi" style="display:' + (apiTabMode === 'direct' ? 'block' : 'none') + ';">' +
       '<div class="preset-strip">' + presetsHtml + '</div>' +
-      '<label class="field-label">Base URL（支持裸反代域名，自动补 /v1）</label>' +
-      '<input id="apiBaseIn" class="field-input" value="' + esc(state.baseUrl || '') + '" placeholder="例如 https://api.xxx.com 或 .../v1" />' +
-      '<label class="field-label">API Key (' + (state.configured ? ('已存 ' + esc(state.keyMask || '****')) : '未配置') + ')</label>' +
-      '<input id="apiKeyIn" type="password" class="field-input" placeholder="粘贴 sk-... (留空保留当前 Key)" />' +
+      '<label class="field-label">Base URL（点上方预设会自动填入，避免误连电脑中枢）</label>' +
+      '<input id="apiBaseIn" class="field-input" value="' + esc(state.isPcRelay ? 'https://api.deepseek.com/v1' : (state.baseUrl || '')) + '" placeholder="例如 https://api.deepseek.com/v1" />' +
+      '<label class="field-label">API Key (' + (!state.isPcRelay && state.configured ? ('已存 ' + esc(state.keyMask || '****')) : '未填或填新 Key') + ')</label>' +
+      '<input id="apiKeyIn" type="password" class="field-input" placeholder="粘贴服务商 sk-...（切换直连时请填对应 Key）" />' +
+      '</div>' +
       '<label class="field-label">主模型名称</label>' +
       '<input id="apiModelIn" class="field-input" value="' + esc(state.model || 'deepseek-chat') + '" />' +
       '<label class="field-label">备用模型（主模型崩溃/超时自动切换）</label>' +

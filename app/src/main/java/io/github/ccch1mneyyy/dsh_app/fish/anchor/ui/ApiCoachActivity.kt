@@ -147,11 +147,17 @@ class ApiCoachActivity : Activity() {
                 }
                 val key = YumaoPrefs.apiKey(app)
                 val vKey = YumaoPrefs.apiVisionApiKey(app)
+                val baseUrlNow = YumaoPrefs.apiBaseUrl(app)
+                val tsCfg = YumaoPrefs.tailscaleBridgeConfig(app)
+                val pcHostNow = TailscaleBridgeProtocol.normalizeHost(tsCfg.host)
                 val freshImg = ScreenshotHandoffHelper.queryLatestFreshImage(app) != null
                 val payload = linkedMapOf<String, Any?>(
                     "configured" to key.isNotBlank(),
                     "keyMask" to TelemetryBlackboxEngine.maskToken(key),
-                    "baseUrl" to YumaoPrefs.apiBaseUrl(app),
+                    "baseUrl" to baseUrlNow,
+                    "isPcRelay" to ApiProviderPresets.isPcRelayBaseUrl(baseUrlNow, pcHostNow),
+                    "pcHost" to pcHostNow,
+                    "pcBridgeReady" to (pcHostNow.isNotEmpty() && tsCfg.authToken.isNotBlank()),
                     "model" to YumaoPrefs.apiModel(app),
                     "fallbackModel" to YumaoPrefs.apiFallbackModel(app),
                     "visionBaseUrl" to YumaoPrefs.apiVisionBaseUrl(app),
@@ -262,13 +268,79 @@ class ApiCoachActivity : Activity() {
         @JavascriptInterface
         fun saveAndTestApi(baseUrl: String, apiKey: String, model: String) {
             val app = applicationContext ?: this@ApiCoachActivity
-            val effectiveKey = apiKey.trim().ifBlank { YumaoPrefs.apiKey(app) }
+            val cfg = YumaoPrefs.tailscaleBridgeConfig(app)
+            val pcHost = TailscaleBridgeProtocol.normalizeHost(cfg.host)
+            val isRelay = ApiProviderPresets.isPcRelayBaseUrl(baseUrl, pcHost)
+            val trimmedInputKey = apiKey.trim()
+            if (isRelay && trimmedInputKey.isNotEmpty() && cfg.authToken.trim().isNotEmpty() && trimmedInputKey != cfg.authToken.trim()) {
+                main.post {
+                    Toast.makeText(
+                        this@ApiCoachActivity,
+                        "⚠️ Base URL 仍指向电脑中枢！若要使用外部 Key，请先切到「直连第三方 API」并点选服务商；若配电脑网关 Key，请到「电脑中枢」选项卡。",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                }
+                return
+            }
+            val effectiveKey = when {
+                trimmedInputKey.isNotEmpty() -> trimmedInputKey
+                isRelay && cfg.authToken.trim().isNotEmpty() -> cfg.authToken.trim()
+                else -> YumaoPrefs.apiKey(app)
+            }
             YumaoPrefs.saveApiConfig(app, baseUrl, effectiveKey, model)
             pushStateAsync()
             YumaoApiAgent.testApiConnectionAsync(app) { _, _, detail ->
                 main.post {
                     Toast.makeText(this@ApiCoachActivity, detail, Toast.LENGTH_LONG).show()
                     pushStateAsync()
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun savePcAgent2ApiGatewayKey(gatewayKey: String) {
+            val app = applicationContext ?: this@ApiCoachActivity
+            val cleanGwKey = gatewayKey.trim()
+            if (cleanGwKey.isEmpty()) {
+                main.post { Toast.makeText(this@ApiCoachActivity, "请先粘贴电脑 Agent2API「网关 Key」页生成的密钥", Toast.LENGTH_SHORT).show() }
+                return
+            }
+            val cfg = YumaoPrefs.tailscaleBridgeConfig(app)
+            val host = TailscaleBridgeProtocol.normalizeHost(cfg.host)
+            val tok = cfg.authToken.trim()
+            if (host.isEmpty() || tok.isEmpty()) {
+                main.post { Toast.makeText(this@ApiCoachActivity, "请先在首页「配中枢」完成电脑配对", Toast.LENGTH_LONG).show() }
+                return
+            }
+            bgExec.execute {
+                val base = if (cfg.obsidianBridgePort == 443 || host.endsWith(".ts.net", ignoreCase = true)) {
+                    "https://$host"
+                } else {
+                    "http://$host:${cfg.obsidianBridgePort.coerceIn(1, 65535)}"
+                }
+                val res = runCatching {
+                    val conn = (java.net.URL("$base/api/ai/config").openConnection() as java.net.HttpURLConnection).apply {
+                        requestMethod = "POST"
+                        connectTimeout = 8_000
+                        readTimeout = 10_000
+                        doOutput = true
+                        setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                        setRequestProperty("X-Yumao-Token", tok)
+                    }
+                    val body = AnchorJson.encode(mapOf("agent2api_api_key" to cleanGwKey, "primary_mode" to "agent2api"))
+                    conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+                    val code = conn.responseCode
+                    val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                    val txt = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                    code to txt
+                }.getOrElse { t -> 0 to (t.message ?: "network error") }
+                main.post {
+                    if (res.first in 200..299) {
+                        Toast.makeText(this@ApiCoachActivity, "✓ 已写入电脑 Agent2API 网关 Key，正切换测活…", Toast.LENGTH_SHORT).show()
+                        applyPcAgent2ApiRelayPreset()
+                    } else {
+                        Toast.makeText(this@ApiCoachActivity, "写入电脑网关 Key 失败 (${res.first})：${res.second.take(100)}", Toast.LENGTH_LONG).show()
+                    }
                 }
             }
         }

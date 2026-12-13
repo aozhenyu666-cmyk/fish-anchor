@@ -973,13 +973,18 @@ class VerificationSubmitActivity : Activity() {
         })
         stage2Box.addView(stage2Et, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) })
         val s2StarterRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        listOf("因为条件变化，导致", "如果反推前提，", "错因卡在没看清").forEachIndexed { idx, starter ->
+        listOf(
+            "＋因条件变化" to "因为条件变化，导致",
+            "＋反推前提" to "如果反推前提，",
+            "＋错因卡点" to "错因卡在没看清",
+        ).forEachIndexed { idx, (label, starter) ->
             s2StarterRow.addView(
-                ClaudeTheme.makeGhostChip(this, false, starter.take(6)) {
+                ClaudeTheme.makeGhostChip(this, false, label) {
                     val cur = stage2Et.text.toString()
                     stage2Et.setText(if (cur.isBlank()) starter else "$cur $starter")
                     stage2Et.setSelection(stage2Et.text.length)
                     backpressureStartWallMs = System.currentTimeMillis()
+                    Toast.makeText(this, "已填入引导词「$label」，请继续写原因", Toast.LENGTH_SHORT).show()
                 },
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                     if (idx < 2) marginEnd = dp(4)
@@ -992,24 +997,64 @@ class VerificationSubmitActivity : Activity() {
                 bottomMargin = dp(6)
             },
         )
-        val s2BtnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        s2BtnRow.addView(
+        val stage2DemoBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(10).toFloat()
+                setColor(Color.parseColor("#F4F7FF"))
+                setStroke(dp(1), Color.parseColor("#C7D7FE"))
+            }
+            addView(
+                ClaudeTheme.makeBodyText(
+                    this@VerificationSubmitActivity,
+                    false,
+                    "合格 3 要素：主体不串行 + 写清因果（因为谁 > 谁 / 前提变了啥）+ 给出范围或下一步动作。\n示范：「分子是异地业务量(23.2%)，分母是全国业务量(21.5%，不是收入)。因为 a>b，比重同比上升且小于 1.7 个百分点。」",
+                    12f,
+                ),
+            )
+        }
+        val s2HelperRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        s2HelperRow.addView(
             ClaudeTheme.makeGhostChip(this, false, "🎤 语音回答") {
                 launchSpeechDictation(forStage2 = true)
             },
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(4) },
         )
-        s2BtnRow.addView(
+        s2HelperRow.addView(
             ClaudeTheme.makeGhostChip(this, false, "⚡ 本机秒审") {
                 submitStage2LocalInstant()
             },
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(4) },
+        )
+        s2HelperRow.addView(
+            ClaudeTheme.makeGhostChip(this, false, "💡 看 1 句示范") {
+                stage2DemoBox.visibility = if (stage2DemoBox.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        stage2Box.addView(
+            s2HelperRow,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(6)
+            },
+        )
+        stage2Box.addView(
+            stage2DemoBox,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(6)
+            },
         )
         stage2SubmitBtn = ClaudeTheme.makeTerracottaButton(this, "提交 Stage 2 反考证明").apply {
             setOnClickListener { submitStage2Probe() }
         }
-        s2BtnRow.addView(stage2SubmitBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        stage2Box.addView(s2BtnRow)
+        stage2Box.addView(
+            stage2SubmitBtn,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(4)
+            },
+        )
 
         // Inline Scaffold Recovery Panel (0 bank, teaches missing step then requires fresh variant pass)
         scaffoldBox = LinearLayout(this).apply {
@@ -1728,7 +1773,12 @@ class VerificationSubmitActivity : Activity() {
         if (verdict.retryCount > 0) rubricRetries = verdict.retryCount
         if (verdict.needsEvidence || (verdict.retryCount == 1 && verdict.defectCodes.isNotEmpty())) {
             backpressureStartWallMs = now
-            feedbackTv.text = verdict.feedback
+            val msgOut = if (verdict.feedback.contains("无法核实") || verdict.feedback.contains("不可用") || verdict.feedback.contains("超时")) {
+                "${verdict.feedback}\n💡 提示：电脑端语义裁判未配置密钥或暂不可达，已完整保留你的原答不扣分；可直接点「⚡ 本机秒审」或上方「连刷 6 题快通」。"
+            } else {
+                verdict.feedback
+            }
+            feedbackTv.text = msgOut
             feedbackTv.visibility = View.VISIBLE
             return
         }

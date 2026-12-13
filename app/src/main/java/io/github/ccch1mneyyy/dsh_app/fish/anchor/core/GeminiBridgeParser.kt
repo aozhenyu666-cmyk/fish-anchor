@@ -569,11 +569,24 @@ object GeminiBridgeParser {
         }
     }
 
+    const val MAX_QUEUED_PUSH_AGE_MS = 24 * 3600_000L
+
+    fun isQueuedPushFresh(
+        push: QueuedAiPush,
+        nowWallMs: Long = System.currentTimeMillis(),
+    ): Boolean {
+        if (push.title.isBlank() && push.body.isBlank()) return false
+        if (push.expiresWallMs <= nowWallMs) return false
+        if (push.createdWallMs > 0L && (nowWallMs - push.createdWallMs) > MAX_QUEUED_PUSH_AGE_MS) return false
+        if (push.body.contains("今日(12-11)")) return false
+        return true
+    }
+
     fun filterActiveQueuedPushes(
         list: List<QueuedAiPush>,
         nowWallMs: Long = System.currentTimeMillis(),
     ): List<QueuedAiPush> = list
-        .filter { it.expiresWallMs > nowWallMs && (it.title.isNotBlank() || it.body.isNotBlank()) }
+        .filter { isQueuedPushFresh(it, nowWallMs) }
         .take(MAX_QUEUED_PUSHES)
 
     fun encodeQueuedPushes(list: List<QueuedAiPush>): String {

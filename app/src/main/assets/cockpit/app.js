@@ -1,6 +1,7 @@
 (function () {
   var currentTab = "now";
   var activeSubpage = ""; // "" | "lego" | "horizon" | "horizon_year" | "horizon_month" | "horizon_week" | "horizon_day" | "departments" | "dispatcher" | "history"
+  var homeMode = "exec"; // "exec" | "plan" | "verify"
   var deckIndex = 0;
   var horizonView = "week";
   var historyRange = "today";
@@ -393,42 +394,140 @@
       html.push('<div class="compiler-pulse"><div class="compiler-pulse-bar"></div></div>');
     }
 
-    // V26.3.0 Single-Action Total Scheduler Card (non-intrusive top card above original Warm Linen cockpit)
     var psV263 = s.personalStateV263 || {};
     var psState = psV263.state8 || {};
     var psRec = psV263.recommendation || {};
-    if (psRec.headline) {
-      var recAct = psRec.primaryActionCode === "nightWindDown" ? "openLockTomorrowModal" : (psRec.primaryActionCode || "openQuizSprintVerify");
-      html.push('<section class="porcelain-card v263-scheduler-card">');
-      html.push('<div class="row-between"><span class="pill pill-sapphire">总调度 · 此刻主建议</span><span class="pill pill-neutral">' + esc((psRec.matchedMoveCode || "M1") + " " + (psRec.matchedMoveLabel || "精简") + " × " + (psRec.matchedSkillCode || "S4")) + " · 约 " + (psRec.suggestedMinutes || 10) + "m</span></div>");
-      html.push('<div class="hero-title" style="font-size:17px;margin-top:8px;">' + esc(psRec.headline) + "</div>");
-      if (psRec.reasonLine) {
-        html.push('<p class="hero-sub" style="margin-top:4px;">' + esc(psRec.reasonLine) + "</p>");
-      }
+    var openSlices = (s.todaySlices || []).filter(function (sl) { return sl.status === "open"; });
+    var nextSliceTitle = openSlices.length > 0 ? openSlices[0].title : "";
+    var vg = s.vaultGate || {};
+    var vDone = vg.verifiedSlotsToday || 0;
+    var vTarget = vg.dailyTargetSlots || s.dailyTargetSlots || 16;
+    var evo = s.evolutionSnapshot || {};
+    var ncNow = s.nightCurfew || {};
+    var pb = s.pcBridge || {};
+    var eb = s.eveningBreak || {};
+    var hwModel = s.horizonWeekModel || {};
+    var recAct = psRec.primaryActionCode === "nightWindDown" ? "openLockTomorrowModal" : (psRec.primaryActionCode || "openQuizSprintVerify");
+
+    // 1. Unified Hero Mode Card (replaces static < 3/3 > carousel + duplicate scheduler banner)
+    var statusPillClass = s.liveOnline ? "pill-sage" : "pill-vermilion";
+    var statusText = s.liveOnline
+      ? "Gemini Live 伴航在线"
+      : s.strictLiveGuard
+        ? "Live 离线 · " + s.liveGraceSec + "s 门禁待命"
+        : "Live 伴航待机";
+    var waveActive = s.liveOnline ? "live" : "";
+    var bigTimer = s.focusRemainingSec > 0 ? fmtSec(s.focusRemainingSec) : (s.liveTimerText || fmtSec((s.liveTotalMin || 0) * 60));
+    var timerCaption = s.focusRemainingSec > 0
+      ? "切片倒计时「" + esc(s.activeSliceTitle || s.anchor12) + "」"
+      : nextSliceTitle
+        ? "下一积木：" + esc(nextSliceTitle)
+        : "累计伴航 " + (s.liveTotalMin || 0) + "m · 点底栏「圣殿」起手";
+
+    html.push('<section class="porcelain-card v263-scheduler-card">');
+    html.push('<div class="row-between">');
+    html.push('<span class="pill ' + statusPillClass + '"><span class="dot"></span>' + esc(statusText) + "</span>");
+    html.push('<div class="row-center"><span class="pill pill-neutral">' + esc((psRec.matchedMoveCode || "M1") + " " + (psRec.matchedMoveLabel || "精简") + " × " + (psRec.matchedSkillCode || "S4")) + "</span>" + renderHeroRingBadge(s) + "</div>");
+    html.push("</div>");
+
+    html.push('<div class="v264-mode-seg">');
+    [["exec", "专注执行"], ["plan", "谋划思考"], ["verify", "收尾验收"]].forEach(function (pair) {
+      html.push('<button type="button" class="v264-mode-tab ' + (homeMode === pair[0] ? "active" : "") + '" data-act="setHomeMode" data-val="' + pair[0] + '">' + pair[1] + "</button>");
+    });
+    html.push("</div>");
+
+    if (homeMode === "exec") {
+      html.push('<div class="v264-mode-panel">');
+      html.push('<h1 class="hero-title" data-act="editAnchor">' + esc(psRec.headline || s.anchor12) + "</h1>");
+      html.push('<p class="hero-sub">停点：' + esc(psState.breakpoint10s || s.anchor12) + ' · <a href="#" data-act="editTrackBreakpointModal" style="color:#254EDB;font-weight:700;text-decoration:none;">改停点</a></p>');
       if (psRec.verifyExpectation) {
-        html.push('<p class="hero-sub" style="margin-top:2px;color:#166534;font-weight:600;">验收标准：' + esc(psRec.verifyExpectation) + "</p>");
+        html.push('<p class="hero-sub" style="margin-top:2px;color:#166534;font-weight:600;">验收口径：' + esc(psRec.verifyExpectation) + "</p>");
+      }
+      html.push('<div class="well-box">');
+      html.push('<div class="wave-bars ' + waveActive + '"><span></span><span></span><span></span><span></span><span></span></div>');
+      html.push('<div class="well-text">');
+      html.push('<div class="well-title">' + esc(s.liveOnline ? "硬件雷达在线 · 防杀保活" : "当前靶子 · " + s.anchor12) + "</div>");
+      html.push('<div class="well-sub">' + esc(s.liveYieldReason || (psState.activeTrack + " · 精力 " + (psState.energyScore || 3) + "/5")) + "</div>");
+      html.push("</div>");
+      html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="toggleStrictLive">' + (s.strictLiveGuard ? "铁律开" : "铁律关") + "</button>");
+      html.push("</div>");
+      html.push('<div class="ticket-perforation"><span class="ticket-notch-l"></span><span class="ticket-notch-r"></span></div>');
+      html.push('<div class="timer-row">');
+      html.push("<div>");
+      html.push('<div id="hero-big-timer" class="big-timer">' + esc(bigTimer) + "</div>");
+      html.push('<div class="timer-caption">' + timerCaption + "</div>");
+      html.push("</div>");
+      html.push('<div class="btn-row">');
+      html.push('<button type="button" class="btn btn-porcelain" data-act="' + esc(recAct) + '">立即推进</button>');
+      html.push('<button type="button" class="btn btn-obsidian" data-act="launchLive">开启随行</button>');
+      html.push("</div>");
+      html.push("</div>");
+      html.push(renderChronoCaliperHtml(s));
+      html.push("</div>");
+    } else if (homeMode === "plan") {
+      html.push('<div class="v264-mode-panel">');
+      html.push('<div class="v263-state-grid" style="margin-top:2px;">');
+      [
+        ["长期主线", psState.activeTrack || "考编 / 求职"],
+        ["阶段目标", psState.stageGoal || hwModel.focusOneThing || "稳步推进"],
+        ["本周焦点", hwModel.focusOneThing || "设定本周唯一头等大事"],
+        ["10s 停点", psState.breakpoint10s || s.anchor12]
+      ].forEach(function (row) {
+        html.push('<div class="v263-state-item"><small>' + esc(row[0]) + "</small><span>" + esc(row[1]) + "</span></div>");
+      });
+      html.push("</div>");
+      if (openSlices.length > 0) {
+        html.push('<div class="list-col" style="margin-top:8px;">');
+        openSlices.slice(0, 3).forEach(function (sl) {
+          html.push('<div class="list-item"><div class="list-item-main"><div class="list-item-title">' + esc(sl.title) + '</div><div class="list-item-sub">' + sl.durationMin + 'm 切片</div></div><button type="button" class="btn btn-obsidian btn-sm" data-act="startSliceId" data-id="' + esc(sl.id) + '">开跑</button></div>');
+        });
+        html.push("</div>");
+      } else {
+        html.push('<p class="hero-sub" style="margin-top:8px;">今日待跑切片为空，可在下方「信息收集部」或「积木排班」直接加 1 块 10m 动作。</p>');
       }
       html.push('<div class="chip-group" style="margin-top:10px;">');
-      html.push('<button type="button" class="btn btn-obsidian btn-sm" data-act="' + esc(recAct) + '">' + esc(psRec.primaryActionLabel || "立即开始") + "</button>");
-      html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="openThinkingGymDirect">' + esc((psRec.matchedMoveCode || "M1") + "×" + (psRec.matchedSkillCode || "S4") + " 思维训练") + "</button>");
+      html.push('<button type="button" class="btn btn-obsidian btn-sm" data-act="openThinkingGymDirect">六骰子乒乓教练</button>');
+      html.push('<button type="button" class="btn btn-sapphire btn-sm" data-act="goHorizon">四层规划全景</button>');
+      html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="goLego">积木排班 (' + openSlices.length + ")</button>");
+      html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="editTrackBreakpointModal">改停点</button>');
       html.push("</div>");
-      html.push('<details class="v263-state-details"><summary>查看 8 项个人状态与 4 层规划</summary>');
-      html.push('<div class="v263-state-grid">');
-      [
-        ["主线", psState.activeTrack],
-        ["阶段目标", psState.stageGoal],
-        ["当前任务", psState.currentTask],
-        ["10s断点", psState.breakpoint10s],
-        ["精力 / 模式", (psState.energyScore || 3) + "/5 · " + (psState.currentMode || "独立学习")],
-        ["薄弱与复测", (psState.recentWeakness || "待定") + " · " + (psState.nextRecall || "待安排")]
-      ].forEach(function (row) {
-        html.push('<div class="v263-state-item"><small>' + esc(row[0]) + "</small><span>" + esc(row[1] || "—") + "</span></div>");
-      });
-      html.push("</div></details>");
-      html.push("</section>");
+      html.push("</div>");
+    } else {
+      var slotsPerPass = vg.slotsPerPass || s.slotsPerPass || 3;
+      var remToPass = Math.max(0, slotsPerPass - (vDone % slotsPerPass));
+      html.push('<div class="v264-mode-panel">');
+      html.push('<div class="v264-stat-strip">');
+      html.push('<div class="v264-stat-cell"><small>今日验收槽</small><strong>' + vDone + " / " + vTarget + " 槽</strong></div>");
+      html.push('<div class="v264-stat-cell"><small>下张放风券</small><strong>还差 ' + remToPass + " 槽</strong></div>");
+      html.push('<div class="v264-stat-cell"><small>薄弱与复测</small><strong>' + esc(psState.nextRecall || "待安排") + "</strong></div>");
+      html.push("</div>");
+      html.push('<p class="hero-sub" style="margin-top:8px;">' + esc(psState.recentWeakness || "S1 基准率与反事实") + " · 独立率 " + (evo.independentPassRatePct || 0) + "% · 规则沉淀 " + (evo.ifThenRuleCount || 0) + " 条</p>");
+      html.push('<div class="chip-group" style="margin-top:10px;">');
+      html.push('<button type="button" class="btn btn-obsidian btn-sm" data-act="openQuizSprintVerify">⚡ 连刷 6 题快通</button>');
+      html.push('<button type="button" class="btn btn-sapphire btn-sm" data-act="openVerify">Stage 2 硬验收台</button>');
+      html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="openLockTomorrowModal">锁明早第 1 步</button>');
+      html.push("</div>");
+      html.push("</div>");
     }
+    html.push("</section>");
 
-    // 0. V17/V18 Spring-Unfold Compiled Harvest Card
+    // 2. Home 信息收集部 · 10 秒快捕箱 (moved right onto Home as requested)
+    var prevInboxEl = document.getElementById("homeInboxInput");
+    var prevInboxDraft = prevInboxEl ? String(prevInboxEl.value || "") : "";
+    html.push('<section class="porcelain-card v264-inbox-card" style="padding:12px 14px;">');
+    html.push('<div class="row-between"><span class="tile-title" style="font-size:13.5px;">信息收集部 · 10 秒快捕</span><span class="pill pill-neutral">念头不丢失</span></div>');
+    html.push('<div class="v264-inbox-row">');
+    html.push('<input id="homeInboxInput" class="field-input" style="margin:0;flex:1;" value="' + esc(prevInboxDraft) + '" placeholder="记下 1 句灵感、错因或待办..." />');
+    html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="homeInboxVoice">🎤 语音</button>');
+    html.push("</div>");
+    html.push('<div class="chip-group" style="margin-top:8px;">');
+    html.push('<button type="button" class="btn btn-obsidian btn-sm" data-act="homeInboxCapture" data-val="slice">+ 今日切片</button>');
+    html.push('<button type="button" class="btn btn-sapphire btn-sm" data-act="homeInboxCapture" data-val="thought">+ 稍后思考</button>');
+    html.push('<button type="button" class="btn btn-sage btn-sm" data-act="homeInboxCapture" data-val="obsidian">存 Obsidian 待审</button>');
+    html.push("</div>");
+    html.push("</section>");
+
+    // 3. Conditional Compilation / Harvest / Overdue Alerts (shown ONLY when active)
     if (s.compiledHarvest) {
       var ch = s.compiledHarvest;
       html.push('<section class="porcelain-card spring-unfold" style="border:1px solid rgba(47,90,246,0.32);">');
@@ -447,7 +546,6 @@
       html.push("</section>");
     }
 
-    // 1. Gemini Harvest Preview Card
     if (s.harvest && s.harvest.hasContent) {
       html.push('<section class="porcelain-card harvest-card">');
       html.push('<div class="row-between">');
@@ -468,219 +566,55 @@
       html.push("</section>");
     }
 
-    // 2. Hero Ticket Card (v9 Clean Proportions + Real 90s / 8s Kinetic Ring)
-    var deckTotal = 3;
-    var idx = ((deckIndex % deckTotal) + deckTotal) % deckTotal;
-    var openSlices = (s.todaySlices || []).filter(function (sl) { return sl.status === "open"; });
-    var nextSliceTitle = openSlices.length > 0 ? openSlices[0].title : "";
-
-    var statusPillClass = s.liveOnline ? "pill-sage" : "pill-vermilion";
-    var statusText = s.liveOnline
-      ? "Gemini Live 持续伴航维持中"
-      : s.strictLiveGuard
-        ? "Live 已离线 · " + s.liveGraceSec + "s 强弹门禁待命"
-        : "Live 伴航待机中";
-
-    var heroTitle = s.anchor12;
-    var heroSub = s.dayPhaseLabel + " · 今日目标 " + (s.dailyTargetSlots || 16) + " 槽（每" + (s.slotsPerPass || 3) + "槽解锁提现）";
-    if (idx === 1) {
-      heroTitle = "统一弹窗引擎 · 桌面收拢防失控";
-      heroSub = "10m内关断 " + s.strikesIn10m + " 次 · 2次扣5m · 3次锁180s";
-    } else if (idx === 2) {
-      heroTitle = "渐进多击阻尼 · 斩断惯性滑水";
-      heroSub = "15m内反复点开自动加倍停顿与步数，第4次直接收回圣殿";
-    }
-
-    var waveActive = s.liveOnline ? "live" : "";
-    var bigTimer = s.focusRemainingSec > 0 ? fmtSec(s.focusRemainingSec) : (s.liveTimerText || fmtSec((s.liveTotalMin || 0) * 60));
-    var timerCaption = s.focusRemainingSec > 0
-      ? "切片倒计时「" + esc(s.activeSliceTitle || s.anchor12) + "」"
-      : nextSliceTitle
-        ? "下一积木：" + esc(nextSliceTitle)
-        : "累计伴航 " + (s.liveTotalMin || 0) + "m · 点底栏「圣殿」随机推进";
-
-    html.push('<section class="porcelain-card">');
-    html.push('<div class="row-between">');
-    html.push('<span class="pill ' + statusPillClass + '"><span class="dot"></span>' + esc(statusText) + "</span>");
-    html.push('<div class="row-center">');
-    html.push('<div class="deck-pager">');
-    html.push('<button type="button" class="pager-btn" data-act="deckPrev">&lt;</button>');
-    html.push("<span>" + (idx + 1) + "/" + deckTotal + "</span>");
-    html.push('<button type="button" class="pager-btn" data-act="deckNext">&gt;</button>');
-    html.push("</div>");
-    html.push(renderHeroRingBadge(s));
-    html.push("</div>");
-    html.push("</div>");
-
-    html.push('<h1 class="hero-title" data-act="editAnchor">' + esc(heroTitle) + "</h1>");
-    html.push('<p class="hero-sub">' + esc(heroSub) + "</p>");
-
-    html.push('<div class="well-box">');
-    html.push('<div class="wave-bars ' + waveActive + '"><span></span><span></span><span></span><span></span><span></span></div>');
-    html.push('<div class="well-text">');
-    html.push('<div class="well-title">' + esc(s.liveOnline ? "硬件雷达在线 · Shizuku防杀保活" : "当前靶子 · " + s.anchor12) + "</div>");
-    html.push('<div class="well-sub">' + esc(s.liveYieldReason || "切出不靠猜通知，3秒录音中断即重抓回") + "</div>");
-    html.push("</div>");
-    html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="toggleStrictLive">' + (s.strictLiveGuard ? "铁律开" : "铁律关") + "</button>");
-    html.push("</div>");
-
-    html.push('<div class="ticket-perforation"><span class="ticket-notch-l"></span><span class="ticket-notch-r"></span></div>');
-
-    html.push('<div class="timer-row">');
-    html.push("<div>");
-    html.push('<div id="hero-big-timer" class="big-timer">' + esc(bigTimer) + "</div>");
-    html.push('<div class="timer-caption">' + timerCaption + "</div>");
-    html.push("</div>");
-    html.push('<div class="btn-row">');
-    html.push('<button type="button" class="btn btn-porcelain" data-act="openVerify">硬验收</button>');
-    html.push('<button type="button" class="btn btn-obsidian" data-act="launchLive">开启随行视窗</button>');
-    html.push("</div>");
-    html.push("</div>");
-
-    html.push(renderChronoCaliperHtml(s));
-    html.push("</section>");
-
-    // 2.5. V21/V22.2 Cross-Device BrainOS / DeepTutor / Headset Briefing / Bedtime Lock
-    var pb = s.pcBridge || {};
-    var eb = s.eveningBreak || {};
     var tomorrowSet = !!((s.deepSeek && s.deepSeek.lastTomorrow10s) || (s.sanctuaryPortal && s.sanctuaryPortal.tomorrowFirst10s));
     if (s.pendingVerifyRequired) {
       html.push('<section class="porcelain-card" style="padding:11px 14px;background:#FFF3F2;border-color:rgba(200,62,55,0.4);">');
       html.push('<div class="row-between"><span class="tile-title" style="font-size:13.5px;color:#C83E37;">上一块切片到点待硬核销</span><button type="button" class="btn btn-vermilion btn-sm" data-act="openVerify">立即交图验收</button></div>');
-      html.push('</section>');
+      html.push("</section>");
     }
     if ((s.bjHour || 0) >= 21 && !tomorrowSet) {
       html.push('<section class="porcelain-card" style="padding:11px 14px;background:#F4F1FE;border-color:#DDD6FE;">');
       html.push('<div class="row-between"><span class="tile-title" style="font-size:13.5px;color:#4C1D95;">睡前锁明早第 1 步（破明日浑噩）</span><button type="button" class="btn btn-obsidian btn-sm" data-act="openLockTomorrowModal">10秒锁定</button></div>');
-      html.push('</section>');
-    }
-    if (s.simpleFlowMode) {
-      var evo = s.evolutionSnapshot || {};
-      var ncNow = s.nightCurfew || {};
-      var budNow = s.budgetSnapshot || {};
-      var skSum = s.skillMasterySummary || {};
-      html.push('<section class="porcelain-card" style="padding:12px 14px;">');
-      html.push('<div class="row-between"><span class="tile-title" style="font-size:13.5px;">进化飞轮与 6 维思维 Skill · 连亮 ' + (evo.streakDays || 0) + ' 天</span><span class="pill ' + (evo.floorKept ? "pill-sage" : "pill-amber") + '">' + (evo.floorKept ? "地板已亮" : "今日地板待亮") + "</span></div>");
-      html.push('<p class="hero-sub" style="margin-top:4px;">' + esc(evo.tierLabel || "L0") + " · 独立率 " + (evo.independentPassRatePct || 0) + "% · 最弱项：" + esc(skSum.weakestLabel || "S1 事实拆分") + " · 刚需配额 " + (budNow.tier2PassUsed || 0) + "/" + (budNow.tier2PassMax || 4) + "</p>");
-      if (ncNow.stage && String(ncNow.stage).toLowerCase() !== "daytime") {
-        html.push('<p class="hero-sub" style="color:#B45309;font-weight:700;">' + esc(ncNow.stageLabel || "夜间收敛中") + " · 收网 " + esc(ncNow.windDownTime || "22:30") + " / 护眠锁 " + esc(ncNow.hardLockTime || "23:30") + "</p>");
-      }
-      if (evo.softwareCeilingAlert) {
-        html.push('<p class="hero-sub" style="color:#B91C1C;font-weight:700;">已连 3 天零地板：建议今晚设实体手机隔离或 15m 线下共学</p>');
-      }
-      html.push('<div class="micro-grid" style="margin-top:8px;">');
-      html.push('<button type="button" class="micro-chip" style="color:#254EDB;" data-act="openQuizSprintVerify">⚡ 连刷6题秒核销</button>');
-      html.push('<button type="button" class="micro-chip" style="color:#254EDB;" data-act="openThinkingGymDirect">S1~S6 思维训练</button>');
-      html.push('<button type="button" class="micro-chip" data-act="openQuizStudio">拍照扫错题入FSRS</button>');
-      html.push('<button type="button" class="micro-chip" style="color:#166534;" data-act="openVerify">10m 伪证硬验收</button>');
-      html.push('<button type="button" class="micro-chip" style="color:#254EDB;" data-act="fireBrainOsTrigger" data-val="chief_of_staff_replan">请 Gemini 参谋长重排</button>');
-      html.push("</div>");
-      html.push("</section>");
-
-      html.push('<section class="porcelain-card" style="padding:12px 14px;">');
-      var syncBadges = [];
-      if (pb.unifiedBankSynced) syncBadges.push('<span class="pill pill-sage">双端同库 · ' + (s.breakBankMin || 0) + 'm</span>');
-      if (pb.syncedRestDayActive) syncBadges.push('<span class="pill pill-sapphire">周六休整日 · 仅观察不锁机</span>');
-      if (pb.pcQuizTotal) syncBadges.push('<span class="pill pill-neutral">PC千题库 ' + pb.pcQuizTotal + '</span>');
-      html.push('<div class="row-between"><span class="tile-title" style="font-size:13.5px;">双端协同 · ' + (pb.deepTutorOnline ? "DeepTutor在线" : "PC按需直连") + '</span><span class="sub" style="margin:0;">PC正事 ' + (pb.pcWorkMin || 0) + 'm / 红区 ' + (pb.pcEntMin || 0) + 'm</span></div>');
-      if (syncBadges.length) {
-        html.push('<div class="chip-group" style="margin-top:6px;">' + syncBadges.join('') + '</div>');
-      }
-      html.push('<div class="chip-group" style="margin-top:8px;">');
-      html.push('<button type="button" class="btn btn-sapphire btn-sm" data-act="openBrainOsTriggersSheet">@BrainOS 触发</button>');
-      html.push('<button type="button" class="btn btn-obsidian btn-sm" data-act="syncPcHubNow">同步电脑</button>');
-      html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="openPcBridgeModal">配中枢(4灯)</button>');
-      html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="toggleHeadsetBriefing">' + (briefingPlaying ? "静音停止" : "耳机复盘") + '</button>');
-      html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="openAiCoachStudio">AI 参谋</button>');
-      html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="openQuizStudio">题库工坊</button>');
-      html.push('<button type="button" class="btn btn-sage btn-sm" data-act="toggleSimpleFlowMode">极简首屏:开</button>');
-      html.push("</div>");
-      if (eb.canClaim) {
-        html.push('<div style="margin-top:8px;"><button type="button" class="btn btn-sage btn-sm btn-full" data-act="claimEveningGuiltFreeBreak">🎉 领取今晚 ' + (eb.grantMinutes || 45) + "m 整块无罪放风（全解冻+停打断）</button></div>");
-      }
-      html.push("</section>");
-    } else {
-      html.push('<section class="porcelain-card" style="padding:12px 14px;">');
-      var nonSimpleBadges = [];
-      if (pb.unifiedBankSynced) nonSimpleBadges.push('<span class="pill pill-sage">双端单钱包 ' + (s.breakBankMin || 0) + 'm</span>');
-      if (pb.syncedRestDayActive) nonSimpleBadges.push('<span class="pill pill-sapphire">周六休整日 · 仅观察不锁机</span>');
-      if (pb.pcQuizTotal) nonSimpleBadges.push('<span class="pill pill-neutral">PC库 ' + pb.pcQuizTotal + ' 题</span>');
-      html.push('<div class="row-between"><span class="tile-title" style="font-size:14px;">全端协同中枢 · BrainOS + DeepTutor</span><span class="pill ' + (pb.deepTutorOnline ? "pill-sage" : "pill-neutral") + '">' + (pb.deepTutorOnline ? "DeepTutor 在线" : "PC按需同步") + "</span></div>");
-      if (nonSimpleBadges.length) {
-        html.push('<div class="chip-group" style="margin-top:6px;">' + nonSimpleBadges.join('') + '</div>');
-      }
-      html.push('<p class="hero-sub" style="margin-top:4px;">PC 正事 ' + (pb.pcWorkMin || 0) + "m / 红区 " + (pb.pcEntMin || 0) + "m" + (pb.pcActiveApp ? (" (" + esc(pb.pcActiveApp) + ")") : "") + " ｜ " + esc(eb.badge || "整块放风待解锁") + "</p>");
-      html.push('<div class="chip-group" style="margin-top:8px;">');
-      html.push('<button type="button" class="btn btn-obsidian btn-sm" data-act="syncPcHubNow">同步电脑指令</button>');
-      html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="toggleHeadsetBriefing">' + (briefingPlaying ? "静音停止" : "耳机复盘") + '</button>');
-      html.push('<button type="button" class="btn btn-sapphire btn-sm" data-act="openAiCoachStudio">AI 参谋</button>');
-      html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="openDeepTutorNow">开 DeepTutor</button>');
-      html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="openPcBridgeModal">配中枢</button>');
-      html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="toggleSimpleFlowMode">极简流:关</button>');
-      html.push("</div>");
-      if (eb.canClaim) {
-        html.push('<div style="margin-top:8px;"><button type="button" class="btn btn-sage btn-sm btn-full" data-act="claimEveningGuiltFreeBreak">🎉 领取今晚 ' + (eb.grantMinutes || 45) + "m 整块无罪放风（全解冻+停打断）</button></div>");
-      }
       html.push("</section>");
     }
 
-    // 3. v9/V21.3 White Porcelain Bento Matrix (minimal 2-card mode by default; full tools live in Sanctuary + cmd-orb)
-    var vg = s.vaultGate || {};
-    var vDone = vg.verifiedSlotsToday || 0;
-    var vTarget = vg.dailyTargetSlots || s.dailyTargetSlots || 16;
-    var kin = s.kinetics || {};
-    var latchCount = (kin.latchTimeWallOk ? 1 : 0) + (kin.latchFreshPicOk ? 1 : 0) + (kin.latchDeepSeekReady ? 1 : 0);
-    var hwModel = s.horizonWeekModel || {};
-
-    html.push('<section class="bento">');
-
-    // Tile 1: Vault + 2:1 Live Fluid Tank (opens WebView Spring Withdraw Sheet)
-    html.push('<article class="tile-card tile-sky" data-act="openBreakWithdrawSheet">');
-    html.push('<div class="row-between"><span class="tile-title">验收金库 · 2:1</span><span class="pill ' + (vg.canWithdraw ? "pill-sage" : "pill-sapphire") + '">' + esc(vg.statusBadge || "验收锁") + "</span></div>");
-    html.push('<div><div class="tile-metric">' + vDone + "<small>/" + vTarget + " 槽</small></div><div class=\"tile-sub\">每" + (vg.slotsPerPass || 3) + "槽解1券 · 液面实时蓄能</div></div>");
-    html.push(renderFluidTankHtml(s, vDone, vTarget));
-    html.push("</article>");
-
-    if (s.simpleFlowMode) {
-      // Minimal Mode Tile 2: Direct Sanctuary Launcher (preserves all low-frequency cards via random surfacing)
-      html.push('<article class="tile-card" data-act="openSanctuaryNow">');
-      html.push('<div class="row-between"><span class="tile-title">时之轮 · 主动防遗忘</span><span class="pill pill-sapphire">随机抽喂</span></div>');
-      html.push('<div class="tile-sub" style="min-height:38px;">低频工具已从首屏收起；由时之轮随机抛出（或点右下指令球直达），当前待跑 ' + openSlices.length + " 块。</div>");
-      html.push('<div class="micro-grid"><button type="button" class="micro-chip" style="color:#2F5AF6;" data-act="openSanctuaryNow">进圣殿</button><button type="button" class="micro-chip" data-act="goLego">看积木</button></div>');
-      html.push("</article>");
-    } else {
-      // Full Mode Tile 2: 10m Mechanical Tri-Latch Card
-      html.push('<article class="tile-card" data-act="openVerify">');
-      html.push('<div class="row-between"><span class="tile-title">10m 三槽硬验收</span><span class="pill pill-amber">物理锁扣</span></div>');
-      html.push('<div><div class="tile-metric">' + latchCount + '<small>/3 槽就绪</small></div><div class="tile-sub">9m时间墙 · 20m图戳 · DS审</div></div>');
-      html.push(renderTriLatchHtml(s));
-      html.push("</article>");
-
-      // Full Mode Tile 3: Lego Blocks + 4-Layer Horizon Convergence
-      html.push('<article class="tile-card">');
-      html.push('<div class="row-between"><span class="tile-title">积木与四层规划</span><span class="pill pill-sage">待跑 ' + openSlices.length + "</span></div>");
-      html.push('<div class="tile-sub" style="min-height:34px;">' + esc(hwModel.focusOneThing || nextSliceTitle || "设定本周唯一头等大事与今日积木") + "</div>");
-      html.push('<div class="micro-grid">');
-      html.push('<button type="button" class="micro-chip" data-act="goLego">积木排班</button>');
-      html.push('<button type="button" class="micro-chip" data-act="goHorizon">四层收敛</button>');
-      html.push("</div>");
-      html.push("</article>");
-
-      // Full Mode Tile 4: 4 Native Overlay Live Triggers (v9 Control Bench)
-      html.push('<article class="tile-card">');
-      html.push('<div class="row-between"><span class="tile-title">4 原生浮层实景直控</span><span class="pill pill-neutral">Native</span></div>');
-      html.push('<div class="micro-grid">');
-      html.push('<button type="button" class="micro-chip" data-act="toggleCapsuleNow">随行胶囊</button>');
-      html.push('<button type="button" class="micro-chip warn" data-act="drillCatchBackRing">8s抓回环</button>');
-      html.push('<button type="button" class="micro-chip" data-act="drillFrictionGate">刚需连击</button>');
-      html.push('<button type="button" class="micro-chip" style="color:#2F5AF6;" data-act="openSanctuaryNow">全屏圣殿</button>');
-      html.push("</div>");
-      html.push("</article>");
+    // 4. Unified Dual-End & Vault Status Strip (no duplicate buttons or clipped pills)
+    html.push('<section class="porcelain-card" style="padding:12px 14px;">');
+    html.push('<div class="row-between"><span class="tile-title" style="font-size:13.5px;">双端协同 · ' + (pb.deepTutorOnline ? "DeepTutor在线" : "PC按需直连") + '</span><span class="pill ' + (evo.floorKept ? "pill-sage" : "pill-amber") + '">' + (evo.floorKept ? "地板已亮 · 连" + (evo.streakDays || 0) + "天" : "地板待亮") + "</span></div>");
+    html.push('<div class="v264-stat-strip">');
+    html.push('<div class="v264-stat-cell" data-act="openBreakWithdrawSheet" style="cursor:pointer;"><small>放风金库</small><strong>' + (s.breakBankMin || 0) + "m · 兑券</strong></div>");
+    html.push('<div class="v264-stat-cell"><small>PC 正事 / 红区</small><strong>' + (pb.pcWorkMin || 0) + "m / " + (pb.pcEntMin || 0) + "m</strong></div>");
+    html.push('<div class="v264-stat-cell"><small>PC 千题库</small><strong>' + (pb.pcQuizTotal || 0) + " 题</strong></div>");
+    html.push("</div>");
+    if (ncNow.stage && String(ncNow.stage).toLowerCase() !== "daytime") {
+      html.push('<p class="hero-sub" style="color:#B45309;font-weight:700;margin-top:6px;">' + esc(ncNow.stageLabel || "夜间收敛中") + " · 收网 " + esc(ncNow.windDownTime || "22:30") + " / 护眠锁 " + esc(ncNow.hardLockTime || "23:30") + "</p>");
     }
-
+    if (pb.syncedRestDayActive) {
+      html.push('<p class="hero-sub" style="color:#254EDB;font-weight:700;margin-top:4px;">休整日模式生效中 · 仅观察用时不硬锁</p>');
+    }
+    html.push('<div class="chip-group" style="margin-top:10px;">');
+    html.push('<button type="button" class="btn btn-obsidian btn-sm" data-act="syncPcHubNow">同步电脑</button>');
+    html.push('<button type="button" class="btn btn-sapphire btn-sm" data-act="openAiCoachStudio">AI 参谋</button>');
+    html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="openPcBridgeModal">配中枢(4灯)</button>');
+    html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="toggleHeadsetBriefing">' + (briefingPlaying ? "静音停止" : "耳机复盘") + "</button>");
+    html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="openBrainOsTriggersSheet">@BrainOS</button>');
+    html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="openSanctuaryNow">时之轮 · 主动防遗忘</button>');
+    html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="openQuizStudio">题库工坊</button>');
+    html.push("</div>");
+    if (eb.canClaim) {
+      html.push('<div style="margin-top:8px;"><button type="button" class="btn btn-sage btn-sm btn-full" data-act="claimEveningGuiltFreeBreak">🎉 领取今晚 ' + (eb.grantMinutes || 45) + "m 整块无罪放风（全解冻+停打断）</button></div>");
+    }
     html.push("</section>");
 
-    // 4. Real 24h Hourly Pixel Strip
+    if (!s.simpleFlowMode) {
+      var kin = s.kinetics || {};
+      var latchCount = (kin.latchTimeWallOk ? 1 : 0) + (kin.latchFreshPicOk ? 1 : 0) + (kin.latchDeepSeekReady ? 1 : 0);
+      html.push('<section class="bento">');
+      html.push('<article class="tile-card" data-act="openVerify"><div class="row-between"><span class="tile-title">10m 三槽硬验收</span><span class="pill pill-amber">物理锁扣</span></div><div><div class="tile-metric">' + latchCount + '<small>/3 槽就绪</small></div><div class="tile-sub">9m时间墙 · 20m图戳 · 语义审</div></div>' + renderTriLatchHtml(s) + "</article>");
+      html.push('<article class="tile-card"><div class="row-between"><span class="tile-title">4 原生浮层直控</span><span class="pill pill-neutral">Native</span></div><div class="micro-grid"><button type="button" class="micro-chip" data-act="toggleCapsuleNow">随行胶囊</button><button type="button" class="micro-chip warn" data-act="drillCatchBackRing">8s抓回环</button><button type="button" class="micro-chip" data-act="drillFrictionGate">刚需连击</button><button type="button" class="micro-chip" style="color:#2F5AF6;" data-act="openSanctuaryNow">全屏圣殿</button></div></article>');
+      html.push("</section>");
+    }
+
     html.push(renderRealHourly24hHtml(s));
     return html.join("");
   }
@@ -2700,6 +2634,23 @@
       case "goHistory":
         openSubpage("history");
         return;
+      case "setHomeMode":
+        homeMode = val === "plan" || val === "verify" ? val : "exec";
+        render();
+        return;
+      case "homeInboxVoice":
+        callNative("startHomeInboxVoice");
+        return;
+      case "homeInboxCapture":
+        var inboxEl = document.getElementById("homeInboxInput");
+        var inboxTxt = inboxEl ? String(inboxEl.value || "").trim() : "";
+        if (!inboxTxt) {
+          toast("请先输入或点🎤说出 1 句话");
+          return;
+        }
+        if (inboxEl) inboxEl.value = "";
+        callNative("captureHomeInboxItem", inboxTxt, val || "thought");
+        return;
       case "deckPrev":
         deckIndex = (deckIndex + 2) % 3;
         render();
@@ -3014,6 +2965,14 @@
   window.onCockpitWarmupResult = function (res) {
     portalWarmupResult = res;
     render();
+  };
+
+  window.onHomeInboxVoiceText = function (spokenText) {
+    var el = document.getElementById("homeInboxInput");
+    if (!el) return;
+    var cur = String(el.value || "").trim();
+    el.value = cur ? (cur + "，" + spokenText) : String(spokenText || "");
+    toast("语音已填入，点下方按钮分流");
   };
 
   function buildStructuralDigest(obj) {

@@ -87,7 +87,8 @@ class AnchorA11yService : AccessibilityService() {
 
     private fun checkSettingsAntiTamper(app: Context, front: String, nowWall: Long): Boolean {
         if (YumaoPrefs.isMaintenanceWindowActive(app, nowWall)) return false
-        val protectActive = YumaoDeviceAdminReceiver.isAdminActive(app) ||
+        val protectActive = YumaoPrefs.a11yGuardEnabled(app) ||
+            YumaoDeviceAdminReceiver.isAdminActive(app) ||
             YumaoPrefs.sanctuaryMode(app) == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryEnforcementMode.STRICT_PORTAL
         if (!protectActive) return false
         val root = runCatching { rootInActiveWindow }.getOrNull() ?: return false
@@ -167,9 +168,10 @@ class AnchorA11yService : AccessibilityService() {
                     runOnMain {
                         runCatching { performGlobalAction(GLOBAL_ACTION_BACK) }
                         runCatching { performGlobalAction(GLOBAL_ACTION_HOME) }
-                        io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.launchWithCard(
+                        WindowOverlayGuard.showHardInterceptOverlay(
                             context = app,
-                            cardCode = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryCardKind.LOW_RESISTANCE_RESET.code,
+                            blockedPkg = frontNow,
+                            appLabel = "系统设置",
                             reason = "防篡改拦截：非维护窗禁止强停或卸载语锚",
                         )
                     }
@@ -602,7 +604,10 @@ class AnchorA11yService : AccessibilityService() {
                 return
             }
             io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UnifiedPolicyAction.ALLOW_CONSTITUTIONAL -> {
-                if (WindowOverlayGuard.isGuardLockShowing() && !isHomeLauncherNow) {
+                if (WindowOverlayGuard.isGuardLockShowing() &&
+                    !isHomeLauncherNow &&
+                    !WindowOverlayGuard.isWithinGuardDwellWindow(nowWall)
+                ) {
                     runOnMain { WindowOverlayGuard.dismissGuardLockOverlays() }
                 }
                 return
@@ -698,6 +703,7 @@ class AnchorA11yService : AccessibilityService() {
                 return
             }
             io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UnifiedPolicyAction.SANCTUARY_BLACKLIST_PULLBACK -> {
+                val blockedLabel = resolveLabel(app, front)
                 if (nowWall - lastGateLaunchWallMs >= 1_400L) {
                     lastGateLaunchWallMs = nowWall
                     TelemetryBlackbox.recordEvent(app, "policy_blacklist_pullback")
@@ -705,16 +711,24 @@ class AnchorA11yService : AccessibilityService() {
                         app,
                         io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AcousticCueKind.DRIFT_ESCAPE,
                         YumaoPrefs.pinnedFocusAnchor12(app),
-                        resolveLabel(app, front),
+                        blockedLabel,
                     )
                     runOnMain {
-                        WindowOverlayGuard.dismissGuardLockOverlays()
-                        if (unified.shouldKickHomeFirst) runCatching { performGlobalAction(GLOBAL_ACTION_HOME) }
-                        io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.launchPortalPullback(
-                            context = app,
-                            blockedPkg = front,
-                            reason = unified.reason,
-                        )
+                        if (WindowOverlayGuard.canRenderOverlay(app)) {
+                            WindowOverlayGuard.showHardInterceptOverlay(
+                                context = app,
+                                blockedPkg = front,
+                                appLabel = blockedLabel,
+                                reason = unified.reason,
+                            )
+                        } else {
+                            if (unified.shouldKickHomeFirst) runCatching { performGlobalAction(GLOBAL_ACTION_HOME) }
+                            io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.launchPortalPullback(
+                                context = app,
+                                blockedPkg = front,
+                                reason = unified.reason,
+                            )
+                        }
                     }
                 }
                 return

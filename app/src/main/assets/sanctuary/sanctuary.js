@@ -103,6 +103,9 @@
   var thinkingPasteFlag = false;
   var forceShowThinkingTyping = false;
   var lastThinkingVerdict = null;
+  var lastDrillIdRendered = '';
+  var pingPongBeat = 1;
+  var pingPongChoiceWrongNote = '';
   var bpEditorOpen = false;
   var lastRenderedCardSig = '';
   var lastAppsSig = '';
@@ -574,7 +577,7 @@
       var avParts = [
         '<div class="v23-bp-alert">已在 AI 共脑 <strong>' + (av.streakMin || 0) + ' 分钟</strong>（零实操核销）· 请压缩成 1 条可落桌动作</div>',
         '<div class="v23-voice-row">' +
-        '<input id="aiValveInput" class="thought-input" style="flex:1;" type="text" maxlength="120" onpaste="window.onThinkingPasteAttempt(event); return false;" placeholder="压缩为 1 条 IF-THEN 或动作「翻开P14做5题」" />' +
+        '<input id="aiValveInput" class="thought-input" style="flex:1;" type="text" maxlength="120" onpaste="window.onThinkingPasteAttempt(event); return false;" placeholder="压缩为 1 句行动规则或动作「翻开P14做5题」" />' +
         '<button type="button" class="mini-pill-btn" onclick="onStartVoiceFor(\'aiValveInput\')">语音</button>' +
         '</div>',
       ];
@@ -605,78 +608,124 @@
       var tg = state.thinkingGym;
       if (tg && tg.drill) {
         var d = tg.drill;
+        if (d.id && d.id !== lastDrillIdRendered) {
+          lastDrillIdRendered = d.id;
+          pingPongBeat = 1;
+          pingPongChoiceWrongNote = '';
+          warmupChosenIdx = -1;
+          lastThinkingVerdict = null;
+        }
         var bp = tg.backpressure || {};
         var skillCode = tg.activeSkillCode || 'S1';
         var moveCode = tg.activeMoveCode || 'M1';
         var moveLabel = tg.activeMoveLabel || '精简';
         var movePrompt = tg.activeMovePrompt || tg.activeSkillRule || '';
+        var tv = lastThinkingVerdict || tg.lastVerdict;
+        if (tg.scaffoldMode || tg.awaitingFreshVariant) {
+          pingPongBeat = 2;
+        } else if (tv && tv.headline && tv.category === 'INDEPENDENT_PASS') {
+          pingPongBeat = 3;
+        }
+
         var h = [];
         h.push(renderSkillPills(skillCode));
         h.push(
           '<div class="v263-combo-bar">' +
           '<span class="v263-combo-badge">' + escapeHtml(moveCode + ' ' + moveLabel + ' × ' + skillCode + ' ' + (tg.activeSkillLabel || skillCode)) + '</span>' +
-          '<span style="font-size:11.5px;font-weight:700;color:var(--muted);">' + escapeHtml(tg.tierLabel || 'L0') + ' · ' + (tg.elapsedSec || 0) + 's</span>' +
+          '<div class="headset-coach-bar">' +
+          '<button type="button" class="mini-pill-btn ' + (state.headsetCoachEnabled ? 'primary' : '') + '" onclick="onToggleHeadsetCoach()">' + (state.headsetCoachEnabled ? '🎧 耳机领航:开' : '🎧 耳机领航') + '</button>' +
+          '<button type="button" class="mini-pill-btn" onclick="onSpeakCurrentPrompt()">🔊 读题</button>' +
+          '</div>' +
           '</div>'
         );
-        var beatStep = tg.awaitingFreshVariant ? 2 : (warmupChosenIdx >= 0 ? 2 : 1);
         h.push(
           '<div class="v263-beat-row">' +
-          '<div class="v263-beat-pill ' + (beatStep >= 1 ? 'active' : '') + '">① 锚定前提</div>' +
-          '<div class="v263-beat-pill ' + (beatStep >= 2 ? 'active' : '') + '">② 反事实推演</div>' +
-          '<div class="v263-beat-pill ' + (lastThinkingVerdict ? 'active' : '') + '">③ 锁 IF-THEN</div>' +
+          '<div class="v263-beat-pill ' + (pingPongBeat >= 1 ? 'active' : '') + '" onclick="onJumpPingPongBeat(1)">① 抓核心</div>' +
+          '<div class="v263-beat-pill ' + (pingPongBeat >= 2 ? 'active' : '') + '" onclick="onJumpPingPongBeat(2)">② 1句反推</div>' +
+          '<div class="v263-beat-pill ' + (pingPongBeat >= 3 || (tv && tv.headline) ? 'active' : '') + '">③ 1句落袋</div>' +
           '</div>'
         );
-        if (movePrompt) {
-          h.push('<div style="font-size:12px;color:var(--muted);line-height:1.5;margin-bottom:4px;">本步聚焦：' + escapeHtml(movePrompt) + '</div>');
-        }
+
         if (bp.stageLevel >= 1 && bp.statusBanner) {
           h.push('<div class="v23-bp-alert">' + escapeHtml(bp.statusBanner) + '</div>');
         }
-        if (tg.awaitingFreshVariant) {
-          h.push('<div class="v23-bp-alert" style="background:#EEF2FF;border-color:#C7D2FE;color:#3730A3;">脚手架已通（+0m），请独立完成这道同 Skill 新题</div>');
-        }
-        h.push('<div class="v263-reading-box"><strong>材料：</strong>' + escapeHtml(d.shortMaterial || '') + '<br/><strong>第 1 步 · 判断抓手：</strong>' + escapeHtml(d.step1FactPrompt || '') + '</div>');
-        (d.step2Choices || []).forEach(function (ch, idx) {
-          var cls = 'quiz-choice' + (idx === warmupChosenIdx ? ' correct' : '');
-          h.push('<button type="button" class="' + cls + '" onclick="onPickWarmupChoice(' + idx + ')">' + String.fromCharCode(65 + idx) + '. ' + escapeHtml(ch) + '</button>');
-        });
-        h.push('<div style="font-size:12.5px;font-weight:700;color:var(--ink);margin-top:6px;">第 2 步 · ' + escapeHtml(d.step3WhatIfPrompt || '') + '</div>');
-        if (bp.collapseTypingToBinaryVoice && !forceShowThinkingTyping) {
-          h.push(
-            '<div class="v23-voice-row">' +
-            '<button type="button" class="mini-pill-btn primary" style="flex:1;padding:10px;" onclick="onStartVoiceFor(\'warmupWhatIfIn\')">🎤 语音口述 1 句因果（免打字）</button>' +
-            '<button type="button" class="mini-pill-btn" onclick="onRevealThinkingTyping()">手写</button>' +
-            '</div>' +
-            '<input id="warmupWhatIfIn" class="thought-input hidden" type="text" maxlength="160" onpaste="window.onThinkingPasteAttempt(event); return false;" />'
-          );
+
+        if (pingPongBeat === 1) {
+          h.push('<div class="pingpong-beat-stage">');
+          if (movePrompt) {
+            h.push('<div style="font-size:12px;color:var(--muted);line-height:1.5;">本拍动作：' + escapeHtml(movePrompt) + '</div>');
+          }
+          h.push('<div class="v263-reading-box"><strong>材料：</strong>' + escapeHtml(d.shortMaterial || '') + '<br/><strong>第 1 拍 · 判断抓手：</strong>' + escapeHtml(d.step1FactPrompt || '') + '</div>');
+          (d.step2Choices || []).forEach(function (ch, idx) {
+            var corrIdx = typeof d.step2CorrectIndex === 'number' ? d.step2CorrectIndex : -1;
+            var cls = 'quiz-choice';
+            if (idx === warmupChosenIdx) {
+              cls += (corrIdx < 0 || idx === corrIdx) ? ' correct' : ' wrong';
+            }
+            h.push('<button type="button" class="' + cls + '" onclick="onPickWarmupChoice(' + idx + ')">' + String.fromCharCode(65 + idx) + '. ' + escapeHtml(ch) + '</button>');
+          });
+          if (pingPongChoiceWrongNote) {
+            h.push('<div class="pingpong-hint-pill">' + escapeHtml(pingPongChoiceWrongNote) + '</div>');
+          }
+          h.push('<button type="button" class="mini-pill-btn" style="align-self:flex-end;" onclick="onAdvanceBeat2()">直接进入第 2 拍 ›</button>');
+          h.push('</div>');
+        } else if (pingPongBeat === 2) {
+          h.push('<div class="pingpong-beat-stage">');
+          if (tg.awaitingFreshVariant) {
+            h.push('<div class="pingpong-recap-pill"><span>✓ 已看懂提示，请独立过这道同技能新题</span></div>');
+          } else {
+            var pickedText = (d.step2Choices && warmupChosenIdx >= 0 && d.step2Choices[warmupChosenIdx]) ? d.step2Choices[warmupChosenIdx] : '已跳过第 1 拍';
+            h.push('<div class="pingpong-recap-pill" onclick="onJumpPingPongBeat(1)"><span>✓ 第 1 拍：' + escapeHtml(pickedText.slice(0, 22)) + '</span><span>回看 ›</span></div>');
+          }
+          if (tg.scaffoldMode && Array.isArray(d.scaffoldStepBChoices) && d.scaffoldStepBChoices.length > 0) {
+            h.push('<div class="pingpong-hint-pill"><strong>思路扶梯（+0m）：</strong>' + escapeHtml(d.scaffoldStepAHint || '') + '</div>');
+            d.scaffoldStepBChoices.forEach(function (sc, sIdx) {
+              h.push('<button type="button" class="quiz-choice" onclick="onCompleteScaffoldChoice(' + sIdx + ')">点选思路 ' + String.fromCharCode(65 + sIdx) + '：' + escapeHtml(sc) + '</button>');
+            });
+          } else {
+            h.push('<div class="v263-reading-box"><strong>第 2 拍 · 1 句反推：</strong>' + escapeHtml(d.step3WhatIfPrompt || '') + '</div>');
+            if (bp.collapseTypingToBinaryVoice && !forceShowThinkingTyping) {
+              h.push(
+                '<div class="v23-voice-row">' +
+                '<button type="button" class="mini-pill-btn primary" style="flex:1;padding:11px;" onclick="onStartVoiceFor(\'warmupWhatIfIn\')">🎤 语音直答这一拍（免打字）</button>' +
+                '<button type="button" class="mini-pill-btn" onclick="onRevealThinkingTyping()">手写</button>' +
+                '</div>' +
+                '<input id="warmupWhatIfIn" class="thought-input hidden" type="text" maxlength="160" onpaste="window.onThinkingPasteAttempt(event); return false;" />'
+              );
+            } else {
+              h.push(
+                '<div class="v23-voice-row">' +
+                '<input id="warmupWhatIfIn" class="thought-input" style="flex:1;" type="text" maxlength="160" onpaste="window.onThinkingPasteAttempt(event); return false;" placeholder="用 1 句大白话回答后果（禁粘贴，≥6字）" />' +
+                '<button type="button" class="mini-pill-btn" onclick="onStartVoiceFor(\'warmupWhatIfIn\')">🎤 语音</button>' +
+                '</div>'
+              );
+            }
+            h.push(
+              '<details class="v263-rule-fold"><summary>改写「下次先做什么」（可选，留空自动沉淀）</summary>' +
+              '<div class="v23-voice-row" style="margin-top:6px;">' +
+              '<input id="warmupIfThenIn" class="thought-input" style="flex:1;" type="text" maxlength="140" onpaste="window.onThinkingPasteAttempt(event); return false;" placeholder="留空采用：' + escapeHtml((d.defaultIfThenRule || '').slice(0, 28)) + '" />' +
+              '<button type="button" class="mini-pill-btn" onclick="onStartVoiceFor(\'warmupIfThenIn\')">语音</button>' +
+              '</div></details>'
+            );
+            if (tv && tv.headline && tv.category !== 'INDEPENDENT_PASS') {
+              h.push('<div class="pingpong-hint-pill"><strong>' + escapeHtml(tv.headline) + '：</strong>' + escapeHtml(tv.detailFeedback || '') + '</div>');
+            }
+            if (bp.showGeminiLiveRescueBtn) {
+              h.push('<button type="button" class="mini-pill-btn" style="background:#FEE2E2;border-color:#FCA5A5;color:#991B1B;padding:9px 12px;" onclick="onTapLivePill()">90s 卡死救场 · 拉 Gemini Live 带练本题</button>');
+            }
+          }
+          h.push('</div>');
         } else {
+          h.push('<div class="pingpong-beat-stage">');
           h.push(
-            '<div class="v23-voice-row">' +
-            '<input id="warmupWhatIfIn" class="thought-input" style="flex:1;" type="text" maxlength="160" onpaste="window.onThinkingPasteAttempt(event); return false;" placeholder="写或口述变量变化后果（禁粘贴，≥6字）" />' +
-            '<button type="button" class="mini-pill-btn" onclick="onStartVoiceFor(\'warmupWhatIfIn\')">🎤 语音</button>' +
+            '<div class="warmup-breakdown"><strong>' + escapeHtml((tv && tv.headline) || '✓ 本轮 3 拍落袋') + '</strong> · ' +
+            escapeHtml((tv && tv.timingLabel) || ((tg.elapsedSec || 0) + 's')) + '<br/>' +
+            escapeHtml((tv && tv.detailFeedback) || '独立推理链过关，已记入思维成长档案。') + '<br/>' +
+            '<strong>下次遇到同类情况，我先做：</strong>' + escapeHtml((tv && tv.extractedIfThenRule) || d.defaultIfThenRule || '') +
             '</div>'
           );
-        }
-        h.push(
-          '<details class="v263-rule-fold"><summary>自定义 IF-THEN 铁律（可选，留空自动沉淀默认规律）</summary>' +
-          '<div class="v23-voice-row" style="margin-top:6px;">' +
-          '<input id="warmupIfThenIn" class="thought-input" style="flex:1;" type="text" maxlength="140" onpaste="window.onThinkingPasteAttempt(event); return false;" placeholder="留空采用：' + escapeHtml((d.defaultIfThenRule || '').slice(0, 28)) + '" />' +
-          '<button type="button" class="mini-pill-btn" onclick="onStartVoiceFor(\'warmupIfThenIn\')">语音</button>' +
-          '</div></details>'
-        );
-        if (bp.showGeminiLiveRescueBtn) {
-          h.push('<button type="button" class="mini-pill-btn" style="background:#FEE2E2;border-color:#FCA5A5;color:#991B1B;padding:9px 12px;" onclick="onTapLivePill()">90s 卡死救场 · 拉 Gemini Live 带练本题</button>');
-        }
-        if (tg.scaffoldMode && Array.isArray(d.scaffoldStepBChoices) && d.scaffoldStepBChoices.length > 0) {
-          h.push('<div class="v23-scaffold-box"><div style="font-size:12px;font-weight:800;color:#065F46;">双步脚手架补底（+0m）：' + escapeHtml(d.scaffoldStepAHint || '') + '</div>');
-          d.scaffoldStepBChoices.forEach(function (sc, sIdx) {
-            h.push('<button type="button" class="quiz-choice" onclick="onCompleteScaffoldChoice(' + sIdx + ')">脚手架选 ' + String.fromCharCode(65 + sIdx) + '：' + escapeHtml(sc) + '</button>');
-          });
+          h.push('<button type="button" class="mini-pill-btn primary" onclick="onShuffleSpotlight()">再来 1 轮新的乒乓训练 ›</button>');
           h.push('</div>');
-        }
-        var tv = lastThinkingVerdict || tg.lastVerdict;
-        if (tv && tv.headline) {
-          h.push('<div class="warmup-breakdown"><strong>' + escapeHtml(tv.headline) + '</strong> · ' + escapeHtml(tv.timingLabel || '') + '<br/>' + escapeHtml(tv.detailFeedback || '') + '<br/>沉淀规则：' + escapeHtml(tv.extractedIfThenRule || '') + '</div>');
         }
         box.innerHTML = h.join('');
         return;
@@ -942,7 +991,7 @@
     var t2 = state.tier2Budget || {};
     var quietFooter = document.getElementById('quietFooterLine');
     if (quietFooter) {
-      quietFooter.textContent = '思维独立 ' + (evo.independentPassRatePct || 0) + '% · IF-THEN ' + (evo.ifThenRuleCount || 0) + ' 条 · 刚需放行 ' + (t2.usedToday || 0) + '/' + (t2.maxPerDay || 4) + ' · 放风 ' + (state.breakBankMin || 0) + 'm';
+      quietFooter.textContent = '思维独立 ' + (evo.independentPassRatePct || 0) + '% · 行动规则 ' + (evo.ifThenRuleCount || 0) + ' 条 · 刚需放行 ' + (t2.usedToday || 0) + '/' + (t2.maxPerDay || 4) + ' · 放风 ' + (state.breakBankMin || 0) + 'm';
     }
 
     var appsSig = (state.safeApps || []).map(function (x) { return (x.pkg || '') + ':' + (x.label || ''); }).join('|');
@@ -1265,7 +1314,7 @@
     var btn = document.getElementById('headsetBriefBtn');
     if (briefingPlaying) {
       briefingPlaying = false;
-      if (btn) btn.textContent = '耳机复盘简报（自动播报今日错题与IF-THEN）';
+      if (btn) btn.textContent = '耳机复盘简报（自动播报今日错题与行动规则）';
       if (bridge() && bridge().stopHeadsetBriefing) bridge().stopHeadsetBriefing();
     } else {
       briefingPlaying = true;
@@ -1274,8 +1323,54 @@
     }
   };
 
+  window.onToggleHeadsetCoach = function () {
+    if (bridge() && bridge().toggleHeadsetCoach) {
+      state.headsetCoachEnabled = !!bridge().toggleHeadsetCoach();
+      lastRenderedCardSig = '';
+      renderDom();
+    }
+  };
+
+  window.onSpeakCurrentPrompt = function () {
+    var tg = state.thinkingGym;
+    var d = tg && tg.drill;
+    if (!d) return;
+    var msg = pingPongBeat === 1
+      ? ('第1拍：' + (d.shortMaterial || '') + ' 问题：' + (d.step1FactPrompt || ''))
+      : ('第2拍，请用1句大白话回答：' + (d.step3WhatIfPrompt || ''));
+    if (bridge() && bridge().speakHeadsetPrompt) bridge().speakHeadsetPrompt(msg);
+  };
+
+  window.onJumpPingPongBeat = function (beat) {
+    if (beat === 1 || (beat === 2 && (warmupChosenIdx >= 0 || lastThinkingVerdict))) {
+      pingPongBeat = beat;
+      lastRenderedCardSig = '';
+      renderDom();
+    }
+  };
+
+  window.onAdvanceBeat2 = function () {
+    pingPongBeat = 2;
+    pingPongChoiceWrongNote = '';
+    lastRenderedCardSig = '';
+    renderDom();
+  };
+
   window.onPickWarmupChoice = function (idx) {
     warmupChosenIdx = idx;
+    var tg = state.thinkingGym;
+    var d = tg && tg.drill;
+    if (d && typeof d.step2CorrectIndex === 'number' && d.step2CorrectIndex >= 0) {
+      if (idx === d.step2CorrectIndex) {
+        pingPongChoiceWrongNote = '';
+        pingPongBeat = 2;
+        if (state.headsetCoachEnabled && bridge() && bridge().speakHeadsetPrompt) {
+          bridge().speakHeadsetPrompt('答对了！进入第2拍：' + (d.step3WhatIfPrompt || ''));
+        }
+      } else {
+        pingPongChoiceWrongNote = '差点意思：盯住材料里的硬约束（' + (d.step1FactPrompt || '再看一眼前提') + '），再点一次或点右下直接进第 2 拍';
+      }
+    }
     lastRenderedCardSig = '';
     renderDom();
   };
@@ -1299,6 +1394,9 @@
     warmupChosenIdx = -1;
     warmupLastResult = null;
     lastThinkingVerdict = null;
+    pingPongBeat = 1;
+    pingPongChoiceWrongNote = '';
+    lastDrillIdRendered = '';
     thinkingPasteFlag = false;
     forceShowThinkingTyping = false;
     lastRenderedCardSig = '';
@@ -1316,7 +1414,14 @@
     if (kind === 'cognitive_warmup') {
       if (state.thinkingGym && state.thinkingGym.drill) {
         if (state.thinkingGym.scaffoldMode) {
-          showToast('请先完成上方绿色双步脚手架补底（+0m）');
+          showToast('请先点选上方思路扶梯完成补底');
+          return;
+        }
+        if (pingPongBeat === 1) {
+          pingPongBeat = 2;
+          lastRenderedCardSig = '';
+          renderDom();
+          showToast('已切换到第 2 拍，请写或语音回答 1 句');
           return;
         }
         var wfEl = document.getElementById('warmupWhatIfIn');

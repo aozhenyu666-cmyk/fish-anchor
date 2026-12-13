@@ -134,4 +134,30 @@ object ApiProviderPresets {
         }
         return 1
     }
+
+    fun isPcRelayBaseUrl(baseUrl: String, configuredPcHost: String = ""): Boolean {
+        val clean = baseUrl.trim().lowercase()
+        if (clean.isEmpty()) return false
+        val hostNorm = configuredPcHost.trim().lowercase()
+        val isPcHost = clean.contains(".ts.net") ||
+            clean.contains("127.0.0.1") ||
+            clean.contains("100.77.") ||
+            (hostNorm.isNotEmpty() && clean.contains(hostNorm))
+        return isPcHost && clean.contains("/api/ai")
+    }
+
+    fun formatFriendlyApiError(code: Int, rawBody: String, isPcRelay: Boolean): String {
+        if (code == 401) {
+            return when {
+                rawBody.contains("model_api_key_required", ignoreCase = true) || isPcRelay ->
+                    "HTTP 401（电脑 Agent2API 网关缺少 Key）：请在电脑 Agent2API「网关 Key」页生成密钥，再点语锚「API 配置 → 电脑中枢」填入；或切到「直连第三方 API」配 DeepSeek/OpenAI。"
+                else ->
+                    "HTTP 401（鉴权失败）：请确认 Base URL 与该服务商的 API Key 匹配（勿把第三方 Key 发给电脑中枢地址）。"
+            }
+        }
+        if (code == 404) {
+            return "HTTP 404（路径或模型不存在）：请检查 Base URL（如 https://api.deepseek.com/v1）与模型名是否拼写正确。"
+        }
+        return "HTTP $code: ${rawBody.take(160)}"
+    }
 }

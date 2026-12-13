@@ -145,8 +145,11 @@ class ProactivePopupActivity : Activity() {
             checkpointIndex = YumaoPrefs.sessionCheckpointsDone(this).coerceAtLeast(1),
         )
         val customBadge = intent?.getStringExtra(EXTRA_CUSTOM_BADGE).orEmpty().trim()
-        val customTitle = intent?.getStringExtra(EXTRA_CUSTOM_TITLE).orEmpty().trim()
-        val customBody = intent?.getStringExtra(EXTRA_CUSTOM_BODY).orEmpty().trim()
+        val rawCustomTitle = intent?.getStringExtra(EXTRA_CUSTOM_TITLE).orEmpty().trim()
+        val rawCustomBody = intent?.getStringExtra(EXTRA_CUSTOM_BODY).orEmpty().trim()
+        val customIsStaleLegacy = rawCustomBody.contains("今日(12-11)")
+        val customTitle = if (customIsStaleLegacy) "" else rawCustomTitle
+        val customBody = if (customIsStaleLegacy) "" else rawCustomBody
         card = if (customTitle.isNotEmpty() || customBody.isNotEmpty()) {
             baseCard.copy(
                 badge = customBadge.ifBlank { baseCard.badge },

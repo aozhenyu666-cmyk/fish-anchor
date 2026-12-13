@@ -655,7 +655,8 @@ object YumaoApiAgent {
                 val stream = if (code in 200..299) conn.inputStream else conn.errorStream
                 val raw = stream?.let { BufferedReader(InputStreamReader(it, Charsets.UTF_8)).readText() }.orEmpty()
                 if (code !in 200..299) {
-                    Triple(false, emptyList<String>(), "HTTP $code: ${raw.take(120)}")
+                    val isRelay = ApiProviderPresets.isPcRelayBaseUrl(baseUrl)
+                    Triple(false, emptyList<String>(), ApiProviderPresets.formatFriendlyApiError(code, raw, isRelay))
                 } else {
                     val models = ApiProviderPresets.parseModelsListResponse(raw)
                     if (models.isEmpty()) Triple(false, emptyList(), "未解析到模型列表")
@@ -701,7 +702,8 @@ object YumaoApiAgent {
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             val raw = stream?.let { BufferedReader(InputStreamReader(it, Charsets.UTF_8)).readText() }.orEmpty()
             if (code !in 200..299) {
-                return@runCatching Triple(false, "", "HTTP $code: ${raw.take(160)}")
+                val isRelay = ApiProviderPresets.isPcRelayBaseUrl(baseUrl)
+                return@runCatching Triple(false, "", ApiProviderPresets.formatFriendlyApiError(code, raw, isRelay))
             }
             val parsed = runCatching { AnchorJson.parse(raw) as? Map<*, *> }.getOrNull()
             val choices = parsed?.get("choices") as? List<*>

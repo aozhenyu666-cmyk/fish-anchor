@@ -110,6 +110,7 @@ class FocusSanctuaryActivity : Activity() {
     @Volatile private var drillPasteSuspected = false
     @Volatile private var lastThinkingVerdictMap: Map<String, Any?>? = null
     @Volatile private var pendingSpeechField = "warmupWhatIfIn"
+    @Volatile private var lastHeadsetProactiveNudgeMs = 0L
     private val recentDrillAnswers = ArrayList<String>()
 
     private val tickerRunnable = object : Runnable {
@@ -511,6 +512,36 @@ class FocusSanctuaryActivity : Activity() {
                     val freshRecentImg = ScreenshotHandoffHelper.queryLatestFreshImage(app) != null
                     val dsKeySet = YumaoPrefs.apiKey(app).isNotBlank()
 
+                    val skillStats = YumaoPrefs.skillMasteryStatsMap(app)
+                    val activeSkill = ThinkingGymEngine.resolveSkillForDrill(activeDrill)
+                    val activeMove = ThinkingGymEngine.resolveMoveForDrill(activeDrill)
+                    val isWarmupCard = card.kind == SanctuaryCardKind.COGNITIVE_WARMUP
+                    val cardTitleOut = if (isWarmupCard) {
+                        "六骰子乒乓教练 · ${activeMove.code} ${activeMove.shortLabel} × ${activeSkill.code} ${activeSkill.shortLabel}"
+                    } else {
+                        card.title
+                    }
+                    val cardSubtitleOut = if (isWarmupCard) {
+                        "${activeDrill.domain}（${activeDrill.dimension}）· 每拍只答 1 个小问题"
+                    } else {
+                        card.subtitle
+                    }
+                    val headsetOnNow = io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoVoiceSpeaker.isHeadsetConnected(app)
+                    val headsetCoachOnNow = YumaoPrefs.headsetPrivateCoachEnabled(app)
+                    if (headsetOnNow && headsetCoachOnNow && (now - lastHeadsetProactiveNudgeMs) >= 90_000L) {
+                        lastHeadsetProactiveNudgeMs = now
+                        val promptSpeech = if (isWarmupCard) {
+                            "耳机教练已就位。${activeMove.shortLabel}训练：${activeDrill.step1FactPrompt}"
+                        } else {
+                            "耳机同步：当前停点${anchor12.take(18)}，现在翻开手头第一页开始。"
+                        }
+                        io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoVoiceSpeaker.speakPrivateHeadsetCoach(
+                            app,
+                            promptSpeech,
+                            forceSpeakerIfStrict = false,
+                        )
+                    }
+
                     val payload = linkedMapOf<String, Any?>(
                         "focusAnchor12" to anchor12,
                         "sanctuaryMode" to YumaoPrefs.sanctuaryMode(app).code,
@@ -531,8 +562,8 @@ class FocusSanctuaryActivity : Activity() {
                             "kind" to card.kind.code,
                             "badge" to card.kind.badge,
                             "colorHex" to card.kind.colorHex,
-                            "title" to card.title,
-                            "subtitle" to card.subtitle,
+                            "title" to cardTitleOut,
+                            "subtitle" to cardSubtitleOut,
                             "primaryActionLabel" to card.primaryActionLabel,
                             "suggestedMinutes" to card.suggestedMinutes,
                             "quizChoices" to card.quizChoices,
@@ -707,9 +738,7 @@ class FocusSanctuaryActivity : Activity() {
                         "freeExtensionAvailable" to aiValveDecision.freeExtensionAvailable,
                         "extensionsUsedToday" to YumaoPrefs.aiValveExtensionsUsedToday(app, todayKey),
                     )
-                    val skillStats = YumaoPrefs.skillMasteryStatsMap(app)
-                    val activeSkill = ThinkingGymEngine.resolveSkillForDrill(activeDrill)
-                    val activeMove = ThinkingGymEngine.resolveMoveForDrill(activeDrill)
+                    payload["headsetCoachEnabled"] = headsetCoachOnNow
                     val skillList = ThinkingGymEngine.buildSkillMasteryList(skillStats)
                     val weakestSkill = skillList.minByOrNull { it.independentPasses * 10 + it.totalAttempts }?.skill ?: activeSkill
                     val psSnapshot = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PersonalStateSnapshot(
@@ -788,6 +817,7 @@ class FocusSanctuaryActivity : Activity() {
                             "shortMaterial" to activeDrill.shortMaterial,
                             "step1FactPrompt" to activeDrill.step1FactPrompt,
                             "step2Choices" to activeDrill.step2Choices,
+                            "step2CorrectIndex" to activeDrill.step2CorrectIndex,
                             "step3WhatIfPrompt" to activeDrill.step3WhatIfPrompt,
                             "scaffoldStepAHint" to activeDrill.scaffoldStepAHint,
                             "scaffoldStepBChoices" to activeDrill.scaffoldStepBChoices,
@@ -959,6 +989,51 @@ class FocusSanctuaryActivity : Activity() {
                 val (_, msg) = GeminiLiveProbe.copyContextAndLaunchGemini(app, extraScenario = briefText)
                 Toast.makeText(this@FocusSanctuaryActivity, "已把热身推演题带给 Gemini：$msg", Toast.LENGTH_SHORT).show()
             }
+        }
+
+        @JavascriptInterface
+        fun speakHeadsetPrompt(text: String) {
+            notifyUserInteraction()
+            val app = applicationContext ?: this@FocusSanctuaryActivity
+            val clean = text.trim()
+            if (clean.isEmpty()) return
+            val spoken = io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoVoiceSpeaker.speakPrivateHeadsetCoach(
+                app,
+                clean,
+                forceSpeakerIfStrict = true,
+            )
+            mainHandler.post {
+                Toast.makeText(
+                    this@FocusSanctuaryActivity,
+                    if (spoken) "🔊 已语音播报提示" else "未检测到语音引擎，可先查看文字提示",
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+        }
+
+        @JavascriptInterface
+        fun toggleHeadsetCoach(): Boolean {
+            notifyUserInteraction()
+            val app = applicationContext ?: this@FocusSanctuaryActivity
+            val next = !YumaoPrefs.headsetPrivateCoachEnabled(app)
+            YumaoPrefs.setHeadsetPrivateCoachEnabled(app, next)
+            if (next) {
+                io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoVoiceSpeaker.speakPrivateHeadsetCoach(
+                    app,
+                    "耳机主动领航已开启，之后卡壳或切题会主动语音提醒你。",
+                    forceSpeakerIfStrict = true,
+                )
+            }
+            mainHandler.post {
+                Toast.makeText(
+                    this@FocusSanctuaryActivity,
+                    if (next) "🎧 耳机主动领航：已开启" else "耳机主动领航：已静音关闭",
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+            lastPushedHash = 0
+            pushStateAsync(shuffle = false)
+            return next
         }
 
         @JavascriptInterface

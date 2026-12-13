@@ -107,6 +107,7 @@ object WindowOverlayGuard {
     private var activeGuardTag: String = ""
     @Volatile private var guardStickyNoAutoDismiss: Boolean = false
     @Volatile private var guardHoldStartMs: Long = 0L
+    @Volatile private var lastGuardLockPresentedAtMs: Long = 0L
     private var activeGuardTicker: Runnable? = null
     private var activeHoldTicker: Runnable? = null
 
@@ -116,6 +117,8 @@ object WindowOverlayGuard {
     private var activeUserTag: String = ""
 
     fun isGuardLockShowing(): Boolean = guardLockView != null
+    fun isWithinGuardDwellWindow(nowMs: Long = System.currentTimeMillis(), dwellMs: Long = 1_800L): Boolean =
+        guardLockView != null && (nowMs - lastGuardLockPresentedAtMs) < dwellMs
     fun isGuardLockSticky(): Boolean = guardLockView != null && guardStickyNoAutoDismiss
     fun isInterceptShowing(): Boolean = guardLockView != null || userModalView != null
     fun isNonAutoDismissOverlay(): Boolean = isGuardLockSticky() || userModalView != null
@@ -761,6 +764,7 @@ object WindowOverlayGuard {
             )
 
             guardLockView = backdrop
+            lastGuardLockPresentedAtMs = System.currentTimeMillis()
             runCatching {
                 wm.addView(backdrop, lp)
                 backdrop.requestFocus()
@@ -1721,6 +1725,21 @@ object WindowOverlayGuard {
                         LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 7) },
                     )
                 }
+            }
+
+            if (silentFlipSec <= 0) {
+                card.addView(
+                    buildPorcelainBtn(ctx, "进圣殿开跑 / 去验收", PorcelainTokens.ACCENT_SAPPHIRE, "#FFFFFF") {
+                        AnchorA11yService.armOwnTransitionGrace(2_000L)
+                        dismissGuardLockInternal()
+                        io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.launchPortalPullback(
+                            context = app,
+                            blockedPkg = pkgToPlay,
+                            reason = detail,
+                        )
+                    },
+                    LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 7) },
+                )
             }
 
             card.addView(

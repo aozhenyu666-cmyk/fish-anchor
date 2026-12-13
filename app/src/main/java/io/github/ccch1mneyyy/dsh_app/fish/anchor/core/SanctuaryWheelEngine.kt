@@ -268,16 +268,18 @@ object SanctuaryWheelEngine {
             ),
         )
 
-        list.add(
-            SanctuarySpotlightCard(
-                kind = SanctuaryCardKind.AI_LANDING_VALVE,
-                title = "AI 连续空聊落地压缩（已连用 ${ctx.aiUnverifiedStreakMin}m）",
-                subtitle = "停掉继续泛聊：用 30 秒把刚跟 Gemini 聊的内容压成 1 条「IF-THEN」规则或直接切 10m 物理真题切片。",
-                primaryActionLabel = "压成 IF-THEN / 切 10m 切片",
-                suggestedMinutes = 10,
-                requiresTyping = true,
-            ),
-        )
+        if (ctx.aiValveDue || ctx.aiUnverifiedStreakMin > 0 || ctx.forceKindCode == SanctuaryCardKind.AI_LANDING_VALVE.code) {
+            list.add(
+                SanctuarySpotlightCard(
+                    kind = SanctuaryCardKind.AI_LANDING_VALVE,
+                    title = "AI 连续空聊落地压缩（已连用 ${ctx.aiUnverifiedStreakMin}m）",
+                    subtitle = "停掉继续泛聊：用 30 秒把刚跟 Gemini 聊的内容压成 1 句行动规则或直接切 10m 物理真题切片。",
+                    primaryActionLabel = "压成行动规则 / 切 10m 切片",
+                    suggestedMinutes = 10,
+                    requiresTyping = true,
+                ),
+            )
+        }
 
         list.add(
             SanctuarySpotlightCard(

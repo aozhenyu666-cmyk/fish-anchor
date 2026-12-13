@@ -341,15 +341,17 @@ $memBlock
             val m = item as? Map<*, *> ?: return@forEachIndexed
             val title = (m["title"] as? String).orEmpty().trim()
             val body = (m["body"] as? String).orEmpty().trim()
-            if (title.isNotEmpty() || body.isNotEmpty()) {
+            val createdMs = (m["created_at_ms"] as? Number)?.toLong()?.takeIf { it > 0L } ?: nowWallMs
+            val ageMs = nowWallMs - createdMs
+            if ((title.isNotEmpty() || body.isNotEmpty()) && ageMs <= GeminiBridgeParser.MAX_QUEUED_PUSH_AGE_MS && !body.contains("今日(12-11)")) {
                 pushes.add(
                     QueuedAiPush(
                         id = "pc_${nowWallMs.toString(36)}_$idx",
                         targetShell = GeminiBridgeParser.normalizeShell(m["shell"] as? String),
                         title = title.ifBlank { "电脑端协同追问" },
                         body = body.ifBlank { title },
-                        createdWallMs = nowWallMs,
-                        expiresWallMs = nowWallMs + 24 * 3600_000L,
+                        createdWallMs = createdMs,
+                        expiresWallMs = createdMs + GeminiBridgeParser.MAX_QUEUED_PUSH_AGE_MS,
                     ),
                 )
             }

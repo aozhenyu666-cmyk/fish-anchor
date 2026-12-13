@@ -1860,6 +1860,111 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
+        fun startHomeInboxVoice() {
+            main.post {
+                val intent = Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                    putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, "zh-CN")
+                    putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "说出 1 句灵感、任务或问题")
+                }
+                val ok = runCatching {
+                    startActivityForResult(intent, REQ_SPEECH_HOME_INBOX)
+                    true
+                }.getOrDefault(false)
+                if (!ok) {
+                    Toast.makeText(this@MainActivity, "未找到系统语音输入服务，请直接打字或用输入法语音", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun captureHomeInboxItem(rawText: String, route: String) {
+            val clean = rawText.trim()
+            if (clean.isEmpty()) {
+                main.post { Toast.makeText(this@MainActivity, "请先输入或说出 1 句话", Toast.LENGTH_SHORT).show() }
+                return
+            }
+            val app = applicationContext ?: this@MainActivity
+            uiJsonExec.execute {
+                runCatching {
+                    val db = YumaoDb.get(app)
+                    val today = YumaoDb.todayKey()
+                    when (route.trim().lowercase()) {
+                        "slice" -> {
+                            val title = clean.take(24)
+                            val brick = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ActionBrickTemplate(
+                                id = "inbox_${System.currentTimeMillis().toString(36)}",
+                                categoryCode = "study",
+                                categoryLabel = "信息快捕",
+                                title = title,
+                                slotsCount = 1,
+                                profileCode = WorkProfile.GENERAL_STUDY.code,
+                                proofHint = "完成该 10m 动作并过验收",
+                            )
+                            val nextQ = LegoBlockSchedulerEngine.appendBrickToQueue(db.listPlanSlices(today), brick, today)
+                            db.replaceTodaySlices(nextQ, today)
+                            YumaoPrefs.setPinnedFocusAnchor12(app, title.take(12))
+                            main.post {
+                                Toast.makeText(this@MainActivity, "✓ 已写入今日切片并设为当前靶子：$title", Toast.LENGTH_SHORT).show()
+                                pushStateToWebView(force = true)
+                            }
+                        }
+                        "obsidian" -> {
+                            db.saveMemory("fragment", clean.take(18), clean)
+                            LifeLedgerExporter.autoExportTodayAsync(app)
+                            val cfg = TailscaleBridgeProtocol.normalizeHost(YumaoPrefs.tailscaleBridgeConfig(app).host)
+                            val ts = YumaoPrefs.tailscaleBridgeConfig(app)
+                            var syncedPc = false
+                            if (cfg.isNotEmpty() && ts.authToken.isNotBlank()) {
+                                syncedPc = runCatching {
+                                    val base = if (ts.obsidianBridgePort == 443 || cfg.endsWith(".ts.net", ignoreCase = true)) {
+                                        "https://$cfg"
+                                    } else {
+                                        "http://$cfg:${ts.obsidianBridgePort.coerceIn(1, 65535)}"
+                                    }
+                                    val conn = (java.net.URL("$base/api/inbox/distill-capture").openConnection() as java.net.HttpURLConnection).apply {
+                                        requestMethod = "POST"
+                                        connectTimeout = 6_000
+                                        readTimeout = 8_000
+                                        doOutput = true
+                                        setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                                        setRequestProperty("X-Yumao-Token", ts.authToken.trim())
+                                    }
+                                    val body = AnchorJson.encode(
+                                        mapOf(
+                                            "thought" to clean,
+                                            "source" to "android_home_inbox",
+                                            "card_id" to "inbox_${System.currentTimeMillis()}",
+                                        ),
+                                    )
+                                    conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+                                    conn.responseCode in 200..299
+                                }.getOrDefault(false)
+                            }
+                            main.post {
+                                Toast.makeText(
+                                    this@MainActivity,
+                                    if (syncedPc) "✓ 已写入本机记忆并送达 PC Obsidian 待审区 (02_Staging_Review)" else "✓ 已暂存本机知识仓（联网同步电脑时自动入 Obsidian 待审区）",
+                                    Toast.LENGTH_LONG,
+                                ).show()
+                                pushStateToWebView(force = true)
+                            }
+                        }
+                        else -> {
+                            db.saveMemory("fragment", clean.take(18), clean)
+                            YumaoPrefs.addBreakBankMinutes(app, 1)
+                            YumaoApiAgent.triageFragmentToDepartmentAsync(app, clean)
+                            main.post {
+                                Toast.makeText(this@MainActivity, "✓ 已存入「稍后思考 / 碎碎念仓」(+1m)", Toast.LENGTH_SHORT).show()
+                                pushStateToWebView(force = true)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        @JavascriptInterface
         fun addFragment(raw: String) {
             main.post {
                 val clean = raw.trim()
@@ -3503,6 +3608,15 @@ class MainActivity : Activity() {
                     pushStateToWebView(force = true)
                 }
             }
+        } else if (requestCode == REQ_SPEECH_HOME_INBOX && resultCode == RESULT_OK) {
+            val spoken = data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull().orEmpty().trim()
+            if (spoken.isNotEmpty() && webReady) {
+                val safeJson = AnchorJson.encode(spoken)
+                main.post {
+                    webView.evaluateJavascript("window.onHomeInboxVoiceText && window.onHomeInboxVoiceText($safeJson)", null)
+                }
+            }
         }
     }
 
@@ -3608,5 +3722,6 @@ class MainActivity : Activity() {
         const val EXTRA_OPEN_SHEET = "open_sheet"
         private const val REQ_PICK_OBSIDIAN_TREE = 9001
         private const val REQ_PICK_QUIZ_FILE = 9002
+        private const val REQ_SPEECH_HOME_INBOX = 9003
     }
 }
