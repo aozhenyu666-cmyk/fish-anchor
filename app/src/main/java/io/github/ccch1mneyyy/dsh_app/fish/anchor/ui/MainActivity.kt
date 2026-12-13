@@ -549,7 +549,7 @@ class MainActivity : Activity() {
         val sanctuaryModeNow = YumaoPrefs.sanctuaryMode(this)
         val dsKeySet = YumaoPrefs.apiKey(this).isNotBlank()
         val lastVerWall = db.lastVerificationWallMs()
-        val freshRecentImg = ScreenshotHandoffHelper.queryLatestFreshImage(this) != null
+        val freshRecentImg = ScreenshotHandoffHelper.hasFreshImageQuick(this)
         val offSinceMs = AnchorA11yService.latestOfflineSinceWallMs
         val realOfflineSec = if (!liveActive && offSinceMs > 0L && now >= offSinceMs) {
             ((now - offSinceMs) / 1000L).toInt().coerceIn(0, 3600)
@@ -574,9 +574,14 @@ class MainActivity : Activity() {
             entMin = usage?.entertainmentMin ?: 0,
             nowMs = now,
         )
-        val textQuota = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LiveCompanionEngine.computeTextQuota(
+        val textQuotaRatio = YumaoPrefs.geminiLiveToTextRatio(this)
+        val textQuotaGuardOn = YumaoPrefs.geminiTextQuotaGuardEnabled(this)
+        val textQuota = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LiveCompanionEngine.evaluateTextModeGate(
             todayLiveSec = liveSecTotal,
             todayGeminiTextUsedSec = YumaoPrefs.todayGeminiTextUsedSec(this),
+            verifiedSlotsToday = vTotal,
+            ratioLiveToText = textQuotaRatio,
+            enabled = textQuotaGuardOn,
         )
         val hStudy = usage?.hourlyStudyMin ?: List(24) { 0 }
         val hAi = usage?.hourlyAiMin ?: List(24) { 0 }
@@ -954,11 +959,55 @@ class MainActivity : Activity() {
             "hourly24h" to hourly24h,
             "todayTopApps" to todayTopApps,
             "liveTextQuota" to linkedMapOf(
+                "enabled" to textQuotaGuardOn,
+                "ratio" to textQuotaRatio,
+                "liveMin" to (textQuota.todayLiveSec / 60),
                 "earnedMin" to (textQuota.earnedTextSec / 60),
                 "usedMin" to (textQuota.todayGeminiTextUsedSec / 60),
                 "remainingMin" to (textQuota.remainingTextSec / 60),
                 "blocked" to textQuota.blocked,
             ),
+            "schedulerGovernor" to run {
+                val lastFire = YumaoPrefs.lastGlobalProactiveWallMs(this)
+                val gapMs = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GlobalDispatchGovernorEngine.DEFAULT_MIN_GAP_MIN * 60_000L
+                val cdRem = if (lastFire > 0L && now >= lastFire && (now - lastFire) < gapMs) {
+                    ((gapMs - (now - lastFire) + 59_999L) / 60_000L).toInt().coerceAtLeast(1)
+                } else 0
+                val mutedUntil = YumaoPrefs.globalSchedulerMutedUntilWallMs(this)
+                val muteRem = if (mutedUntil > now) ((mutedUntil - now + 59_999L) / 60_000L).toInt().coerceAtLeast(1) else 0
+                linkedMapOf(
+                    "todayCount" to YumaoPrefs.todayGlobalProactiveCount(this, todayKeyStr),
+                    "dailyCap" to io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GlobalDispatchGovernorEngine.DEFAULT_DAILY_CAP,
+                    "cooldownRemMin" to cdRem,
+                    "mutedRemMin" to muteRem,
+                    "lastSource" to YumaoPrefs.lastGlobalProactiveSource(this),
+                    "lastSummary" to YumaoPrefs.lastGlobalProactiveSummary(this),
+                )
+            },
+            "verificationTracks" to YumaoPrefs.todayVerificationTrackCounts(this, todayKeyStr),
+            "mediaPermissionState" to ScreenshotHandoffHelper.checkMediaReadAccess(this).code,
+            "runtimeAnomalies" to buildList {
+                val mediaAcc = ScreenshotHandoffHelper.checkMediaReadAccess(this@MainActivity)
+                if (mediaAcc != io.github.ccch1mneyyy.dsh_app.fish.anchor.service.MediaReadAccess.FULL) {
+                    add(
+                        linkedMapOf(
+                            "code" to "media_${mediaAcc.code}",
+                            "label" to if (mediaAcc == io.github.ccch1mneyyy.dsh_app.fish.anchor.service.MediaReadAccess.PARTIAL) "截图仅部分允许" else "相册权限未开",
+                            "act" to "requestMediaPerm",
+                            "btn" to "一键补全",
+                        ),
+                    )
+                }
+                if (!AnchorA11yService.watchdogAlive) {
+                    add(linkedMapOf("code" to "a11y_down", "label" to "无障碍守卫离线", "act" to "restartA11yNow", "btn" to "软重启"))
+                }
+                if (textQuota.blocked) {
+                    add(linkedMapOf("code" to "gemini_text_cap", "label" to "Gemini纯打字配额已满(Live照常可用)", "act" to "openGeminiLiveHome", "btn" to "切Live"))
+                }
+                if (!dsKeySet && (now - YumaoPrefs.lastBridgeSyncWallMs(this@MainActivity)) !in 0L..300_000L) {
+                    add(linkedMapOf("code" to "referee_offline", "label" to "PC与API冷裁判均离线(仅走本机)", "act" to "openAiCoachStudio", "btn" to "去配Key"))
+                }
+            },
             "sanctuaryPortal" to linkedMapOf(
                 "card" to linkedMapOf(
                     "kind" to portalCard.kind.code,
@@ -1626,6 +1675,70 @@ class MainActivity : Activity() {
                     if (spoken) "🔊 正在播报 1 句耳机追问示范" else "请调高媒体音量或确认系统 TTS 已就绪",
                     Toast.LENGTH_SHORT,
                 ).show()
+            }
+        }
+
+        @JavascriptInterface
+        fun toggleGeminiTextQuotaGuard() {
+            val app = applicationContext ?: this@MainActivity
+            val next = !YumaoPrefs.geminiTextQuotaGuardEnabled(app)
+            YumaoPrefs.setGeminiTextQuotaGuardEnabled(app, next)
+            main.post {
+                Toast.makeText(
+                    this@MainActivity,
+                    if (next) "已开启 Gemini 文字配额守卫（Live 语音照常畅通）" else "已关闭 Gemini 文字配额守卫",
+                    Toast.LENGTH_SHORT,
+                ).show()
+                pushStateToWebView(force = true)
+            }
+        }
+
+        @JavascriptInterface
+        fun setGeminiLiveToTextRatio(ratio: Int) {
+            val app = applicationContext ?: this@MainActivity
+            YumaoPrefs.setGeminiLiveToTextRatio(app, ratio)
+            val saved = YumaoPrefs.geminiLiveToTextRatio(app)
+            main.post {
+                Toast.makeText(this@MainActivity, "已切换 Live:文字 = ${saved}:1", Toast.LENGTH_SHORT).show()
+                pushStateToWebView(force = true)
+            }
+        }
+
+        @JavascriptInterface
+        fun muteScheduler2h() {
+            val app = applicationContext ?: this@MainActivity
+            val until = System.currentTimeMillis() + 2 * 3600_000L
+            YumaoPrefs.setGlobalSchedulerMutedUntilWallMs(app, until)
+            main.post {
+                Toast.makeText(this@MainActivity, "全局非紧急主动调度已静音 2 小时（硬核销除外）", Toast.LENGTH_SHORT).show()
+                pushStateToWebView(force = true)
+            }
+        }
+
+        @JavascriptInterface
+        fun unmuteSchedulerNow() {
+            val app = applicationContext ?: this@MainActivity
+            YumaoPrefs.setGlobalSchedulerMutedUntilWallMs(app, 0L)
+            main.post {
+                Toast.makeText(this@MainActivity, "已恢复全局主动调度", Toast.LENGTH_SHORT).show()
+                pushStateToWebView(force = true)
+            }
+        }
+
+        @JavascriptInterface
+        fun requestMediaReadPermissionNow() {
+            main.post {
+                YumaoPrefs.armConnectingProtectWindow(this@MainActivity, 30)
+                requestPermissions(ScreenshotHandoffHelper.requiredMediaPermissions(), 7002)
+            }
+        }
+
+        @JavascriptInterface
+        fun openGeminiLiveFromHome() {
+            main.post {
+                val (ok, msg) = AnchorA11yService.triggerGuidedVisionShortcut(this@MainActivity)
+                Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+                if (!ok) GeminiLiveProbe.copyContextAndLaunchGemini(this@MainActivity, "Home Live 起手")
             }
         }
 
@@ -3658,10 +3771,27 @@ class MainActivity : Activity() {
         }
     }
 
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 7002) {
+            val access = ScreenshotHandoffHelper.checkMediaReadAccess(this)
+            Toast.makeText(
+                this,
+                when (access) {
+                    io.github.ccch1mneyyy.dsh_app.fish.anchor.service.MediaReadAccess.FULL -> "✓ 已授予全部相册权限，截图直抓已就绪"
+                    io.github.ccch1mneyyy.dsh_app.fish.anchor.service.MediaReadAccess.PARTIAL -> "已获部分照片权限（也可在验收向导用免权限相册直选）"
+                    io.github.ccch1mneyyy.dsh_app.fish.anchor.service.MediaReadAccess.DENIED -> "未授相册读取权：验收时请点「相册直选(免权)」"
+                },
+                Toast.LENGTH_LONG,
+            ).show()
+            pushStateToWebView(force = true)
+        }
+    }
+
     private fun showSelfCheckDiagnosticSheet(pingApi: Boolean) {
         val dp = { v: Int -> ClaudeTheme.dp(this, v) }
         var latestReport: SelfCheckReport? = null
-        ClaudeTheme.makeBottomSheetDialog(this, "语锚 v21.0 · 全链路真机自检仪", "自动核查底层状态与 Live 真实硬件信号") { col, dialog ->
+        ClaudeTheme.makeBottomSheetDialog(this, "语锚 v26.9 · 全链路真机自检仪", "自动核查底层状态、权限、配额与 Live 硬件信号") { col, dialog ->
             val summaryTv = ClaudeTheme.makePillBadge(this, false, "正在探测内核与硬件信号…", ClaudeTheme.sapphire())
             col.addView(summaryTv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) })
 

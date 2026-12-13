@@ -2501,4 +2501,91 @@ object YumaoPrefs {
     fun setLastHeadsetCoachSpokenWallMs(context: Context, wallMs: Long) {
         prefs(context).edit().putLong("v266_last_headset_coach_ms", wallMs).apply()
     }
+
+    // ==================== V26.9.0 Gemini Live-vs-Text Quota, Global Governor & 4-Track Verify ====================
+
+    fun geminiTextQuotaGuardEnabled(context: Context): Boolean =
+        prefs(context).getBoolean("v269_gemini_text_quota_guard_on", true)
+
+    fun setGeminiTextQuotaGuardEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean("v269_gemini_text_quota_guard_on", enabled).apply()
+    }
+
+    fun geminiLiveToTextRatio(context: Context): Int =
+        prefs(context).getInt("v269_gemini_live_to_text_ratio", 5).coerceIn(3, 10)
+
+    fun setGeminiLiveToTextRatio(context: Context, ratio: Int) {
+        val safe = when {
+            ratio >= 8 -> 10
+            ratio >= 4 -> 5
+            else -> 3
+        }
+        prefs(context).edit().putInt("v269_gemini_live_to_text_ratio", safe).apply()
+    }
+
+    fun lastGlobalProactiveWallMs(context: Context): Long =
+        prefs(context).getLong("v269_last_global_proactive_ms", 0L)
+
+    fun todayGlobalProactiveCount(context: Context, dayKey: String = YumaoDb.todayKey()): Int {
+        val p = prefs(context)
+        return if (p.getString("v269_global_proactive_day", "") == dayKey) {
+            p.getInt("v269_global_proactive_cnt", 0).coerceAtLeast(0)
+        } else 0
+    }
+
+    fun lastGlobalProactiveSummary(context: Context): String =
+        prefs(context).getString("v269_last_global_proactive_summary", "").orEmpty()
+
+    fun lastGlobalProactiveSource(context: Context): String =
+        prefs(context).getString("v269_last_global_proactive_source", "").orEmpty()
+
+    fun recordGlobalProactiveFire(
+        context: Context,
+        dayKey: String = YumaoDb.todayKey(),
+        nowWallMs: Long = System.currentTimeMillis(),
+        sourceTag: String,
+        summary: String,
+    ): Int {
+        val next = todayGlobalProactiveCount(context, dayKey) + 1
+        prefs(context).edit()
+            .putString("v269_global_proactive_day", dayKey)
+            .putInt("v269_global_proactive_cnt", next)
+            .putLong("v269_last_global_proactive_ms", nowWallMs)
+            .putString("v269_last_global_proactive_source", sourceTag.take(36))
+            .putString("v269_last_global_proactive_summary", summary.take(80))
+            .apply()
+        return next
+    }
+
+    fun globalSchedulerMutedUntilWallMs(context: Context): Long =
+        prefs(context).getLong("v269_global_scheduler_muted_until_ms", 0L)
+
+    fun setGlobalSchedulerMutedUntilWallMs(context: Context, untilWallMs: Long) {
+        prefs(context).edit().putLong("v269_global_scheduler_muted_until_ms", untilWallMs.coerceAtLeast(0L)).apply()
+    }
+
+    fun todayVerificationTrackCounts(context: Context, dayKey: String = YumaoDb.todayKey()): Map<String, Int> {
+        val p = prefs(context)
+        val keys = listOf("exec", "understand", "independent", "transfer")
+        if (p.getString("v269_verify_tracks_day", "") != dayKey) {
+            return keys.associateWith { 0 }
+        }
+        return keys.associateWith { code -> p.getInt("v269_verify_track_$code", 0).coerceAtLeast(0) }
+    }
+
+    fun recordVerificationTrackCount(
+        context: Context,
+        dayKey: String = YumaoDb.todayKey(),
+        trackCode: String,
+    ): Map<String, Int> {
+        val clean = trackCode.trim().lowercase().takeIf {
+            it in listOf("exec", "understand", "independent", "transfer")
+        } ?: "exec"
+        val cur = todayVerificationTrackCounts(context, dayKey).toMutableMap()
+        cur[clean] = (cur[clean] ?: 0) + 1
+        val ed = prefs(context).edit().putString("v269_verify_tracks_day", dayKey)
+        cur.forEach { (k, v) -> ed.putInt("v269_verify_track_$k", v) }
+        ed.apply()
+        return cur
+    }
 }

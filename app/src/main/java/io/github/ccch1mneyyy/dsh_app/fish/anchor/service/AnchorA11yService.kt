@@ -151,7 +151,10 @@ class AnchorA11yService : AccessibilityService() {
                     policy = curfewPolicyTick,
                 )
                 if (frontNow in ProtectedAppPolicy.REAL_GEMINI_INTERACTIVE_PACKAGES && !inBreakPass && !inL0Recovery) {
-                    YumaoPrefs.addAiUnverifiedStreakSec(app, 2)
+                    if (!latestLiveOnline) {
+                        YumaoPrefs.addAiUnverifiedStreakSec(app, 2)
+                        YumaoPrefs.addTodayGeminiTextUsedSec(app, 2)
+                    }
                     if (curfewStageTick == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewStage.EVENING_WIND_DOWN) {
                         YumaoPrefs.addGeminiWindDownUsedSec(app, 2, todayTickKey)
                     } else if (curfewStageTick == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewStage.NIGHT_HARD_CURFEW) {
@@ -347,8 +350,10 @@ class AnchorA11yService : AccessibilityService() {
         lastArbiterEvalMs = nowWall
 
         val (hw, liveEval) = GeminiLiveProbe.resolveLiveEvaluationSync(app, front, nowWall)
-        val rawLiveOn = hw.effectiveMicOrVoice || hw.effectiveScreenShare || hw.effectiveCamera || latestGuidedVisionOverlay
+        val rawLiveOn = hw.effectiveMicOrVoice || hw.effectiveScreenShare || hw.effectiveCamera ||
+            latestGuidedVisionOverlay || latestGeminiFullscreenLiveUi
         latestLiveOnline = rawLiveOn
+        latestGeminiInTextOnlyMode = (front in ProtectedAppPolicy.REAL_GEMINI_INTERACTIVE_PACKAGES) && !rawLiveOn
         latestLiveFrameworkState = liveEval.state
         latestLiveYieldReason = liveEval.yieldReason
 
@@ -548,6 +553,18 @@ class AnchorA11yService : AccessibilityService() {
             (isGeminiOrHelperNow && !geminiGov.curfewBlocked)
         val ownTransitionGrace = nowWall < ownAppTransitionGraceUntilMs
         val doneSlotsToday = ArbiterRuntimeCache.getTodayVerificationTriple(app).first
+        val textQuota = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LiveCompanionEngine.evaluateTextModeGate(
+            todayLiveSec = YumaoPrefs.todayLiveOnlineSec(app),
+            todayGeminiTextUsedSec = YumaoPrefs.todayGeminiTextUsedSec(app),
+            verifiedSlotsToday = doneSlotsToday,
+            ratioLiveToText = YumaoPrefs.geminiLiveToTextRatio(app),
+            enabled = YumaoPrefs.geminiTextQuotaGuardEnabled(app),
+        )
+        val inTextQuotaGrace = nowWall < YumaoPrefs.textBriefGraceUntilWallMs(app) ||
+            nowWall < YumaoPrefs.connectingProtectUntilWallMs(app)
+        val geminiTextQuotaBlockedNow = latestGeminiInTextOnlyMode && textQuota.blocked && !inTextQuotaGrace
+        val quotaRatio = YumaoPrefs.geminiLiveToTextRatio(app)
+        val quotaSummary = "Gemini 文字配额已用 ${textQuota.todayGeminiTextUsedSec / 60}m / 限额 ${textQuota.earnedTextSec / 60}m（Live ${quotaRatio}:1）"
         val morningGateDue = YumaoPrefs.morningThinkingGateEnabled(app) &&
             hourNow in 6..21 &&
             curfewStage == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewStage.DAYTIME &&
@@ -610,6 +627,9 @@ class AnchorA11yService : AccessibilityService() {
                 geminiCurfewBlocked = geminiGov.curfewBlocked,
                 tier2BudgetExhausted = tier2Verdict?.allowed == false,
                 eveningAlwaysGuardBlacklist = true,
+                geminiTextQuotaBlocked = geminiTextQuotaBlockedNow,
+                geminiLiveCurrentlyActive = rawLiveOn,
+                geminiTextQuotaSummary = quotaSummary,
             ),
         )
 
@@ -635,13 +655,14 @@ class AnchorA11yService : AccessibilityService() {
             io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UnifiedPolicyAction.SANCTUARY_AI_LANDING_VALVE -> {
                 if (nowWall - lastGateLaunchWallMs >= 3_000L && !io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.isShowing) {
                     lastGateLaunchWallMs = nowWall
-                    TelemetryBlackbox.recordEvent(app, "ai_landing_valve_triggered")
+                    runCatching { scanGeminiOutputForDispatchOrder(app, force = true) }
+                    TelemetryBlackbox.recordEvent(app, if (geminiTextQuotaBlockedNow) "gemini_text_quota_blocked" else "ai_landing_valve_triggered")
                     runOnMain {
                         WindowOverlayGuard.dismissGuardLockOverlays()
                         io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.launchWithCard(
                             context = app,
                             cardCode = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryCardKind.AI_LANDING_VALVE.code,
-                            reason = aiValveDec.reason,
+                            reason = if (geminiTextQuotaBlockedNow || geminiGov.curfewBlocked) unified.reason else aiValveDec.reason,
                         )
                     }
                 }
@@ -1396,6 +1417,7 @@ class AnchorA11yService : AccessibilityService() {
         var shareFound = false
         var floatingGemini = false
         var guidedVisionOn = false
+        var fullscreenLiveUi = false
         var gvState = GuidedVisionButtonState.ABSENT
         var gvBounds: Rect? = null
         try {
@@ -1415,6 +1437,16 @@ class AnchorA11yService : AccessibilityService() {
                             gvState = GuidedVisionButtonState.READY_OFF
                         } else if (txt.contains("live", ignoreCase = true) || txt.contains("静音") || txt.contains("结束")) {
                             floatingGemini = true
+                        }
+                    } else if (isGemini && pkg == latestFrontPackage) {
+                        val txt = collectCompactText(root)
+                        val hasComposer = hasAnyEditableComposer(root)
+                        val hasLiveHud = txt.contains("结束 Live", ignoreCase = true) ||
+                            txt.contains("End Live", ignoreCase = true) ||
+                            ((txt.contains("静音") || txt.contains("Mute", ignoreCase = true)) &&
+                                (txt.contains("共享屏幕") || txt.contains("打开摄像头") || txt.contains("暂停") || txt.contains("Live", ignoreCase = true)))
+                        if (hasLiveHud && !hasComposer) {
+                            fullscreenLiveUi = true
                         }
                     } else if (pkg == "com.android.systemui" || pkg == "android" || w.type != AccessibilityWindowInfo.TYPE_APPLICATION) {
                         val txt = collectCompactText(root)
@@ -1444,8 +1476,23 @@ class AnchorA11yService : AccessibilityService() {
         latestShareChipActive = shareFound
         latestGeminiFloatingLive = floatingGemini
         latestGuidedVisionOverlay = guidedVisionOn
+        latestGeminiFullscreenLiveUi = fullscreenLiveUi
         guidedVisionButtonState = gvState
         guidedVisionButtonBounds = gvBounds
+    }
+
+    private fun hasAnyEditableComposer(node: AccessibilityNodeInfo?, depth: Int = 0): Boolean {
+        if (node == null || depth > 5) return false
+        if (node.isEditable) return true
+        val count = node.childCount.coerceAtMost(10)
+        for (i in 0 until count) {
+            val ch = node.getChild(i) ?: continue
+            val hit = hasAnyEditableComposer(ch, depth + 1)
+            @Suppress("DEPRECATION")
+            if (Build.VERSION.SDK_INT < 33) runCatching { ch.recycle() }
+            if (hit) return true
+        }
+        return false
     }
 
     private fun findGuidedVisionButtonNode(node: AccessibilityNodeInfo?, depth: Int = 0): Pair<GuidedVisionButtonState, Rect>? {
@@ -1672,6 +1719,8 @@ class AnchorA11yService : AccessibilityService() {
         @Volatile var latestShareChipActive: Boolean = false
         @Volatile var latestGeminiFloatingLive: Boolean = false
         @Volatile var latestGuidedVisionOverlay: Boolean = false
+        @Volatile var latestGeminiFullscreenLiveUi: Boolean = false
+        @Volatile var latestGeminiInTextOnlyMode: Boolean = false
         @Volatile var latestLiveOnline: Boolean = false
         @Volatile var latestLiveFrameworkState: LiveFrameworkState = LiveFrameworkState.LIVE_PULLBACK_REQUIRED
         @Volatile var latestLiveYieldReason: String = ""

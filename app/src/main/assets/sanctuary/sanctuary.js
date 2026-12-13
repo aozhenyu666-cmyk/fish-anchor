@@ -110,6 +110,9 @@
   var lastRenderedCardSig = '';
   var lastAppsSig = '';
   var lastDrawerSig = '';
+  var activeSanctuaryPage = 0;
+  var lastAutoCardKind = '';
+  var pageJustChanged = false;
 
   // V24 Hardened 2-Question Anti-Bypass Pause state
   var pauseModalOpen = false;
@@ -312,6 +315,8 @@
     toolDrawerOpen = false;
     wheelUserExpandedOverride = false;
     lastDrawerSig = '';
+    activeSanctuaryPage = 1;
+    pageJustChanged = true;
     renderToolDrawer(code);
     if (bridge() && bridge().selectCardKind) {
       bridge().selectCardKind(code);
@@ -574,16 +579,36 @@
     if (kind === 'ai_landing_valve') {
       box.classList.remove('hidden');
       var av = state.aiValve || {};
+      var q = av.liveTextQuota || {};
+      var ratio = q.ratio || 5;
+      var earnedM = q.earnedTextMin != null ? q.earnedTextMin : 3;
+      var usedM = q.usedTextMin != null ? q.usedTextMin : 0;
+      var remM = q.remainingTextMin != null ? q.remainingTextMin : Math.max(0, earnedM - usedM);
+      var liveM = q.liveMin != null ? q.liveMin : 0;
+      var pct = earnedM > 0 ? Math.min(100, Math.round((usedM / earnedM) * 100)) : 100;
       var avParts = [
-        '<div class="v23-bp-alert">已在 AI 共脑 <strong>' + (av.streakMin || 0) + ' 分钟</strong>（零实操核销）· 请压缩成 1 条可落桌动作</div>',
-        '<div class="v23-voice-row">' +
-        '<input id="aiValveInput" class="thought-input" style="flex:1;" type="text" maxlength="120" onpaste="window.onThinkingPasteAttempt(event); return false;" placeholder="压缩为 1 句行动规则或动作「翻开P14做5题」" />' +
-        '<button type="button" class="mini-pill-btn" onclick="onStartVoiceFor(\'aiValveInput\')">语音</button>' +
+        '<div class="quota-gauge-box">' +
+        '<div style="display:flex;justify-content:space-between;font-size:12px;font-weight:700;">' +
+        '<span>Gemini Live ' + liveM + 'm → 文字配额 (' + ratio + ':1)</span>' +
+        '<span style="color:' + (remM <= 0 ? '#B91C1C' : '#166534') + ';">余 ' + remM + 'm (' + usedM + '/' + earnedM + 'm)</span>' +
+        '</div>' +
+        '<div class="quota-meter-track"><div class="quota-meter-fill ' + (pct >= 90 ? 'danger' : '') + '" style="width:' + pct + '%;"></div></div>' +
         '</div>',
+        '<div class="v23-bp-alert">文字空聊 <strong>' + (av.streakMin || 0) + ' 分钟</strong> · 仅限制纯打字闲聊，<strong>Gemini Live 语音随时放行</strong></div>',
       ];
-      if (av.freeExtensionAvailable !== false) {
-        avParts.push('<button type="button" class="mini-pill-btn" onclick="onExtendAiValve15m()">申请 +15m 深度共脑（今日限 1 次）</button>');
+      if (av.lastContextSnippet) {
+        avParts.push('<div class="quota-snippet-box"><strong>刚才停点摘要：</strong>' + escapeHtml(av.lastContextSnippet) + '</div>');
       }
+      avParts.push(
+        '<div class="v23-voice-row">' +
+        '<input id="aiValveInput" class="thought-input" style="flex:1;" type="text" maxlength="120" onpaste="window.onThinkingPasteAttempt(event); return false;" placeholder="压缩为 1 句 IF-THEN 或动作「翻开P14做5题」" />' +
+        '<button type="button" class="mini-pill-btn" onclick="onStartVoiceFor(\'aiValveInput\')">🎤 语音</button>' +
+        '</div>' +
+        '<div class="v23-voice-row" style="margin-top:6px;">' +
+        '<button type="button" class="mini-pill-btn primary" style="flex:1;" onclick="onTapLivePill()">🎙️ 切回 Gemini Live 赚文字额度</button>' +
+        (av.freeExtensionAvailable !== false ? '<button type="button" class="mini-pill-btn" onclick="onExtendAiValve15m()">+5m 应急延长 (1/1)</button>' : '') +
+        '</div>',
+      );
       box.innerHTML = avParts.join('');
       return;
     }
@@ -777,13 +802,54 @@
     }
 
     var curfewCard = document.getElementById('curfewSleepCard');
+    var pagerBar = document.getElementById('sanctuaryPagerBar');
     var wheelStageSec = document.getElementById('wheelStageSection');
     var spotlightSec = document.getElementById('spotlightCard');
     var safeDockSec = document.getElementById('safeDockCard');
     if (curfewCard) curfewCard.classList.toggle('hidden', !isHardCurfew);
-    if (wheelStageSec) wheelStageSec.classList.toggle('hidden', isHardCurfew);
-    if (spotlightSec) spotlightSec.classList.toggle('hidden', isHardCurfew);
-    if (safeDockSec) safeDockSec.classList.toggle('hidden', isHardCurfew);
+    if (pagerBar) pagerBar.classList.toggle('hidden', isHardCurfew);
+
+    var cardKindNow = (state.card && state.card.kind) || 'wheel_ignite';
+    var autoInteractionKinds = [
+      'ai_landing_valve',
+      'cognitive_warmup',
+      'one_quiz_spark',
+      'spaced_recall_audit',
+      'verify_result_check',
+      'day_journal_result',
+      'one_thought_harvest',
+      'gemini_plan_cobuild',
+      'gemini_harvest_exec',
+    ];
+    if (cardKindNow !== lastAutoCardKind) {
+      lastAutoCardKind = cardKindNow;
+      if (autoInteractionKinds.indexOf(cardKindNow) >= 0) {
+        activeSanctuaryPage = 1;
+      }
+    }
+
+    var pageTabs = document.querySelectorAll('.sanctuary-page-tab');
+    for (var pti = 0; pti < pageTabs.length; pti++) {
+      var pIdx = parseInt(pageTabs[pti].getAttribute('data-page') || '0', 10);
+      pageTabs[pti].classList.toggle('active', pIdx === activeSanctuaryPage);
+    }
+
+    if (wheelStageSec) {
+      wheelStageSec.classList.toggle('hidden', isHardCurfew || activeSanctuaryPage !== 0);
+      if (pageJustChanged && activeSanctuaryPage === 0 && !isHardCurfew) wheelStageSec.classList.add('sanctuary-page-anim');
+      else wheelStageSec.classList.remove('sanctuary-page-anim');
+    }
+    if (spotlightSec) {
+      spotlightSec.classList.toggle('hidden', isHardCurfew || activeSanctuaryPage !== 1);
+      if (pageJustChanged && activeSanctuaryPage === 1 && !isHardCurfew) spotlightSec.classList.add('sanctuary-page-anim');
+      else spotlightSec.classList.remove('sanctuary-page-anim');
+    }
+    if (safeDockSec) {
+      safeDockSec.classList.toggle('hidden', isHardCurfew || activeSanctuaryPage !== 2);
+      if (pageJustChanged && activeSanctuaryPage === 2 && !isHardCurfew) safeDockSec.classList.add('sanctuary-page-anim');
+      else safeDockSec.classList.remove('sanctuary-page-anim');
+    }
+    pageJustChanged = false;
 
     var curfewDesc = document.getElementById('curfewDesc');
     if (curfewDesc && isHardCurfew) {
@@ -1715,6 +1781,61 @@
     };
   };
 
+  window.onSwitchSanctuaryPage = function (idx) {
+    var next = Math.max(0, Math.min(2, parseInt(idx, 10) || 0));
+    if (next === activeSanctuaryPage) return;
+    activeSanctuaryPage = next;
+    pageJustChanged = true;
+    if (bridge() && bridge().hapticTick) bridge().hapticTick();
+    renderDom();
+  };
+
+  window.onStepSanctuaryPage = function (delta) {
+    var next = (activeSanctuaryPage + delta + 3) % 3;
+    window.onSwitchSanctuaryPage(next);
+  };
+
+  window.onCycleSpotlight = function (delta) {
+    var list = Array.isArray(state.moduleKinds) ? state.moduleKinds : [];
+    if (list.length > 0 && delta < 0) {
+      var cur = (state.card && state.card.kind) || '';
+      var curIdx = -1;
+      for (var i = 0; i < list.length; i++) {
+        if (list[i].code === cur) { curIdx = i; break; }
+      }
+      var prevIdx = curIdx >= 0 ? (curIdx - 1 + list.length) % list.length : 0;
+      window.onPickDrawerCard(list[prevIdx].code);
+      return;
+    }
+    window.onShuffleSpotlight();
+  };
+
+  function bindSanctuarySwipe() {
+    var shell = document.querySelector('.sanctuary-shell');
+    if (!shell) return;
+    var startX = 0;
+    var startY = 0;
+    var ignoreSwipe = false;
+    shell.addEventListener('touchstart', function (e) {
+      var t = e.target;
+      ignoreSwipe = draggingWheel || !!(t && (t.id === 'wheelCanvas' || (t.closest && t.closest('#wheelCanvas, input, textarea, select'))));
+      if (!ignoreSwipe && e.touches && e.touches.length === 1) {
+        startX = e.touches[0].clientX;
+        startY = e.touches[0].clientY;
+      }
+    }, { passive: true });
+    shell.addEventListener('touchend', function (e) {
+      if (ignoreSwipe || draggingWheel) return;
+      if (!e.changedTouches || e.changedTouches.length !== 1) return;
+      var dx = e.changedTouches[0].clientX - startX;
+      var dy = e.changedTouches[0].clientY - startY;
+      if (Math.abs(dx) >= 56 && Math.abs(dx) > Math.abs(dy) * 1.45) {
+        window.onStepSanctuaryPage(dx < 0 ? 1 : -1);
+      }
+    }, { passive: true });
+  }
+
+  bindSanctuarySwipe();
   bindCanvasDrag();
   renderDom();
 })();

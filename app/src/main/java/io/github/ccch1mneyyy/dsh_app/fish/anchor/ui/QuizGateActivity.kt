@@ -534,6 +534,7 @@ class QuizGateActivity : Activity() {
         YumaoPrefs.setSilentFlipUntilWallMs(this, 0L)
         YumaoPrefs.clearEscalationState(this, now)
         YumaoPrefs.advanceActiveHorizonSlots(this, deltaSlots = verdict.verifiedSlotsAwarded, newBreakpoint10s = "连刷过关：${anchorLabel.take(24)}")
+        YumaoPrefs.recordVerificationTrackCount(this, YumaoDb.todayKey(now), "exec")
         MicroBlockService.stop(this)
 
         val rewardLabel = when {

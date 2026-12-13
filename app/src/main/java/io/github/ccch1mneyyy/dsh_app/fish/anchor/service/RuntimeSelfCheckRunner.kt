@@ -108,6 +108,17 @@ object RuntimeSelfCheckRunner {
             val powerMgr = app.getSystemService(Context.POWER_SERVICE) as? PowerManager
             val idleSince = YumaoPrefs.idleAnchorWallMs(app)
             val idleMin = if (idleSince > 0L && now > idleSince) ((now - idleSince) / 60_000L).toInt() else 0
+            val dayKeyNow = io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb.todayKey(now)
+            val doneSlots = runCatching { io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb.get(app).countTodayVerificationUnits(dayKeyNow).first }.getOrDefault(0)
+            val ratio = YumaoPrefs.geminiLiveToTextRatio(app)
+            val qSnap = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LiveCompanionEngine.evaluateTextModeGate(
+                todayLiveSec = YumaoPrefs.todayLiveOnlineSec(app),
+                todayGeminiTextUsedSec = YumaoPrefs.todayGeminiTextUsedSec(app),
+                verifiedSlotsToday = doneSlots,
+                ratioLiveToText = ratio,
+                enabled = YumaoPrefs.geminiTextQuotaGuardEnabled(app),
+            )
+            val pcSyncFresh = now - YumaoPrefs.lastBridgeSyncWallMs(app) in 0L..300_000L
 
             val snap = SelfCheckSnapshot(
                 versionName = vName,
@@ -145,6 +156,12 @@ object RuntimeSelfCheckRunner {
                 pinnedFocusAnchor = healedAnchor,
                 safBound = YumaoPrefs.obsidianSafTreeUri(app).isNotBlank(),
                 obsidianSyncStatus = YumaoPrefs.lastObsidianAutoWriteStatus(app),
+                mediaPermissionState = ScreenshotHandoffHelper.checkMediaReadAccess(app).code,
+                pcBridgeReachable = pcSyncFresh,
+                geminiTextQuotaSummary = "Live ${qSnap.todayLiveSec / 60}m→文字余 ${qSnap.remainingTextSec / 60}m(${ratio}:1)",
+                schedulerNudgesToday = YumaoPrefs.todayGlobalProactiveCount(app, dayKeyNow),
+                schedulerDailyCap = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GlobalDispatchGovernorEngine.DEFAULT_DAILY_CAP,
+                lastGovernorSkipNote = YumaoPrefs.lastGlobalProactiveSummary(app),
             )
             onDone(SelfCheckDoctorEngine.evaluate(snap))
         }

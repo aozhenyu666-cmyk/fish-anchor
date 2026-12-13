@@ -55,6 +55,12 @@ data class SelfCheckSnapshot(
     val pinnedFocusAnchor: String,
     val safBound: Boolean,
     val obsidianSyncStatus: String,
+    val mediaPermissionState: String = "unknown",
+    val pcBridgeReachable: Boolean = false,
+    val geminiTextQuotaSummary: String = "",
+    val schedulerNudgesToday: Int = 0,
+    val schedulerDailyCap: Int = 6,
+    val lastGovernorSkipNote: String = "",
 )
 
 data class SelfCheckReport(
@@ -81,13 +87,14 @@ object SelfCheckDoctorEngine {
         val tsLabel = fmt.format(Date(s.nowWallMs))
 
         // 1. Version & Build Identity
-        val vOk = s.versionName.startsWith("21.") || s.versionName.startsWith("20.") || s.versionName.startsWith("19.") || s.versionName.startsWith("18.") || s.versionName.startsWith("13.")
+        val vOk = listOf("26.", "25.", "24.", "23.", "22.", "21.", "20.", "19.", "18.", "13.")
+            .any { s.versionName.startsWith(it) }
         items += SelfCheckItem(
             id = "version",
             title = "1. 版本与构建身份",
             severity = if (vOk) CheckSeverity.PASS else CheckSeverity.WARN,
             summary = "当前运行 ${s.versionName} (code=${s.versionCode})",
-            fixHint = if (vOk) "" else "请前往 GitHub Latest 获取最新 v20.0.0 APK。",
+            fixHint = if (vOk) "" else "请前往 GitHub Releases 获取最新 v26.9.0 APK。",
         )
 
         // 2. Clock / DayPhase / Why Lock IS or IS NOT active right now
@@ -185,6 +192,35 @@ object SelfCheckDoctorEngine {
             severity = if (s.safBound) CheckSeverity.PASS else CheckSeverity.WARN,
             summary = "SAF目录=${if (s.safBound) "已绑定" else "未绑定"} | ${s.obsidianSyncStatus}",
             fixHint = if (s.safBound) "" else "去「账本」绑定 Obsidian 的 SAF 目录，自动双写 4 份长寿主档。",
+        )
+
+        // 10. Media Permission & Stage 2 Verification Pipeline
+        val mediaSev = when (s.mediaPermissionState) {
+            "full" -> if (s.pcBridgeReachable || s.apiConfigured) CheckSeverity.PASS else CheckSeverity.WARN
+            "partial" -> CheckSeverity.WARN
+            "denied" -> CheckSeverity.FAIL
+            else -> if (s.pcBridgeReachable || s.apiConfigured) CheckSeverity.PASS else CheckSeverity.WARN
+        }
+        items += SelfCheckItem(
+            id = "media_verify_pipeline",
+            title = "10. 截图直抓权限与 Stage 2 裁判链路",
+            severity = mediaSev,
+            summary = "相册权限=${s.mediaPermissionState} | PC裁判=${if (s.pcBridgeReachable) "在线" else "离线"} | 手机API=${if (s.apiConfigured) "已配" else "未配"}",
+            fixHint = when {
+                s.mediaPermissionState == "denied" -> "未授相册读取权：无法抓近20m截图，请点「一键补全权限」或使用「相册直选(免权限)」。"
+                s.mediaPermissionState == "partial" -> "Android 14/15 仅授「部分照片」：请去系统权限改为「全部允许」，或直接用「相册直选(免权限)」。"
+                !s.pcBridgeReachable && !s.apiConfigured -> "PC 冷裁判与手机 API 均未连通，当前仅走本机离线兜底。"
+                else -> ""
+            },
+        )
+
+        // 11. Gemini Live-vs-Text Quota & Global Dispatch Governor
+        items += SelfCheckItem(
+            id = "gemini_quota_and_scheduler",
+            title = "11. Gemini Live/文字配额与全局调度总闸",
+            severity = if (s.schedulerNudgesToday > s.schedulerDailyCap) CheckSeverity.WARN else CheckSeverity.PASS,
+            summary = "${s.geminiTextQuotaSummary.ifBlank { "Live→文字配额守卫已启用" }} | 今日主动调度=${s.schedulerNudgesToday}/${s.schedulerDailyCap} | ${s.lastGovernorSkipNote.ifBlank { "冷却队列正常" }}",
+            fixHint = if (s.schedulerNudgesToday > s.schedulerDailyCap) "主动触发次数偏高，建议在「防线」点「静音 2h」。" else "",
         )
 
         val passCnt = items.count { it.severity == CheckSeverity.PASS }

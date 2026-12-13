@@ -3,7 +3,6 @@
   var activeSubpage = ""; // "" | "lego" | "horizon" | "horizon_year" | "horizon_month" | "horizon_week" | "horizon_day" | "departments" | "dispatcher" | "history"
   var homeMode = "exec"; // "exec" | "graph" | "plan"
   var modeJustSwitched = false;
-  var deckIndex = 0;
   var horizonView = "week";
   var historyRange = "today";
   var historyCat = "all";
@@ -432,9 +431,11 @@
     html.push("</div>");
 
     html.push('<div class="v264-mode-seg">');
+    html.push('<button type="button" class="v264-mode-arrow" aria-label="上一页" data-act="cycleHomeMode" data-val="-1">◀</button>');
     [["exec", "专注执行"], ["graph", "六思考流"], ["plan", "规划追踪"]].forEach(function (pair) {
       html.push('<button type="button" class="v264-mode-tab ' + (homeMode === pair[0] ? "active" : "") + '" data-act="setHomeMode" data-val="' + pair[0] + '">' + pair[1] + "</button>");
     });
+    html.push('<button type="button" class="v264-mode-arrow" aria-label="下一页" data-act="cycleHomeMode" data-val="1">▶</button>');
     html.push("</div>");
 
     var panelCls = modeJustSwitched ? "v264-mode-panel v264-mode-panel-anim" : "v264-mode-panel";
@@ -597,10 +598,16 @@
     // 4. Unified Dual-End & Vault Status Strip (no duplicate buttons or clipped pills)
     html.push('<section class="porcelain-card" style="padding:12px 14px;">');
     html.push('<div class="row-between"><span class="tile-title" style="font-size:13.5px;">双端协同 · ' + (pb.deepTutorOnline ? "DeepTutor在线" : "PC按需直连") + '</span><span class="pill ' + (evo.floorKept ? "pill-sage" : "pill-amber") + '">' + (evo.floorKept ? "地板已亮 · 连" + (evo.streakDays || 0) + "天" : "地板待亮") + "</span></div>");
+    var lq = s.liveTextQuota || {};
+    var lqLive = lq.liveMin != null ? lq.liveMin : (s.liveTotalMin || 0);
+    var lqRem = lq.remainingMin != null ? lq.remainingMin : 3;
+    var lqEarned = lq.earnedMin != null ? lq.earnedMin : 3;
+    var lqUsed = lq.usedMin != null ? lq.usedMin : 0;
+    var lqRatio = lq.ratio || 5;
     html.push('<div class="v264-stat-strip">');
     html.push('<div class="v264-stat-cell" data-act="openBreakWithdrawSheet" style="cursor:pointer;"><small>放风金库</small><strong>' + (s.breakBankMin || 0) + "m · 兑券</strong></div>");
-    html.push('<div class="v264-stat-cell"><small>PC 正事 / 红区</small><strong>' + (pb.pcWorkMin || 0) + "m / " + (pb.pcEntMin || 0) + "m</strong></div>");
-    html.push('<div class="v264-stat-cell"><small>PC 千题库</small><strong>' + (pb.pcQuizTotal || 0) + " 题</strong></div>");
+    html.push('<div class="v264-stat-cell" data-act="openGeminiLiveHome" style="cursor:pointer;"><small>Live→文字(' + lqRatio + ':1)</small><strong style="color:' + (lq.blocked ? "#C83E37" : "#166534") + ';">余 ' + lqRem + 'm (' + lqUsed + '/' + lqEarned + 'm)</strong></div>');
+    html.push('<div class="v264-stat-cell"><small>PC 正事 / 千题</small><strong>' + (pb.pcWorkMin || 0) + "m · " + (pb.pcQuizTotal || 0) + "题</strong></div>");
     html.push("</div>");
     if (ncNow.stage && String(ncNow.stage).toLowerCase() !== "daytime") {
       html.push('<p class="hero-sub" style="color:#B45309;font-weight:700;margin-top:6px;">' + esc(ncNow.stageLabel || "夜间收敛中") + " · 收网 " + esc(ncNow.windDownTime || "22:30") + " / 护眠锁 " + esc(ncNow.hardLockTime || "23:30") + "</p>");
@@ -872,6 +879,18 @@
     html.push("</div>");
     html.push("</section>");
 
+    // Card 2.5: 4-Track Verification Ledger (Execution / Understanding / Independent / Transfer)
+    var vt = s.verificationTracks || {};
+    html.push('<section class="porcelain-card">');
+    html.push('<div class="row-between"><span class="tile-title" style="font-size:15.5px;">四轨独立验证账本（防刷题伪通过）</span><span class="pill pill-sapphire">今日解耦</span></div>');
+    html.push('<div class="v264-stat-strip" style="grid-template-columns:repeat(4,minmax(0,1fr));margin-top:8px;">');
+    html.push('<div class="v264-stat-cell"><small>执行过关</small><strong>' + (vt.exec || 0) + '</strong></div>');
+    html.push('<div class="v264-stat-cell"><small>辅助理解</small><strong>' + (vt.understand || 0) + '</strong></div>');
+    html.push('<div class="v264-stat-cell"><small>独立闭卷</small><strong>' + (vt.independent || 0) + '</strong></div>');
+    html.push('<div class="v264-stat-cell"><small>陌生迁移</small><strong>' + (vt.transfer || 0) + '</strong></div>');
+    html.push("</div>");
+    html.push("</section>");
+
     // Card 3: Obsidian Double-Write & Deeper Hub
     html.push('<section class="porcelain-card">');
     html.push('<div class="row-between"><span class="tile-title" style="font-size:15.5px;">Obsidian 四档双写同步</span><span class="pill pill-neutral">SAF 本地库</span></div>');
@@ -893,6 +912,37 @@
     var fricOn = s.progressiveFrictionEnabled !== false;
     var baseTaps = s.frictionBaseTapCount || 4;
     var launcherOn = !!s.sanctuaryLauncherEnabled;
+    var gov = s.schedulerGovernor || {};
+    var lq = s.liveTextQuota || {};
+    var anomalies = Array.isArray(s.runtimeAnomalies) ? s.runtimeAnomalies : [];
+    var lqRatio = lq.ratio || 5;
+    var lqGuardOn = lq.enabled !== false;
+
+    // V26.9 Top Card: Global Dispatch Governor + Gemini Live/Text Quota + Runtime Anomaly Radar
+    html.push('<section class="porcelain-card">');
+    html.push('<div class="row-between"><span class="tile-title" style="font-size:16px;">全局调度总闸 & 异常雷达</span><span class="pill ' + (gov.mutedRemMin > 0 ? "pill-amber" : "pill-sage") + '">' + (gov.mutedRemMin > 0 ? ("静音余 " + gov.mutedRemMin + "m") : ("今日 " + (gov.todayCount || 0) + "/" + (gov.dailyCap || 6) + " 次")) + "</span></div>");
+    html.push('<p class="hero-sub" style="margin-top:6px;">五大主动调度共享 25m 全局冷却与专注/Live 静默期' + (gov.cooldownRemMin > 0 ? (" · 冷却余 " + gov.cooldownRemMin + "m") : "") + (gov.lastSummary ? (" · 上次：" + esc(gov.lastSummary)) : "") + "。</p>");
+    html.push('<div class="list-col" style="margin-top:10px;">');
+    html.push('<div class="list-item"><div class="list-item-main"><div class="list-item-title">Gemini Live 畅通 · 仅限纯打字配额 (' + lqRatio + ':1)</div><div class="list-item-sub">今日 Live ' + (lq.liveMin || 0) + 'm · 文字已用 ' + (lq.usedMin || 0) + '/' + (lq.earnedMin || 3) + 'm (余 ' + (lq.remainingMin || 0) + 'm)</div></div><div class="btn-row"><button type="button" class="btn btn-sm ' + (lqGuardOn ? "btn-obsidian" : "btn-porcelain") + '" data-act="toggleGeminiTextQuotaGuard">' + (lqGuardOn ? "守卫开" : "守卫关") + '</button><button type="button" class="btn btn-sm ' + (lqRatio === 10 ? "btn-sapphire" : "btn-porcelain") + '" data-act="setGeminiLiveRatio" data-val="10">10:1</button><button type="button" class="btn btn-sm ' + (lqRatio === 5 ? "btn-sapphire" : "btn-porcelain") + '" data-act="setGeminiLiveRatio" data-val="5">5:1</button><button type="button" class="btn btn-sm ' + (lqRatio === 3 ? "btn-sapphire" : "btn-porcelain") + '" data-act="setGeminiLiveRatio" data-val="3">3:1</button></div></div>');
+    html.push("</div>");
+    if (anomalies.length > 0) {
+      html.push('<div class="v269-anomaly-row">');
+      anomalies.forEach(function (an) {
+        html.push('<div class="v269-anomaly-chip"><span>⚠️ ' + esc(an.label) + '</span><button type="button" class="btn btn-sm btn-porcelain" data-act="' + esc(an.act) + '">' + esc(an.btn || "处理") + "</button></div>");
+      });
+      html.push("</div>");
+    } else {
+      html.push('<p class="hero-sub" style="margin-top:8px;color:#166534;font-weight:700;">✓ 实机链路、相册权限、无障碍守卫当前无异常</p>');
+    }
+    html.push('<div class="chip-group" style="margin-top:10px;">');
+    if (gov.mutedRemMin > 0) {
+      html.push('<button type="button" class="btn btn-obsidian btn-sm" data-act="unmuteSchedulerNow">恢复全局调度</button>');
+    } else {
+      html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="muteScheduler2h">静音主动调度 2h</button>');
+    }
+    html.push('<button type="button" class="btn btn-sapphire btn-sm" data-act="openSelfCheckSheet">全链路自检 v26.9</button>');
+    html.push("</div>");
+    html.push("</section>");
 
     // Card 0: V18 Unified Popup Engine + Desktop Reclaim + Progressive Multi-Tap Friction
     html.push('<section class="porcelain-card">');
@@ -916,7 +966,7 @@
     html.push('<button type="button" class="micro-chip" data-act="drillFrictionGate">实测渐进连击阻尼</button>');
     html.push('<button type="button" class="micro-chip warn" data-act="drillCatchBackRing">实测 8s 抓回警戒</button>');
     html.push('<button type="button" class="micro-chip warn" data-act="drillIdleGate">实测空转破冰圣殿</button>');
-    html.push('<button type="button" class="micro-chip" data-act="openSelfCheckSheet">全链路自检 v20.0</button>');
+    html.push('<button type="button" class="micro-chip" data-act="openSelfCheckSheet">全链路自检 v26.9</button>');
     html.push("</div>");
     if (s.usageStatsGranted === false || s.activeChallengeTainted) {
       html.push('<div class="chip-group" style="margin-top:10px;">');
@@ -2677,13 +2727,32 @@
         if (inboxEl) inboxEl.value = "";
         callNative("captureHomeInboxItem", inboxTxt, val || "thought");
         return;
-      case "deckPrev":
-        deckIndex = (deckIndex + 2) % 3;
+      case "cycleHomeMode":
+        var modes = ["exec", "graph", "plan"];
+        var curM = modes.indexOf(homeMode);
+        if (curM < 0) curM = 0;
+        var deltaM = parseInt(val || "1", 10) || 1;
+        homeMode = modes[(curM + deltaM + modes.length) % modes.length];
+        modeJustSwitched = true;
         render();
         return;
-      case "deckNext":
-        deckIndex = (deckIndex + 1) % 3;
-        render();
+      case "toggleGeminiTextQuotaGuard":
+        callNative("toggleGeminiTextQuotaGuard");
+        return;
+      case "setGeminiLiveRatio":
+        callNative("setGeminiLiveToTextRatio", parseInt(val || "5", 10) || 5);
+        return;
+      case "muteScheduler2h":
+        callNative("muteScheduler2h");
+        return;
+      case "unmuteSchedulerNow":
+        callNative("unmuteSchedulerNow");
+        return;
+      case "requestMediaPerm":
+        callNative("requestMediaReadPermissionNow");
+        return;
+      case "openGeminiLiveHome":
+        callNative("openGeminiLiveFromHome");
         return;
       case "setHorizonView":
         horizonView = val || "tracks";
@@ -3086,6 +3155,37 @@
     render();
   };
 
+  function bindHeroModeSwipe() {
+    var host = document.getElementById("page-content");
+    if (!host) return;
+    var sx = 0;
+    var sy = 0;
+    var onHero = false;
+    host.addEventListener("touchstart", function (e) {
+      var target = e.target;
+      onHero = !!(target && target.closest && target.closest(".v263-scheduler-card") && !target.closest("input, textarea, select, .chrono-caliper-track"));
+      if (onHero && e.touches && e.touches.length === 1) {
+        sx = e.touches[0].clientX;
+        sy = e.touches[0].clientY;
+      }
+    }, { passive: true });
+    host.addEventListener("touchend", function (e) {
+      if (!onHero || !e.changedTouches || e.changedTouches.length !== 1) return;
+      var dx = e.changedTouches[0].clientX - sx;
+      var dy = e.changedTouches[0].clientY - sy;
+      if (Math.abs(dx) >= 56 && Math.abs(dx) > Math.abs(dy) * 1.45) {
+        var modes = ["exec", "graph", "plan"];
+        var idx = modes.indexOf(homeMode);
+        if (idx < 0) idx = 0;
+        var delta = dx < 0 ? 1 : -1;
+        homeMode = modes[(idx + delta + modes.length) % modes.length];
+        modeJustSwitched = true;
+        render();
+      }
+    }, { passive: true });
+  }
+
+  bindHeroModeSwipe();
   bindTabs();
   render();
   setInterval(stepLocalKinetics1s, 1000);

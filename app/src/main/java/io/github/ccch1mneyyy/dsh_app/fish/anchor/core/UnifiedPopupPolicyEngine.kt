@@ -72,6 +72,9 @@ data class UnifiedPolicyInput(
     val geminiCurfewBlocked: Boolean = false,
     val tier2BudgetExhausted: Boolean = false,
     val eveningAlwaysGuardBlacklist: Boolean = false,
+    val geminiTextQuotaBlocked: Boolean = false,
+    val geminiLiveCurrentlyActive: Boolean = false,
+    val geminiTextQuotaSummary: String = "",
 )
 
 data class UnifiedPolicyDecision(
@@ -160,15 +163,21 @@ object UnifiedPopupPolicyEngine {
 
         val hasLegalPass = input.activePassValid || input.anyActiveBreakPass
 
-        // U1.5: AI Continuous Escape Landing Valve / Evening Wind-Down Gemini Cap (ONLY gates Gemini/AI packages!)
-        if (!hasLegalPass && input.isGeminiOrHelper && (input.aiLandingValveDue || input.geminiCurfewBlocked)) {
+        // U1.5: AI Continuous Escape Landing Valve / Evening Wind-Down / Live-vs-Text Quota Gate
+        val textOnlyAiDrift = !input.geminiLiveCurrentlyActive && (input.aiLandingValveDue || input.geminiTextQuotaBlocked)
+        if (!hasLegalPass && input.isGeminiOrHelper && (input.geminiCurfewBlocked || textOnlyAiDrift)) {
             return UnifiedPolicyDecision(
                 action = UnifiedPolicyAction.SANCTUARY_AI_LANDING_VALVE,
                 priority = 1,
-                reason = if (input.geminiCurfewBlocked) {
-                    "晚间收敛 Gemini 额度已满：请 30 秒锁好明早第 1 步并收起手机"
-                } else {
-                    "已连续停留在 Gemini/AI 且无真产出验收：强制切入 30 秒落地压缩卡"
+                reason = when {
+                    input.geminiCurfewBlocked ->
+                        "晚间收敛 Gemini 额度已满：请 30 秒锁好明早第 1 步并收起手机"
+                    input.geminiTextQuotaBlocked ->
+                        input.geminiTextQuotaSummary.ifBlank {
+                            "Gemini 文字额度已用完（仅维持 Live 语音/实操）：请压成 1 条 IF-THEN 或切换 Gemini Live"
+                        }
+                    else ->
+                        "已连续停留在 Gemini 文字对话且无真产出验收：强制切入 30 秒落地压缩卡"
                 },
                 shouldDismissGuardOverlays = true,
                 preferredSanctuaryCardCode = SanctuaryCardKind.AI_LANDING_VALVE.code,

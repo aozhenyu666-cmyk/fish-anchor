@@ -1594,11 +1594,18 @@ object YumaoApiAgent {
         attempts: Int = 0,
         onResult: (Stage2Verdict) -> Unit,
     ) {
-        val cutoff = android.os.SystemClock.uptimeMillis() + Stage2RubricProtocol.DEADLINE_MS
+        val cutoff = android.os.SystemClock.uptimeMillis() + Stage2RubricProtocol.PHONE_SEMANTIC_CASCADE_DEADLINE_MS
         val local = ProofOfThoughtVerifierEngine.evaluateStage2ProbeAnswer(
             probe, userAnswer, elapsedSec, pastedSuspected, usedScaffoldPreviously, strictMode,
-        )
-        // Physical submission constraints apply even when the PC is reachable.
+        ).let { base ->
+            if (base.needsEvidence) {
+                base.copy(
+                    feedback = "本机离线核验未命中关键因果词（参考要素：${probe.expectedAnchors.take(2).joinToString(" / ")}）。" +
+                        "已保留原答不扣分；可直接点「💡 看合格示范」补充依据或点「⚡ 本机秒审」。",
+                )
+            } else base
+        }
+        // Physical submission constraints apply even when the PC or phone API is reachable.
         if (pastedSuspected || userAnswer.isBlank() ||
             elapsedSec < probe.minThinkSec.coerceAtLeast(ProofOfThoughtVerifierEngine.MIN_STAGE2_THINK_SEC)) {
             onResult(local)
@@ -1613,17 +1620,48 @@ object YumaoApiAgent {
         main.postAtTime(timeout, cutoff)
         fastExec.execute {
             if (delivered.get() || android.os.SystemClock.uptimeMillis() >= cutoff) return@execute
-            val pc = runCatching {
+            // Tier 1: PC BrainOS Cold Referee (/api/verify/rubric-judge)
+            var semanticVerdict: Stage2Verdict? = runCatching {
                 val cfg = YumaoPrefs.tailscaleBridgeConfig(app)
                 val payload = Stage2RubricProtocol.request(probe, userAnswer, attempts)
                 Stage2RubricProtocol.post(cfg, payload)?.let {
                     Stage2RubricProtocol.parse(it, probe, userAnswer, attempts, usedScaffoldPreviously)
                 }
             }.getOrNull()
+
+            // Tier 2: Phone configured API / Relay Semantic Referee (GPT / Gemini / DeepSeek)
+            val remainingMs = cutoff - android.os.SystemClock.uptimeMillis()
+            if (semanticVerdict == null && remainingMs >= 2_000L && YumaoPrefs.apiKey(app).isNotBlank()) {
+                val rubricPrompt = """
+                    你是语锚冷面逻辑裁判（专注思维 ${probe.skillCode}）。严禁被表面关键字或口水话蒙蔽：
+                    1) 重点抓 A2 错误（结论蒙对但理由错误/因果偷换/主体错位，如拿收入当业务量）；
+                    2) 若用户用大白话讲清了「前提变化 + 因果推导 + 真实边界」，即使没用术语也应判定 pass；
+                    3) 只输出严格 JSON：
+                    {"pass":true/false,"verdict":"pass"|"needs_evidence"|"retry"|"scaffold","defect_codes":["R1_DRIFT"|"R2_BUZZWORD"|"R3_LOGIC_GAP"|"R4_UNVERIFIED"],"reason":"<=80字精准判词","next_probe":"<=60字下一追问","downshift_choices":["思路A","思路B"],"if_then_rule":"IF ... THEN ..."}
+                """.trimIndent()
+                val userMsg = "反考题：${probe.question.take(280)}\n参考锚点：${probe.expectedAnchors.joinToString(",")}\n当前重试轮次：${attempts}\n用户作答：${userAnswer.take(400)}"
+                val (ok2, raw2, _) = callDeepSeekJson(
+                    app = app,
+                    systemStaticPrompt = rubricPrompt,
+                    userText = userMsg,
+                    maxTokens = 280,
+                    readTimeoutMs = (remainingMs - 300L).toInt().coerceIn(2_000, 6_000),
+                )
+                if (ok2) {
+                    semanticVerdict = Stage2RubricProtocol.parsePhoneApiRubricVerdict(
+                        raw = raw2,
+                        probe = probe,
+                        answer = userAnswer,
+                        attempts = attempts,
+                        assisted = usedScaffoldPreviously,
+                    )
+                }
+            }
+
             main.post {
                 if (delivered.compareAndSet(false, true)) {
                     main.removeCallbacks(timeout)
-                    onResult(if (android.os.SystemClock.uptimeMillis() >= cutoff) local else pc ?: local)
+                    onResult(if (android.os.SystemClock.uptimeMillis() >= cutoff) local else semanticVerdict ?: local)
                 }
             }
         }

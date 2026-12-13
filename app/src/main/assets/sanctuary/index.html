@@ -34,6 +34,15 @@
       </div>
     </section>
 
+    <!-- 2.5 Paged Modal Switcher (Eliminates Vertical Stacking Overload) -->
+    <nav id="sanctuaryPagerBar" class="sanctuary-pager-bar" aria-label="圣殿页面切换">
+      <button type="button" class="sanctuary-arrow-btn" aria-label="上一页" onclick="onStepSanctuaryPage(-1)">◀</button>
+      <button type="button" class="sanctuary-page-tab active" data-page="0" onclick="onSwitchSanctuaryPage(0)">⏱ 起手</button>
+      <button type="button" class="sanctuary-page-tab" data-page="1" onclick="onSwitchSanctuaryPage(1)">🎯 互动卡</button>
+      <button type="button" class="sanctuary-page-tab" data-page="2" onclick="onSwitchSanctuaryPage(2)">🧭 白名单</button>
+      <button type="button" class="sanctuary-arrow-btn" aria-label="下一页" onclick="onStepSanctuaryPage(1)">▶</button>
+    </nav>
+
     <!-- 3. Bedtime Hard Curfew Card (shown cleanly at 23:30+ instead of clutter) -->
     <section id="curfewSleepCard" class="porcelain-card curfew-sleep-card hidden">
       <div class="eyebrow">NIGHT HARD CURFEW · 深夜护眠铁律</div>
@@ -118,7 +127,8 @@
       <div class="spotlight-head">
         <span id="cardBadge" class="card-badge">转动时之轮</span>
         <div class="spotlight-head-actions">
-          <button id="shuffleCardBtn" class="shuffle-btn" type="button" onclick="onShuffleSpotlight()">换一张</button>
+          <button type="button" class="shuffle-btn" aria-label="上一张卡" onclick="onCycleSpotlight(-1)">◀</button>
+          <button id="shuffleCardBtn" class="shuffle-btn" type="button" onclick="onShuffleSpotlight()">换一张 ▶</button>
           <button id="toolsDrawerBtn" class="shuffle-btn" type="button" onclick="onToggleToolDrawer()">全部工具 ▾</button>
         </div>
       </div>

@@ -505,7 +505,7 @@ class FocusSanctuaryActivity : Activity() {
                     val microEnd = YumaoPrefs.microBlockEndWallMs(app)
                     val remSec = if (microEnd > now) ((microEnd - now) / 1000L).toInt() else 0
                     val lastVerWall = db.lastVerificationWallMs()
-                    val freshRecentImg = ScreenshotHandoffHelper.queryLatestFreshImage(app) != null
+                    val freshRecentImg = ScreenshotHandoffHelper.hasFreshImageQuick(app)
                     val dsKeySet = YumaoPrefs.apiKey(app).isNotBlank()
 
                     val skillStats = YumaoPrefs.skillMasteryStatsMap(app)
@@ -727,12 +727,30 @@ class FocusSanctuaryActivity : Activity() {
                         "targetTrackTitle" to chiefTrigger.targetTrackTitle,
                         "headline" to chiefTrigger.headline,
                     )
+                    val quotaRatioNow = YumaoPrefs.geminiLiveToTextRatio(app)
+                    val quotaEval = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LiveCompanionEngine.evaluateTextModeGate(
+                        todayLiveSec = YumaoPrefs.todayLiveOnlineSec(app),
+                        todayGeminiTextUsedSec = YumaoPrefs.todayGeminiTextUsedSec(app),
+                        verifiedSlotsToday = doneSlices,
+                        ratioLiveToText = quotaRatioNow,
+                        enabled = YumaoPrefs.geminiTextQuotaGuardEnabled(app),
+                    )
                     payload["aiValve"] = mapOf(
-                        "due" to aiValveDecision.shouldTrigger,
+                        "due" to (aiValveDecision.shouldTrigger || quotaEval.blocked),
                         "streakMin" to aiValveDecision.streakMin,
                         "reason" to aiValveDecision.reason,
                         "freeExtensionAvailable" to aiValveDecision.freeExtensionAvailable,
                         "extensionsUsedToday" to YumaoPrefs.aiValveExtensionsUsedToday(app, todayKey),
+                        "lastContextSnippet" to harvestRaw.take(120),
+                        "liveTextQuota" to mapOf(
+                            "enabled" to YumaoPrefs.geminiTextQuotaGuardEnabled(app),
+                            "ratio" to quotaRatioNow,
+                            "liveMin" to (quotaEval.todayLiveSec / 60),
+                            "usedTextMin" to (quotaEval.todayGeminiTextUsedSec / 60),
+                            "earnedTextMin" to (quotaEval.earnedTextSec / 60),
+                            "remainingTextMin" to (quotaEval.remainingTextSec / 60),
+                            "blocked" to quotaEval.blocked,
+                        ),
                     )
                     payload["headsetCoachEnabled"] = headsetCoachOnNow
                     val skillList = ThinkingGymEngine.buildSkillMasteryList(skillStats)
@@ -2296,15 +2314,16 @@ class FocusSanctuaryActivity : Activity() {
             val today = YumaoDb.todayKey(now)
             if (YumaoPrefs.aiValveExtensionsUsedToday(app, today) >= AiDriftValveEngine.MAX_FREE_EXTENSIONS_PER_DAY) {
                 mainHandler.post {
-                    Toast.makeText(this@FocusSanctuaryActivity, "今日仅允许延长 AI 共脑 1 次，请用 30 秒交出 1 条 IF-THEN 或 10m 动作！", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this@FocusSanctuaryActivity, "今日仅允许应急文字延长 1 次，请切回 Gemini Live 或压成 IF-THEN！", Toast.LENGTH_LONG).show()
                 }
                 return
             }
             YumaoPrefs.incrementAiValveExtensionsToday(app, today)
-            YumaoPrefs.setAiUnverifiedStreakSec(app, 5 * 60)
+            YumaoPrefs.setAiUnverifiedStreakSec(app, 15 * 60)
+            YumaoPrefs.armTextBriefGraceWindow(app, 5 * 60)
             YumaoPrefs.setLastAiValveResolvedWallMs(app, now)
             mainHandler.post {
-                Toast.makeText(this@FocusSanctuaryActivity, "已批今日唯一 1 次 +15m 深度共脑（用完需交规律卡）", Toast.LENGTH_LONG).show()
+                Toast.makeText(this@FocusSanctuaryActivity, "已批今日唯一 1 次 +5m 应急文字延长（到期后切回 Live 或交规律卡）", Toast.LENGTH_LONG).show()
                 lastPushedHash = 0
                 pushStateAsync(shuffle = false)
             }

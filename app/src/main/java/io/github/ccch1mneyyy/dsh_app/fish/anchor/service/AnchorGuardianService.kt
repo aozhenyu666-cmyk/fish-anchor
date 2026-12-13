@@ -181,7 +181,7 @@ class AnchorGuardianService : Service() {
             }
         } else {
             YumaoPrefs.setLastVoiceActivityWallMs(this, 0L)
-            if (inGeminiText) {
+            if (inGeminiText && AnchorA11yService.instance == null) {
                 YumaoPrefs.addTodayGeminiTextUsedSec(this, 15)
             }
         }
@@ -214,7 +214,13 @@ class AnchorGuardianService : Service() {
                         todayDoneSlots = doneSlots,
                     ),
                 )
-                if (coachDec.shouldSpeak) {
+                if (coachDec.shouldSpeak && allowGovernorDispatch(
+                        nowWall = now,
+                        priority = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchPriority.P3_AMBIENT_NUDGE,
+                        sourceTag = "headset_${coachDec.reasonCode.lowercase()}",
+                        reason = coachDec.notifTitle,
+                    )
+                ) {
                     YumaoPrefs.setLastHeadsetCoachSpokenWallMs(this, now)
                     YumaoVoiceSpeaker.speakPrivateHeadsetCoach(this, coachDec.spokenScript, forceSpeakerIfStrict = false)
                     TelemetryBlackbox.recordEvent(this, "headset_coach_${coachDec.reasonCode.lowercase()}")
@@ -247,6 +253,48 @@ class AnchorGuardianService : Service() {
         }
     }
 
+    private fun allowGovernorDispatch(
+        nowWall: Long,
+        priority: io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchPriority,
+        sourceTag: String,
+        reason: String,
+        recordIfAllowed: Boolean = true,
+    ): Boolean {
+        val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai")).apply { timeInMillis = nowWall }
+        val dayKey = YumaoDb.todayKey(nowWall)
+        val curfewStage = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewAndBudgetEngine.resolveStage(
+            cal.get(Calendar.HOUR_OF_DAY),
+            cal.get(Calendar.MINUTE),
+            YumaoPrefs.nightCurfewPolicy(this),
+        )
+        val inL0 = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EnergyAndBreakpointEngine
+            .evaluateRecoveryWindow(YumaoPrefs.l0RecoveryUntilWallMs(this), nowWall).active
+        val verdict = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GlobalDispatchGovernorEngine.evaluate(
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GovernorInput(
+                priority = priority,
+                sourceTag = sourceTag,
+                nowWallMs = nowWall,
+                lastAnyProactiveWallMs = YumaoPrefs.lastGlobalProactiveWallMs(this),
+                proactiveCountToday = YumaoPrefs.todayGlobalProactiveCount(this, dayKey),
+                focusSliceRunning = YumaoPrefs.microBlockEndWallMs(this) > nowWall,
+                breakPassActive = YumaoPrefs.tempUnfreezeUntilWallMs(this) > nowWall,
+                geminiLiveOnline = AnchorA11yService.latestLiveOnline,
+                ownUiActive = AnchorA11yService.ownUiResumed || io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.isShowing,
+                inL0Recovery = inL0,
+                curfewStage = curfewStage,
+                mutedUntilWallMs = YumaoPrefs.globalSchedulerMutedUntilWallMs(this),
+            ),
+        )
+        if (!verdict.allowed) {
+            TelemetryBlackbox.recordEvent(this, "governor_skip_${verdict.reasonCode}")
+            return false
+        }
+        if (recordIfAllowed) {
+            YumaoPrefs.recordGlobalProactiveFire(this, dayKey, nowWall, sourceTag, reason)
+        }
+        return true
+    }
+
     private fun isHeadsetConnected(): Boolean = runCatching {
         val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false
         am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any {
@@ -267,8 +315,18 @@ class AnchorGuardianService : Service() {
         if (pm?.isInteractive == false || km?.isKeyguardLocked == true) return
         if (YumaoPrefs.activeBreakPkg(this).isNotBlank() && nowWall < YumaoPrefs.tempUnfreezeUntilWallMs(this)) return
 
-        val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai")).apply { timeInMillis = nowWall }
         val dayKey = YumaoDb.todayKey(nowWall)
+        if (!allowGovernorDispatch(
+                nowWall = nowWall,
+                priority = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchPriority.P3_AMBIENT_NUDGE,
+                sourceTag = "dept_schedule",
+                reason = "部门例行巡检",
+                recordIfAllowed = false,
+            )
+        ) {
+            return
+        }
+        val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai")).apply { timeInMillis = nowWall }
         val db = YumaoDb.get(this)
         val openSlices = db.listTodaySlices(dayKey).count { it.status != "done" }
         val doneSlots = db.countTodayVerificationUnits(dayKey).first
@@ -283,6 +341,7 @@ class AnchorGuardianService : Service() {
         ) ?: return
 
         YumaoPrefs.markDeptSlotTriggered(this, dayKey, due.slotKey)
+        YumaoPrefs.recordGlobalProactiveFire(this, dayKey, nowWall, due.slotKey, due.departmentName)
         TelemetryBlackbox.recordEvent(this, "proactive_${due.slotKey}")
         io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.launchWithCard(
             context = this,
@@ -563,7 +622,8 @@ class AnchorGuardianService : Service() {
         if (geminiSnap != null && !geminiSnap.audioInComm && geminiSnap.usage.todayMin >= 2 &&
             geminiSnap.usage.lastActiveWallMs > 0L &&
             (now - geminiSnap.usage.lastActiveWallMs) in 20_000L..(4 * 60_000L) &&
-            (now - YumaoPrefs.lastGeminiDebriefWallMs(this)) >= 25 * 60_000L
+            (now - YumaoPrefs.lastGeminiDebriefWallMs(this)) >= 25 * 60_000L &&
+            allowGovernorDispatch(now, io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchPriority.P2_DRIFT_RESCUE, "gemini_debrief", "Gemini聊后10s收口")
         ) {
             YumaoPrefs.setLastGeminiDebriefWallMs(this, now)
             main.post {
@@ -582,7 +642,7 @@ class AnchorGuardianService : Service() {
 
         val limit = GovernanceRules.resolveInt(rules, GovernanceRules.KEY_GREY_LEAK_SNIPER_MIN, 25).coerceIn(15, 60)
         val leakMin = UsageStatsCollector.queryRecentGreyLeakMinSync(this, windowMin = 35)
-        if (leakMin >= limit) {
+        if (leakMin >= limit && allowGovernorDispatch(now, io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchPriority.P2_DRIFT_RESCUE, "grey_leak_sniper", "灰区漏电狙击")) {
             YumaoPrefs.setLastGreyLeakPopupWallMs(this, now)
             main.post {
                 ProactivePushRouter.dispatchSmartPush(
@@ -607,7 +667,7 @@ class AnchorGuardianService : Service() {
                     lastRecordedCoreMin = YumaoPrefs.lastDriftCoreMin(this),
                     todayUnlocks = todaySum.unlockCount,
                     lastRecordedUnlocks = YumaoPrefs.lastDriftUnlocks(this),
-                )
+                ) && allowGovernorDispatch(now, io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchPriority.P2_DRIFT_RESCUE, "idle_drift_nudge", "空转破冰直推")
             ) {
                 YumaoPrefs.updateDriftAnchor(this, now, todaySum.coreInvestedMin, todaySum.unlockCount)
                 YumaoPrefs.setLastGreyLeakPopupWallMs(this, now)
@@ -672,6 +732,9 @@ class AnchorGuardianService : Service() {
             ),
         )
         if (decision.kind == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveNudgeKind.NONE) return
+        if (!allowGovernorDispatch(now, io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchPriority.P1_STATE_TRIGGER, decision.kind.code, decision.title)) {
+            return
+        }
         YumaoPrefs.incrementTodayProactiveRhythmCount(this, today, now)
 
         val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager

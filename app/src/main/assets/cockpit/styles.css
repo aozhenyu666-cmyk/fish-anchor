@@ -1547,13 +1547,24 @@ details.fold-day summary::-webkit-details-marker {
 
 .v264-mode-seg {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 5px;
+  grid-template-columns: 32px repeat(3, minmax(0, 1fr)) 32px;
+  gap: 4px;
   padding: 4px;
   border-radius: 12px;
   background: var(--surface-soft);
   border: 1px solid var(--hairline);
   margin: 10px 0 8px;
+}
+
+.v264-mode-arrow {
+  border: 1px solid var(--hairline);
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 11px;
+  font-weight: 800;
+  border-radius: 9px;
+  cursor: pointer;
+  min-height: 32px;
 }
 
 .v264-mode-tab {
@@ -1678,6 +1689,27 @@ details.fold-day summary::-webkit-details-marker {
   color: var(--ink);
   margin-top: 2px;
   overflow-wrap: anywhere;
+}
+
+.v269-anomaly-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.v269-anomaly-chip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 11px;
+  background: #FFFBEB;
+  border: 1px solid #FDE68A;
+  color: #92400E;
+  font-size: 12px;
+  font-weight: 700;
 }
 
 button:focus-visible,

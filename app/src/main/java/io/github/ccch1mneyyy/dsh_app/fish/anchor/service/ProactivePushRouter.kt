@@ -42,15 +42,47 @@ object ProactivePushRouter {
         val db = YumaoDb.get(app)
         val now = System.currentTimeMillis()
         val isAutoPush = forceStage == null && forceCognitiveKind == null && triggerReasonOverride.isBlank() && !rescueMode && !debriefMode
-        if (isAutoPush && YumaoPrefs.pushPausedUntilWallMs(app) > now) {
-            db.logDispatchEvent(
-                channel = "auto_push_paused",
-                target = "推面暂停窗口内",
-                outcome = DispatchOutcome.OVERRIDDEN,
-                verdictText = "用户已开启 2 小时免打扰暂停",
-                nowWallMs = now,
+        if (isAutoPush) {
+            if (YumaoPrefs.pushPausedUntilWallMs(app) > now) {
+                db.logDispatchEvent(
+                    channel = "auto_push_paused",
+                    target = "推面暂停窗口内",
+                    outcome = DispatchOutcome.OVERRIDDEN,
+                    verdictText = "用户已开启 2 小时免打扰暂停",
+                    nowWallMs = now,
+                )
+                return
+            }
+            val calGov = Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai")).apply { timeInMillis = now }
+            val dayGov = YumaoDb.todayKey(now)
+            val govCurfew = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewAndBudgetEngine.resolveStage(
+                calGov.get(Calendar.HOUR_OF_DAY),
+                calGov.get(Calendar.MINUTE),
+                YumaoPrefs.nightCurfewPolicy(app),
             )
-            return
+            val inL0Gov = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EnergyAndBreakpointEngine
+                .evaluateRecoveryWindow(YumaoPrefs.l0RecoveryUntilWallMs(app), now).active
+            val govDec = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GlobalDispatchGovernorEngine.evaluate(
+                io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GovernorInput(
+                    priority = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchPriority.P3_AMBIENT_NUDGE,
+                    sourceTag = "proactive_push_deck",
+                    nowWallMs = now,
+                    lastAnyProactiveWallMs = YumaoPrefs.lastGlobalProactiveWallMs(app),
+                    proactiveCountToday = YumaoPrefs.todayGlobalProactiveCount(app, dayGov),
+                    focusSliceRunning = YumaoPrefs.microBlockEndWallMs(app) > now,
+                    breakPassActive = YumaoPrefs.tempUnfreezeUntilWallMs(app) > now,
+                    geminiLiveOnline = AnchorA11yService.latestLiveOnline,
+                    ownUiActive = AnchorA11yService.ownUiResumed || io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.isShowing,
+                    inL0Recovery = inL0Gov,
+                    curfewStage = govCurfew,
+                    mutedUntilWallMs = YumaoPrefs.globalSchedulerMutedUntilWallMs(app),
+                ),
+            )
+            if (!govDec.allowed) {
+                TelemetryBlackbox.recordEvent(app, "push_router_governor_${govDec.reasonCode}")
+                return
+            }
+            YumaoPrefs.recordGlobalProactiveFire(app, dayGov, now, "proactive_push_deck", "定时智能触达")
         }
         val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai")).apply { timeInMillis = now }
         val today = YumaoDb.todayKey(now)

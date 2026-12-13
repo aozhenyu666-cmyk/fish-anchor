@@ -33,11 +33,16 @@ data class FreshImageProof(
     val visualQuality: VisualProofQualityResult? = null,
 )
 
+enum class MediaReadAccess(val code: String, val label: String) {
+    FULL("full", "全部允许"),
+    PARTIAL("partial", "部分照片权限"),
+    DENIED("denied", "未授权"),
+}
+
 /**
- * V13 Multimodal Gemini Handoff Bus:
- * - Queries MediaStore for the freshest screenshot/photo (<= 20m) with SHA-256 + 64-bit aHash.
- * - Fires explicit `Intent.ACTION_SEND` directly to `com.google.android.apps.bard/.shellapp.BardEntryPointActivity`
- *   carrying both the image stream (with `FLAG_GRANT_READ_URI_PERMISSION`) and the structured ledger/challenge brief.
+ * V13 -> V26.9 Multimodal Gemini Handoff & Screenshot Pipeline:
+ * - Android 14/15 (`READ_MEDIA_VISUAL_USER_SELECTED`) aware media permission checks + Photo Picker fallback.
+ * - Handles OriginOS `SIZE == 0` / ms vs sec timestamp normalization cleanly without main-thread Bitmap decoding.
  */
 object ScreenshotHandoffHelper {
     val GEMINI_SHARE_COMPONENT = ComponentName(
@@ -45,13 +50,92 @@ object ScreenshotHandoffHelper {
         "com.google.android.apps.bard.shellapp.BardEntryPointActivity",
     )
 
-    fun hasImageReadPermission(context: Context): Boolean {
-        val perm = if (Build.VERSION.SDK_INT >= 33) {
-            Manifest.permission.READ_MEDIA_IMAGES
-        } else {
-            Manifest.permission.READ_EXTERNAL_STORAGE
+    fun normalizeMediaTimestampWallMs(rawValue: Long): Long {
+        if (rawValue <= 0L) return 0L
+        return if (rawValue >= 10_000_000_000L) rawValue else rawValue * 1000L
+    }
+
+    fun checkMediaReadAccess(context: Context): MediaReadAccess {
+        if (Build.VERSION.SDK_INT >= 34) {
+            if (context.checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED) {
+                return MediaReadAccess.FULL
+            }
+            if (context.checkSelfPermission("android.permission.READ_MEDIA_VISUAL_USER_SELECTED") == PackageManager.PERMISSION_GRANTED) {
+                return MediaReadAccess.PARTIAL
+            }
+            return MediaReadAccess.DENIED
         }
-        return context.checkSelfPermission(perm) == PackageManager.PERMISSION_GRANTED
+        if (Build.VERSION.SDK_INT == 33) {
+            return if (context.checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED) {
+                MediaReadAccess.FULL
+            } else MediaReadAccess.DENIED
+        }
+        return if (context.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED) {
+            MediaReadAccess.FULL
+        } else MediaReadAccess.DENIED
+    }
+
+    fun requiredMediaPermissions(): Array<String> = when {
+        Build.VERSION.SDK_INT >= 34 -> arrayOf(
+            Manifest.permission.READ_MEDIA_IMAGES,
+            "android.permission.READ_MEDIA_VISUAL_USER_SELECTED",
+        )
+        Build.VERSION.SDK_INT == 33 -> arrayOf(Manifest.permission.READ_MEDIA_IMAGES)
+        else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+    }
+
+    fun hasImageReadPermission(context: Context): Boolean =
+        checkMediaReadAccess(context) != MediaReadAccess.DENIED
+
+    fun buildPhotoPickerIntent(): Intent =
+        if (Build.VERSION.SDK_INT >= 33) {
+            Intent(MediaStore.ACTION_PICK_IMAGES).apply {
+                type = "image/*"
+            }
+        } else {
+            Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "image/*"
+            }
+        }
+
+    /**
+     * Lightweight O(1) MediaStore metadata check (no file stream read, no SHA-256, no Bitmap decode).
+     */
+    fun hasFreshImageQuick(
+        context: Context,
+        maxAgeMin: Int = HardVerificationEngine.MAX_SCREENSHOT_AGE_MIN,
+        nowWallMs: Long = System.currentTimeMillis(),
+    ): Boolean {
+        val app = context.applicationContext ?: context
+        if (!hasImageReadPermission(app)) return false
+        return runCatching {
+            val cols = arrayOf(
+                MediaStore.Images.Media._ID,
+                MediaStore.Images.Media.DATE_MODIFIED,
+                MediaStore.Images.Media.DATE_ADDED,
+            )
+            val cutoffMs = nowWallMs - maxAgeMin * 60_000L
+            val cutoffSec = cutoffMs / 1000L
+            app.contentResolver.query(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                cols,
+                "${MediaStore.Images.Media.DATE_MODIFIED} >= ? OR ${MediaStore.Images.Media.DATE_ADDED} >= ?",
+                arrayOf(cutoffSec.toString(), cutoffSec.toString()),
+                "${MediaStore.Images.Media.DATE_ADDED} DESC, ${MediaStore.Images.Media.DATE_MODIFIED} DESC",
+            )?.use { c ->
+                var scanned = 0
+                while (c.moveToNext() && scanned < 6) {
+                    scanned++
+                    val modWall = maxOf(
+                        normalizeMediaTimestampWallMs(c.getLong(1)),
+                        normalizeMediaTimestampWallMs(c.getLong(2)),
+                    )
+                    if (modWall >= cutoffMs) return@use true
+                }
+                false
+            } ?: false
+        }.getOrDefault(false)
     }
 
     fun queryLatestFreshImage(
@@ -69,26 +153,67 @@ object ScreenshotHandoffHelper {
                 MediaStore.Images.Media.DATE_ADDED,
                 MediaStore.Images.Media.SIZE,
             )
+            val cutoffMs = nowWallMs - maxAgeMin * 60_000L
+            val cutoffSec = cutoffMs / 1000L
+            app.contentResolver.query(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                cols,
+                "${MediaStore.Images.Media.DATE_MODIFIED} >= ? OR ${MediaStore.Images.Media.DATE_ADDED} >= ?",
+                arrayOf(cutoffSec.toString(), cutoffSec.toString()),
+                "${MediaStore.Images.Media.DATE_ADDED} DESC, ${MediaStore.Images.Media.DATE_MODIFIED} DESC",
+            )?.use { c ->
+                var scanned = 0
+                while (c.moveToNext() && scanned < 12) {
+                    scanned++
+                    val id = c.getLong(0)
+                    val name = c.getString(1).orEmpty()
+                    val modWallMs = maxOf(
+                        normalizeMediaTimestampWallMs(c.getLong(2)),
+                        normalizeMediaTimestampWallMs(c.getLong(3)),
+                    )
+                    val reportedSize = c.getLong(4)
+                    if (reportedSize in 1L..1024L) continue
+                    if (modWallMs <= 0L || modWallMs < cutoffMs) continue
+                    val uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
+                    val proof = computeProofForUri(app, uri, name.ifBlank { "最新截图" }, modWallMs)
+                    if (proof != null) return@use proof
+                }
+                null
+            }
+        }.getOrNull()
+    }
+
+    fun queryLatestYumaoCameraCapture(
+        context: Context,
+        maxAgeMin: Int = 5,
+        nowWallMs: Long = System.currentTimeMillis(),
+    ): FreshImageProof? {
+        val app = context.applicationContext ?: context
+        return runCatching {
+            val cols = arrayOf(
+                MediaStore.Images.Media._ID,
+                MediaStore.Images.Media.DISPLAY_NAME,
+                MediaStore.Images.Media.DATE_MODIFIED,
+                MediaStore.Images.Media.DATE_ADDED,
+            )
             val cutoffSec = (nowWallMs - maxAgeMin * 60_000L) / 1000L
             app.contentResolver.query(
                 MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
                 cols,
-                "${MediaStore.Images.Media.DATE_MODIFIED} >= ?",
-                arrayOf(cutoffSec.toString()),
-                "${MediaStore.Images.Media.DATE_MODIFIED} DESC",
+                "${MediaStore.Images.Media.DISPLAY_NAME} LIKE ? AND (${MediaStore.Images.Media.DATE_ADDED} >= ? OR ${MediaStore.Images.Media.DATE_MODIFIED} >= ?)",
+                arrayOf("yumao_proof_%", cutoffSec.toString(), cutoffSec.toString()),
+                "${MediaStore.Images.Media.DATE_ADDED} DESC",
             )?.use { c ->
-                while (c.moveToNext()) {
+                if (c.moveToFirst()) {
                     val id = c.getLong(0)
                     val name = c.getString(1).orEmpty()
-                    val modSec = c.getLong(2).coerceAtLeast(c.getLong(3))
-                    val modWallMs = modSec * 1000L
-                    val sizeBytes = c.getLong(4)
-                    if (sizeBytes <= 1024L || (nowWallMs - modWallMs) > maxAgeMin * 60_000L) continue
+                    val modWall = maxOf(
+                        normalizeMediaTimestampWallMs(c.getLong(2)),
+                        normalizeMediaTimestampWallMs(c.getLong(3)),
+                    ).coerceAtLeast(nowWallMs)
                     val uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
-                    val proof = computeProofForUri(app, uri, name, modWallMs)
-                    if (proof != null) return@use proof
-                }
-                null
+                    computeProofForUri(app, uri, name.ifBlank { "页内直拍" }, modWall)
+                } else null
             }
         }.getOrNull()
     }
@@ -100,9 +225,21 @@ object ScreenshotHandoffHelper {
         modifiedWallMsHint: Long = System.currentTimeMillis(),
     ): FreshImageProof? = runCatching {
         val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return@runCatching null
-        if (bytes.isEmpty()) return@runCatching null
+        if (bytes.size <= 1024) return@runCatching null
         val sha = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
-        val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = 4 })
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        var sample = 1
+        val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
+        while (maxDim / sample > 960 && sample < 16) {
+            sample *= 2
+        }
+        val bmp = BitmapFactory.decodeByteArray(
+            bytes,
+            0,
+            bytes.size,
+            BitmapFactory.Options().apply { inSampleSize = sample },
+        )
         val aHash = if (bmp != null) computeAHash(bmp) else ""
         val visualQ = if (bmp != null) evaluateBitmapVisualQuality(bmp) else null
         FreshImageProof(

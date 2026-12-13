@@ -275,7 +275,9 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                 val pm = app.getSystemService(Context.POWER_SERVICE) as? PowerManager
                 val interactive = pm?.isInteractive ?: true
                 val phase = GeminiLiveProbe.resolveCurrentDayPhase(app, now)
-                if (interactive && !AnchorA11yService.ownUiResumed) {
+                val focusActiveNow = YumaoPrefs.microBlockEndWallMs(app) > now
+                val mutedNow = YumaoPrefs.globalSchedulerMutedUntilWallMs(app) > now
+                if (interactive && !AnchorA11yService.ownUiResumed && !focusActiveNow && !AnchorA11yService.latestLiveOnline && !mutedNow) {
                     val useSanctuary = YumaoPrefs.sanctuaryMode(app) != io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryEnforcementMode.OFF
                     when (phase) {
                         io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayPhase.MIDDAY_RECALIBRATE -> {
