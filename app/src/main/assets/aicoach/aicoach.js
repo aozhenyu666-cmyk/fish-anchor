@@ -18,12 +18,14 @@
   };
 
   var personas = [
+    { code: 'pingpong', label: '乒乓球短回合教练', prefix: '[角色:乒乓球短回合教练-每轮只问1个尖锐问题不超过60字] ' },
     { code: 'verifier', label: '冷峻验收裁判', prefix: '[角色:严苛验收裁判] ' },
     { code: 'planner', label: '计划破冰参谋', prefix: '[角色:低阻破冰参谋] ' },
     { code: 'scout', label: '72h排雷侦察员', prefix: '[角色:现实排雷侦察] ' },
   ];
   var personaIdx = 0;
   var attachments = { ledger: false, image: false, deadlines: false };
+  var trayOpen = false;
 
   function bridge() { return window.AiStudioBridge || null; }
 
@@ -103,6 +105,14 @@
       attI.textContent = state.freshImageAvailable ? '+ 挂最新书桌/题图(有图)' : '+ 挂最新书桌/题图';
     }
     if (attD) attD.classList.toggle('active', attachments.deadlines);
+    var activeCnt = (attachments.ledger ? 1 : 0) + (attachments.image ? 1 : 0) + (attachments.deadlines ? 1 : 0);
+    var tBtn = document.getElementById('trayToggleBtn');
+    if (tBtn) {
+      tBtn.classList.toggle('active', trayOpen || activeCnt > 0);
+      tBtn.textContent = activeCnt > 0 ? ('+' + activeCnt) : (trayOpen ? '收起' : '+ 工具');
+    }
+    var tray = document.getElementById('composerTray');
+    if (tray) tray.classList.toggle('hidden', !trayOpen);
 
     var stream = document.getElementById('chatStream');
     if (!stream) return;
@@ -155,7 +165,29 @@
     render();
   };
 
+  window.toggleComposerTray = function () {
+    trayOpen = !trayOpen;
+    render();
+  };
+
+  window.onVoiceInputClick = function () {
+    if (bridge() && bridge().startVoiceInput) {
+      bridge().startVoiceInput();
+    } else {
+      showToast('请直接使用系统输入法语音转写');
+    }
+  };
+
+  window.onAiStudioVoiceText = function (spoken) {
+    var inp = document.getElementById('msgInput');
+    if (inp && spoken) {
+      inp.value = (inp.value ? inp.value + '，' : '') + spoken;
+      inp.focus();
+    }
+  };
+
   window.sendQuick = function (prompt) {
+    trayOpen = false;
     var inp = document.getElementById('msgInput');
     if (inp) inp.value = prompt;
     window.onSend();

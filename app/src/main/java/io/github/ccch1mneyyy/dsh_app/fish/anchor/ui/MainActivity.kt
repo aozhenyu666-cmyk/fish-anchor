@@ -298,7 +298,7 @@ class MainActivity : Activity() {
             ThinkingTier.fromCode(YumaoPrefs.currentThinkingTierCode(this)),
         ) {}
         main.removeCallbacks(telemetryTicker)
-        main.postDelayed(telemetryTicker, 2_500L)
+        main.postDelayed(telemetryTicker, 10_000L)
     }
 
     override fun onPause() {
@@ -833,6 +833,8 @@ class MainActivity : Activity() {
             weakestSkill = weakestSkill?.skill ?: io.github.ccch1mneyyy.dsh_app.fish.anchor.core.CognitiveSkillCode.S4_FIRST_PRINCIPLES,
         )
         val state = linkedMapOf<String, Any?>(
+            "thinkingGraphCounts" to YumaoPrefs.todayThinkingGraphCounts(this, todayKeyStr),
+            "headsetCoachEnabled" to YumaoPrefs.headsetPrivateCoachEnabled(this),
             "personalStateV263" to linkedMapOf(
                 "state8" to psSnapV263.toMap(),
                 "recommendation" to psRecV263.toMap(),
@@ -1589,6 +1591,47 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
+        fun openThinkingGraphFlow(initialMoveCode: String) {
+            main.post {
+                AnchorA11yService.armOwnTransitionGrace(2_200L)
+                ThinkingGraphActivity.launch(this@MainActivity, initialMoveCode.trim().ifBlank { "M1" })
+            }
+        }
+
+        @JavascriptInterface
+        fun toggleHeadsetCoach() {
+            val app = applicationContext ?: this@MainActivity
+            val next = !YumaoPrefs.headsetPrivateCoachEnabled(app)
+            YumaoPrefs.setHeadsetPrivateCoachEnabled(app, next)
+            main.post {
+                Toast.makeText(
+                    this@MainActivity,
+                    if (next) "🎧 耳机主动伴随陪练：已开启" else "耳机主动伴随陪练：已关闭",
+                    Toast.LENGTH_SHORT,
+                ).show()
+                pushStateToWebView(force = true)
+            }
+        }
+
+        @JavascriptInterface
+        fun testHeadsetCoachNow() {
+            val app = applicationContext ?: this@MainActivity
+            val bp = YumaoPrefs.pinnedFocusAnchor12(app).ifBlank { "当前任务" }
+            val spoken = io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoVoiceSpeaker.speakPrivateHeadsetCoach(
+                app,
+                "耳机教练已联通。现在用 1 句话口述你对「$bp」的核心判断。",
+                forceSpeakerIfStrict = true,
+            )
+            main.post {
+                Toast.makeText(
+                    this@MainActivity,
+                    if (spoken) "🔊 正在播报 1 句耳机追问示范" else "请调高媒体音量或确认系统 TTS 已就绪",
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+        }
+
+        @JavascriptInterface
         fun openSanctuaryCard(cardCode: String) {
             AnchorA11yService.armOwnTransitionGrace(2_200L)
             main.post { FocusSanctuaryActivity.launchWithCard(this@MainActivity, cardCode.trim(), "从主驾驶舱直入") }
@@ -1932,9 +1975,9 @@ class MainActivity : Activity() {
                                     }
                                     val body = AnchorJson.encode(
                                         mapOf(
-                                            "thought" to clean,
-                                            "source" to "android_home_inbox",
-                                            "card_id" to "inbox_${System.currentTimeMillis()}",
+                                            "raw_text" to clean,
+                                            "source_app" to "yumao_home_inbox",
+                                            "topic" to "首页10秒快捕",
                                         ),
                                     )
                                     conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }

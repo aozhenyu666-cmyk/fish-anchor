@@ -2470,4 +2470,35 @@ object YumaoPrefs {
             .putBoolean("pc_warmup_done_flag", done)
             .apply()
     }
+
+    fun todayThinkingGraphCounts(context: Context, dayKey: String = YumaoDb.todayKey()): Map<String, Int> {
+        val p = prefs(context)
+        val storedDay = p.getString("v265_tg_counts_day", "").orEmpty()
+        val keys = listOf("M1", "M2", "M3", "M4", "M5", "M6")
+        if (storedDay != dayKey) {
+            return keys.associateWith { 0 }
+        }
+        return keys.associateWith { code -> p.getInt("v265_tg_cnt_$code", 0).coerceAtLeast(0) }
+    }
+
+    fun incrementThinkingGraphCount(
+        context: Context,
+        moveCode: String,
+        dayKey: String = YumaoDb.todayKey(),
+    ): Map<String, Int> {
+        val code = moveCode.trim().uppercase().takeIf { it in listOf("M1", "M2", "M3", "M4", "M5", "M6") } ?: "M1"
+        val cur = todayThinkingGraphCounts(context, dayKey).toMutableMap()
+        cur[code] = (cur[code] ?: 0) + 1
+        val ed = prefs(context).edit().putString("v265_tg_counts_day", dayKey)
+        cur.forEach { (k, v) -> ed.putInt("v265_tg_cnt_$k", v) }
+        ed.apply()
+        return cur
+    }
+
+    fun lastHeadsetCoachSpokenWallMs(context: Context): Long =
+        prefs(context).getLong("v266_last_headset_coach_ms", 0L)
+
+    fun setLastHeadsetCoachSpokenWallMs(context: Context, wallMs: Long) {
+        prefs(context).edit().putLong("v266_last_headset_coach_ms", wallMs).apply()
+    }
 }

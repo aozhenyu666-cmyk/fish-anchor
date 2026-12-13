@@ -117,9 +117,10 @@ object WindowOverlayGuard {
     private var activeUserTag: String = ""
 
     fun isGuardLockShowing(): Boolean = guardLockView != null
-    fun isWithinGuardDwellWindow(nowMs: Long = System.currentTimeMillis(), dwellMs: Long = 1_800L): Boolean =
+    fun isWithinGuardDwellWindow(nowMs: Long = System.currentTimeMillis(), dwellMs: Long = 3_200L): Boolean =
         guardLockView != null && (nowMs - lastGuardLockPresentedAtMs) < dwellMs
     fun isGuardLockSticky(): Boolean = guardLockView != null && guardStickyNoAutoDismiss
+    fun isStickyGuardActive(): Boolean = isGuardLockSticky()
     fun isInterceptShowing(): Boolean = guardLockView != null || userModalView != null
     fun isNonAutoDismissOverlay(): Boolean = isGuardLockSticky() || userModalView != null
 

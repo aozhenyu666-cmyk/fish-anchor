@@ -287,6 +287,30 @@ html, body {
   padding: 8px 12px 12px;
 }
 
+.composer-tray {
+  margin-bottom: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px dashed var(--line);
+}
+
+.tool-toggle-btn {
+  flex-shrink: 0;
+  border: 1px solid var(--line);
+  background: var(--surface-soft);
+  color: var(--ink);
+  border-radius: 12px;
+  padding: 9px 10px;
+  font-size: 12.5px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+.tool-toggle-btn.active {
+  background: #EDF3FF;
+  color: var(--cobalt);
+  border-color: #C7D7FE;
+}
+.hidden { display: none !important; }
+
 .attach-strip {
   display: flex;
   gap: 6px;

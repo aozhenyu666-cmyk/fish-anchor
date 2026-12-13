@@ -280,7 +280,10 @@ object UnifiedPopupPolicyEngine {
                 }
             }
 
-            if (activeDefenseWindow && !effectiveTrialPaused && (input.isTier2Utility || input.isUnclassified)) {
+            if ((activeDefenseWindow || input.nightCurfewStage == NightCurfewStage.EVENING_WIND_DOWN) &&
+                !effectiveTrialPaused &&
+                (input.isTier2Utility || input.isUnclassified)
+            ) {
                 if (input.tier2BudgetExhausted || (input.recentAppAttempts >= 4 && portalActive)) {
                     return UnifiedPolicyDecision(
                         action = UnifiedPolicyAction.SANCTUARY_BLACKLIST_PULLBACK,
@@ -302,7 +305,9 @@ object UnifiedPopupPolicyEngine {
                 )
             }
 
-            if (activeDefenseWindow && input.sanctuaryMode == SanctuaryEnforcementMode.STRICT_PORTAL) {
+            if ((activeDefenseWindow || input.nightCurfewStage == NightCurfewStage.EVENING_WIND_DOWN) &&
+                input.sanctuaryMode == SanctuaryEnforcementMode.STRICT_PORTAL
+            ) {
                 return UnifiedPolicyDecision(
                     action = UnifiedPolicyAction.SANCTUARY_BLACKLIST_PULLBACK,
                     priority = 5,

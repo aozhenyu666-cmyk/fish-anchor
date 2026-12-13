@@ -1,7 +1,8 @@
 (function () {
   var currentTab = "now";
   var activeSubpage = ""; // "" | "lego" | "horizon" | "horizon_year" | "horizon_month" | "horizon_week" | "horizon_day" | "departments" | "dispatcher" | "history"
-  var homeMode = "exec"; // "exec" | "plan" | "verify"
+  var homeMode = "exec"; // "exec" | "graph" | "plan"
+  var modeJustSwitched = false;
   var deckIndex = 0;
   var horizonView = "week";
   var historyRange = "today";
@@ -431,13 +432,16 @@
     html.push("</div>");
 
     html.push('<div class="v264-mode-seg">');
-    [["exec", "专注执行"], ["plan", "谋划思考"], ["verify", "收尾验收"]].forEach(function (pair) {
+    [["exec", "专注执行"], ["graph", "六思考流"], ["plan", "规划追踪"]].forEach(function (pair) {
       html.push('<button type="button" class="v264-mode-tab ' + (homeMode === pair[0] ? "active" : "") + '" data-act="setHomeMode" data-val="' + pair[0] + '">' + pair[1] + "</button>");
     });
     html.push("</div>");
 
+    var panelCls = modeJustSwitched ? "v264-mode-panel v264-mode-panel-anim" : "v264-mode-panel";
+    modeJustSwitched = false;
+
     if (homeMode === "exec") {
-      html.push('<div class="v264-mode-panel">');
+      html.push('<div class="' + panelCls + '">');
       html.push('<h1 class="hero-title" data-act="editAnchor">' + esc(psRec.headline || s.anchor12) + "</h1>");
       html.push('<p class="hero-sub">停点：' + esc(psState.breakpoint10s || s.anchor12) + ' · <a href="#" data-act="editTrackBreakpointModal" style="color:#254EDB;font-weight:700;text-decoration:none;">改停点</a></p>');
       if (psRec.verifyExpectation) {
@@ -458,14 +462,42 @@
       html.push('<div class="timer-caption">' + timerCaption + "</div>");
       html.push("</div>");
       html.push('<div class="btn-row">');
-      html.push('<button type="button" class="btn btn-porcelain" data-act="' + esc(recAct) + '">立即推进</button>');
-      html.push('<button type="button" class="btn btn-obsidian" data-act="launchLive">开启随行</button>');
+      html.push('<button type="button" class="btn btn-obsidian" data-act="openThinkingGraph" data-val="M1">🚀 精简核销</button>');
+      html.push('<button type="button" class="btn btn-porcelain" data-act="openQuizSprintVerify">⚡ 6题快通</button>');
       html.push("</div>");
       html.push("</div>");
       html.push(renderChronoCaliperHtml(s));
       html.push("</div>");
-    } else if (homeMode === "plan") {
-      html.push('<div class="v264-mode-panel">');
+    } else if (homeMode === "graph") {
+      var tgCnt = s.thinkingGraphCounts || {};
+      var graphNodes = [
+        ["M1", "精简", "10m 信息汇报"],
+        ["M2", "预判", "变量押注推演"],
+        ["M3", "联想", "关联旧经验"],
+        ["M4", "提问", "找缺失反例"],
+        ["M5", "建网", "挂入知识星图"],
+        ["M6", "回想", "闭卷抽背复现"]
+      ];
+      html.push('<div class="' + panelCls + '">');
+      html.push('<p class="hero-sub" style="margin:2px 0 8px;">点任意节点直接起跳联动：先做 <strong>M1 10m 精简汇报</strong>，再动态接力 M2–M6 推演。</p>');
+      html.push('<div class="v265-graph-grid">');
+      graphNodes.forEach(function (n) {
+        var c = tgCnt[n[0]] || 0;
+        html.push('<button type="button" class="v265-node-tile" data-act="openThinkingGraph" data-val="' + n[0] + '">');
+        html.push('<div class="row-between"><span class="pill pill-sapphire">' + n[0] + ' · ' + n[1] + '</span><small style="font-weight:800;color:#166534;">今日 ' + c + ' 次</small></div>');
+        html.push('<div class="tile-sub" style="margin-top:4px;text-align:left;">' + n[2] + "</div>");
+        html.push("</button>");
+      });
+      html.push("</div>");
+      html.push('<div class="chip-group" style="margin-top:10px;">');
+      html.push('<button type="button" class="btn btn-obsidian btn-sm" data-act="openThinkingGraph" data-val="M1">🚀 开始一轮 M1→M? 联动 ›</button>');
+      html.push('<button type="button" class="btn btn-sapphire btn-sm" data-act="openQuizSprintVerify">⚡ 6 题回想快通</button>');
+      html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="toggleHeadsetCoach">' + (s.headsetCoachEnabled ? "🎧 耳机陪练已开" : "🎧 开耳机陪练") + "</button>");
+      html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="testHeadsetCoachNow">🔊 试听追问</button>');
+      html.push("</div>");
+      html.push("</div>");
+    } else {
+      html.push('<div class="' + panelCls + '">');
       html.push('<div class="v263-state-grid" style="margin-top:2px;">');
       [
         ["长期主线", psState.activeTrack || "考编 / 求职"],
@@ -486,26 +518,10 @@
         html.push('<p class="hero-sub" style="margin-top:8px;">今日待跑切片为空，可在下方「信息收集部」或「积木排班」直接加 1 块 10m 动作。</p>');
       }
       html.push('<div class="chip-group" style="margin-top:10px;">');
-      html.push('<button type="button" class="btn btn-obsidian btn-sm" data-act="openThinkingGymDirect">六骰子乒乓教练</button>');
       html.push('<button type="button" class="btn btn-sapphire btn-sm" data-act="goHorizon">四层规划全景</button>');
       html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="goLego">积木排班 (' + openSlices.length + ")</button>");
       html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="editTrackBreakpointModal">改停点</button>');
-      html.push("</div>");
-      html.push("</div>");
-    } else {
-      var slotsPerPass = vg.slotsPerPass || s.slotsPerPass || 3;
-      var remToPass = Math.max(0, slotsPerPass - (vDone % slotsPerPass));
-      html.push('<div class="v264-mode-panel">');
-      html.push('<div class="v264-stat-strip">');
-      html.push('<div class="v264-stat-cell"><small>今日验收槽</small><strong>' + vDone + " / " + vTarget + " 槽</strong></div>");
-      html.push('<div class="v264-stat-cell"><small>下张放风券</small><strong>还差 ' + remToPass + " 槽</strong></div>");
-      html.push('<div class="v264-stat-cell"><small>薄弱与复测</small><strong>' + esc(psState.nextRecall || "待安排") + "</strong></div>");
-      html.push("</div>");
-      html.push('<p class="hero-sub" style="margin-top:8px;">' + esc(psState.recentWeakness || "S1 基准率与反事实") + " · 独立率 " + (evo.independentPassRatePct || 0) + "% · 规则沉淀 " + (evo.ifThenRuleCount || 0) + " 条</p>");
-      html.push('<div class="chip-group" style="margin-top:10px;">');
-      html.push('<button type="button" class="btn btn-obsidian btn-sm" data-act="openQuizSprintVerify">⚡ 连刷 6 题快通</button>');
-      html.push('<button type="button" class="btn btn-sapphire btn-sm" data-act="openVerify">Stage 2 硬验收台</button>');
-      html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="openLockTomorrowModal">锁明早第 1 步</button>');
+      html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="openLockTomorrowModal">锁明早首步</button>');
       html.push("</div>");
       html.push("</div>");
     }
@@ -2635,8 +2651,18 @@
         openSubpage("history");
         return;
       case "setHomeMode":
-        homeMode = val === "plan" || val === "verify" ? val : "exec";
+        homeMode = val === "graph" || val === "plan" ? val : "exec";
+        modeJustSwitched = true;
         render();
+        return;
+      case "openThinkingGraph":
+        callNative("openThinkingGraphFlow", val || "M1");
+        return;
+      case "toggleHeadsetCoach":
+        callNative("toggleHeadsetCoach");
+        return;
+      case "testHeadsetCoachNow":
+        callNative("testHeadsetCoachNow");
         return;
       case "homeInboxVoice":
         callNative("startHomeInboxVoice");
@@ -2977,12 +3003,15 @@
 
   function buildStructuralDigest(obj) {
     try {
+      var skipKeys = {
+        focusRemainingSec: 1, heroScore: 1, liveTimerText: 1, liveTotalMin: 1,
+        cooldownRemSec: 1, pendingTierCooldownSec: 1, telemetry: 1, hourly24h: 1,
+        sanctuaryPortal: 1, antiTamper: 1, todayTopApps: 1, liveTextQuota: 1,
+        studyMin: 1, aiMin: 1, greyMin: 1, entMin: 1, liveYieldReason: 1
+      };
       var clone = {};
       Object.keys(obj).forEach(function (k) {
-        if (k === "focusRemainingSec" || k === "heroScore" || k === "liveTimerText" ||
-            k === "liveTotalMin" || k === "cooldownRemSec" || k === "pendingTierCooldownSec") {
-          return;
-        }
+        if (skipKeys[k]) return;
         if (k === "kinetics" && obj.kinetics && typeof obj.kinetics === "object") {
           clone.kinetics = {
             latchTimeWallOk: obj.kinetics.latchTimeWallOk,

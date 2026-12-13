@@ -185,6 +185,65 @@ class AnchorGuardianService : Service() {
                 YumaoPrefs.addTodayGeminiTextUsedSec(this, 15)
             }
         }
+
+        runCatching {
+            val headsetConnectedNow = YumaoVoiceSpeaker.isHeadsetConnected(this)
+            val coachEnabled = YumaoPrefs.headsetPrivateCoachEnabled(this)
+            val focusRunning = YumaoPrefs.microBlockEndWallMs(this) > now
+            if (headsetConnectedNow && coachEnabled && !focusRunning) {
+                val calCoach = Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai")).apply { timeInMillis = now }
+                val lastProgMs = YumaoPrefs.lastProductiveProgressWallMs(this).let { if (it > 0L) it else now }
+                val idleMin = ((now - lastProgMs).coerceAtLeast(0L) / 60_000L).toInt()
+                val dbCoach = YumaoDb.get(this)
+                val todayKey = YumaoDb.todayKey(now)
+                val dueFsrs = dbCoach.listDueFsrsAssets(now, 1).firstOrNull()?.topic.orEmpty()
+                val doneSlots = dbCoach.countTodayVerificationUnits(todayKey).first
+                val bp = YumaoPrefs.pinnedFocusAnchor12(this)
+                val coachDec = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HeadsetCognitiveCoachEngine.evaluate(
+                    io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HeadsetCoachInput(
+                        headsetConnected = true,
+                        coachEnabled = true,
+                        hourOfDay = calCoach.get(Calendar.HOUR_OF_DAY),
+                        minuteOfHour = calCoach.get(Calendar.MINUTE),
+                        nowWallMs = now,
+                        lastSpokenWallMs = YumaoPrefs.lastHeadsetCoachSpokenWallMs(this),
+                        focusSliceRunning = false,
+                        idleOrDriftMin = idleMin,
+                        dueFsrsTopic = dueFsrs,
+                        currentBreakpoint = bp,
+                        todayDoneSlots = doneSlots,
+                    ),
+                )
+                if (coachDec.shouldSpeak) {
+                    YumaoPrefs.setLastHeadsetCoachSpokenWallMs(this, now)
+                    YumaoVoiceSpeaker.speakPrivateHeadsetCoach(this, coachDec.spokenScript, forceSpeakerIfStrict = false)
+                    TelemetryBlackbox.recordEvent(this, "headset_coach_${coachDec.reasonCode.lowercase()}")
+                    val openGraphPi = PendingIntent.getActivity(
+                        this,
+                        NOTIF_ID + 11,
+                        Intent(this, io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.ThinkingGraphActivity::class.java).apply {
+                            putExtra(io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.ThinkingGraphActivity.EXTRA_INITIAL_MOVE, coachDec.suggestedMove)
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                        },
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                    )
+                    val nb = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        Notification.Builder(this, CHANNEL_ID)
+                    } else {
+                        Notification.Builder(this)
+                    }
+                    nm?.notify(
+                        NOTIF_ID + 11,
+                        nb.setSmallIcon(R.drawable.ic_stat_live)
+                            .setContentTitle(coachDec.notifTitle)
+                            .setContentText(coachDec.spokenScript.take(80))
+                            .setAutoCancel(true)
+                            .setContentIntent(openGraphPi)
+                            .build(),
+                    )
+                }
+            }
+        }
     }
 
     private fun isHeadsetConnected(): Boolean = runCatching {

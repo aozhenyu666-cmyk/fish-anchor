@@ -635,6 +635,7 @@
           '<div class="headset-coach-bar">' +
           '<button type="button" class="mini-pill-btn ' + (state.headsetCoachEnabled ? 'primary' : '') + '" onclick="onToggleHeadsetCoach()">' + (state.headsetCoachEnabled ? '🎧 耳机领航:开' : '🎧 耳机领航') + '</button>' +
           '<button type="button" class="mini-pill-btn" onclick="onSpeakCurrentPrompt()">🔊 读题</button>' +
+          '<button type="button" class="mini-pill-btn primary" onclick="onOpenThinkingGraphFlow(\'' + escapeHtml(moveCode) + '\')">六思考图谱 ›</button>' +
           '</div>' +
           '</div>'
         );
@@ -1321,6 +1322,10 @@
       if (btn) btn.textContent = '静音停止耳机复盘';
       if (bridge() && bridge().playHeadsetBriefing) bridge().playHeadsetBriefing();
     }
+  };
+
+  window.onOpenThinkingGraphFlow = function (moveCode) {
+    if (bridge() && bridge().openThinkingGraphFlow) bridge().openThinkingGraphFlow(moveCode || 'M1');
   };
 
   window.onToggleHeadsetCoach = function () {

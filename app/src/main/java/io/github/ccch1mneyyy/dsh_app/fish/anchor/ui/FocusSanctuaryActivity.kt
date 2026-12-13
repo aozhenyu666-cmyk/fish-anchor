@@ -1122,6 +1122,15 @@ class FocusSanctuaryActivity : Activity() {
         }
 
         @JavascriptInterface
+        fun openThinkingGraphFlow(moveCode: String) {
+            notifyUserInteraction()
+            mainHandler.post {
+                AnchorA11yService.armOwnTransitionGrace(2_200L)
+                ThinkingGraphActivity.launch(this@FocusSanctuaryActivity, moveCode.trim().ifBlank { "M1" })
+            }
+        }
+
+        @JavascriptInterface
         fun selectCardKind(kindCode: String) {
             forcedCardCode = kindCode.trim()
             userShuffleRequested = false

@@ -76,6 +76,7 @@ class AnchorA11yService : AccessibilityService() {
     @Volatile private var lastFrictionShownPkg: String = ""
     @Volatile private var lastFrictionShownAtMs: Long = 0L
     @Volatile private var lastWinChangedScanMs: Long = 0L
+    @Volatile private var lastInstantTamperCheckMs: Long = 0L
 
     private inline fun runOnMain(crossinline block: () -> Unit) {
         if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -305,6 +306,25 @@ class AnchorA11yService : AccessibilityService() {
         }
 
         if (!YumaoPrefs.a11yGuardEnabled(app)) return
+        if (io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ActiveBackpressureEngine.isSettingsTamperPackage(pkg) &&
+            (nowWall - lastInstantTamperCheckMs) >= 350L
+        ) {
+            lastInstantTamperCheckMs = nowWall
+            if (checkSettingsAntiTamper(app, pkg, nowWall)) {
+                TelemetryBlackbox.recordEvent(app, "tamper_blocked_instant")
+                runOnMain {
+                    runCatching { performGlobalAction(GLOBAL_ACTION_BACK) }
+                    runCatching { performGlobalAction(GLOBAL_ACTION_HOME) }
+                    WindowOverlayGuard.showHardInterceptOverlay(
+                        context = app,
+                        blockedPkg = pkg,
+                        appLabel = "防卸载/自启动保护",
+                        reason = "防篡改即时拦截：非维护窗禁止停用无障碍、关闭自启动或卸载语锚",
+                    )
+                }
+                return
+            }
+        }
         val wh = workerHandler
         if (wh != null) {
             wh.post { evaluateAndEnforce(app, nowWall, fromWatchdog = false) }
@@ -605,6 +625,7 @@ class AnchorA11yService : AccessibilityService() {
             }
             io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UnifiedPolicyAction.ALLOW_CONSTITUTIONAL -> {
                 if (WindowOverlayGuard.isGuardLockShowing() &&
+                    !WindowOverlayGuard.isStickyGuardActive() &&
                     !isHomeLauncherNow &&
                     !WindowOverlayGuard.isWithinGuardDwellWindow(nowWall)
                 ) {
@@ -714,6 +735,9 @@ class AnchorA11yService : AccessibilityService() {
                         blockedLabel,
                     )
                     runOnMain {
+                        if (unified.shouldKickHomeFirst) {
+                            runCatching { performGlobalAction(GLOBAL_ACTION_HOME) }
+                        }
                         if (WindowOverlayGuard.canRenderOverlay(app)) {
                             WindowOverlayGuard.showHardInterceptOverlay(
                                 context = app,
@@ -722,7 +746,6 @@ class AnchorA11yService : AccessibilityService() {
                                 reason = unified.reason,
                             )
                         } else {
-                            if (unified.shouldKickHomeFirst) runCatching { performGlobalAction(GLOBAL_ACTION_HOME) }
                             io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.launchPortalPullback(
                                 context = app,
                                 blockedPkg = front,

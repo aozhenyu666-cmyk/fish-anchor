@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>六思考图谱 · 协同核销</title>
+  <link rel="stylesheet" href="flow.css" />
+</head>
+<body>
+  <div class="flow-shell">
+    <header class="top-bar">
+      <button type="button" class="top-btn" onclick="onGoBack()">‹ 返回</button>
+      <div class="top-title">六思考图谱 · 联动核销</div>
+      <div class="top-actions">
+        <button type="button" id="headsetToggleBtn" class="top-btn" onclick="onToggleHeadset()">🎧</button>
+        <button type="button" class="top-btn" onclick="onSpeakStep()">🔊</button>
+      </div>
+    </header>
+
+    <section class="graph-rail-card">
+      <div class="graph-rail" id="graphRail"></div>
+    </section>
+
+    <main id="stageHost" class="stage-host"></main>
+  </div>
+
+  <div id="toastBar" class="toast-bar hidden"></div>
+  <script src="flow.js"></script>
+</body>
+</html>

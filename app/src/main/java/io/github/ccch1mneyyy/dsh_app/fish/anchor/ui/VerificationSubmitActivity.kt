@@ -462,7 +462,18 @@ class VerificationSubmitActivity : Activity() {
         }
 
         card1.addView(
-            ClaudeTheme.makeTerracottaButton(this, "⚡ 连刷 6 题秒核销（0 卡顿 · 正确率 ≥67%）").apply {
+            ClaudeTheme.makeTerracottaButton(this, "🚀 M1 精简汇报 → 联动思考一步核销").apply {
+                setOnClickListener {
+                    AnchorA11yService.armOwnTransitionGrace(2_200L)
+                    ThinkingGraphActivity.launch(this@VerificationSubmitActivity, "M1")
+                }
+            },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(6)
+            },
+        )
+        card1.addView(
+            ClaudeTheme.makeStoneButton(this, false, "⚡ 连刷 6 题秒核销（= M6 回想 · 正确率 ≥67%）").apply {
                 setOnClickListener {
                     AnchorA11yService.armOwnTransitionGrace(2_200L)
                     startActivityForResult(

@@ -10,6 +10,7 @@ import android.graphics.Color
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.speech.RecognizerIntent
 import android.webkit.JavascriptInterface
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -88,6 +89,18 @@ class ApiCoachActivity : Activity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleIncomingMistakeCritique(intent)
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_SPEECH_STUDIO && resultCode == RESULT_OK) {
+            val spoken = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim().orEmpty()
+            if (spoken.isNotEmpty() && webReady && !isDestroyed) {
+                val enc = AnchorJson.encode(spoken)
+                main.post { webView.evaluateJavascript("window.onAiStudioVoiceText($enc)", null) }
+            }
+        }
     }
 
     private fun handleIncomingMistakeCritique(incoming: Intent?) {
@@ -272,23 +285,43 @@ class ApiCoachActivity : Activity() {
             val pcHost = TailscaleBridgeProtocol.normalizeHost(cfg.host)
             val isRelay = ApiProviderPresets.isPcRelayBaseUrl(baseUrl, pcHost)
             val trimmedInputKey = apiKey.trim()
-            if (isRelay && trimmedInputKey.isNotEmpty() && cfg.authToken.trim().isNotEmpty() && trimmedInputKey != cfg.authToken.trim()) {
-                main.post {
-                    Toast.makeText(
-                        this@ApiCoachActivity,
-                        "⚠️ Base URL 仍指向电脑中枢！若要使用外部 Key，请先切到「直连第三方 API」并点选服务商；若配电脑网关 Key，请到「电脑中枢」选项卡。",
-                        Toast.LENGTH_LONG,
-                    ).show()
-                }
-                return
-            }
             val effectiveKey = when {
-                trimmedInputKey.isNotEmpty() -> trimmedInputKey
                 isRelay && cfg.authToken.trim().isNotEmpty() -> cfg.authToken.trim()
+                trimmedInputKey.isNotEmpty() -> trimmedInputKey
                 else -> YumaoPrefs.apiKey(app)
             }
             YumaoPrefs.saveApiConfig(app, baseUrl, effectiveKey, model)
             pushStateAsync()
+            // If user pasted an Agent2API Gateway Key directly while using PC /api/ai, auto-sync it to PC /api/ai/config first
+            if (isRelay && trimmedInputKey.isNotEmpty() && trimmedInputKey != cfg.authToken.trim() && pcHost.isNotEmpty() && cfg.authToken.trim().isNotEmpty()) {
+                bgExec.execute {
+                    val base = if (cfg.obsidianBridgePort == 443 || pcHost.endsWith(".ts.net", ignoreCase = true)) {
+                        "https://$pcHost"
+                    } else {
+                        "http://$pcHost:${cfg.obsidianBridgePort.coerceIn(1, 65535)}"
+                    }
+                    runCatching {
+                        val conn = (java.net.URL("$base/api/ai/config").openConnection() as java.net.HttpURLConnection).apply {
+                            requestMethod = "POST"
+                            connectTimeout = 6_000
+                            readTimeout = 8_000
+                            doOutput = true
+                            setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                            setRequestProperty("X-Yumao-Token", cfg.authToken.trim())
+                        }
+                        val body = AnchorJson.encode(mapOf("agent2api_api_key" to trimmedInputKey, "primary_mode" to "agent2api"))
+                        conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+                        conn.responseCode
+                    }
+                    YumaoApiAgent.testApiConnectionAsync(app) { _, _, detail ->
+                        main.post {
+                            Toast.makeText(this@ApiCoachActivity, "已自动同步网关 Key 并测活：$detail", Toast.LENGTH_LONG).show()
+                            pushStateAsync()
+                        }
+                    }
+                }
+                return
+            }
             YumaoApiAgent.testApiConnectionAsync(app) { _, _, detail ->
                 main.post {
                     Toast.makeText(this@ApiCoachActivity, detail, Toast.LENGTH_LONG).show()
@@ -567,6 +600,27 @@ class ApiCoachActivity : Activity() {
         }
 
         @JavascriptInterface
+        fun startVoiceInput() {
+            main.post {
+                YumaoPrefs.armConnectingProtectWindow(this@ApiCoachActivity, 30)
+                AnchorA11yService.armOwnTransitionGrace(3_500L)
+                runCatching {
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(
+                        Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "zh-CN")
+                            putExtra(RecognizerIntent.EXTRA_PROMPT, "说出你的问题或思考…")
+                        },
+                        REQ_SPEECH_STUDIO,
+                    )
+                }.onFailure {
+                    Toast.makeText(this@ApiCoachActivity, "未检测到系统语音识别器，可用豆包输入法语音输入", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
+        @JavascriptInterface
         fun jumpExternalGemini() {
             main.post {
                 YumaoPrefs.armTextBriefGraceWindow(this@ApiCoachActivity, 90)
@@ -577,5 +631,6 @@ class ApiCoachActivity : Activity() {
 
     companion object {
         const val EXTRA_MISTAKE_CRITIQUE_PROMPT = "mistake_critique_prompt"
+        private const val REQ_SPEECH_STUDIO = 9412
     }
 }

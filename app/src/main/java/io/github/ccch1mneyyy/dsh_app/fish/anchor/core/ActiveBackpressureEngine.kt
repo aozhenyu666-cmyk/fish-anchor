@@ -39,21 +39,39 @@ object ActiveBackpressureEngine {
         "com.vivo.abe",
         "com.android.packageinstaller",
         "com.google.android.packageinstaller",
+        "com.bbk.launcher2",
+        "com.vivo.appstore",
+        "com.android.permissioncontroller",
+        "com.google.android.permissioncontroller",
+        "com.vivo.daemonService",
     )
 
     private val OWN_APP_SIGNATURES = listOf("语锚", "fish.anchor", "fish_anchor", "Yumao")
     private val TAMPER_ACTION_KEYWORDS = listOf(
         "强行停止",
+        "停止运行",
         "卸载",
+        "移除",
+        "删除应用",
+        "清除数据",
+        "清除全部数据",
         "停用",
         "取消激活",
         "关闭无障碍",
+        "禁止自启动",
+        "关闭自启动",
+        "取消关联启动",
+        "关闭悬浮窗",
+        "设备管理应用",
+        "停用此设备管理应用",
         "停止服务",
         "强制停止",
         "Force stop",
         "Uninstall",
         "Deactivate",
     )
+
+    fun isSettingsTamperPackage(frontPkg: String): Boolean = frontPkg.trim() in SETTINGS_TAMPER_PACKAGES
 
     fun evaluateStall(
         stallSec: Int,
