@@ -53,6 +53,7 @@ data class Stage2Verdict(
     val nextStage: VerifyStage,
     val feedback: String,
     val extractedIfThenRule: String,
+    val needsEvidence: Boolean = false,
 )
 
 object ProofOfThoughtVerifierEngine {
@@ -230,36 +231,31 @@ object ProofOfThoughtVerifierEngine {
             )
         }
 
-        val hitExpected = probe.expectedAnchors.any { a -> a.isNotBlank() && clean.contains(a, ignoreCase = true) }
+        val hitExpected = probe.expectedAnchors.any { a ->
+            a.isNotBlank() && a.trim().lowercase() !in setOf("if", "因为", "所以", "如果", "先", "条件") &&
+                clean.contains(a, ignoreCase = true)
+        }
         val hasReasoning = REASONING_ANCHOR_RE.containsMatchIn(clean) && substantive.length >= 10
 
-        if (hitExpected || (!strictMode && hasReasoning)) {
-            val rule = ThinkingGymEngine.normalizeIfThenRule(
-                clean,
-                "IF 遇到「${probe.sourceTopic.ifBlank { "同类验收难点" }}」 -> THEN 先核查 ${probe.expectedAnchors.take(2).joinToString("+")}",
-            )
-            val bonus = if (usedScaffoldPreviously) 2 else HardVerificationEngine.BONUS_BANK_PER_10M_MIN
+        if (!hitExpected || (strictMode && !hasReasoning && substantive.length < 12)) {
             return Stage2Verdict(
-                category = GymAttemptCategory.INDEPENDENT_PASS,
-                passedAll = true,
-                bonusBankMin = bonus,
-                nextStage = VerifyStage.VERIFIED,
-                feedback = if (usedScaffoldPreviously) {
-                    "新变式独立重考通关！+${bonus}m 存款已落袋，规则已沉淀入 FSRS。"
-                } else {
-                    "双阶段「思维证明」硬核通关！+${bonus}m 存款已落袋，规则已入 FSRS。"
-                },
-                extractedIfThenRule = rule,
+                category = GymAttemptCategory.GENUINE_MISCONCEPTION, passedAll = false, bonusBankMin = 0,
+                nextStage = VerifyStage.SCAFFOLD_RECOVERY, needsEvidence = true,
+                feedback = "本机暂时无法核实。保留你的回答，不记错、不扣时。可补充依据或做下面的变式。",
+                extractedIfThenRule = "",
             )
         }
-
-        val rule = "IF 「${probe.sourceTopic.ifBlank { "验收反考卡点" }}」答偏 -> THEN ${probe.scaffoldHint.take(70)}"
+        val rule = ThinkingGymEngine.normalizeIfThenRule(
+            clean,
+            "IF 遇到「${probe.sourceTopic.ifBlank { "同类验收难点" }}」 -> THEN 先核查 ${probe.expectedAnchors.take(2).joinToString("+")}",
+        )
+        val bonus = if (usedScaffoldPreviously) 2 else HardVerificationEngine.BONUS_BANK_PER_10M_MIN
         return Stage2Verdict(
-            category = GymAttemptCategory.GENUINE_MISCONCEPTION,
-            passedAll = false,
-            bonusBankMin = 0,
-            nextStage = VerifyStage.SCAFFOLD_RECOVERY,
-            feedback = "思路差最后半步（不扣款 · 0 存款）：进入脚手架带你拆通这步，随后换 1 道新题独立过关即可。",
+            category = GymAttemptCategory.INDEPENDENT_PASS,
+            passedAll = true,
+            bonusBankMin = bonus,
+            nextStage = VerifyStage.VERIFIED,
+            feedback = if (usedScaffoldPreviously) "变式回答通过，等待结算。" else "回答通过，等待结算。",
             extractedIfThenRule = rule,
         )
     }

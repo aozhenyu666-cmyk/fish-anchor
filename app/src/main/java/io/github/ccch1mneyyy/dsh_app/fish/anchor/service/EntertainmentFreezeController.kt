@@ -301,6 +301,7 @@ object EntertainmentFreezeController {
         val (total, am, pm) = ArbiterRuntimeCache.getTodayVerificationTriple(app)
         val tempBreakActive = YumaoPrefs.tempUnfreezeUntilWallMs(app) > now
         val exemptActive = YumaoPrefs.emergencyExemptUntilWallMs(app) > now
+        val restDayActive = YumaoPrefs.isSyncedRestDayActiveToday(app, now)
         return DefensiveVerificationEngine.evaluateLockState(
             DefensiveLockContext(
                 hourOfDay = hour,
@@ -309,7 +310,7 @@ object EntertainmentFreezeController {
                 verifiedTotalToday = total,
                 verifiedAmToday = am,
                 verifiedPmToday = pm,
-                tempBreakOrPassActive = tempBreakActive,
+                tempBreakOrPassActive = tempBreakActive || restDayActive,
                 emergencyExemptActive = exemptActive,
             ),
         )

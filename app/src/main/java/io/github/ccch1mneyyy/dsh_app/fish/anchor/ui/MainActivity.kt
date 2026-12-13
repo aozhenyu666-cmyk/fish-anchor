@@ -895,6 +895,10 @@ class MainActivity : Activity() {
                 "pcEntMin" to (pcSnap?.entertainmentMinutes?.toInt() ?: 0),
                 "pcActiveApp" to (pcSnap?.activeApp.orEmpty()),
                 "dashboardUrl" to TailscaleBridgeProtocol.pcDashboardUrl(tsCfg),
+                "unifiedBankSynced" to (YumaoPrefs.unifiedBankSyncedWallMs(this) > 0L),
+                "syncedRestDayActive" to YumaoPrefs.isSyncedRestDayActiveToday(this, now),
+                "pcQuizTotal" to YumaoPrefs.lastKnownPcQuizTotal(this),
+                "pcWarmupDone" to YumaoPrefs.lastPcWarmupDoneToday(this, todayKeyStr),
             ),
             "telemetry" to linkedMapOf(
                 "enabled" to YumaoPrefs.telemetryAutoPushEnabled(this),
@@ -962,6 +966,17 @@ class MainActivity : Activity() {
                 "tomorrowFirst10s" to YumaoPrefs.lastTomorrowFirst10s(this),
             ),
             "heroScore" to heroScore,
+            "currentPlan" to linkedMapOf(
+                "today" to todayKeyStr,
+                "week" to allWeekPlansMap[io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HierarchicalHorizonEngine.isoWeekKey(todayLocal)]?.focusOneThing.orEmpty(),
+                "todayNote" to allWeekPlansMap[io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HierarchicalHorizonEngine.isoWeekKey(todayLocal)]?.dayNotes?.get(todayKeyStr).orEmpty(),
+                "focus" to allDayJournalsMap[todayKeyStr]?.focusLine.orEmpty(),
+                "energy" to (allDayJournalsMap[todayKeyStr]?.energyScore ?: 3),
+                "trackId" to YumaoPrefs.activeHorizonTrackId(this),
+                "sliceId" to YumaoPrefs.activeFocusSliceId(this),
+                "rest" to (YumaoPrefs.isSyncedRestDayActiveToday(this) && !YumaoPrefs.isSyncedRestDayPausedToday(this)),
+                "quarter" to quarterGoalsList.firstOrNull { !it.done && it.quarter == ((todayLocal.monthValue - 1) / 3 + 1) }?.title.orEmpty(),
+            ),
             "anchor12" to anchor12,
             "dayPhaseLabel" to dayPhase.label,
             "liveOnline" to liveActive,
@@ -1368,7 +1383,7 @@ class MainActivity : Activity() {
         fun sendWarmupToGemini(briefText: String) {
             main.post {
                 YumaoPrefs.armTextBriefGraceWindow(this@MainActivity, 90)
-                val (_, msg) = GeminiLiveProbe.copyContextAndLaunchGemini(this@MainActivity, extraScenario = briefText)
+                val (_, msg) = ScreenshotHandoffHelper.sendToGeminiMultimodal(this@MainActivity, briefText.take(4000), null)
                 Toast.makeText(this@MainActivity, "已把热身推演带给 Gemini：$msg", Toast.LENGTH_SHORT).show()
             }
         }
@@ -1927,7 +1942,15 @@ class MainActivity : Activity() {
             main.post {
                 val db = YumaoDb.get(this@MainActivity)
                 val slice = db.listTodaySlices().firstOrNull { it.id == sliceId } ?: return@post
+                if (slice.status != "open") return@post
+                if (YumaoPrefs.pendingVerifyRequired(this@MainActivity) ||
+                    YumaoPrefs.microBlockEndWallMs(this@MainActivity) > System.currentTimeMillis()) {
+                    Toast.makeText(this@MainActivity, "已有进行中任务，请先完成或归档", Toast.LENGTH_SHORT).show()
+                    return@post
+                }
                 val anchor = slice.title.take(12)
+                YumaoPrefs.setActiveFocusSliceStarNodeId(this@MainActivity, slice.linkedStarNodeId)
+                YumaoPrefs.setActiveSliceProofSpec(this@MainActivity, slice.title)
                 YumaoPrefs.setPinnedFocusAnchor12(this@MainActivity, anchor)
                 YumaoPrefs.setActiveFocusSliceId(this@MainActivity, slice.id)
                 MicroBlockService.startOrResume(this@MainActivity, slice.durationMin, slice.title)
@@ -2495,7 +2518,7 @@ class MainActivity : Activity() {
                         dayKey = today,
                         focusLine = prev?.focusLine?.ifBlank { YumaoPrefs.pinnedFocusAnchor12(this@MainActivity) } ?: YumaoPrefs.pinnedFocusAnchor12(this@MainActivity),
                         energyScore = sc,
-                        summaryLine = sum,
+                        summaryLine = if (m.containsKey("summaryLine")) sum else prev?.summaryLine.orEmpty(),
                     ),
                 )
                 if (tom.isNotEmpty()) YumaoPrefs.setLastTomorrowFirst10s(this@MainActivity, tom)

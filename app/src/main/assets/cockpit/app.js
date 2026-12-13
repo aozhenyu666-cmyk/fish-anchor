@@ -338,9 +338,11 @@
 
   function renderFluidTankHtml(s, vDone, vTarget) {
     var k = s.kinetics || {};
+    var pb = s.pcBridge || {};
     var pct = k.quotaFluidPct != null ? k.quotaFluidPct : Math.min(100, Math.round(((vDone || 0) * 100) / Math.max(1, vTarget || 16)));
     var tq = s.liveTextQuota || {};
-    return '<div class="fluid-tank"><div class="fluid-fill" style="width:' + pct + '%"><div class="fluid-wave"></div></div><div class="fluid-label"><span>蓄能 ' + pct + '% · 文' + (tq.remainingMin || 0) + 'm</span><span>余' + (s.breakBankMin || 0) + 'm</span></div></div>';
+    var walletTag = pb.unifiedBankSynced ? " · 双端同库" : "";
+    return '<div class="fluid-tank"><div class="fluid-fill" style="width:' + pct + '%"><div class="fluid-wave"></div></div><div class="fluid-label"><span>蓄能 ' + pct + '% · 文' + (tq.remainingMin || 0) + 'm' + walletTag + '</span><span>余' + (s.breakBankMin || 0) + 'm</span></div></div>';
   }
 
   function renderRealHourly24hHtml(s) {
@@ -541,7 +543,14 @@
       html.push("</section>");
 
       html.push('<section class="porcelain-card" style="padding:12px 14px;">');
+      var syncBadges = [];
+      if (pb.unifiedBankSynced) syncBadges.push('<span class="pill pill-sage">双端同库 · ' + (s.breakBankMin || 0) + 'm</span>');
+      if (pb.syncedRestDayActive) syncBadges.push('<span class="pill pill-sapphire">周六休整日 · 仅观察不锁机</span>');
+      if (pb.pcQuizTotal) syncBadges.push('<span class="pill pill-neutral">PC千题库 ' + pb.pcQuizTotal + '</span>');
       html.push('<div class="row-between"><span class="tile-title" style="font-size:13.5px;">双端协同 · ' + (pb.deepTutorOnline ? "DeepTutor在线" : "PC按需直连") + '</span><span class="sub" style="margin:0;">PC正事 ' + (pb.pcWorkMin || 0) + 'm / 红区 ' + (pb.pcEntMin || 0) + 'm</span></div>');
+      if (syncBadges.length) {
+        html.push('<div class="chip-group" style="margin-top:6px;">' + syncBadges.join('') + '</div>');
+      }
       html.push('<div class="chip-group" style="margin-top:8px;">');
       html.push('<button type="button" class="btn btn-sapphire btn-sm" data-act="openBrainOsTriggersSheet">@BrainOS 触发</button>');
       html.push('<button type="button" class="btn btn-obsidian btn-sm" data-act="syncPcHubNow">同步电脑</button>');
@@ -557,7 +566,14 @@
       html.push("</section>");
     } else {
       html.push('<section class="porcelain-card" style="padding:12px 14px;">');
+      var nonSimpleBadges = [];
+      if (pb.unifiedBankSynced) nonSimpleBadges.push('<span class="pill pill-sage">双端单钱包 ' + (s.breakBankMin || 0) + 'm</span>');
+      if (pb.syncedRestDayActive) nonSimpleBadges.push('<span class="pill pill-sapphire">周六休整日 · 仅观察不锁机</span>');
+      if (pb.pcQuizTotal) nonSimpleBadges.push('<span class="pill pill-neutral">PC库 ' + pb.pcQuizTotal + ' 题</span>');
       html.push('<div class="row-between"><span class="tile-title" style="font-size:14px;">全端协同中枢 · BrainOS + DeepTutor</span><span class="pill ' + (pb.deepTutorOnline ? "pill-sage" : "pill-neutral") + '">' + (pb.deepTutorOnline ? "DeepTutor 在线" : "PC按需同步") + "</span></div>");
+      if (nonSimpleBadges.length) {
+        html.push('<div class="chip-group" style="margin-top:6px;">' + nonSimpleBadges.join('') + '</div>');
+      }
       html.push('<p class="hero-sub" style="margin-top:4px;">PC 正事 ' + (pb.pcWorkMin || 0) + "m / 红区 " + (pb.pcEntMin || 0) + "m" + (pb.pcActiveApp ? (" (" + esc(pb.pcActiveApp) + ")") : "") + " ｜ " + esc(eb.badge || "整块放风待解锁") + "</p>");
       html.push('<div class="chip-group" style="margin-top:8px;">');
       html.push('<button type="button" class="btn btn-obsidian btn-sm" data-act="syncPcHubNow">同步电脑指令</button>');

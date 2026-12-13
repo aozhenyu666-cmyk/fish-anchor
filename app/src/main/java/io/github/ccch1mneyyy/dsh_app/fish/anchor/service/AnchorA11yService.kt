@@ -421,7 +421,9 @@ class AnchorA11yService : AccessibilityService() {
             front in YumaoPrefs.extraSafePackages(app)
         val isUtilityNow = front in YumaoPrefs.lifeUtilityPackages(app)
         val activeBreakPkgNow = YumaoPrefs.activeBreakPkg(app)
-        val activePassValidNow = (activeBreakPkgNow == front || activeBreakPkgNow == "*") && nowWall < YumaoPrefs.tempUnfreezeUntilWallMs(app)
+        val restDayActive = YumaoPrefs.isSyncedRestDayActiveToday(app, nowWall)
+        val activePassValidNow = restDayActive ||
+            ((activeBreakPkgNow == front || activeBreakPkgNow == "*") && nowWall < YumaoPrefs.tempUnfreezeUntilWallMs(app))
 
         val offlineSecNow = if (!rawLiveOn && firstOfflineWallMs > 0L && nowWall >= firstOfflineWallMs) {
             ((nowWall - firstOfflineWallMs) / 1000L).toInt()
@@ -559,7 +561,7 @@ class AnchorA11yService : AccessibilityService() {
                 isBlacklist = frontInBlacklist,
                 isUnclassified = if (allowFriction) isUnclassifiedNow else false,
                 activePassValid = activePassValidNow,
-                anyActiveBreakPass = YumaoPrefs.activeBreakPkg(app).let { bp ->
+                anyActiveBreakPass = restDayActive || YumaoPrefs.activeBreakPkg(app).let { bp ->
                     (bp == "*" || bp == "com.yumao.companion_pause") && nowWall < YumaoPrefs.tempUnfreezeUntilWallMs(app)
                 },
                 sanctuaryMode = sanctuaryMode,

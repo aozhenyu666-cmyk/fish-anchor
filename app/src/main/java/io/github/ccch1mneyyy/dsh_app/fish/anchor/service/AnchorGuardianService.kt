@@ -127,8 +127,9 @@ class AnchorGuardianService : Service() {
                 val fg = UsageStatsCollector.queryLatestResumedPackageSync(this, 6_000L).orEmpty()
                 val isBlacklisted = fg in YumaoPrefs.blacklistPackages(this)
                 val activeSinglePass = YumaoPrefs.activeBreakPkg(this) == fg && YumaoPrefs.tempUnfreezeUntilWallMs(this) > now
+                val restDayActive = YumaoPrefs.isSyncedRestDayActiveToday(this, now)
                 val defLock = EntertainmentFreezeController.evaluateCurrentDefensiveLock(this).shouldKeepLocked
-                if (isBlacklisted && defLock && !activeSinglePass) {
+                if (isBlacklisted && defLock && !activeSinglePass && !restDayActive) {
                     main.post {
                         if (AnchorA11yService.instance == null && !LiveEnforcerGateActivity.isShowing) {
                             LiveEnforcerGateActivity.launchA11yRepairRequired(

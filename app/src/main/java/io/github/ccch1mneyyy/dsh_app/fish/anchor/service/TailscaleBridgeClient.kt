@@ -203,10 +203,34 @@ object TailscaleBridgeClient {
                     ?.markdown.orEmpty()
             }.getOrDefault("")
 
+            val batch = runCatching { YumaoPrefs.freezeWalletBatch(app) }.getOrElse {
+                onDone(false, "本地账本暂未保存，稍后重试")
+                return@execute
+            }
+            val sentDeltaMin = batch.minutes
+            val sentDeltaSeq = batch.seq
+            val wrongSyncItems = runCatching {
+                db.listQuizQuestionsPaged(mistakesOnly = true, limit = 20).first.map {
+                    linkedMapOf<String, Any?>(
+                        "id" to it.id,
+                        "bankName" to it.bankName,
+                        "topic" to it.topic,
+                        "stem" to it.stem.take(500),
+                        "options" to it.options,
+                        "answer" to it.answer,
+                        "analysis" to it.analysis.take(400),
+                        "wrongCount" to it.wrongCount,
+                    )
+                }
+            }.getOrDefault(emptyList<Any>())
+
             val payload = AnchorJson.encode(
                 linkedMapOf<String, Any?>(
                     "day" to day,
                     "logical_day" to logicalDay,
+                    "device_id" to (android.os.Build.MODEL ?: "android"),
+                    "break_bank_delta_min" to sentDeltaMin,
+                    "break_bank_delta_seq" to sentDeltaSeq,
                     "filename" to "Yumao_Sync_$day.md",
                     "markdown" to md,
                     "session_handoff_md" to handoffMd,
@@ -224,6 +248,7 @@ object TailscaleBridgeClient {
                     "phone_ent_min" to (todaySum?.entertainmentMin ?: 0),
                     "phone_live_min" to (YumaoPrefs.todayLiveOnlineSec(app) / 60),
                     "quiz_bank_count" to runCatching { db.quizBankCount() }.getOrDefault(0),
+                    "wrong_sync_items" to wrongSyncItems,
                     "recent_mistakes" to runCatching {
                         db.listQuizQuestionsPaged(mistakesOnly = true, limit = 12).first.map {
                             mapOf("id" to it.id, "topic" to it.topic, "stem" to it.stem.take(90), "wrongCount" to it.wrongCount)
@@ -252,6 +277,25 @@ object TailscaleBridgeClient {
                     false to "同步失败 HTTP $code: ${raw.take(100)}"
                 } else {
                     val inbound = TailscaleBridgeProtocol.parseInboundSyncResponse(raw, now)
+                    var bankSyncedNote: String? = null
+                    val unifiedBank = inbound.unifiedBreakBank
+                    if (unifiedBank != null) {
+                        val ackSeq = if (inbound.ackedDeltaSeq > 0) inbound.ackedDeltaSeq else sentDeltaSeq
+                        val mergedBal = YumaoPrefs.applyUnifiedBreakBankFromPc(app, unifiedBank, ackSeq, now)
+                        bankSyncedNote = "单钱包 ${mergedBal}m"
+                    }
+                    val restState = inbound.restDayState
+                    if (restState != null) {
+                        YumaoPrefs.setSyncedRestDayState(app, restState, day, now)
+                        if (restState.isRestDayToday) {
+                            bankSyncedNote = listOfNotNull(bankSyncedNote, "周六休整日免锁").joinToString("·")
+                        }
+                    }
+                    if (inbound.pcQuizTotal > 0) {
+                        YumaoPrefs.setLastSyncedPcQuizId(app, YumaoPrefs.lastSyncedPcQuizId(app), inbound.pcQuizTotal)
+                    }
+                    YumaoPrefs.setLastPcWarmupDoneToday(app, inbound.warmupDoneToday, day)
+
                     var pushAdded = 0
                     if (inbound.queuedPushes.isNotEmpty()) {
                         YumaoPrefs.enqueueAiPushes(app, inbound.queuedPushes)
@@ -339,6 +383,14 @@ object TailscaleBridgeClient {
                         var passedSlots = 0
                         inbound.verdictAcks.forEach { ack ->
                             if (ack.passed && ack.awardVerifySlot) {
+                                val activeSliceId = YumaoPrefs.activeFocusSliceId(app)
+                                val settledAt = System.currentTimeMillis()
+                                if (!YumaoPrefs.consumeStudyChallenge(app, ack.challengeCode, activeSliceId, settledAt)) {
+                                    RefreezeAlarmReceiver.postNotification(app, 9221,
+                                        "审核意见已收到 · 无法匹配当前任务，未结算", ack.reason)
+                                    return@forEach
+                                }
+                                val credited = YumaoPrefs.creditStudy(app, ack.bonusBankMin, settledAt).second
                                 passedSlots += 1
                                 db.recordVerificationUnit(
                                     period = period,
@@ -346,30 +398,22 @@ object TailscaleBridgeClient {
                                     screenshotUri = "",
                                     screenshotHash = "mcp_${now.toString(36)}_$passedSlots",
                                     unitMinutes = 10,
-                                    bankAwardMin = ack.bonusBankMin,
-                                    nowWallMs = now,
+                                    bankAwardMin = credited, nowWallMs = settledAt,
                                 )
-                                if (ack.bonusBankMin > 0) {
-                                    YumaoPrefs.addBreakBankMinutes(app, ack.bonusBankMin)
-                                    YumaoPrefs.addTodayEarnedTokenMin(app, day, ack.bonusBankMin)
-                                }
-                                YumaoPrefs.advanceActiveHorizonSlots(app, deltaSlots = 1, newBreakpoint10s = ack.reason.take(48))
-                                val activeSliceId = YumaoPrefs.activeFocusSliceId(app)
-                                if (activeSliceId.isNotBlank()) {
-                                    db.markPlanSliceDone(activeSliceId, true)
+                                if (credited > 0) YumaoPrefs.addTodayEarnedTokenMin(app, YumaoDb.todayKey(settledAt), credited)
+                                if (activeSliceId.isNotBlank()) db.markPlanSliceDone(activeSliceId, true)
+                                if (YumaoPrefs.activeFocusSliceId(app) == activeSliceId) {
+                                    YumaoPrefs.advanceActiveHorizonSlots(app, deltaSlots = 1, newBreakpoint10s = ack.reason.take(48))
                                     YumaoPrefs.setActiveFocusSliceId(app, "")
                                     YumaoPrefs.setActiveFocusSliceStarNodeId(app, "")
-                                } else {
-                                    db.listTodaySlices(day).firstOrNull { it.status == "open" }?.let {
-                                        db.markPlanSliceDone(it.id, true)
-                                    }
+                                    YumaoPrefs.setActiveSliceProofSpec(app, "")
+                                    YumaoPrefs.setPendingVerifyRequired(app, false)
+                                    YumaoPrefs.setPendingVerifyRewardMin(app, 0)
+                                    MicroBlockService.stop(app)
+                                    if (ack.nextAnchor12.isNotBlank()) YumaoPrefs.setPinnedFocusAnchor12(app, ack.nextAnchor12)
+                                    YumaoPrefs.setMandatoryTakeoverPending(app, false)
+                                    YumaoPrefs.clearEscalationState(app, now)
                                 }
-                                MicroBlockService.stop(app)
-                                if (ack.nextAnchor12.isNotBlank()) {
-                                    YumaoPrefs.setPinnedFocusAnchor12(app, ack.nextAnchor12)
-                                }
-                                YumaoPrefs.setMandatoryTakeoverPending(app, false)
-                                YumaoPrefs.clearEscalationState(app, now)
                                 RefreezeAlarmReceiver.cancelEscalationTick(app)
                                 ArbiterRuntimeCache.invalidateAndRefreshAsync(app)
                                 db.logDispatchEvent(
@@ -377,7 +421,7 @@ object TailscaleBridgeClient {
                                     target = ack.reason.take(36),
                                     outcome = DispatchOutcome.COMPLETED,
                                     durationSec = 600,
-                                    bankDeltaMin = ack.bonusBankMin,
+                                    bankDeltaMin = credited,
                                     verdictText = ack.reason,
                                     nowWallMs = now,
                                 )
@@ -386,7 +430,7 @@ object TailscaleBridgeClient {
                                     app,
                                     9220,
                                     "✅ Gemini @BrainOS 远程硬验收通关！",
-                                    "+1 验收槽 +${ack.bonusBankMin}m 放风存款 · ${ack.reason}",
+                                    "+1 验收槽 +${credited}m 放风存款 · ${ack.reason}",
                                 )
                             } else if (!ack.passed) {
                                 db.logDispatchEvent(
@@ -436,6 +480,7 @@ object TailscaleBridgeClient {
                     }
 
                     val extras = listOfNotNull(
+                        bankSyncedNote,
                         if (sliceAdded > 0) "收到 $sliceAdded 条切片" else null,
                         passNote,
                         verdictNote,
@@ -601,7 +646,7 @@ object TailscaleBridgeClient {
                                 val line = br.readLine() ?: break
                                 if (line.startsWith("event:")) {
                                     eventType = line.removePrefix("event:").trim()
-                                } else if (line.startsWith("data:") && (eventType == "outbound_ready" || eventType == "vault_updated")) {
+                                } else if (line.startsWith("data:") && (eventType == "outbound_ready" || eventType == "vault_updated" || eventType == "bank_updated")) {
                                     syncToObsidianPcAsync(app) { _, _ -> }
                                 } else if (line.isEmpty()) {
                                     eventType = ""
@@ -831,6 +876,91 @@ object TailscaleBridgeClient {
                     "vpnActive" to hasVpnTransport(app),
                 ),
             )
+        }
+    }
+
+    fun syncFullQuizBankFromPcAsync(
+        context: Context,
+        resetCursor: Boolean = false,
+        onProgress: (Int, Int) -> Unit = { _, _ -> },
+        onDone: (Boolean, String) -> Unit,
+    ) {
+        val app = context.applicationContext ?: context
+        exec.execute {
+            val cfg = YumaoPrefs.tailscaleBridgeConfig(app)
+            if (cfg.host.isBlank()) {
+                onDone(false, "请先配好 PC Tailscale/Funnel 地址与 Token")
+                return@execute
+            }
+            val db = YumaoDb.get(app)
+            var sinceId = if (resetCursor) 0 else YumaoPrefs.lastSyncedPcQuizId(app)
+            var totalImported = 0
+            var totalOnPc = YumaoPrefs.lastKnownPcQuizTotal(app)
+            var pages = 0
+            var errMsg = ""
+
+            while (pages < 12) {
+                val url = TailscaleBridgeProtocol.quizSyncUrl(cfg, sinceId, 300)
+                if (url.isEmpty()) {
+                    errMsg = "PC 地址无效"
+                    break
+                }
+                val batchRes = runCatching {
+                    val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        connectTimeout = 5_000
+                        readTimeout = 10_000
+                        if (cfg.authToken.isNotBlank()) {
+                            setRequestProperty("X-Yumao-Token", cfg.authToken.trim())
+                            setRequestProperty("Authorization", "Bearer ${cfg.authToken.trim()}")
+                        }
+                    }
+                    val code = conn.responseCode
+                    val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                    val raw = stream?.let { BufferedReader(InputStreamReader(it, Charsets.UTF_8)).readText() }.orEmpty()
+                    conn.disconnect()
+                    if (code !in 200..299) {
+                        errMsg = "拉取题库失败 HTTP $code"
+                        null
+                    } else {
+                        TailscaleBridgeProtocol.parseQuizSyncBatch(raw)
+                    }
+                }.getOrElse { t ->
+                    errMsg = "连接失败：${t.message?.take(60)}"
+                    null
+                } ?: break
+
+                if (!batchRes.ok) {
+                    errMsg = batchRes.message.ifBlank { "PC 返回 ok=false" }
+                    break
+                }
+                if (batchRes.total > 0) totalOnPc = batchRes.total
+                if (batchRes.items.isNotEmpty()) {
+                    db.upsertQuizQuestions("pc_curated_v26", batchRes.items)
+                    totalImported += batchRes.items.size
+                }
+                if (batchRes.nextSinceId > sinceId) {
+                    sinceId = batchRes.nextSinceId
+                    YumaoPrefs.setLastSyncedPcQuizId(app, sinceId, totalOnPc)
+                }
+                onProgress(totalImported, totalOnPc.coerceAtLeast(db.quizBankCount()))
+                pages += 1
+                if (!batchRes.hasMore || batchRes.items.isEmpty()) break
+            }
+
+            if (errMsg.isNotEmpty()) {
+                onDone(false, errMsg)
+            } else if (totalImported == 0 && totalOnPc > db.quizBankCount() && !resetCursor) {
+                syncFullQuizBankFromPcAsync(app, resetCursor = true, onProgress = onProgress, onDone = onDone)
+            } else {
+                val localTotal = db.quizBankCount()
+                val msg = if (totalImported > 0) {
+                    "✓ 已从电脑同步 $totalImported 道真题（本地共 $localTotal 题 / PC $totalOnPc 题）"
+                } else {
+                    "✓ 本地题库已与电脑 $totalOnPc 题保持最新（共 $localTotal 题）"
+                }
+                onDone(true, msg)
+            }
         }
     }
 }

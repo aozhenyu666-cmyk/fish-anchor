@@ -206,7 +206,7 @@ class FocusLockActivity : Activity() {
             lockGoal = camp.tomorrowFirstStep.ifBlank { camp.task3dTitle }.ifBlank { "15m 破冰锁机" }
             val (_, endWall) = MicroBlockService.startOrResume(this, lockDurMin, lockGoal, checkpointIntervalMin = 0)
             lockStartWallMs = endWall - lockDurMin * 60_000L
-            val issued = ChallengeTaintEngine.issueChallengeCode("lock_${now.toString(36)}", lockGoal, now)
+            val issued = ChallengeTaintEngine.issueChallengeCode(YumaoPrefs.activeFocusSliceId(this).ifBlank { "lock_${now.toString(36)}" }, lockGoal, now)
             YumaoPrefs.setActiveChallengeState(this, issued)
             YumaoPrefs.clearEscalationState(this, now)
             RefreezeAlarmReceiver.cancelEscalationTick(this)

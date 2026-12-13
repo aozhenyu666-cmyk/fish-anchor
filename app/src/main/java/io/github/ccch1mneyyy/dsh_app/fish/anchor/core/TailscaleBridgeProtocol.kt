@@ -41,11 +41,44 @@ data class InboundVerdictAck(
     val awardVerifySlot: Boolean,
     val bonusBankMin: Int,
     val nextAnchor12: String = "",
+    val challengeCode: String = "",
 )
 
 data class InboundForceTakeover(
     val reason: String,
     val anchor12: String = "",
+)
+
+data class UnifiedBreakBankState(
+    val dayKey: String = "",
+    val balanceMin: Int = 0,
+    val carryoverMin: Int = 0,
+    val baseGrantMin: Int = 0,
+    val earnedMin: Int = 0,
+    val spentMin: Int = 0,
+    val maxCarryoverMin: Int = 180,
+    val inCurfew: Boolean = false,
+    val serverVersionMs: Long = 0L,
+    val reconciledApplied: Boolean = false,
+    val appliedDeltaMin: Int = 0,
+)
+
+data class RestDaySyncState(
+    val isRestDayToday: Boolean = false,
+    val restDayPausedToday: Boolean = false,
+    val restDays: List<Int> = listOf(5),
+    val source: String = "schedule",
+)
+
+data class QuizSyncBatch(
+    val ok: Boolean,
+    val items: List<OfflineSeedBank.SeedQuestion>,
+    val count: Int,
+    val total: Int,
+    val maxId: Int,
+    val nextSinceId: Int,
+    val hasMore: Boolean,
+    val message: String = "",
 )
 
 data class InboundSyncPayload(
@@ -59,6 +92,12 @@ data class InboundSyncPayload(
     val vaultBriefLine: String = "",
     val verdictAcks: List<InboundVerdictAck> = emptyList(),
     val forceTakeover: InboundForceTakeover? = null,
+    val unifiedBreakBank: UnifiedBreakBankState? = null,
+    val restDayState: RestDaySyncState? = null,
+    val ackedDeltaSeq: Int = 0,
+    val pcQuizTotal: Int = 0,
+    val pcQuizMaxId: Int = 0,
+    val warmupDoneToday: Boolean = false,
 )
 
 data class ParsedPairingConfig(
@@ -148,17 +187,40 @@ object TailscaleBridgeProtocol {
 
     fun deepTutorApiHealthUrl(cfg: TailscaleBridgeConfig): String {
         val h = normalizeHost(cfg.host)
-        return if (h.isEmpty()) "" else "http://$h:${cfg.deepTutorApiPort.coerceIn(1, 65535)}/docs"
+        if (h.isEmpty()) return ""
+        return if (h.endsWith(".ts.net", ignoreCase = true) && cfg.obsidianBridgePort == 443) {
+            "https://$h/dt-proxy/api/knowledge-bases"
+        } else {
+            "http://$h:${cfg.deepTutorApiPort.coerceIn(1, 65535)}/docs"
+        }
     }
 
     fun deepTutorWebUrl(cfg: TailscaleBridgeConfig): String {
         val h = normalizeHost(cfg.host)
         if (h.isEmpty()) return ""
-        val port = cfg.deepTutorWebPort.coerceIn(1, 65535)
         return if (h.endsWith(".ts.net", ignoreCase = true) && cfg.obsidianBridgePort == 443) {
-            "https://$h:$port/"
+            val tok = cfg.authToken.trim()
+            if (tok.isNotEmpty()) {
+                val enc = java.net.URLEncoder.encode(tok, "UTF-8")
+                "https://$h/dt-web/?token=$enc"
+            } else {
+                "https://$h/dt-web/"
+            }
         } else {
+            val port = cfg.deepTutorWebPort.coerceIn(1, 65535)
             "http://$h:$port/"
+        }
+    }
+
+    fun quizSyncUrl(cfg: TailscaleBridgeConfig, sinceId: Int = 0, limit: Int = 300): String {
+        val h = normalizeHost(cfg.host)
+        if (h.isEmpty()) return ""
+        val sid = sinceId.coerceAtLeast(0)
+        val lim = limit.coerceIn(1, 500)
+        return if (cfg.obsidianBridgePort == 443) {
+            "https://$h/api/quiz/sync?since_id=$sid&limit=$lim"
+        } else {
+            "http://$h:${cfg.obsidianBridgePort.coerceIn(1, 65535)}/api/quiz/sync?since_id=$sid&limit=$lim"
         }
     }
 
@@ -340,6 +402,7 @@ $memBlock
                     passed = passed,
                     reason = rsn.take(120),
                     awardVerifySlot = award,
+                    challengeCode = (m["challengeCode"] as? String).orEmpty().trim().uppercase(),
                     bonusBankMin = bonus,
                     nextAnchor12 = next12,
                 ),
@@ -351,6 +414,35 @@ $memBlock
             val a12 = (ftMap["anchor12"] as? String).orEmpty().trim().take(12)
             InboundForceTakeover(reason = rsn.take(80), anchor12 = a12)
         } else null
+        val ubMap = root["unified_break_bank"] as? Map<*, *>
+        val unifiedBreakBank = if (ubMap != null) {
+            UnifiedBreakBankState(
+                dayKey = (ubMap["day_key"] as? String).orEmpty(),
+                balanceMin = (ubMap["balance_min"] as? Number)?.toInt() ?: 0,
+                carryoverMin = (ubMap["carryover_min"] as? Number)?.toInt() ?: 0,
+                baseGrantMin = (ubMap["base_grant_min"] as? Number)?.toInt() ?: 0,
+                earnedMin = (ubMap["earned_min"] as? Number)?.toInt() ?: 0,
+                spentMin = (ubMap["spent_min"] as? Number)?.toInt() ?: 0,
+                maxCarryoverMin = (ubMap["max_carryover_min"] as? Number)?.toInt() ?: 180,
+                inCurfew = (ubMap["in_curfew"] as? Boolean) ?: false,
+                serverVersionMs = (ubMap["server_version_ms"] as? Number)?.toLong() ?: nowWallMs,
+                reconciledApplied = (ubMap["reconciled_applied"] as? Boolean) ?: false,
+                appliedDeltaMin = (ubMap["applied_delta_min"] as? Number)?.toInt() ?: 0,
+            )
+        } else null
+        val rdMap = root["rest_day_state"] as? Map<*, *>
+        val restDayState = if (rdMap != null) {
+            RestDaySyncState(
+                isRestDayToday = (rdMap["is_rest_day_today"] as? Boolean) ?: false,
+                restDayPausedToday = (rdMap["rest_day_paused_today"] as? Boolean) ?: false,
+                restDays = (rdMap["rest_days"] as? List<*>)?.mapNotNull { (it as? Number)?.toInt() } ?: listOf(5),
+                source = (rdMap["source"] as? String).orEmpty().ifBlank { "schedule" },
+            )
+        } else null
+        val ackedSeq = (root["acked_delta_seq"] as? Number)?.toInt() ?: 0
+        val pcQuizTotal = (root["pc_quiz_total"] as? Number)?.toInt() ?: 0
+        val pcQuizMaxId = (root["pc_quiz_max_id"] as? Number)?.toInt() ?: 0
+        val warmupDoneToday = (root["warmup_done_today"] as? Boolean) ?: false
         return InboundSyncPayload(
             queuedPushes = pushes.take(GeminiBridgeParser.MAX_QUEUED_PUSHES),
             quizItems = quizzes.take(20),
@@ -362,6 +454,53 @@ $memBlock
             vaultBriefLine = vaultBriefLine,
             verdictAcks = verdictAcks.take(8),
             forceTakeover = forceTakeover,
+            unifiedBreakBank = unifiedBreakBank,
+            restDayState = restDayState,
+            ackedDeltaSeq = ackedSeq,
+            pcQuizTotal = pcQuizTotal,
+            pcQuizMaxId = pcQuizMaxId,
+            warmupDoneToday = warmupDoneToday,
+        )
+    }
+
+    fun parseQuizSyncBatch(rawJson: String): QuizSyncBatch {
+        val root = runCatching { AnchorJson.parse(rawJson) as? Map<*, *> }.getOrNull()
+            ?: return QuizSyncBatch(false, emptyList(), 0, 0, 0, 0, false, "响应格式非 JSON")
+        val ok = (root["ok"] as? Boolean) ?: false
+        val items = ArrayList<OfflineSeedBank.SeedQuestion>()
+        (root["items"] as? List<*>)?.forEachIndexed { idx, row ->
+            val m = row as? Map<*, *> ?: return@forEachIndexed
+            val stem = (m["stem"] as? String).orEmpty().trim()
+            val ans = (m["answer"] as? String).orEmpty().trim()
+            val opts = (m["options"] as? List<*>)?.mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.isNotEmpty() } }
+                ?: emptyList()
+            if (stem.isNotEmpty() && ans.isNotEmpty() && opts.size >= 2) {
+                val pcId = (m["pc_id"] as? Number)?.toInt()
+                val rawId = (m["id"] as? String).orEmpty().trim()
+                val resolvedId = rawId.ifBlank { if (pcId != null && pcId > 0) "pc_$pcId" else "pc_sync_$idx" }
+                items.add(
+                    OfflineSeedBank.SeedQuestion(
+                        id = resolvedId,
+                        topic = (m["topic"] as? String).orEmpty().ifBlank {
+                            (m["bank_name"] as? String).orEmpty().ifBlank { "电脑千题库" }
+                        },
+                        stem = stem,
+                        options = opts,
+                        answer = ans.take(1).uppercase(),
+                        analysis = (m["analysis"] as? String).orEmpty().ifBlank { "电脑端题库直同步" },
+                    ),
+                )
+            }
+        }
+        return QuizSyncBatch(
+            ok = ok,
+            items = items,
+            count = (root["count"] as? Number)?.toInt() ?: items.size,
+            total = (root["total"] as? Number)?.toInt() ?: items.size,
+            maxId = (root["max_id"] as? Number)?.toInt() ?: 0,
+            nextSinceId = (root["next_since_id"] as? Number)?.toInt() ?: 0,
+            hasMore = (root["has_more"] as? Boolean) ?: false,
+            message = (root["error"] as? String ?: root["message"] as? String).orEmpty(),
         )
     }
 

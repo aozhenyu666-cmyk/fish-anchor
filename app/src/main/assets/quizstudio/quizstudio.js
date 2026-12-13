@@ -59,6 +59,10 @@
     if (bridge() && bridge().pickMistakePhoto) bridge().pickMistakePhoto();
   };
 
+  window.syncPcQuizBank = function () {
+    if (bridge() && bridge().syncPcQuizBank) bridge().syncPcQuizBank();
+  };
+
   window.reviewFsrs = function (id, grade) {
     if (bridge() && bridge().reviewFsrsAsset) bridge().reviewFsrsAsset(id, grade);
   };
@@ -167,7 +171,8 @@
       var apiNote = state.apiConfigured
         ? ('主模型 ' + state.apiModel + (state.apiFallbackModel ? (' / 备 ' + state.apiFallbackModel) : ''))
         : 'API 未配置（可先本地无损导入）';
-      sum.textContent = '总题库 ' + Number(state.totalAll || 0) + ' 题 · 错题 ' + Number(state.totalMistakes || 0) + ' 题 · FSRS资产 ' + Number(state.fsrsTotal || 0) + ' (待考 ' + Number(state.fsrsDue || 0) + ') · ' + apiNote + (state.busy ? ' · 处理中...' : '');
+      var pcTotalTxt = state.pcQuizTotal ? (' · PC库 ' + Number(state.pcQuizTotal) + ' 题') : '';
+      sum.textContent = '总题库 ' + Number(state.totalAll || 0) + ' 题' + pcTotalTxt + ' · 错题 ' + Number(state.totalMistakes || 0) + ' 题 · FSRS资产 ' + Number(state.fsrsTotal || 0) + ' (待考 ' + Number(state.fsrsDue || 0) + ') · ' + apiNote + (state.busy ? ' · 处理中...' : '');
     }
 
     var psBox = document.getElementById('photoScanBox');

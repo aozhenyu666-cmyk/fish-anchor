@@ -156,7 +156,7 @@ object GeminiTriggerPacketEngine {
                 val code = ctx.challengeCode.ifBlank { "K-0000" }
                 val spec = ctx.proofSpec.ifBlank { "清晰草稿/做题记录与明确卡点" }
                 sb.append("对照验收标准「").append(spec.take(80))
-                    .append("」严审我刚提交的现场图与说明；真实达标则直接调用 brain_verdict_and_pass(passed=true, award_verify_slot=true, next_anchor_12='...') 秒过 +1槽 +4m；糊弄则 passed=false 打回。\n")
+                    .append("」严审我刚提交的现场图与说明；真实达标则直接调用 brain_verdict_and_pass(passed=true, award_verify_slot=true, challenge_code='$code', next_anchor_12='...')，由手机核对挑战码与实际奖励；糊弄则 passed=false 打回。\n")
                 sb.append("（若PC离线兜底，回复末行输出 [YUMAO_PASS|CODE=").append(code)
                     .append("|SCORE=88|NEXT=下12字动作]）")
             }
@@ -185,6 +185,6 @@ object GeminiTriggerPacketEngine {
                 sb.append("帮我把出门/买菜需求压缩成 1 张「3-6 样食材+动线顺序+预估金额」60 秒视觉清单，不要散文，直接按顺序列出并调 brain_dispatch_phone 下发。")
             }
         }
-        return sb.toString().trim().take(1200)
+        return sb.toString().trim().take(2400)
     }
 }

@@ -28,6 +28,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorLiveSignalSensor
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.LifeLedgerExporter
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.QuizBankImportHelper
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.ScreenshotHandoffHelper
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.TailscaleBridgeClient
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoApiAgent
 import java.util.concurrent.Executors
 
@@ -210,6 +211,7 @@ class QuizStudioActivity : Activity() {
                     "pageIndex" to pageIndex,
                     "totalPages" to totalPages,
                     "matchedTotal" to matchedTotal,
+                    "pcQuizTotal" to YumaoPrefs.lastKnownPcQuizTotal(app),
                     "lastPhotoScanNote" to lastPhotoScanNote,
                     "fsrsTotal" to fsrsTotal,
                     "fsrsDue" to fsrsDue,
@@ -437,6 +439,34 @@ class QuizStudioActivity : Activity() {
                     )
                 }
             }
+        }
+
+        @JavascriptInterface
+        fun syncPcQuizBank() {
+            val app = applicationContext ?: this@QuizStudioActivity
+            main.post {
+                workingBusy = true
+                lastPhotoScanNote = "正在从电脑千题库增量拉取真题…"
+                pushStateAsync()
+            }
+            TailscaleBridgeClient.syncFullQuizBankFromPcAsync(
+                context = app,
+                resetCursor = false,
+                onProgress = { imported, total ->
+                    main.post {
+                        lastPhotoScanNote = "已拉取 $imported 题（PC 共 $total 题）…"
+                        pushStateAsync()
+                    }
+                },
+                onDone = { _, msg ->
+                    main.post {
+                        workingBusy = false
+                        lastPhotoScanNote = msg
+                        Toast.makeText(this@QuizStudioActivity, msg, Toast.LENGTH_LONG).show()
+                        pushStateAsync()
+                    }
+                },
+            )
         }
 
         @JavascriptInterface

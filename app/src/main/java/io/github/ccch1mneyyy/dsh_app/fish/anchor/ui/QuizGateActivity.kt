@@ -16,6 +16,8 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ChallengeCodeStatus
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ChallengeTaintEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchOutcome
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.FsrsCognitiveAsset
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GovernanceRules
@@ -486,11 +488,42 @@ class QuizGateActivity : Activity() {
             Toast.makeText(this, verdict.summaryLine, Toast.LENGTH_SHORT).show()
             return
         }
+        val accuracyBlock = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.StudySettlement
+            .sprintSettleBlockReason(solvedCount, wrongCount)
+        if (accuracyBlock != null) {
+            Toast.makeText(this, accuracyBlock, Toast.LENGTH_LONG).show()
+            return
+        }
         sprintSettled = true
         settleNowBtn?.isEnabled = false
         val anchorLabel = sprintAnchor.ifBlank { YumaoPrefs.pinnedFocusAnchor12(this) }.ifBlank { "连刷快通切片" }
-        val awardMin = verdict.bankAwardMin
-        val summaryNote = "连刷 $solvedCount 题（错 $wrongCount 题）：${verdict.summaryLine}"
+
+        var challengeTainted = false
+        var challengeNote = ""
+        val chState = YumaoPrefs.activeChallengeState(this)
+        if (chState != null) {
+            if (chState.status == ChallengeCodeStatus.TAINTED) {
+                challengeTainted = true
+                YumaoPrefs.setActiveChallengeState(this, null)
+                challengeNote = "｜⚠️ 挑战码 ${chState.code} 已污染（0 存款）"
+            } else {
+                val burned = YumaoPrefs.burnedChallengeCodes(this)
+                val chRes = ChallengeTaintEngine.validateAndBurnCode(chState, chState.code, burned, now)
+                if (chRes.valid && chRes.bonusEligible) {
+                    YumaoPrefs.markChallengeCodeBurned(this, chState.code)
+                    YumaoPrefs.setActiveChallengeState(this, null)
+                    challengeNote = "｜挑战码 ${chState.code} 核销"
+                } else {
+                    challengeTainted = true
+                    YumaoPrefs.setActiveChallengeState(this, null)
+                    challengeNote = "｜⚠️ ${chRes.reason}"
+                }
+            }
+        }
+
+        val requestedAward = if (challengeTainted) 0 else verdict.bankAwardMin
+        val (newBal, awardMin) = YumaoPrefs.creditStudy(this, requestedAward, now)
+        if (awardMin > 0) YumaoPrefs.addTodayEarnedTokenMin(this, YumaoDb.todayKey(now), awardMin)
 
         YumaoPrefs.setPendingVerifyRequired(this, false)
         YumaoPrefs.setPendingVerifyRewardMin(this, 0)
@@ -503,13 +536,12 @@ class QuizGateActivity : Activity() {
         YumaoPrefs.advanceActiveHorizonSlots(this, deltaSlots = verdict.verifiedSlotsAwarded, newBreakpoint10s = "连刷过关：${anchorLabel.take(24)}")
         MicroBlockService.stop(this)
 
-        val newBal = if (awardMin > 0) {
-            YumaoPrefs.addBreakBankMinutes(this, awardMin).also {
-                YumaoPrefs.addTodayEarnedTokenMin(this, YumaoDb.todayKey(now), awardMin)
-            }
-        } else {
-            YumaoPrefs.breakBankBalanceMin(this)
+        val rewardLabel = when {
+            challengeTainted -> "挑战码异常（0 存款）"
+            awardMin > 0 -> "+${awardMin}m 存款"
+            else -> "夜间或9m间隔内只记槽（0 存款）"
         }
+        val summaryNote = "连刷对 $solvedCount 题（错 $wrongCount 题）：$rewardLabel$challengeNote"
 
         val app = applicationContext ?: this
         YumaoDb.persistAsync {
@@ -537,6 +569,7 @@ class QuizGateActivity : Activity() {
                     nowWallMs = now,
                 )
                 val activeSliceId = YumaoPrefs.activeFocusSliceId(app)
+                val savedSliceStarId = YumaoPrefs.activeFocusSliceStarNodeId(app)
                 if (activeSliceId.isNotBlank()) {
                     db.markPlanSliceDone(activeSliceId, true)
                     YumaoPrefs.setActiveFocusSliceId(app, "")
@@ -546,7 +579,7 @@ class QuizGateActivity : Activity() {
                     if (firstOpen != null) db.markPlanSliceDone(firstOpen.id, true)
                 }
                 val starNodes = db.listStarNodes().filter { it.ringLayer >= 1 }
-                val targetStarId = YumaoPrefs.activeFocusSliceStarNodeId(app).ifBlank { starNodes.firstOrNull()?.id.orEmpty() }
+                val targetStarId = savedSliceStarId.ifBlank { starNodes.firstOrNull()?.id.orEmpty() }
                 if (targetStarId.isNotBlank()) {
                     db.incrementStarNodeOnVerification(nodeId = targetStarId, addLiveMin = 10)
                 }
@@ -566,7 +599,7 @@ class QuizGateActivity : Activity() {
 
         WindowOverlayGuard.showOrUpdateCapsule(this)
         YumaoVoiceSpeaker.triggerAlertFeedback(this, longArrayOf(0L, 65L, 45L, 85L), toneLevel = 1)
-        Toast.makeText(this, "${verdict.summaryLine}（存款余 ${newBal}m）", Toast.LENGTH_LONG).show()
+        Toast.makeText(this, "$summaryNote（余额 ${newBal}m）", Toast.LENGTH_LONG).show()
         setResult(RESULT_OK)
         finish()
     }
@@ -617,7 +650,7 @@ class QuizGateActivity : Activity() {
                     curfewStage = currentCurfewStage(),
                 )
                 feedbackLabel?.setTextColor(Color.parseColor("#166534"))
-                feedbackLabel?.text = "✓ 对啦！（${prog.statusLine}）\n解析：${q.analysis}"
+                feedbackLabel?.text = "✓ 答对 $solvedCount 题，错 $wrongCount 题\n解析：${q.analysis}"
                 if (prog.canSettleNow) {
                     nextQuestionBtn?.text = "🔥 已达标 (${solvedCount} 题) · 继续多刷一题 →"
                     // Surface or refresh top settle button immediately on this screen too
@@ -625,7 +658,7 @@ class QuizGateActivity : Activity() {
                         val b = ClaudeTheme.makeGhostChip(
                             this,
                             false,
-                            if (prog.nightCurfewNoReward) "✅ 立即核销本轮（夜间记槽）" else "✅ 立即核销本轮 (+${prog.projectedBankMin}m 存款)",
+                            "保存练习 · 返回",
                         ) {
                             settleVerifySprintNow()
                         }

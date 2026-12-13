@@ -146,6 +146,11 @@ class VerificationSubmitActivity : Activity() {
     private lateinit var stampBadge: TextView
     private val catViews = ArrayList<Pair<LedgerCategory, TextView>>()
 
+    private var boundFocusId = ""
+    private var boundChallenge = ""
+    private var committed = false
+    private var snapshotLastWall = 0L
+
     private val stage2AndBackpressureTicker = object : Runnable {
         override fun run() {
             if (isDestroyed || isFinishing) return
@@ -172,6 +177,11 @@ class VerificationSubmitActivity : Activity() {
                         }
                     }
                 }
+            }
+            if (!::bodyEt.isInitialized || submittingAsync || committed) {
+                backpressureStartWallMs = now
+                mainHandler.postDelayed(this, 1000L)
+                return
             }
             val stallSec = ((now - backpressureStartWallMs) / 1000L).toInt().coerceAtLeast(0)
             val mandatory = YumaoPrefs.pendingVerifyRequired(this@VerificationSubmitActivity) ||
@@ -254,36 +264,66 @@ class VerificationSubmitActivity : Activity() {
         topBar.addView(ClaudeTheme.makeCeramicIconWell(this, R.drawable.ic_v10_verify, ClaudeTheme.signalAccent()))
         root.addView(topBar)
 
-        val db = YumaoDb.get(this)
+        setContentView(android.widget.ProgressBar(this))
+        val activeSliceId = YumaoPrefs.activeFocusSliceId(this)
+        boundFocusId = activeSliceId
+        bgExec.execute {
+            runCatching {
+                val store = YumaoDb.get(applicationContext)
+                val nodes = store.listStarNodes().filter { it.ringLayer >= 1 }
+                val wall = store.lastVerificationWallMs()
+                val questions = store.listOpenProactiveQuestions(3).map { it.questionText }
+                val slice = store.listTodaySlices().firstOrNull { it.id == activeSliceId && it.status == "open" }
+                val count = store.countTodayVerificationUnits().first
+                mainHandler.post {
+                    if (isDestroyed || isFinishing) return@post
+                    if (YumaoPrefs.activeFocusSliceId(this) != activeSliceId) { recreate(); return@post }
+                    snapshotLastWall = wall
+                    verifiedTodayCount = count
+                    renderVerification(scroll, root, store, nodes, wall, questions, slice, activeSliceId)
+                }
+            }.onFailure {
+                mainHandler.post {
+                    if (!isDestroyed && !isFinishing) {
+                        Toast.makeText(this, "读取任务失败，已保留原任务，请重新打开", Toast.LENGTH_LONG).show()
+                        finish()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun renderVerification(
+        scroll: ScrollView, root: LinearLayout, db: YumaoDb,
+        starNodes: List<io.github.ccch1mneyyy.dsh_app.fish.anchor.core.StarNode>,
+        lastMs: Long, openQs: List<String>,
+        activeSlice: io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PlanSliceRow?, activeSliceId: String,
+    ) {
+        val dp = { v: Int -> ClaudeTheme.dp(this, v) }
         val now = System.currentTimeMillis()
-        val starNodes = db.listStarNodes().filter { it.ringLayer >= 1 }
+        backpressureStartWallMs = now
         val reqStar = intent?.getStringExtra(EXTRA_TARGET_STAR_ID).orEmpty().trim()
         val prefStar = YumaoPrefs.activeFocusSliceStarNodeId(this)
         selectedStarId = reqStar.ifBlank { prefStar }
             .takeIf { id -> starNodes.any { it.id == id } }
             ?: starNodes.firstOrNull()?.id.orEmpty()
-        val lastMs = db.lastVerificationWallMs()
         val elapsedMin = if (lastMs > 0L) ((now - lastMs) / 60_000L).toInt() else 99
         val wallOk = lastMs == 0L || elapsedMin >= HardVerificationEngine.MIN_ELAPSED_WALL_MIN
-        val openQs = db.listOpenProactiveQuestions(3).map { it.questionText }
         val chosenQuestion = HardVerificationEngine.pickPromptQuestion(promptSeed, openQs)
 
         val focusAnchor = YumaoPrefs.pinnedFocusAnchor12(this).ifBlank { "当前 10m 推进" }
-        val activeSliceId = YumaoPrefs.activeFocusSliceId(this)
-        val activeSlice = db.listTodaySlices().firstOrNull {
-            (activeSliceId.isNotBlank() && it.id == activeSliceId) || it.status == "open"
-        }
         activeSliceProofSpec = YumaoPrefs.activeSliceProofSpec(this).ifBlank { activeSlice?.title.orEmpty() }.ifBlank { focusAnchor }
         currentHandwrittenNonce = ProofOfThoughtVerifierEngine.generateLiveHandwrittenNonce(now)
         YumaoPrefs.setActiveVerificationHandwrittenNonce(this, currentHandwrittenNonce)
-        verifiedTodayCount = db.countTodayVerificationUnits().first
         taskTemplate = VerificationUpgradeEngine.inferTemplate(focusAnchor, selectedCategory, verifiedTodayCount)
 
-        if (YumaoPrefs.activeChallengeState(this) == null) {
+        val existing = YumaoPrefs.activeChallengeState(this)
+        if (existing == null || (existing.status != ChallengeCodeStatus.TAINTED &&
+                !io.github.ccch1mneyyy.dsh_app.fish.anchor.core.StudySettlement.matches(existing.code, existing, activeSliceId))) {
             YumaoPrefs.setActiveChallengeState(
                 this,
                 ChallengeTaintEngine.issueChallengeCode(
-                    sliceId = activeSlice?.id ?: "manual",
+                    sliceId = activeSliceId.ifBlank { "manual" },
                     sliceTitle = focusAnchor,
                     nowWallMs = now,
                 ),
@@ -298,6 +338,7 @@ class VerificationSubmitActivity : Activity() {
             }
         }
         val activeChallenge = YumaoPrefs.activeChallengeState(this)
+        boundChallenge = activeChallenge?.code.orEmpty()
         val challengePillText = when {
             activeChallenge == null -> "待签发挑战码"
             activeChallenge.status == ChallengeCodeStatus.TAINTED -> "挑战码 ${activeChallenge.code} 已污染 (${activeChallenge.taintOffenderPkg})"
@@ -363,7 +404,7 @@ class VerificationSubmitActivity : Activity() {
 
         // V25.0 Zero-Lag Pre-Completion Sprint Shortcut (top of card)
         card.addView(
-            ClaudeTheme.makeTerracottaButton(this, "⚡ 极简快通：连刷 6 题秒过硬验收（0 卡顿 · 可多刷）").apply {
+            ClaudeTheme.makeTerracottaButton(this, "⚡ 极简快通：连刷 6 题秒过硬验收（0 卡顿 · 正确率≥67%）").apply {
                 setOnClickListener {
                     AnchorA11yService.armOwnTransitionGrace(2_200L)
                     startActivityForResult(
@@ -558,8 +599,7 @@ class VerificationSubmitActivity : Activity() {
         backpressureBinaryRow.addView(
             ClaudeTheme.makeGhostChip(this, false, "A·算对/有推进") {
                 val targetEt = if (currentVerifyStage == VerifyStage.STAGE2_ADVERSARIAL_PROBE || currentVerifyStage == VerifyStage.FRESH_VARIANT_RETEST) stage2Et else bodyEt
-                targetEt.setText("刚才推进了1道题的核心步骤，卡在条件判断处，现在口述或写清数字：")
-                targetEt.setSelection(targetEt.text.length)
+                targetEt.text.insert(targetEt.selectionStart.coerceAtLeast(0), "我确认的依据是")
                 backpressureStartWallMs = System.currentTimeMillis()
             },
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(4) },
@@ -567,8 +607,7 @@ class VerificationSubmitActivity : Activity() {
         backpressureBinaryRow.addView(
             ClaudeTheme.makeGhostChip(this, false, "B·卡住需拆步") {
                 val targetEt = if (currentVerifyStage == VerifyStage.STAGE2_ADVERSARIAL_PROBE || currentVerifyStage == VerifyStage.FRESH_VARIANT_RETEST) stage2Et else bodyEt
-                targetEt.setText("第1题卡在条件转化没看懂前提，")
-                targetEt.setSelection(targetEt.text.length)
+                targetEt.text.insert(targetEt.selectionStart.coerceAtLeast(0), "我还不能确定的是")
                 backpressureStartWallMs = System.currentTimeMillis()
             },
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(4) },
@@ -763,12 +802,12 @@ class VerificationSubmitActivity : Activity() {
             },
         )
 
-        if (starNodes.isNotEmpty()) {
+        run {
             card.addView(ClaudeTheme.makeEyebrow(this, false, "关联「万世铭」星图节点（通过即自动加 1 格镌刻度）").apply {
                 setPadding(0, 0, 0, dp(6))
             })
             val starRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            starNodes.forEach { n ->
+            fun addStarChip(n: io.github.ccch1mneyyy.dsh_app.fish.anchor.core.StarNode) {
                 val tv = TextView(this).apply {
                     text = n.title.take(10)
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
@@ -787,6 +826,29 @@ class VerificationSubmitActivity : Activity() {
                     },
                 )
             }
+            starNodes.forEach { addStarChip(it) }
+            starRow.addView(ClaudeTheme.makeGhostChip(this, false, "＋ 新增节点") {
+                val field = android.widget.EditText(this).apply { hint = "想积累哪项能力？" }
+                android.app.AlertDialog.Builder(this).setTitle("新增星图节点").setView(field)
+                    .setNegativeButton("取消", null).setPositiveButton("保存") { _, _ ->
+                        val name = field.text.toString().trim().take(32)
+                        if (name.isNotBlank()) {
+                            val node = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.StarNode(
+                                java.util.UUID.randomUUID().toString(), name, 2, (starViews.size * 137.5f) % 360, 0.36f,
+                                io.github.ccch1mneyyy.dsh_app.fish.anchor.core.StarNodeStatus.IN_PROGRESS)
+                            YumaoDb.persistAsync {
+                                val ok = runCatching { db.upsertStarNode(node) }.isSuccess
+                                mainHandler.post {
+                                    if (!isFinishing && !isDestroyed && ok) {
+                                        selectedStarId = node.id
+                                        addStarChip(node)
+                                        refreshStarChips()
+                                    }
+                                }
+                            }
+                        }
+                    }.show()
+            })
             refreshStarChips()
             card.addView(
                 HorizontalScrollView(this).apply {
@@ -831,6 +893,11 @@ class VerificationSubmitActivity : Activity() {
         stage2Et = ClaudeTheme.makeNoPasteEditText(this, false, "用大白话写出推理/因果变化（禁粘贴 · 支持下方语音）").apply {
             minLines = 3
         }
+        stage2Et.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) { backpressureStartWallMs = System.currentTimeMillis() }
+        })
         stage2Box.addView(stage2Et, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) })
         val s2StarterRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         listOf("因为条件变化，导致", "如果反推前提，", "错因卡在没看清").forEachIndexed { idx, starter ->
@@ -965,9 +1032,8 @@ class VerificationSubmitActivity : Activity() {
     }
 
     private fun refreshTriLatches() {
-        val db = YumaoDb.get(this)
         val now = System.currentTimeMillis()
-        val lastWall = db.lastVerificationWallMs()
+        val lastWall = snapshotLastWall
         val timeOk = lastWall <= 0L || (now - lastWall) >= 9 * 60_000L
         val picOk = pickedSha256.isNotEmpty() && (pickedVisualQuality?.usable != false)
         val dsOk = YumaoPrefs.apiKey(this).isNotBlank() ||
@@ -1151,6 +1217,7 @@ class VerificationSubmitActivity : Activity() {
 
     private fun handleBackAttempt(): Boolean {
         val strict = YumaoPrefs.sanctuaryMode(this) == SanctuaryEnforcementMode.STRICT_PORTAL
+        if (!::honestStopBtn.isInitialized) { finish(); return true }
         if (strict && YumaoPrefs.pendingVerifyRequired(this)) {
             YumaoVoiceSpeaker.triggerAlertFeedback(this, longArrayOf(0L, 140L, 70L, 140L), toneLevel = 1)
             honestStopBtn.visibility = View.VISIBLE
@@ -1201,9 +1268,13 @@ class VerificationSubmitActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == REQ_QUIZ_SPRINT_VERIFY && resultCode == RESULT_OK) {
-            setResult(RESULT_OK)
-            finish()
+        if (requestCode == REQ_QUIZ_SPRINT_VERIFY) {
+            if (resultCode == RESULT_OK) {
+                setResult(RESULT_OK)
+                finish()
+                return
+            }
+            backpressureStartWallMs = System.currentTimeMillis()
             return
         }
         if (resultCode != RESULT_OK) return
@@ -1356,7 +1427,7 @@ class VerificationSubmitActivity : Activity() {
         val prevFails = YumaoPrefs.consecutiveVerifyFailCount(this)
         if (strictModeNow && prevFails >= 2 && !hasPic && geminiReceipt?.valid != true) {
             val verdict = StrictEnforcementEngine.evaluateVerifyFailure(prevFails + 1, strictModeNow)
-            applyStrictFailureVerdict(verdict, "连续失败已锁纯文字通道：请点上方「页内直拍书桌」「极简快通连刷6题」或核销 @BrainOS 严审回执。")
+            applyStrictFailureVerdict(verdict, "连续失败已锁纯文字通道：请点上方「页内直拍书桌」或核销 @BrainOS 严审回执。")
             return
         }
         if (dsRejectCount > 0 && geminiReceipt == null) {
@@ -1373,15 +1444,8 @@ class VerificationSubmitActivity : Activity() {
         feedbackTv.setTextColor(ClaudeTheme.inkBody(false))
         feedbackTv.text = "正在校验指纹与入场条件…"
         val app = applicationContext ?: this
-        val reqStar = intent?.getStringExtra(EXTRA_TARGET_STAR_ID).orEmpty().trim()
-        val prefStar = YumaoPrefs.activeFocusSliceStarNodeId(this)
-
         bgExec.execute {
             val db = YumaoDb.get(app)
-            val starNodes = db.listStarNodes().filter { it.ringLayer >= 1 }
-            val resolvedStarId = reqStar.ifBlank { prefStar }
-                .takeIf { id -> starNodes.any { it.id == id } }
-                ?: starNodes.firstOrNull()?.id.orEmpty()
             val activeCh = YumaoPrefs.activeChallengeState(app)
             val recentNotes = db.listVerificationUnits(1, 8).map { it.noteText }
             val oneBoxInput = OneBoxVerificationInput(
@@ -1424,7 +1488,6 @@ class VerificationSubmitActivity : Activity() {
             mainHandler.post {
                 submittingAsync = false
                 if (isDestroyed || isFinishing) return@post
-                selectedStarId = resolvedStarId
                 if (geminiRes != null && geminiReceipt != null) {
                     if (!geminiRes.passed) {
                         val nextFails = prevFails + 1
@@ -1432,8 +1495,7 @@ class VerificationSubmitActivity : Activity() {
                         applyStrictFailureVerdict(StrictEnforcementEngine.evaluateVerifyFailure(nextFails, strictModeNow), geminiRes.reason)
                         return@post
                     }
-                    val nextNote = if (geminiReceipt.nextAnchor12.isNotBlank()) " · 下一棒=${geminiReceipt.nextAnchor12}" else ""
-                    commitVerifiedUnit(geminiRes, hasPic, bodyClean, now, " · Gemini严审(${geminiReceipt.score}分)$nextNote")
+                    commitVerifiedUnit(geminiRes, hasPic, bodyClean, System.currentTimeMillis())
                     return@post
                 }
                 if (stage1 != null && !stage1.proceedToStage2) {
@@ -1540,6 +1602,11 @@ class VerificationSubmitActivity : Activity() {
         now: Long,
     ) {
         stage2Et.resetPasteFlag()
+        if (committed || boundFocusId != YumaoPrefs.activeFocusSliceId(this) ||
+            boundChallenge != YumaoPrefs.activeChallengeState(this)?.code) {
+            Toast.makeText(this, "此轮已处理或焦点已变化，请核对当前任务", Toast.LENGTH_LONG).show()
+            return
+        }
         val db = YumaoDb.get(this)
         val today = YumaoDb.todayKey(now)
         val strictModeNow = YumaoPrefs.sanctuaryMode(this) == SanctuaryEnforcementMode.STRICT_PORTAL
@@ -1587,43 +1654,45 @@ class VerificationSubmitActivity : Activity() {
                     pickedSha256.isNotEmpty(),
                     lastSubmittedBodyClean.ifBlank { bodyEt.text.toString().trim() },
                     now,
-                    " · Stage2通关(+${verdict.bonusBankMin}m)",
                 )
             }
             GymAttemptCategory.GENUINE_MISCONCEPTION -> {
-                val ruleText = verdict.extractedIfThenRule.ifBlank { "IF ${probe.sourceTopic} 卡住 -> THEN ${probe.scaffoldHint.take(50)}" }
-                val missAsset = FsrsCognitiveAsset(
-                    id = "fsrs_miss_${now}",
-                    kind = MemoryAssetKind.VERIFY_WEAKNESS,
-                    topic = probe.sourceTopic.ifBlank { activeSliceProofSpec.take(16) },
-                    promptStem = probe.question.take(180),
-                    variantQuestion = probe.question.take(180),
-                    expectedAnswer = probe.expectedAnchors.take(3).joinToString(","),
-                    ifThenRule = ruleText,
-                    stabilityHours = 2.0,
-                    difficulty = 6.2,
-                    reps = 0,
-                    lapses = 1,
-                    nextDueWallMs = now + 2 * UnifiedFsrsMemoryEngine.HOUR_MS,
-                    createdAtWallMs = now,
-                )
-                YumaoDb.persistAsync {
-                    runCatching {
-                        db.upsertFsrsAsset(missAsset)
-                        db.logThinkingSession(
-                            dayKey = today,
-                            mode = "verify_stage2",
-                            tier = "L1_REFLEX",
-                            elapsedSec = elapsed,
-                            timingVerdict = "SCAFFOLD_NEEDED",
-                            scaffoldUsed = true,
-                            independentPass = false,
-                        )
+                if (!verdict.needsEvidence) {
+                    val ruleText = verdict.extractedIfThenRule.ifBlank { "IF ${probe.sourceTopic} 卡住 -> THEN ${probe.scaffoldHint.take(50)}" }
+                    val missAsset = FsrsCognitiveAsset(
+                        id = "fsrs_miss_${now}",
+                        kind = MemoryAssetKind.VERIFY_WEAKNESS,
+                        topic = probe.sourceTopic.ifBlank { activeSliceProofSpec.take(16) },
+                        promptStem = probe.question.take(180),
+                        variantQuestion = probe.question.take(180),
+                        expectedAnswer = probe.expectedAnchors.take(3).joinToString(","),
+                        ifThenRule = ruleText,
+                        stabilityHours = 2.0,
+                        difficulty = 6.2,
+                        reps = 0,
+                        lapses = 1,
+                        nextDueWallMs = now + 2 * UnifiedFsrsMemoryEngine.HOUR_MS,
+                        createdAtWallMs = now,
+                    )
+                    YumaoDb.persistAsync {
+                        runCatching {
+                            db.upsertFsrsAsset(missAsset)
+                            db.logThinkingSession(
+                                dayKey = today,
+                                mode = "verify_stage2",
+                                tier = "L1_REFLEX",
+                                elapsedSec = elapsed,
+                                timingVerdict = "SCAFFOLD_NEEDED",
+                                scaffoldUsed = true,
+                                independentPass = false,
+                            )
+                        }
                     }
                 }
                 currentVerifyStage = VerifyStage.SCAFFOLD_RECOVERY
                 scaffoldBox.visibility = View.VISIBLE
-                scaffoldHintTv.text = "【脚手架拆步补课 · 0 存款不扣款】\n${verdict.feedback}\n提示：${probe.scaffoldHint}\n已存 FSRS：${ruleText}"
+                scaffoldHintTv.text = verdict.feedback + "\n提示：" + probe.scaffoldHint
+                backpressureStartWallMs = now
                 scaffoldChoicesCol.removeAllViews()
                 probe.scaffoldChoices.forEachIndexed { idx, ch ->
                     val btn = ClaudeTheme.makeGhostChip(this, false, "${idx + 1}. $ch") {
@@ -1658,7 +1727,6 @@ class VerificationSubmitActivity : Activity() {
         hasPic: Boolean,
         bodyClean: String,
         now: Long,
-        dsTag: String,
     ) {
         val app = applicationContext ?: this
         val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai")).apply { timeInMillis = now }
@@ -1672,19 +1740,24 @@ class VerificationSubmitActivity : Activity() {
         val catSnap = selectedCategory
         val proofSpecSnap = activeSliceProofSpec
         val gemNext = geminiVerifiedReceipt?.nextAnchor12.orEmpty().trim()
-        val bpText = breakpointEt.text.toString().trim().ifBlank { bodyClean.take(48) }
+        val bpText = gemNext.ifBlank { breakpointEt.text.toString().trim() }.ifBlank { bodyClean.take(48) }
 
-        // Instant synchronous state closure (zero main-thread blocking!)
+        if (committed) return
+        if (boundFocusId != activeSliceId || !YumaoPrefs.consumeStudyChallenge(this, boundChallenge, boundFocusId, now)) {
+            Toast.makeText(this, "任务或挑战已变化，本次未重复结算。请返回当前任务核对。", Toast.LENGTH_LONG).show()
+            return
+        }
+        committed = true
+        mainHandler.removeCallbacks(stage2AndBackpressureTicker)
         MicroBlockService.stop(this)
-        YumaoPrefs.advanceActiveHorizonSlots(this, deltaSlots = 1, newBreakpoint10s = bodyClean.take(48))
+        YumaoPrefs.advanceActiveHorizonSlots(this, deltaSlots = 1, newBreakpoint10s = bpText.take(48))
         YumaoPrefs.recordVerificationVisualType(this, hasScreenshot = hasPic)
         YumaoPrefs.resetConsecutiveLockHits(this)
         YumaoPrefs.setSilentFlipUntilWallMs(this, 0L)
         YumaoPrefs.clearEscalationState(this, now)
         io.github.ccch1mneyyy.dsh_app.fish.anchor.service.RefreezeAlarmReceiver.cancelEscalationTick(this)
 
-        var challengeNote = ""
-        var actualAward = res.bonusBankMin + YumaoPrefs.pendingVerifyRewardMin(this)
+        val actualAward = res.bonusBankMin + YumaoPrefs.pendingVerifyRewardMin(this)
         YumaoPrefs.setPendingVerifyRequired(this, false)
         YumaoPrefs.setPendingVerifyRewardMin(this, 0)
         YumaoPrefs.setConsecutiveVerifyFailCount(this, 0)
@@ -1699,23 +1772,12 @@ class VerificationSubmitActivity : Activity() {
         )
         YumaoPrefs.setLastBreakpointJson(this, EnergyAndBreakpointEngine.encodeBreakpoint(bpSnap))
         YumaoVoiceSpeaker.triggerAlertFeedback(this, longArrayOf(0L, 65L, 45L, 85L), toneLevel = 1)
-        val chState = YumaoPrefs.activeChallengeState(this)
-        if (chState != null) {
-            val burned = YumaoPrefs.burnedChallengeCodes(this)
-            val chRes = ChallengeTaintEngine.validateAndBurnCode(chState, chState.code, burned, now)
-            if (chRes.valid && chRes.bonusEligible) {
-                YumaoPrefs.markChallengeCodeBurned(this, chState.code)
-                YumaoPrefs.setActiveChallengeState(this, null)
-                challengeNote = "｜挑战码 ${chState.code} 干净核销"
-            } else {
-                actualAward = 0
-                YumaoPrefs.setActiveChallengeState(this, null)
-                challengeNote = "｜⚠️ ${chRes.reason}"
-            }
+        val (newBal, finalAward) = YumaoPrefs.creditStudy(this, actualAward, now)
+        val finalChNote = if (finalAward == 0) " · 本次仅记学习" else " · 实际入账 +${finalAward}m"
+        if (activeSliceId.isNotBlank() && YumaoPrefs.activeFocusSliceId(this) == activeSliceId) {
+            YumaoPrefs.setActiveFocusSliceId(this, "")
+            YumaoPrefs.setActiveFocusSliceStarNodeId(this, "")
         }
-        val finalAward = actualAward
-        val finalChNote = challengeNote
-        val newBal = if (finalAward > 0) YumaoPrefs.addBreakBankMinutes(this, finalAward) else YumaoPrefs.breakBankBalanceMin(this)
         if (finalAward > 0) YumaoPrefs.addTodayEarnedTokenMin(this, YumaoDb.todayKey(now), finalAward)
         if (gemNext.isNotEmpty()) YumaoPrefs.setPinnedFocusAnchor12(this, gemNext.take(12))
 
@@ -1728,7 +1790,7 @@ class VerificationSubmitActivity : Activity() {
                     screenshotUri = picUriStr,
                     screenshotHash = picShaSnap,
                     unitMinutes = 10,
-                    bankAwardMin = res.bonusBankMin,
+                    bankAwardMin = finalAward,
                     nowWallMs = now,
                 )
                 db.insertLifeLedgerEntry(
@@ -1746,14 +1808,9 @@ class VerificationSubmitActivity : Activity() {
                 db.incrementStarNodeOnVerification(nodeId = starIdSnap, addLiveMin = 10)
                 if (activeSliceId.isNotBlank()) {
                     db.markPlanSliceDone(activeSliceId, true)
-                    YumaoPrefs.setActiveFocusSliceId(app, "")
-                    YumaoPrefs.setActiveFocusSliceStarNodeId(app, "")
-                } else {
-                    val firstOpen = db.listTodaySlices().firstOrNull { it.status == "open" }
-                    if (firstOpen != null) db.markPlanSliceDone(firstOpen.id, true)
                 }
                 val nextOpen = db.listTodaySlices().firstOrNull { it.status == "open" }
-                if (gemNext.isEmpty() && nextOpen != null) {
+                if (gemNext.isEmpty() && nextOpen != null && YumaoPrefs.activeFocusSliceId(app).isBlank()) {
                     YumaoPrefs.setPinnedFocusAnchor12(app, nextOpen.title.take(12))
                 }
                 db.logDispatchEvent(
@@ -1773,7 +1830,7 @@ class VerificationSubmitActivity : Activity() {
 
         feedbackTv.visibility = View.GONE
         MotionKit.animateStampSlam(stampBadge)
-        Toast.makeText(this, "${res.reason}$finalChNote$dsTag（存款余 ${newBal}m）", Toast.LENGTH_LONG).show()
+        Toast.makeText(this, "验收通过$finalChNote（余额 ${newBal}m）", Toast.LENGTH_LONG).show()
         setResult(RESULT_OK)
         bodyEt.postDelayed({ if (!isFinishing) finish() }, 550L)
     }

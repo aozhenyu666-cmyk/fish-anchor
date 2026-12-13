@@ -1,6 +1,7 @@
 package io.github.ccch1mneyyy.dsh_app.fish.anchor.data
 
 import android.content.Context
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.WalletBatch
 import android.content.SharedPreferences
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorJson
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AppTierGuardEngine
@@ -153,32 +154,159 @@ object YumaoPrefs {
         prefs(context).edit().putLong("last_screen_off_wall_ms", wallMs).apply()
     }
 
+    // V26 Single-wallet authoritative cap from PC ledger (while local offline earn keeps BreakBankPolicy.MAX_BANK_CAP_MIN = 120)
+    private const val UNIFIED_BANK_MAX_MIN = 360
+
     // Break-time bank (earned via micro-blocks / 45m sessions / thinking popups; allows debt down to -10m under back-pressure)
     fun breakBankBalanceMin(context: Context): Int =
-        prefs(context).getInt("break_bank_balance_min", 0).coerceIn(-10, BreakBankPolicy.MAX_BANK_CAP_MIN)
+        prefs(context).getInt("break_bank_balance_min", 0).coerceIn(-10, UNIFIED_BANK_MAX_MIN)
 
+    @Synchronized
     fun setBreakBankBalanceMin(context: Context, mins: Int) {
-        prefs(context).edit()
-            .putInt("break_bank_balance_min", mins.coerceIn(0, BreakBankPolicy.MAX_BANK_CAP_MIN))
+        saveWalletChange(context, breakBankBalanceMin(context), mins.coerceIn(0, UNIFIED_BANK_MAX_MIN))
+    }
+
+    fun pendingBreakBankDeltaMin(context: Context): Int =
+        prefs(context).getInt("pending_break_bank_delta_min", 0)
+
+    fun breakBankDeltaSeq(context: Context): Int =
+        prefs(context).getInt("break_bank_delta_seq", 0)
+
+    fun unifiedBankSyncedWallMs(context: Context): Long =
+        prefs(context).getLong("unified_bank_synced_wall_ms", 0L)
+
+    private fun saveWalletChange(context: Context, before: Int, after: Int) {
+        if (after == before) return
+        val p = prefs(context)
+        p.edit()
+            .putInt("break_bank_balance_min", after)
+            .putInt("pending_break_bank_delta_min", pendingBreakBankDeltaMin(context) + after - before)
+            .putInt("break_bank_delta_seq", breakBankDeltaSeq(context) + 1)
             .apply()
     }
 
+    @Synchronized
+    fun freezeWalletBatch(context: Context): WalletBatch {
+        val p = prefs(context)
+        if (p.contains("wallet_inflight_seq")) {
+            return WalletBatch(p.getInt("wallet_inflight_seq", 0), p.getInt("wallet_inflight_amount", 0))
+        }
+        val batch = WalletBatch.freeze(breakBankDeltaSeq(context), pendingBreakBankDeltaMin(context))
+        // Runs on the bridge worker. Persist before sending, even when a response gets lost.
+        check(p.edit().putInt("wallet_inflight_seq", batch.seq)
+            .putInt("wallet_inflight_amount", batch.minutes).commit())
+        return batch
+    }
+
+    @Synchronized
+    fun applyUnifiedBreakBankFromPc(
+        context: Context,
+        bank: io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UnifiedBreakBankState,
+        ackedSeq: Int,
+        nowWallMs: Long = System.currentTimeMillis(),
+    ): Int {
+        val p = prefs(context)
+        val seq = p.getInt("wallet_inflight_seq", -1)
+        if (seq < 0 || ackedSeq != seq) return breakBankBalanceMin(context)
+        val batch = WalletBatch(seq, p.getInt("wallet_inflight_amount", 0))
+        val remainder = batch.remainder(pendingBreakBankDeltaMin(context), ackedSeq)
+        val effectiveBal = (bank.balanceMin + remainder).coerceIn(-10, UNIFIED_BANK_MAX_MIN)
+        val edit = p.edit().remove("wallet_inflight_seq").remove("wallet_inflight_amount")
+            .putInt("pending_break_bank_delta_min", remainder)
+            .putInt("break_bank_balance_min", effectiveBal)
+            .putLong("unified_bank_synced_wall_ms", nowWallMs)
+            .putInt("unified_bank_earned_today_min", bank.earnedMin)
+            .putInt("unified_bank_spent_today_min", bank.spentMin)
+        if (remainder != 0 && seq == breakBankDeltaSeq(context)) edit.putInt("break_bank_delta_seq", seq + 1)
+        edit.apply()
+        return effectiveBal
+    }
+
+    @Synchronized
+    fun consumeStudyChallenge(context: Context, code: String, focus: String, now: Long): Boolean {
+        val ch = activeChallengeState(context) ?: return false
+        if (activeFocusSliceId(context) != focus ||
+            !io.github.ccch1mneyyy.dsh_app.fish.anchor.core.StudySettlement.matches(code, ch, focus)) return false
+        val check = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ChallengeTaintEngine
+            .validateAndBurnCode(ch, code, burnedChallengeCodes(context), now)
+        if (!check.valid || !check.bonusEligible) return false
+        markChallengeCodeBurned(context, code)
+        setActiveChallengeState(context, null)
+        return true
+    }
+
+    @Synchronized
+    fun creditStudy(context: Context, requested: Int, now: Long): Pair<Int, Int> {
+        val before = breakBankBalanceMin(context)
+        val p = prefs(context)
+        val last = p.getLong("study_credit_wall", 0L)
+        val clock = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Shanghai")).apply { timeInMillis = now }
+        val allowed = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.StudySettlement.award(
+            requested, clock.get(java.util.Calendar.HOUR_OF_DAY), clock.get(java.util.Calendar.MINUTE), nightCurfewPolicy(context))
+        if (allowed <= 0 || (last > 0 && now - last < 540000L)) return before to 0
+        val after = addBreakBankMinutes(context, allowed)
+        if (after > before) p.edit().putLong("study_credit_wall", now).apply()
+        return after to (after - before).coerceAtLeast(0)
+    }
+
+    fun setSyncedRestDayState(
+        context: Context,
+        state: io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RestDaySyncState,
+        dayKey: String = YumaoDb.todayKey(),
+        nowWallMs: Long = System.currentTimeMillis(),
+    ) {
+        prefs(context).edit()
+            .putString("synced_rest_day_key", dayKey)
+            .putBoolean("synced_rest_day_active", state.isRestDayToday)
+            .putBoolean("synced_rest_day_paused", state.restDayPausedToday)
+            .putLong("synced_rest_day_sync_ms", nowWallMs)
+            .apply()
+    }
+
+    fun isSyncedRestDayActiveToday(
+        context: Context,
+        nowWallMs: Long = System.currentTimeMillis(),
+    ): Boolean {
+        val p = prefs(context)
+        val dayKey = YumaoDb.todayKey(nowWallMs)
+        if (p.getString("synced_rest_day_key", "").orEmpty() == dayKey) {
+            return p.getBoolean("synced_rest_day_active", false)
+        }
+        val cal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Shanghai")).apply {
+            timeInMillis = nowWallMs
+        }
+        return cal.get(java.util.Calendar.DAY_OF_WEEK) == java.util.Calendar.SATURDAY
+    }
+
+    fun isSyncedRestDayPausedToday(
+        context: Context,
+        nowWallMs: Long = System.currentTimeMillis(),
+    ): Boolean {
+        val p = prefs(context)
+        val dayKey = YumaoDb.todayKey(nowWallMs)
+        return p.getString("synced_rest_day_key", "").orEmpty() == dayKey &&
+            p.getBoolean("synced_rest_day_paused", false)
+    }
+
+    @Synchronized
     fun addBreakBankMinutes(context: Context, deltaMin: Int): Int {
         val cur = breakBankBalanceMin(context)
         val next = if (deltaMin >= 0) {
             if (cur < 0) (cur + deltaMin).coerceAtMost(BreakBankPolicy.MAX_BANK_CAP_MIN)
+            else if (cur >= BreakBankPolicy.MAX_BANK_CAP_MIN) (cur + deltaMin).coerceAtMost(UNIFIED_BANK_MAX_MIN)
             else BreakBankPolicy.earnMinutes(cur, deltaMin)
         } else {
-            BreakBankPolicy.deductMinutes(cur.coerceAtLeast(0), -deltaMin)
+            if (cur <= 0) cur else BreakBankPolicy.deductMinutes(cur, -deltaMin)
         }
-        prefs(context).edit().putInt("break_bank_balance_min", next.coerceIn(-10, BreakBankPolicy.MAX_BANK_CAP_MIN)).apply()
+        saveWalletChange(context, cur, next)
         return next
     }
 
+    @Synchronized
     fun applyBackpressureDebtMinutes(context: Context, deltaMin: Int): Int {
         val cur = breakBankBalanceMin(context)
-        val next = (cur + deltaMin).coerceIn(-10, BreakBankPolicy.MAX_BANK_CAP_MIN)
-        prefs(context).edit().putInt("break_bank_balance_min", next).apply()
+        val next = (cur + deltaMin).coerceIn(-10, UNIFIED_BANK_MAX_MIN)
+        saveWalletChange(context, cur, next)
         return next
     }
 
@@ -2306,5 +2434,31 @@ object YumaoPrefs {
             .putLong("v25_last_proactive_rhythm_ms", nowMs)
             .apply()
         return next
+    }
+
+    fun lastSyncedPcQuizId(context: Context): Int =
+        prefs(context).getInt("pc_quiz_sync_cursor_id", 0)
+
+    fun setLastSyncedPcQuizId(context: Context, sinceId: Int, totalOnPc: Int) {
+        prefs(context).edit()
+            .putInt("pc_quiz_sync_cursor_id", sinceId.coerceAtLeast(0))
+            .putInt("pc_quiz_total_on_pc", totalOnPc.coerceAtLeast(0))
+            .apply()
+    }
+
+    fun lastKnownPcQuizTotal(context: Context): Int =
+        prefs(context).getInt("pc_quiz_total_on_pc", 0)
+
+    fun lastPcWarmupDoneToday(context: Context, dayKey: String = YumaoDb.todayKey()): Boolean {
+        val p = prefs(context)
+        return p.getString("pc_warmup_done_day", "").orEmpty() == dayKey &&
+            p.getBoolean("pc_warmup_done_flag", false)
+    }
+
+    fun setLastPcWarmupDoneToday(context: Context, done: Boolean, dayKey: String = YumaoDb.todayKey()) {
+        prefs(context).edit()
+            .putString("pc_warmup_done_day", dayKey)
+            .putBoolean("pc_warmup_done_flag", done)
+            .apply()
     }
 }

@@ -31,7 +31,7 @@ class V210CrossDeviceHubAndEveningBreakTest {
         )
         assertEquals("https://laptop-hanac4q6.tailc51dda.ts.net/health", TailscaleBridgeProtocol.obsidianHealthUrl(funnelCfg))
         assertEquals("https://laptop-hanac4q6.tailc51dda.ts.net/api/sync", TailscaleBridgeProtocol.obsidianSyncUrl(funnelCfg))
-        assertEquals("https://laptop-hanac4q6.tailc51dda.ts.net:3782/", TailscaleBridgeProtocol.deepTutorWebUrl(funnelCfg))
+        assertEquals("https://laptop-hanac4q6.tailc51dda.ts.net/dt-web/?token=tok-xyz", TailscaleBridgeProtocol.deepTutorWebUrl(funnelCfg))
         assertEquals("https://laptop-hanac4q6.tailc51dda.ts.net/ui/tok-xyz", TailscaleBridgeProtocol.pcDashboardUrl(funnelCfg))
 
         val lanCfg = TailscaleBridgeConfig(
