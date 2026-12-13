@@ -112,6 +112,52 @@ data class GymAttemptVerdict(
 )
 
 object ThinkingGymEngine {
+    enum class Beat { CLARIFY_PREMISE, PROBE_COUNTERFACTUAL, LOCK_IF_THEN }
+    enum class Review { ACCEPT, RETRY, NEEDS_EVIDENCE }
+
+    data class Dialogue(
+        val drill: ThinkingDrillItem,
+        val beat: Beat = Beat.CLARIFY_PREMISE,
+        val premise: String = "",
+        val counterfactual: String = "",
+        val rule: String = "",
+        val failures: Int = 0,
+        val usedHelp: Boolean = false,
+    ) {
+        val skill get() = resolveSkillForDrill(drill)
+        val tier get() = drill.tier
+        val complete get() = rule.isNotEmpty()
+        val independent get() = complete && !usedHelp && tier != ThinkingTier.L0_SCAFFOLD
+        val choices get() = if (!complete && failures >= 2) drill.scaffoldStepBChoices else emptyList()
+        val prompt get() = when {
+            complete -> ""
+            failures >= 2 -> drill.scaffoldStepAHint
+            beat == Beat.CLARIFY_PREMISE -> drill.step1FactPrompt
+            beat == Beat.PROBE_COUNTERFACTUAL -> drill.step3WhatIfPrompt
+            else -> "将「" + skill.shortLabel + "」锁定为可复测的触发条件和可执行动作。"
+        }
+    }
+
+    /** A reviewer owns semantic acceptance. Replays of a previous beat cannot advance this one. */
+    fun advance(
+        state: Dialogue, answering: Beat, review: Review, answer: String, action: String = "",
+    ): Dialogue {
+        if (state.complete || state.beat != answering || review == Review.NEEDS_EVIDENCE) return state
+        if (review == Review.RETRY) {
+            val n = (state.failures + 1).coerceAtMost(2)
+            return state.copy(failures = n, usedHelp = state.usedHelp || n == 2)
+        }
+        if (answer.isBlank()) return state
+        return when (state.beat) {
+            Beat.CLARIFY_PREMISE -> state.copy(
+                premise = answer.trim(), beat = Beat.PROBE_COUNTERFACTUAL, failures = 0)
+            Beat.PROBE_COUNTERFACTUAL -> state.copy(
+                counterfactual = answer.trim(), beat = Beat.LOCK_IF_THEN, failures = 0)
+            Beat.LOCK_IF_THEN -> if (action.isBlank()) state else state.copy(
+                rule = "IF " + answer.trim().take(70) + " -> THEN " + action.trim().take(76), failures = 0)
+        }
+    }
+
     private val VAGUE_DRAFT_RE = Regex("^(不知道|随便|感觉|猜的|大概|没错|选这个|就是这样|对的|跳过)[。！!.]*$")
     private val CAUSAL_ANCHOR_RE = Regex(
         "(?:因为|所以|如果|否则|但是|前提|条件|基期|现期|时间|成本|收益|风险|变量|视野|兵线|信息|官方|死线|边界|反例|排除|降|升|错|先|再|[0-9])",

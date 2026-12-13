@@ -98,6 +98,7 @@ data class InboundSyncPayload(
     val pcQuizTotal: Int = 0,
     val pcQuizMaxId: Int = 0,
     val warmupDoneToday: Boolean = false,
+    val fsrsCards: List<FsrsCognitiveAsset> = emptyList(),
 )
 
 data class ParsedPairingConfig(
@@ -307,6 +308,27 @@ $memBlock
         """.trim() + "\n"
     }
 
+    private fun captureCards(items: Any?, now: Long): List<FsrsCognitiveAsset> {
+        return (items as? List<*>)?.take(32)?.mapNotNull { item ->
+            val fields = item as? Map<*, *> ?: return@mapNotNull null
+            fun text(key: String, limit: Int) = (fields[key] as? String)?.trim()?.take(limit).orEmpty()
+            val id = fields["id"] as? String ?: return@mapNotNull null
+            val digest = id.removePrefix("capture_")
+            if (id == digest || digest.length != 64 || digest.any { it !in "0123456789abcdef" }) return@mapNotNull null
+            val topic = text("topic", 32)
+            val stem = text("promptStem", 220)
+            val variant = text("variantQuestion", 220)
+            val answer = text("expectedAnswer", 80)
+            val rule = text("ifThenRule", 160)
+            if (listOf(topic, stem, variant, answer, rule).any { it.isBlank() }) return@mapNotNull null
+            val delay = (fields["delayMinutes"] as? Number)?.toInt()?.coerceIn(20, 1440) ?: 20
+            FsrsCognitiveAsset(
+                id, MemoryAssetKind.THINKING_IF_THEN, topic, stem, variant, answer, rule,
+                nextDueWallMs = now + delay * 60_000L, createdAtWallMs = now,
+            )
+        }?.distinctBy { it.id }.orEmpty()
+    }
+
     fun parseInboundSyncResponse(
         rawJson: String,
         nowWallMs: Long = System.currentTimeMillis(),
@@ -460,6 +482,7 @@ $memBlock
             pcQuizTotal = pcQuizTotal,
             pcQuizMaxId = pcQuizMaxId,
             warmupDoneToday = warmupDoneToday,
+            fsrsCards = captureCards(root["fsrs_cards"], nowWallMs),
         )
     }
 

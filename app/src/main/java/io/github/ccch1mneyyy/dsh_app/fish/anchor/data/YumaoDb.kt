@@ -2334,6 +2334,29 @@ class YumaoDb private constructor(context: Context) : SQLiteOpenHelper(context, 
     }
 
     fun upsertFsrsAsset(asset: FsrsCognitiveAsset) {
+        storeFsrsAsset(asset, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    // Lost HTTP responses can cause redelivery. Never overwrite learned stability or due time.
+    fun importCaptureCards(cards: List<FsrsCognitiveAsset>): Set<String> {
+        if (cards.isEmpty()) return emptySet()
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val stored = cards.mapNotNull { card ->
+                storeFsrsAsset(card, SQLiteDatabase.CONFLICT_IGNORE)
+                db.rawQuery("SELECT 1 FROM fsrs_cognitive_assets WHERE id = ?", arrayOf(card.id)).use {
+                    if (it.moveToFirst()) card.id else null
+                }
+            }.toSet()
+            db.setTransactionSuccessful()
+            return stored
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    private fun storeFsrsAsset(asset: FsrsCognitiveAsset, conflict: Int) {
         val cv = ContentValues().apply {
             put("id", asset.id)
             put("kind", asset.kind.code)
@@ -2349,7 +2372,7 @@ class YumaoDb private constructor(context: Context) : SQLiteOpenHelper(context, 
             put("next_due_wall_ms", asset.nextDueWallMs)
             put("created_at_ms", asset.createdAtWallMs)
         }
-        writableDatabase.insertWithOnConflict("fsrs_cognitive_assets", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+        writableDatabase.insertWithOnConflict("fsrs_cognitive_assets", null, cv, conflict)
     }
 
     fun listAllFsrsAssets(limit: Int = 60): List<FsrsCognitiveAsset> {

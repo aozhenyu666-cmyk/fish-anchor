@@ -224,8 +224,10 @@ object TailscaleBridgeClient {
                 }
             }.getOrDefault(emptyList<Any>())
 
+            val capturePrefs = app.getSharedPreferences("yumao_capture_sync", Context.MODE_PRIVATE)
             val payload = AnchorJson.encode(
                 linkedMapOf<String, Any?>(
+                    "fsrs_ack_ids" to capturePrefs.getStringSet("stored_ids", emptySet()).orEmpty().toList(),
                     "day" to day,
                     "logical_day" to logicalDay,
                     "device_id" to (android.os.Build.MODEL ?: "android"),
@@ -277,6 +279,9 @@ object TailscaleBridgeClient {
                     false to "同步失败 HTTP $code: ${raw.take(100)}"
                 } else {
                     val inbound = TailscaleBridgeProtocol.parseInboundSyncResponse(raw, now)
+                    val storedIds = db.importCaptureCards(inbound.fsrsCards)
+                    // Only acknowledge after a successful Android transaction, on the next sync.
+                    capturePrefs.edit().putStringSet("stored_ids", storedIds).apply()
                     var bankSyncedNote: String? = null
                     val unifiedBank = inbound.unifiedBreakBank
                     if (unifiedBank != null) {

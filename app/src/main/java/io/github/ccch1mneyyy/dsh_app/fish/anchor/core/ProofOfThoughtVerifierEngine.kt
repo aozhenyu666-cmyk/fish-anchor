@@ -31,6 +31,8 @@ data class AdversarialProbe(
     val isOfflineFallback: Boolean = false,
     val sourceTopic: String = "",
     val linkedFsrsAssetId: String = "",
+    // Untagged custom and FSRS questions use first-principles reasoning.
+    val skillCode: String = CognitiveSkillCode.S4_FIRST_PRINCIPLES.code,
 )
 
 data class Stage1EntryInput(
@@ -54,6 +56,10 @@ data class Stage2Verdict(
     val feedback: String,
     val extractedIfThenRule: String,
     val needsEvidence: Boolean = false,
+    val retryCount: Int = 0,
+    val defectCodes: List<String> = emptyList(),
+    val downshiftChoices: List<String> = emptyList(),
+    val retainedAnswer: String? = null,
 )
 
 object ProofOfThoughtVerifierEngine {
@@ -185,6 +191,7 @@ object ProofOfThoughtVerifierEngine {
             minThinkSec = MIN_STAGE2_THINK_SEC,
             isOfflineFallback = true,
             sourceTopic = drill.domain,
+            skillCode = ThinkingGymEngine.resolveSkillForDrill(drill).code,
         )
     }
 
@@ -240,7 +247,7 @@ object ProofOfThoughtVerifierEngine {
         if (!hitExpected || (strictMode && !hasReasoning && substantive.length < 12)) {
             return Stage2Verdict(
                 category = GymAttemptCategory.GENUINE_MISCONCEPTION, passedAll = false, bonusBankMin = 0,
-                nextStage = VerifyStage.SCAFFOLD_RECOVERY, needsEvidence = true,
+                nextStage = VerifyStage.SCAFFOLD_RECOVERY, needsEvidence = true, retainedAnswer = userAnswer,
                 feedback = "本机暂时无法核实。保留你的回答，不记错、不扣时。可补充依据或做下面的变式。",
                 extractedIfThenRule = "",
             )

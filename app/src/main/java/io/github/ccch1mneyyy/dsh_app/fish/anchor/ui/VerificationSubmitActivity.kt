@@ -32,6 +32,8 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.R
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ChallengeCodeStatus
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ChallengeTaintEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchOutcome
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DualJudgeRouletteEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewAndBudgetEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiReceiptValidationResult
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiSkillFirmware
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiTriggerScenario
@@ -103,6 +105,7 @@ class VerificationSubmitActivity : Activity() {
     private var currentHandwrittenNonce: String = ""
     private var currentVerifyStage: VerifyStage = VerifyStage.STAGE1_ARTIFACT
     private var currentProbe: AdversarialProbe? = null
+    private var rubricRetries = 0
     private var stage2StartWallMs: Long = 0L
     private var stage2ElapsedSec: Int = 0
     private var usedScaffoldInSession: Boolean = false
@@ -275,11 +278,15 @@ class VerificationSubmitActivity : Activity() {
                 val questions = store.listOpenProactiveQuestions(3).map { it.questionText }
                 val slice = store.listTodaySlices().firstOrNull { it.id == activeSliceId && it.status == "open" }
                 val count = store.countTodayVerificationUnits().first
+                // Optional advice must not prevent opening the existing verification screen.
+                val badge = runCatching { recommendationBadge(store, System.currentTimeMillis()) }.getOrNull()
                 mainHandler.post {
                     if (isDestroyed || isFinishing) return@post
                     if (YumaoPrefs.activeFocusSliceId(this) != activeSliceId) { recreate(); return@post }
                     snapshotLastWall = wall
                     verifiedTodayCount = count
+                    if (badge != null) root.addView(ClaudeTheme.makeMutedText(
+                        this, false, badge, 12.5f).apply { isSingleLine = true })
                     renderVerification(scroll, root, store, nodes, wall, questions, slice, activeSliceId)
                 }
             }.onFailure {
@@ -291,6 +298,26 @@ class VerificationSubmitActivity : Activity() {
                 }
             }
         }
+    }
+
+    private fun recommendationBadge(db: YumaoDb, now: Long): String {
+        val today = YumaoDb.todayKey(now)
+        val completed = db.listDispatchLogs(limit = 300, days = 2).mapNotNull { log ->
+            if (log.outcome != DispatchOutcome.COMPLETED) null
+            else DualJudgeRouletteEngine.fromLog(log.channel)?.let { log.day to it }
+        }
+        val totals = completed.filter { it.first == today }.groupingBy { it.second }.eachCount()
+        val time = Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai")).apply { timeInMillis = now }
+        val hour = time.get(Calendar.HOUR_OF_DAY)
+        val minute = time.get(Calendar.MINUTE)
+        val stage = NightCurfewAndBudgetEngine.resolveStage(hour, minute, YumaoPrefs.nightCurfewPolicy(this))
+        return DualJudgeRouletteEngine.recommend(DualJudgeRouletteEngine.Context(
+            completedToday = totals, recent = completed.take(6).map { it.second },
+            pcOnline = now - YumaoPrefs.lastBridgeSyncWallMs(this) in 0L..300_000L,
+            geminiOnline = (AnchorA11yService.latestLiveOnline || AnchorA11yService.latestGeminiFloatingLive) &&
+                hour * 60 + minute < 22 * 60 + 30,
+            stage = stage, seed = (today + "|" + boundFocusId + "|" + totals.values.sum()).hashCode().toLong(),
+        )).badge
     }
 
     private fun renderVerification(
@@ -1517,7 +1544,7 @@ class VerificationSubmitActivity : Activity() {
     private fun submitStage2LocalInstant() {
         val probe = currentProbe ?: return
         if (submittingAsync) return
-        val answer = stage2Et.text.toString().trim()
+        val answer = stage2Et.text.toString()
         val elapsed = ((System.currentTimeMillis() - stage2StartWallMs) / 1000L).toInt().coerceAtLeast(stage2ElapsedSec)
         val pasted = stage2Et.pastedSuspected
         val strictModeNow = YumaoPrefs.sanctuaryMode(this) == SanctuaryEnforcementMode.STRICT_PORTAL
@@ -1548,6 +1575,7 @@ class VerificationSubmitActivity : Activity() {
                 submittingAsync = false
                 if (isDestroyed || isFinishing) return@post
                 currentProbe = probe
+                rubricRetries = 0
                 currentVerifyStage = if (isFreshVariant) VerifyStage.FRESH_VARIANT_RETEST else VerifyStage.STAGE2_ADVERSARIAL_PROBE
                 stage2StartWallMs = System.currentTimeMillis()
                 stage2ElapsedSec = 0
@@ -1569,7 +1597,7 @@ class VerificationSubmitActivity : Activity() {
     private fun submitStage2Probe() {
         val probe = currentProbe ?: return
         if (submittingAsync) return
-        val answer = stage2Et.text.toString().trim()
+        val answer = stage2Et.text.toString()
         val elapsed = ((System.currentTimeMillis() - stage2StartWallMs) / 1000L).toInt().coerceAtLeast(stage2ElapsedSec)
         val pasted = stage2Et.pastedSuspected
         val strictModeNow = YumaoPrefs.sanctuaryMode(this) == SanctuaryEnforcementMode.STRICT_PORTAL
@@ -1586,12 +1614,15 @@ class VerificationSubmitActivity : Activity() {
             pastedSuspected = pasted,
             usedScaffoldPreviously = usedScaffoldInSession,
             strictMode = strictModeNow,
+            attempts = rubricRetries,
         ) { verdict ->
-            mainHandler.post {
-                submittingAsync = false
-                if (isDestroyed || isFinishing) return@post
-                handleStage2VerdictOnUi(probe, verdict, elapsed, System.currentTimeMillis())
+            submittingAsync = false
+            if (isDestroyed || isFinishing || currentProbe !== probe) return@gradeAdversarialProbeAsync
+            if (answer != stage2Et.text.toString()) {
+                feedbackTv.visibility = View.GONE
+                return@gradeAdversarialProbeAsync
             }
+            handleStage2VerdictOnUi(probe, verdict, elapsed, System.currentTimeMillis())
         }
     }
 
@@ -1605,6 +1636,14 @@ class VerificationSubmitActivity : Activity() {
         if (committed || boundFocusId != YumaoPrefs.activeFocusSliceId(this) ||
             boundChallenge != YumaoPrefs.activeChallengeState(this)?.code) {
             Toast.makeText(this, "此轮已处理或焦点已变化，请核对当前任务", Toast.LENGTH_LONG).show()
+            return
+        }
+        // Keep the input verbatim. Neither evidence gaps nor a first retry enter settlement.
+        if (verdict.retryCount > 0) rubricRetries = verdict.retryCount
+        if (verdict.needsEvidence || (verdict.retryCount == 1 && verdict.defectCodes.isNotEmpty())) {
+            backpressureStartWallMs = now
+            feedbackTv.text = verdict.feedback
+            feedbackTv.visibility = View.VISIBLE
             return
         }
         val db = YumaoDb.get(this)
@@ -1657,7 +1696,8 @@ class VerificationSubmitActivity : Activity() {
                 )
             }
             GymAttemptCategory.GENUINE_MISCONCEPTION -> {
-                if (!verdict.needsEvidence) {
+                // A scaffold after two confirmed failures is help, not a third failed review.
+                if (verdict.downshiftChoices.isEmpty()) {
                     val ruleText = verdict.extractedIfThenRule.ifBlank { "IF ${probe.sourceTopic} 卡住 -> THEN ${probe.scaffoldHint.take(50)}" }
                     val missAsset = FsrsCognitiveAsset(
                         id = "fsrs_miss_${now}",
@@ -1694,10 +1734,11 @@ class VerificationSubmitActivity : Activity() {
                 scaffoldHintTv.text = verdict.feedback + "\n提示：" + probe.scaffoldHint
                 backpressureStartWallMs = now
                 scaffoldChoicesCol.removeAllViews()
-                probe.scaffoldChoices.forEachIndexed { idx, ch ->
+                val stepChoices = verdict.downshiftChoices.ifEmpty { probe.scaffoldChoices }
+                stepChoices.forEachIndexed { idx, ch ->
                     val btn = ClaudeTheme.makeGhostChip(this, false, "${idx + 1}. $ch") {
-                        if (idx == probe.scaffoldCorrectIndex) {
-                            Toast.makeText(this, "✓ 脚手架拆步选对！请点下方按钮独立过 1 道新变式", Toast.LENGTH_SHORT).show()
+                        if (verdict.downshiftChoices.isNotEmpty() || idx == probe.scaffoldCorrectIndex) {
+                            Toast.makeText(this, "✓ 已确认切入方向！请点下方按钮独立过 1 道新变式", Toast.LENGTH_SHORT).show()
                         } else {
                             Toast.makeText(this, "再看一眼提示：${probe.scaffoldHint}", Toast.LENGTH_LONG).show()
                         }

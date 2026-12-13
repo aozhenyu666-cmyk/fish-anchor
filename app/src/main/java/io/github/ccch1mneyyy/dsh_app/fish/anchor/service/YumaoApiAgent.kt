@@ -33,14 +33,13 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.WeekPlanRecord
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AdversarialProbe
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.FsrsCognitiveAsset
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.FsrsOutlet
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GymAttemptCategory
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HardVerificationEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProofOfThoughtVerifierEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.Stage2Verdict
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ThinkingGymEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ThinkingTier
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UnifiedFsrsMemoryEngine
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.VerifyStage
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.Stage2RubricProtocol
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.YumaoDirective
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.CampaignRow
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
@@ -1590,79 +1589,40 @@ object YumaoApiAgent {
         pastedSuspected: Boolean,
         usedScaffoldPreviously: Boolean,
         strictMode: Boolean,
+        attempts: Int = 0,
         onResult: (Stage2Verdict) -> Unit,
     ) {
-        val app = context.applicationContext ?: context
-        val localVerdict = ProofOfThoughtVerifierEngine.evaluateStage2ProbeAnswer(
-            probe = probe,
-            userAnswer = userAnswer,
-            elapsedSec = elapsedSec,
-            pastedSuspected = pastedSuspected,
-            usedScaffoldPreviously = usedScaffoldPreviously,
-            strictMode = strictMode,
+        val cutoff = android.os.SystemClock.uptimeMillis() + Stage2RubricProtocol.DEADLINE_MS
+        val local = ProofOfThoughtVerifierEngine.evaluateStage2ProbeAnswer(
+            probe, userAnswer, elapsedSec, pastedSuspected, usedScaffoldPreviously, strictMode,
         )
-        if (localVerdict.category == GymAttemptCategory.BLUFF_OR_RUSH || probe.isOfflineFallback || YumaoPrefs.apiKey(app).isBlank()) {
-            onResult(localVerdict)
+        // Physical submission constraints apply even when the PC is reachable.
+        if (pastedSuspected || userAnswer.isBlank() ||
+            elapsedSec < probe.minThinkSec.coerceAtLeast(ProofOfThoughtVerifierEngine.MIN_STAGE2_THINK_SEC)) {
+            onResult(local)
             return
         }
+        val app = context.applicationContext ?: context
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
         val delivered = java.util.concurrent.atomic.AtomicBoolean(false)
-        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-            if (delivered.compareAndSet(false, true)) {
-                onResult(localVerdict)
-            }
-        }, 4_000L)
+        val timeout = Runnable {
+            if (delivered.compareAndSet(false, true)) onResult(local)
+        }
+        main.postAtTime(timeout, cutoff)
         fastExec.execute {
-            val userPrompt = buildString {
-                append("反考题=").append(probe.question)
-                append("\n参考因果锚点=").append(probe.expectedAnchors.joinToString(","))
-                append("\n耗时=").append(elapsedSec).append("秒")
-                append("\n用户回答=").append(userAnswer.trim().take(280))
-            }
-            val (ok, raw, _) = callDeepSeekJson(
-                app = app,
-                systemStaticPrompt = DeepSeekCounselEngine.SYS_ADVERSARIAL_PROBE_GRADE,
-                userText = userPrompt,
-                maxTokens = 260,
-                readTimeoutMs = 3_500,
-            )
-            val aiParsed = if (ok) DeepSeekCounselEngine.parseAdversarialProbeGrade(raw) else null
-            if (aiParsed == null) {
-                if (delivered.compareAndSet(false, true)) onResult(localVerdict)
-                return@execute
-            }
-            val (cat, fb, rule) = aiParsed
-            val resolvedRule = ThinkingGymEngine.normalizeIfThenRule(
-                rule,
-                "IF 遇到「${probe.sourceTopic.ifBlank { "同类难点" }}」 -> THEN 先核查 ${probe.expectedAnchors.take(2).joinToString("+")}",
-            )
-            val verdict = when (cat) {
-                GymAttemptCategory.INDEPENDENT_PASS -> Stage2Verdict(
-                    category = cat,
-                    passedAll = true,
-                    bonusBankMin = if (usedScaffoldPreviously) 2 else HardVerificationEngine.BONUS_BANK_PER_10M_MIN,
-                    nextStage = VerifyStage.VERIFIED,
-                    feedback = "AI冷裁判通过：$fb",
-                    extractedIfThenRule = resolvedRule,
-                )
-                GymAttemptCategory.GENUINE_MISCONCEPTION -> Stage2Verdict(
-                    category = cat,
-                    passedAll = false,
-                    bonusBankMin = 0,
-                    nextStage = VerifyStage.SCAFFOLD_RECOVERY,
-                    feedback = "真卡点分流教学（0存款）：$fb",
-                    extractedIfThenRule = resolvedRule,
-                )
-                GymAttemptCategory.BLUFF_OR_RUSH -> Stage2Verdict(
-                    category = cat,
-                    passedAll = false,
-                    bonusBankMin = 0,
-                    nextStage = VerifyStage.STAGE2_ADVERSARIAL_PROBE,
-                    feedback = "AI冷裁判驳回套话：$fb",
-                    extractedIfThenRule = "",
-                )
-            }
-            if (delivered.compareAndSet(false, true)) {
-                onResult(verdict)
+            if (delivered.get() || android.os.SystemClock.uptimeMillis() >= cutoff) return@execute
+            val pc = runCatching {
+                val cfg = YumaoPrefs.tailscaleBridgeConfig(app)
+                val payload = Stage2RubricProtocol.request(probe, userAnswer, attempts)
+                Stage2RubricProtocol.post(cfg, payload)?.let {
+                    Stage2RubricProtocol.parse(it, probe, userAnswer, attempts, usedScaffoldPreviously)
+                }
+            }.getOrNull()
+            main.post {
+                if (delivered.compareAndSet(false, true)) {
+                    main.removeCallbacks(timeout)
+                    onResult(if (android.os.SystemClock.uptimeMillis() >= cutoff) local else pc ?: local)
+                }
             }
         }
     }
