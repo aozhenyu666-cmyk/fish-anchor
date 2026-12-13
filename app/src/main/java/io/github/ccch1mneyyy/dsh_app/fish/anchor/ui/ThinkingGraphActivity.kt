@@ -55,13 +55,7 @@ class ThinkingGraphActivity : Activity() {
         window.statusBarColor = Color.parseColor("#F4F1EA")
 
         webView = WebView(this).apply {
-            setBackgroundColor(Color.parseColor("#F4F1EA"))
-            settings.javaScriptEnabled = true
-            settings.domStorageEnabled = false
-            settings.allowFileAccess = true
-            settings.cacheMode = WebSettings.LOAD_NO_CACHE
-            settings.useWideViewPort = true
-            settings.loadWithOverviewMode = true
+            ClaudeTheme.configurePorcelainWebView(this, dark = false, allowFileAccess = true, wideViewport = true)
             addJavascriptInterface(ThinkingFlowBridge(), "ThinkingFlowBridge")
             webViewClient = object : WebViewClient() {
                 override fun onPageFinished(view: WebView?, url: String?) {
@@ -138,38 +132,20 @@ class ThinkingGraphActivity : Activity() {
         pastMemoryText: String,
         trackTitle: String,
     ): Map<String, Any?>? {
-        val cfg = YumaoPrefs.tailscaleBridgeConfig(app)
-        val host = TailscaleBridgeProtocol.normalizeHost(cfg.host)
-        val tok = cfg.authToken.trim()
-        if (host.isNotEmpty() && tok.isNotEmpty()) {
-            val base = if (cfg.obsidianBridgePort == 443 || host.endsWith(".ts.net", ignoreCase = true)) {
-                "https://$host"
-            } else {
-                "http://$host:${cfg.obsidianBridgePort.coerceIn(1, 65535)}"
-            }
-            val pcParsed = runCatching {
-                val conn = (URL("$base/api/thinking/graph-next").openConnection() as HttpURLConnection).apply {
-                    requestMethod = "POST"
-                    connectTimeout = 2_200
-                    readTimeout = 3_600
-                    doOutput = true
-                    setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-                    setRequestProperty("X-Yumao-Token", tok)
-                }
-                val body = AnchorJson.encode(
-                    mapOf(
-                        "step1_distill" to step1Text,
-                        "target_move" to targetMove,
-                        "past_memory" to pastMemoryText,
-                        "track_title" to trackTitle,
-                    ),
-                )
-                conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-                if (conn.responseCode in 200..299) {
-                    val raw = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-                    AnchorJson.parse(raw) as? Map<*, *>
-                } else null
-            }.getOrNull()
+        val (pcCode, pcRaw) = io.github.ccch1mneyyy.dsh_app.fish.anchor.service.TailscaleBridgeClient.postBridgeJsonSync(
+            context = app,
+            path = "/api/thinking/graph-next",
+            payload = mapOf(
+                "step1_distill" to step1Text,
+                "target_move" to targetMove,
+                "past_memory" to pastMemoryText,
+                "track_title" to trackTitle,
+            ),
+            connectTimeoutMs = 2_200,
+            readTimeoutMs = 3_600,
+        )
+        if (pcCode in 200..299) {
+            val pcParsed = runCatching { AnchorJson.parse(pcRaw) as? Map<*, *> }.getOrNull()
             if (pcParsed != null && (pcParsed["ok"] as? Boolean == true) && (pcParsed["ai_generated"] as? Boolean == true)) {
                 val prompt = (pcParsed["prompt"] as? String).orEmpty().trim()
                 if (prompt.isNotEmpty()) {
@@ -509,58 +485,27 @@ class ThinkingGraphActivity : Activity() {
                 val countsAfter = YumaoPrefs.incrementThinkingGraphCount(app, moveCode, today)
 
                 // Best-effort push to PC Obsidian staging review & BrainOS 8-state
-                val cfg = YumaoPrefs.tailscaleBridgeConfig(app)
-                val host = TailscaleBridgeProtocol.normalizeHost(cfg.host)
-                val tok = cfg.authToken.trim()
-                if (host.isNotEmpty() && tok.isNotEmpty()) {
-                    runCatching {
-                        val base = if (cfg.obsidianBridgePort == 443 || host.endsWith(".ts.net", ignoreCase = true)) {
-                            "https://$host"
-                        } else {
-                            "http://$host:${cfg.obsidianBridgePort.coerceIn(1, 65535)}"
-                        }
-                        val conn = (URL("$base/api/inbox/distill-capture").openConnection() as HttpURLConnection).apply {
-                            requestMethod = "POST"
-                            connectTimeout = 4_000
-                            readTimeout = 5_000
-                            doOutput = true
-                            setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-                            setRequestProperty("X-Yumao-Token", tok)
-                        }
-                        val body = AnchorJson.encode(
-                            mapOf(
-                                "raw_text" to "【六思考图谱核销 M1→$moveCode】M1: $step1Text ｜ $moveCode: ${v.takeawayRule}",
-                                "source_app" to "yumao_thinking_graph",
-                                "topic" to "M1->$moveCode",
-                            ),
-                        )
-                        conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-                        conn.responseCode
-                    }
-                    runCatching {
-                        val base = if (cfg.obsidianBridgePort == 443 || host.endsWith(".ts.net", ignoreCase = true)) {
-                            "https://$host"
-                        } else {
-                            "http://$host:${cfg.obsidianBridgePort.coerceIn(1, 65535)}"
-                        }
-                        val stateConn = (URL("$base/api/state/update").openConnection() as HttpURLConnection).apply {
-                            requestMethod = "POST"
-                            connectTimeout = 3_500
-                            readTimeout = 4_000
-                            doOutput = true
-                            setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-                            setRequestProperty("X-Yumao-Token", tok)
-                        }
-                        val stBody = AnchorJson.encode(
-                            mapOf(
-                                "current_breakpoint" to step1Text.trim().take(80),
-                                "current_mode" to "thinking_$moveCode",
-                            ),
-                        )
-                        stateConn.outputStream.use { it.write(stBody.toByteArray(Charsets.UTF_8)) }
-                        stateConn.responseCode
-                    }
-                }
+                io.github.ccch1mneyyy.dsh_app.fish.anchor.service.TailscaleBridgeClient.postBridgeJsonSync(
+                    context = app,
+                    path = "/api/inbox/distill-capture",
+                    payload = mapOf(
+                        "raw_text" to "【六思考图谱核销 M1→$moveCode】M1: $step1Text ｜ $moveCode: ${v.takeawayRule}",
+                        "source_app" to "yumao_thinking_graph",
+                        "topic" to "M1->$moveCode",
+                    ),
+                    connectTimeoutMs = 4_000,
+                    readTimeoutMs = 5_000,
+                )
+                io.github.ccch1mneyyy.dsh_app.fish.anchor.service.TailscaleBridgeClient.postBridgeJsonSync(
+                    context = app,
+                    path = "/api/state/update",
+                    payload = mapOf(
+                        "current_breakpoint" to step1Text.trim().take(80),
+                        "current_mode" to "thinking_$moveCode",
+                    ),
+                    connectTimeoutMs = 3_500,
+                    readTimeoutMs = 4_000,
+                )
 
                 val bankText = when {
                     awardMin > 0 -> "+1 验收槽 · +${awardMin}m 放风存款（已入 FSRS 回想与 Obsidian 待审）"

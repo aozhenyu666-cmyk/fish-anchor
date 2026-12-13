@@ -169,7 +169,7 @@ html, body {
 .msg-card.user {
   align-self: flex-end;
   max-width: 86%;
-  background: #131824;
+  background: var(--ink);
   color: #FFFFFF;
 }
 .msg-card.assistant {
@@ -284,7 +284,7 @@ html, body {
 .composer-dock {
   background: var(--surface);
   border-top: 1px solid var(--line);
-  padding: 8px 12px 12px;
+  padding: 8px 12px calc(12px + env(safe-area-inset-bottom, 0px));
 }
 
 .composer-tray {
@@ -331,9 +331,9 @@ html, body {
   font-weight: 700;
 }
 .att-chip.active {
-  background: #131824;
+  background: var(--ink);
   color: #FFFFFF;
-  border-color: #131824;
+  border-color: var(--ink);
 }
 
 .composer-row {
@@ -355,16 +355,25 @@ html, body {
   resize: none;
   font-family: inherit;
 }
+.composer-input:focus-visible {
+  border-color: var(--cobalt);
+  box-shadow: 0 0 0 3px rgba(37, 78, 219, 0.12);
+  outline: none;
+}
 
 .send-btn {
   border: none;
-  background: #131824;
+  background: var(--ink);
   color: #FFFFFF;
   border-radius: 14px;
   padding: 10px 16px;
   font-size: 13.5px;
   font-weight: 700;
   white-space: nowrap;
+  transition: transform 0.12s ease;
+}
+.send-btn:active, .tool-toggle-btn:active, .nav-pill:active {
+  transform: scale(0.96);
 }
 
 .sheet-backdrop {
@@ -437,7 +446,7 @@ html, body {
   font-weight: 700;
   margin-top: 10px;
 }
-.btn-block.dark { background: #131824; color: #FFFFFF; }
+.btn-block.dark { background: var(--ink); color: #FFFFFF; }
 .btn-block.blue { background: var(--cobalt); color: #FFFFFF; }
 
 .toast-bar {
@@ -445,7 +454,7 @@ html, body {
   bottom: 76px;
   left: 50%;
   transform: translateX(-50%);
-  background: #131824;
+  background: var(--ink);
   color: #FFFFFF;
   padding: 8px 14px;
   border-radius: 999px;
@@ -454,3 +463,10 @@ html, body {
   z-index: 120;
 }
 .toast-bar.hidden { display: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

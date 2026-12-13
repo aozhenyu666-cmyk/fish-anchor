@@ -1378,6 +1378,7 @@ class VerificationSubmitActivity : Activity() {
         super.onDestroy()
     }
 
+    @Deprecated("Deprecated in Java")
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
         if (!handleBackAttempt()) return

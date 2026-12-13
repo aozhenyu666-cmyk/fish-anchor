@@ -168,7 +168,7 @@ class LiveEnforcerGateActivity : Activity() {
         val dp = { v: Int -> ClaudeTheme.dp(this, v) }
         val scroll = ScrollView(this).apply {
             isFillViewport = true
-            setBackgroundColor(Color.parseColor("#EEF1F6"))
+            setBackgroundColor(Color.parseColor("#F4F1EA"))
         }
         val outer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL

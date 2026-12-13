@@ -471,12 +471,12 @@
     } else if (homeMode === "graph") {
       var tgCnt = s.thinkingGraphCounts || {};
       var graphNodes = [
-        ["M1", "精简", "10m 信息汇报"],
-        ["M2", "预判", "变量押注推演"],
-        ["M3", "联想", "关联旧经验"],
-        ["M4", "提问", "找缺失反例"],
-        ["M5", "建网", "挂入知识星图"],
-        ["M6", "回想", "闭卷抽背复现"]
+        ["M1", "精简", "10m 信息汇报", "pill-sapphire"],
+        ["M2", "预判", "变量押注推演", "pill-sapphire"],
+        ["M3", "联想", "关联旧经验", "pill-amber"],
+        ["M4", "提问", "找缺失反例", "pill-obsidian"],
+        ["M5", "建网", "挂入知识星图", "pill-sage"],
+        ["M6", "回想", "闭卷抽背复现", "pill-vermilion"]
       ];
       html.push('<div class="' + panelCls + '">');
       html.push('<p class="hero-sub" style="margin:2px 0 8px;">点任意节点直接起跳联动：先做 <strong>M1 10m 精简汇报</strong>，再动态接力 M2–M6 推演。</p>');
@@ -484,7 +484,7 @@
       graphNodes.forEach(function (n) {
         var c = tgCnt[n[0]] || 0;
         html.push('<button type="button" class="v265-node-tile" data-act="openThinkingGraph" data-val="' + n[0] + '">');
-        html.push('<div class="row-between"><span class="pill pill-sapphire">' + n[0] + ' · ' + n[1] + '</span><small style="font-weight:800;color:#166534;">今日 ' + c + ' 次</small></div>');
+        html.push('<div class="row-between"><span class="pill ' + n[3] + '">' + n[0] + ' · ' + n[1] + '</span><small style="font-weight:800;color:#166534;">今日 ' + c + ' 次</small></div>');
         html.push('<div class="tile-sub" style="margin-top:4px;text-align:left;">' + n[2] + "</div>");
         html.push("</button>");
       });

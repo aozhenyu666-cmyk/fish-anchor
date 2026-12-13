@@ -65,11 +65,7 @@ class QuizStudioActivity : Activity() {
         mistakesOnly = initMistakes
 
         webView = WebView(this).apply {
-            setBackgroundColor(Color.parseColor("#EEF1F6"))
-            settings.javaScriptEnabled = true
-            settings.domStorageEnabled = false
-            settings.cacheMode = WebSettings.LOAD_NO_CACHE
-            settings.allowFileAccess = true
+            ClaudeTheme.configurePorcelainWebView(this, dark = false, allowFileAccess = true)
             addJavascriptInterface(QuizStudioBridge(), "QuizStudioBridge")
             webViewClient = object : WebViewClient() {
                 override fun onPageFinished(view: WebView?, url: String?) {

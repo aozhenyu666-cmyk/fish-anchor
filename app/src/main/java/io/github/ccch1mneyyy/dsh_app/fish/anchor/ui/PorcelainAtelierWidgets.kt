@@ -101,7 +101,7 @@ class ChronoArcDialView(context: Context) : View(context) {
     private fun dpf(dp: Float): Float = dp * d
 
     private val wellPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#EEF1F6")
+        color = Color.parseColor("#EFECE4")
     }
     private val wellRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE

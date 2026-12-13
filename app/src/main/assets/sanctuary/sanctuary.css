@@ -1418,3 +1418,14 @@ body.curfew-dark {
   gap: 6px;
   flex-wrap: wrap;
 }
+
+.ghost-mini-btn:active, .chip-btn:active {
+  transform: scale(0.96);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

@@ -968,4 +968,40 @@ object TailscaleBridgeClient {
             }
         }
     }
+
+    /**
+     * Unified authenticated JSON POST helper for PC BrainOS / YumaoBridge endpoints.
+     * Returns `(httpStatusCode, responseBodyOrError)` (`0` when unconfigured or network failure).
+     */
+    fun postBridgeJsonSync(
+        context: Context,
+        path: String,
+        payload: Map<String, Any?>,
+        connectTimeoutMs: Int = 5_000,
+        readTimeoutMs: Int = 7_000,
+    ): Pair<Int, String> {
+        val app = context.applicationContext ?: context
+        val cfg = YumaoPrefs.tailscaleBridgeConfig(app)
+        val tok = cfg.authToken.trim()
+        val endpoint = TailscaleBridgeProtocol.bridgeEndpointUrl(cfg, path, preferHttpsForTsNet = true)
+        if (endpoint.isEmpty() || tok.isEmpty()) {
+            return 0 to "未配置电脑中枢配对信息"
+        }
+        return runCatching {
+            val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = connectTimeoutMs
+                readTimeout = readTimeoutMs
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                setRequestProperty("X-Yumao-Token", tok)
+            }
+            val raw = AnchorJson.encode(payload)
+            conn.outputStream.use { it.write(raw.toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            code to text
+        }.getOrElse { t -> 0 to (t.message ?: "network error") }
+    }
 }

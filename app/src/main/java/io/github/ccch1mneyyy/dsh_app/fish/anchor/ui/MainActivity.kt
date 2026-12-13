@@ -318,6 +318,7 @@ class MainActivity : Activity() {
     }
 
     @Deprecated("Deprecated in Java")
+    @Suppress("DEPRECATION")
     override fun onBackPressed() {
         if (this::webView.isInitialized && webReady) {
             webView.evaluateJavascript("window.handleAndroidBack && window.handleAndroidBack()") { res ->
@@ -710,7 +711,7 @@ class MainActivity : Activity() {
                 todayPlanNote = weekVm.days.firstOrNull { it.dayKey == todayKeyStr }?.planNote.orEmpty(),
                 breakpoint10s = primaryActiveTrack?.lastBreakpoint10s.orEmpty(),
                 urgentRealTaskCount = real72h.size,
-                urgentRealTaskTitle = real72h.firstOrNull()?.get("title")?.toString().orEmpty(),
+                urgentRealTaskTitle = real72h.firstOrNull()?.get("title").orEmpty(),
                 studyMin = studyMin,
                 aiMin = usage?.aiMin ?: 0,
                 greyMin = usage?.effectiveGreyZoneMin ?: 0,
@@ -1268,11 +1269,7 @@ class MainActivity : Activity() {
                 }
                 return
             }
-            val relayBase = if (cfg.obsidianBridgePort == 443 || host.endsWith(".ts.net", ignoreCase = true)) {
-                "https://$host/api/ai"
-            } else {
-                "http://$host:${cfg.obsidianBridgePort.coerceIn(1, 65535)}/api/ai"
-            }
+            val relayBase = TailscaleBridgeProtocol.aiRelayBaseUrl(cfg)
             YumaoPrefs.saveApiConfig(app, relayBase, tok, "gemini-3-flash")
             YumaoPrefs.setApiFallbackModel(app, "DeepSeek-V4-Pro")
             YumaoPrefs.resetApiCircuit(app)
@@ -1955,35 +1952,18 @@ class MainActivity : Activity() {
                         "obsidian" -> {
                             db.saveMemory("fragment", clean.take(18), clean)
                             LifeLedgerExporter.autoExportTodayAsync(app)
-                            val cfg = TailscaleBridgeProtocol.normalizeHost(YumaoPrefs.tailscaleBridgeConfig(app).host)
-                            val ts = YumaoPrefs.tailscaleBridgeConfig(app)
-                            var syncedPc = false
-                            if (cfg.isNotEmpty() && ts.authToken.isNotBlank()) {
-                                syncedPc = runCatching {
-                                    val base = if (ts.obsidianBridgePort == 443 || cfg.endsWith(".ts.net", ignoreCase = true)) {
-                                        "https://$cfg"
-                                    } else {
-                                        "http://$cfg:${ts.obsidianBridgePort.coerceIn(1, 65535)}"
-                                    }
-                                    val conn = (java.net.URL("$base/api/inbox/distill-capture").openConnection() as java.net.HttpURLConnection).apply {
-                                        requestMethod = "POST"
-                                        connectTimeout = 6_000
-                                        readTimeout = 8_000
-                                        doOutput = true
-                                        setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-                                        setRequestProperty("X-Yumao-Token", ts.authToken.trim())
-                                    }
-                                    val body = AnchorJson.encode(
-                                        mapOf(
-                                            "raw_text" to clean,
-                                            "source_app" to "yumao_home_inbox",
-                                            "topic" to "首页10秒快捕",
-                                        ),
-                                    )
-                                    conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-                                    conn.responseCode in 200..299
-                                }.getOrDefault(false)
-                            }
+                            val (pcCode, _) = TailscaleBridgeClient.postBridgeJsonSync(
+                                context = app,
+                                path = "/api/inbox/distill-capture",
+                                payload = mapOf(
+                                    "raw_text" to clean,
+                                    "source_app" to "yumao_home_inbox",
+                                    "topic" to "首页10秒快捕",
+                                ),
+                                connectTimeoutMs = 6_000,
+                                readTimeoutMs = 8_000,
+                            )
+                            val syncedPc = pcCode in 200..299
                             main.post {
                                 Toast.makeText(
                                     this@MainActivity,

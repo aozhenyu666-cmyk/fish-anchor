@@ -186,6 +186,32 @@ object TailscaleBridgeProtocol {
         return o1 == 100 && o2 in 64..127
     }
 
+    fun bridgeBaseUrl(cfg: TailscaleBridgeConfig, preferHttpsForTsNet: Boolean = true): String {
+        val h = normalizeHost(cfg.host)
+        if (h.isEmpty()) return ""
+        val useHttps = cfg.obsidianBridgePort == 443 ||
+            (preferHttpsForTsNet && h.endsWith(".ts.net", ignoreCase = true))
+        return if (useHttps) {
+            "https://$h"
+        } else {
+            "http://$h:${cfg.obsidianBridgePort.coerceIn(1, 65535)}"
+        }
+    }
+
+    fun bridgeEndpointUrl(
+        cfg: TailscaleBridgeConfig,
+        path: String,
+        preferHttpsForTsNet: Boolean = true,
+    ): String {
+        val base = bridgeBaseUrl(cfg, preferHttpsForTsNet = preferHttpsForTsNet)
+        if (base.isEmpty()) return ""
+        val cleanPath = if (path.startsWith("/")) path else "/$path"
+        return "$base$cleanPath"
+    }
+
+    fun aiRelayBaseUrl(cfg: TailscaleBridgeConfig): String =
+        bridgeEndpointUrl(cfg, "/api/ai", preferHttpsForTsNet = true)
+
     fun deepTutorApiHealthUrl(cfg: TailscaleBridgeConfig): String {
         val h = normalizeHost(cfg.host)
         if (h.isEmpty()) return ""
@@ -214,55 +240,28 @@ object TailscaleBridgeProtocol {
     }
 
     fun quizSyncUrl(cfg: TailscaleBridgeConfig, sinceId: Int = 0, limit: Int = 300): String {
-        val h = normalizeHost(cfg.host)
-        if (h.isEmpty()) return ""
         val sid = sinceId.coerceAtLeast(0)
         val lim = limit.coerceIn(1, 500)
-        return if (cfg.obsidianBridgePort == 443) {
-            "https://$h/api/quiz/sync?since_id=$sid&limit=$lim"
-        } else {
-            "http://$h:${cfg.obsidianBridgePort.coerceIn(1, 65535)}/api/quiz/sync?since_id=$sid&limit=$lim"
-        }
+        return bridgeEndpointUrl(cfg, "/api/quiz/sync?since_id=$sid&limit=$lim", preferHttpsForTsNet = false)
     }
 
-    fun obsidianHealthUrl(cfg: TailscaleBridgeConfig): String {
-        val h = normalizeHost(cfg.host)
-        if (h.isEmpty()) return ""
-        return if (cfg.obsidianBridgePort == 443) {
-            "https://$h/health"
-        } else {
-            "http://$h:${cfg.obsidianBridgePort.coerceIn(1, 65535)}/health"
-        }
-    }
+    fun obsidianHealthUrl(cfg: TailscaleBridgeConfig): String =
+        bridgeEndpointUrl(cfg, "/health", preferHttpsForTsNet = false)
 
-    fun obsidianSyncUrl(cfg: TailscaleBridgeConfig): String {
-        val h = normalizeHost(cfg.host)
-        if (h.isEmpty()) return ""
-        return if (cfg.obsidianBridgePort == 443) {
-            "https://$h/api/sync"
-        } else {
-            "http://$h:${cfg.obsidianBridgePort.coerceIn(1, 65535)}/api/sync"
-        }
-    }
+    fun obsidianSyncUrl(cfg: TailscaleBridgeConfig): String =
+        bridgeEndpointUrl(cfg, "/api/sync", preferHttpsForTsNet = false)
 
-    fun obsidianStreamUrl(cfg: TailscaleBridgeConfig): String {
-        val h = normalizeHost(cfg.host)
-        if (h.isEmpty()) return ""
-        return if (cfg.obsidianBridgePort == 443) {
-            "https://$h/api/stream"
-        } else {
-            "http://$h:${cfg.obsidianBridgePort.coerceIn(1, 65535)}/api/stream"
-        }
-    }
+    fun obsidianStreamUrl(cfg: TailscaleBridgeConfig): String =
+        bridgeEndpointUrl(cfg, "/api/stream", preferHttpsForTsNet = false)
 
     fun pcDashboardUrl(cfg: TailscaleBridgeConfig): String {
-        val h = normalizeHost(cfg.host)
-        if (h.isEmpty()) return ""
+        val base = bridgeBaseUrl(cfg, preferHttpsForTsNet = false)
+        if (base.isEmpty()) return ""
         return if (cfg.obsidianBridgePort == 443) {
             val tok = cfg.authToken.trim()
-            if (tok.isNotEmpty()) "https://$h/ui/$tok" else "https://$h/ui"
+            if (tok.isNotEmpty()) "$base/ui/$tok" else "$base/ui"
         } else {
-            "http://$h:${cfg.obsidianBridgePort.coerceIn(1, 65535)}/ui"
+            "$base/ui"
         }
     }
 

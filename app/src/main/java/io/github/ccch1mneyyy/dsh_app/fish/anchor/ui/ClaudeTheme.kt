@@ -1,5 +1,6 @@
 package io.github.ccch1mneyyy.dsh_app.fish.anchor.ui
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.Dialog
 import android.content.Context
@@ -38,6 +39,8 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.webkit.WebSettings
+import android.webkit.WebView
 import android.widget.Toast
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EyePaletteHex
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EyeThemeMode
@@ -984,5 +987,29 @@ object ClaudeTheme {
                 col.addView(row)
             }
         }.show()
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    fun configurePorcelainWebView(
+        webView: WebView,
+        dark: Boolean = false,
+        allowFileAccess: Boolean = true,
+        wideViewport: Boolean = false,
+    ) {
+        webView.setBackgroundColor(bgColor(dark))
+        webView.overScrollMode = View.OVER_SCROLL_NEVER
+        webView.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = false
+            cacheMode = WebSettings.LOAD_NO_CACHE
+            this.allowFileAccess = allowFileAccess
+            if (!allowFileAccess) {
+                allowContentAccess = false
+            }
+            if (wideViewport) {
+                useWideViewPort = true
+                loadWithOverviewMode = true
+            }
+        }
     }
 }

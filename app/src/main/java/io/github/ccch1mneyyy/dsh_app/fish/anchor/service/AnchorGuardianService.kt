@@ -227,6 +227,7 @@ class AnchorGuardianService : Service() {
                         },
                         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
                     )
+                    @Suppress("DEPRECATION")
                     val nb = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                         Notification.Builder(this, CHANNEL_ID)
                     } else {
@@ -467,7 +468,6 @@ class AnchorGuardianService : Service() {
                     WindowOverlayGuard.showIdleRetroCaptureOverlay(this, screenOffMin)
                     return
                 }
-                else -> Unit
             }
         }
 

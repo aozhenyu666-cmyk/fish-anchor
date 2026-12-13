@@ -230,12 +230,7 @@ class FocusSanctuaryActivity : Activity() {
         applyIntentExtras(intent)
 
         webView = WebView(this).apply {
-            setBackgroundColor(Color.parseColor("#F4F1EA"))
-            settings.javaScriptEnabled = true
-            settings.domStorageEnabled = false
-            settings.cacheMode = WebSettings.LOAD_NO_CACHE
-            settings.allowFileAccess = false
-            settings.allowContentAccess = false
+            ClaudeTheme.configurePorcelainWebView(this, dark = false, allowFileAccess = false)
             addJavascriptInterface(SanctuaryBridge(), "SanctuaryBridge")
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView?, request: android.webkit.WebResourceRequest?): Boolean {
@@ -341,6 +336,7 @@ class FocusSanctuaryActivity : Activity() {
 
     @Volatile private var userShuffleRequested = false
 
+    @Deprecated("Deprecated in Java")
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
         if (mandatoryTakeover && YumaoPrefs.mandatoryTakeoverPending(this)) {

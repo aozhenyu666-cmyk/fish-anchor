@@ -716,6 +716,7 @@ object WindowOverlayGuard {
                 if (focusableInput || consumeBackKey) baseFlags else (baseFlags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE),
                 PixelFormat.TRANSLUCENT,
             ).apply {
+                @Suppress("DEPRECATION")
                 softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
                 // V16.0.0 性能手术：已移除全屏窗口背景模糊渲染，彻底消除键盘弹出掉帧
             }
@@ -809,6 +810,7 @@ object WindowOverlayGuard {
                 if (focusableInput) baseFlags else (baseFlags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE),
                 PixelFormat.TRANSLUCENT,
             ).apply {
+                @Suppress("DEPRECATION")
                 softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
                 // V16.0.0 性能手术：已移除全屏窗口背景模糊渲染，保障输入法零掉帧弹出
             }
@@ -2675,7 +2677,6 @@ object WindowOverlayGuard {
                             db.insertLifeLedgerEntry(LedgerEntryType.VERIFY_10M, LedgerCategory.STUDY, txt.take(38), doneSlot = txt, durationMin = 10)
                             db.recordVerificationUnit("am", txt, unitMinutes = 10, bankAwardMin = kind.rewardMin)
                         }
-                        else -> {}
                     }
                     val bal = YumaoPrefs.addBreakBankMinutes(app, kind.rewardMin)
                     LifeLedgerExporter.autoExportTodayAsync(app)

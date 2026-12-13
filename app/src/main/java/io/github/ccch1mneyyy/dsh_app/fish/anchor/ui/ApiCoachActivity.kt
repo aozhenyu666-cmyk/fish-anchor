@@ -64,11 +64,7 @@ class ApiCoachActivity : Activity() {
         ClaudeTheme.applyEdgeBars(window, false)
 
         webView = WebView(this).apply {
-            setBackgroundColor(Color.parseColor("#EEF1F6"))
-            settings.javaScriptEnabled = true
-            settings.domStorageEnabled = false
-            settings.cacheMode = WebSettings.LOAD_NO_CACHE
-            settings.allowFileAccess = true
+            ClaudeTheme.configurePorcelainWebView(this, dark = false, allowFileAccess = true)
             addJavascriptInterface(AiStudioBridge(), "AiStudioBridge")
             webViewClient = object : WebViewClient() {
                 override fun onPageFinished(view: WebView?, url: String?) {
@@ -295,24 +291,13 @@ class ApiCoachActivity : Activity() {
             // If user pasted an Agent2API Gateway Key directly while using PC /api/ai, auto-sync it to PC /api/ai/config first
             if (isRelay && trimmedInputKey.isNotEmpty() && trimmedInputKey != cfg.authToken.trim() && pcHost.isNotEmpty() && cfg.authToken.trim().isNotEmpty()) {
                 bgExec.execute {
-                    val base = if (cfg.obsidianBridgePort == 443 || pcHost.endsWith(".ts.net", ignoreCase = true)) {
-                        "https://$pcHost"
-                    } else {
-                        "http://$pcHost:${cfg.obsidianBridgePort.coerceIn(1, 65535)}"
-                    }
-                    runCatching {
-                        val conn = (java.net.URL("$base/api/ai/config").openConnection() as java.net.HttpURLConnection).apply {
-                            requestMethod = "POST"
-                            connectTimeout = 6_000
-                            readTimeout = 8_000
-                            doOutput = true
-                            setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-                            setRequestProperty("X-Yumao-Token", cfg.authToken.trim())
-                        }
-                        val body = AnchorJson.encode(mapOf("agent2api_api_key" to trimmedInputKey, "primary_mode" to "agent2api"))
-                        conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-                        conn.responseCode
-                    }
+                    io.github.ccch1mneyyy.dsh_app.fish.anchor.service.TailscaleBridgeClient.postBridgeJsonSync(
+                        context = app,
+                        path = "/api/ai/config",
+                        payload = mapOf("agent2api_api_key" to trimmedInputKey, "primary_mode" to "agent2api"),
+                        connectTimeoutMs = 6_000,
+                        readTimeoutMs = 8_000,
+                    )
                     YumaoApiAgent.testApiConnectionAsync(app) { _, _, detail ->
                         main.post {
                             Toast.makeText(this@ApiCoachActivity, "已自动同步网关 Key 并测活：$detail", Toast.LENGTH_LONG).show()
@@ -346,27 +331,13 @@ class ApiCoachActivity : Activity() {
                 return
             }
             bgExec.execute {
-                val base = if (cfg.obsidianBridgePort == 443 || host.endsWith(".ts.net", ignoreCase = true)) {
-                    "https://$host"
-                } else {
-                    "http://$host:${cfg.obsidianBridgePort.coerceIn(1, 65535)}"
-                }
-                val res = runCatching {
-                    val conn = (java.net.URL("$base/api/ai/config").openConnection() as java.net.HttpURLConnection).apply {
-                        requestMethod = "POST"
-                        connectTimeout = 8_000
-                        readTimeout = 10_000
-                        doOutput = true
-                        setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-                        setRequestProperty("X-Yumao-Token", tok)
-                    }
-                    val body = AnchorJson.encode(mapOf("agent2api_api_key" to cleanGwKey, "primary_mode" to "agent2api"))
-                    conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-                    val code = conn.responseCode
-                    val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-                    val txt = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-                    code to txt
-                }.getOrElse { t -> 0 to (t.message ?: "network error") }
+                val res = io.github.ccch1mneyyy.dsh_app.fish.anchor.service.TailscaleBridgeClient.postBridgeJsonSync(
+                    context = app,
+                    path = "/api/ai/config",
+                    payload = mapOf("agent2api_api_key" to cleanGwKey, "primary_mode" to "agent2api"),
+                    connectTimeoutMs = 8_000,
+                    readTimeoutMs = 10_000,
+                )
                 main.post {
                     if (res.first in 200..299) {
                         Toast.makeText(this@ApiCoachActivity, "✓ 已写入电脑 Agent2API 网关 Key，正切换测活…", Toast.LENGTH_SHORT).show()
@@ -412,11 +383,7 @@ class ApiCoachActivity : Activity() {
                 }
                 return
             }
-            val relayBase = if (cfg.obsidianBridgePort == 443 || host.endsWith(".ts.net", ignoreCase = true)) {
-                "https://$host/api/ai"
-            } else {
-                "http://$host:${cfg.obsidianBridgePort.coerceIn(1, 65535)}/api/ai"
-            }
+            val relayBase = TailscaleBridgeProtocol.aiRelayBaseUrl(cfg)
             YumaoPrefs.saveApiConfig(app, relayBase, tok, "gemini-3-flash")
             YumaoPrefs.setApiFallbackModel(app, "glm-5-turbo")
             pushStateAsync()
