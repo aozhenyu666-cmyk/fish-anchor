@@ -19,12 +19,16 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.FsrsCognitiveAsset
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MemoryAssetKind
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewAndBudgetEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.QuizSprintVerificationEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SparringCase
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SparringCoachEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.StarNode
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.StarNodeStatus
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TailscaleBridgeProtocol
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ThinkingGraphFlowEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.V26OfflineAssetLoader
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.overlay.WindowOverlayGuard
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorA11yService
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoApiAgent
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoVoiceSpeaker
@@ -47,6 +51,9 @@ class ThinkingGraphActivity : Activity() {
     }
     @Volatile private var pendingVoiceTarget = "step1"
     @Volatile private var initialMoveExtra = "M1"
+    @Volatile private var cachedCases: List<SparringCase> = emptyList()
+    private val seenCaseIds = LinkedHashSet<String>()
+    @Volatile private var sessionSparringRounds = 0
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -71,9 +78,12 @@ class ThinkingGraphActivity : Activity() {
     override fun onResume() {
         super.onResume()
         AnchorA11yService.ownUiResumed = true
+        AnchorA11yService.verificationOrQuizShowing = true
+        WindowOverlayGuard.dismissCapsule()
     }
 
     override fun onPause() {
+        AnchorA11yService.verificationOrQuizShowing = false
         AnchorA11yService.ownUiResumed = false
         super.onPause()
     }
@@ -100,11 +110,35 @@ class ThinkingGraphActivity : Activity() {
         }
     }
 
+    private fun ensureUnifiedCasesLoaded(app: Context): List<SparringCase> {
+        val cur = cachedCases
+        if (cur.isNotEmpty()) return cur
+        val streetJson = runCatching {
+            app.assets.open("quiz/street_smart_cases_v268.json").bufferedReader(Charsets.UTF_8).use { it.readText() }
+        }.getOrDefault("")
+        val drillsJson = runCatching {
+            app.assets.open("quiz/thinking_drills_v26.json").bufferedReader(Charsets.UTF_8).use { it.readText() }
+        }.getOrDefault("")
+        val streetCases = SparringCoachEngine.parseStreetSmartCasesJson(streetJson)
+        val drillCases = V26OfflineAssetLoader.parseThinkingDrillsJson(drillsJson)
+        val unified = SparringCoachEngine.buildUnifiedCaseLibrary(streetCases, drillCases)
+        cachedCases = unified
+        return unified
+    }
+
     private fun pushInitialStateAsync() {
         val app = applicationContext ?: this
         bgExec.execute {
             runCatching {
-                val db = YumaoDb.get(app)
+                val cases = ensureUnifiedCasesLoaded(app)
+                val firstCase = SparringCoachEngine.pickNextCase(
+                    allCases = cases,
+                    domainFilter = "全部",
+                    moveFilter = if (initialMoveExtra in listOf("M1", "M2", "M3", "M4", "M5", "M6")) initialMoveExtra else "",
+                    seenIds = seenCaseIds,
+                    seed = System.currentTimeMillis(),
+                )
+                if (firstCase != null) seenCaseIds.add(firstCase.id)
                 val tracks = YumaoPrefs.longHorizonTracks(app)
                 val track = tracks.firstOrNull { it.active } ?: tracks.firstOrNull()
                 val counts = YumaoPrefs.todayThinkingGraphCounts(app)
@@ -114,6 +148,28 @@ class ThinkingGraphActivity : Activity() {
                     "headsetCoachEnabled" to YumaoPrefs.headsetPrivateCoachEnabled(app),
                     "countsToday" to counts,
                     "initialMove" to initialMoveExtra,
+                    "totalCases" to cases.size,
+                    "sparringRoundsToday" to sessionSparringRounds,
+                    "sparringCase" to firstCase?.let { c ->
+                        linkedMapOf<String, Any?>(
+                            "id" to c.id,
+                            "domain" to c.domain,
+                            "moveCode" to c.moveCode,
+                            "title" to c.title,
+                            "scene" to c.scene,
+                            "beat1Question" to c.beat1Question,
+                            "beat1Options" to c.beat1Options,
+                            "beat1CorrectIndex" to c.beat1CorrectIndex,
+                            "coachPushbackOnWrong" to c.coachPushbackOnWrong,
+                            "coachPushbackOnRight" to c.coachPushbackOnRight,
+                            "beat2MoveLabel" to c.beat2MoveLabel,
+                            "beat2Question" to c.beat2Question,
+                            "beat2Options" to c.beat2Options,
+                            "beat2CorrectIndex" to c.beat2CorrectIndex,
+                            "xrayMechanism" to c.xrayMechanism,
+                            "actionCue" to c.actionCue,
+                        )
+                    },
                 )
                 val json = AnchorJson.encode(initPayload)
                 mainHandler.post {
@@ -238,6 +294,7 @@ class ThinkingGraphActivity : Activity() {
         fun startVoiceInput(target: String) {
             pendingVoiceTarget = target.trim().ifBlank { "step1" }
             mainHandler.post {
+                AnchorA11yService.armOwnTransitionGrace(10_000L)
                 YumaoPrefs.armConnectingProtectWindow(this@ThinkingGraphActivity, 30)
                 val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -286,6 +343,139 @@ class ThinkingGraphActivity : Activity() {
                 mainHandler.post {
                     if (webReady && !isDestroyed) {
                         webView.evaluateJavascript("window.onStep1Accepted($safeMove, $safeClean)", null)
+                    }
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun loadNextSparringCase(domainFilter: String, moveFilter: String) {
+            val app = applicationContext ?: this@ThinkingGraphActivity
+            bgExec.execute {
+                val cases = ensureUnifiedCasesLoaded(app)
+                val picked = SparringCoachEngine.pickNextCase(
+                    allCases = cases,
+                    domainFilter = domainFilter,
+                    moveFilter = moveFilter,
+                    seenIds = seenCaseIds,
+                    seed = System.currentTimeMillis(),
+                ) ?: return@execute
+                seenCaseIds.add(picked.id)
+                if (seenCaseIds.size >= cases.size) {
+                    seenCaseIds.clear()
+                    seenCaseIds.add(picked.id)
+                }
+                if (YumaoPrefs.headsetPrivateCoachEnabled(app)) {
+                    YumaoVoiceSpeaker.speakPrivateHeadsetCoach(app, "${picked.title}。${picked.beat1Question}", forceSpeakerIfStrict = false)
+                }
+                val json = AnchorJson.encode(
+                    linkedMapOf<String, Any?>(
+                        "id" to picked.id,
+                        "domain" to picked.domain,
+                        "moveCode" to picked.moveCode,
+                        "title" to picked.title,
+                        "scene" to picked.scene,
+                        "beat1Question" to picked.beat1Question,
+                        "beat1Options" to picked.beat1Options,
+                        "beat1CorrectIndex" to picked.beat1CorrectIndex,
+                        "coachPushbackOnWrong" to picked.coachPushbackOnWrong,
+                        "coachPushbackOnRight" to picked.coachPushbackOnRight,
+                        "beat2MoveLabel" to picked.beat2MoveLabel,
+                        "beat2Question" to picked.beat2Question,
+                        "beat2Options" to picked.beat2Options,
+                        "beat2CorrectIndex" to picked.beat2CorrectIndex,
+                        "xrayMechanism" to picked.xrayMechanism,
+                        "actionCue" to picked.actionCue,
+                    ),
+                )
+                mainHandler.post {
+                    if (webReady && !isDestroyed) {
+                        webView.evaluateJavascript("window.onSparringCaseLoaded($json)", null)
+                    }
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun recordSparringOutcome(caseId: String, beat1Pick: Int, beat2Pick: Int) {
+            val app = applicationContext ?: this@ThinkingGraphActivity
+            bgExec.execute {
+                val cases = ensureUnifiedCasesLoaded(app)
+                val caseObj = cases.firstOrNull { it.id == caseId } ?: return@execute
+                val out = SparringCoachEngine.evaluateSparringMatch(caseObj, beat1Pick, beat2Pick)
+                val now = System.currentTimeMillis()
+                val today = YumaoDb.todayKey(now)
+                val db = YumaoDb.get(app)
+                val countsAfter = YumaoPrefs.incrementThinkingGraphCount(app, caseObj.moveCode, today)
+                sessionSparringRounds += 1
+
+                db.upsertFsrsAsset(
+                    FsrsCognitiveAsset(
+                        id = "spar_${caseObj.id}",
+                        kind = MemoryAssetKind.THINKING_IF_THEN,
+                        topic = caseObj.title.take(44),
+                        promptStem = caseObj.scene.take(120),
+                        variantQuestion = caseObj.beat2Question.take(120),
+                        expectedAnswer = caseObj.actionCue.take(150),
+                        ifThenRule = out.takeawayRule,
+                        nextDueWallMs = now + out.nextFsrsHours * 3_600_000L,
+                        createdAtWallMs = now,
+                    ),
+                )
+
+                var creditedToast = ""
+                if (sessionSparringRounds % 3 == 0) {
+                    val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai")).apply { timeInMillis = now }
+                    val curfew = NightCurfewAndBudgetEngine.resolveStage(
+                        hourOfDay = cal.get(Calendar.HOUR_OF_DAY),
+                        minuteOfHour = cal.get(Calendar.MINUTE),
+                        policy = YumaoPrefs.nightCurfewPolicy(app).normalized(),
+                    )
+                    val lastVerWall = db.lastVerificationWallMs()
+                    val cooldownOk = lastVerWall <= 0L || (now - lastVerWall) >= 9 * 60_000L
+                    val awardMin = if (curfew == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewStage.DAYTIME && cooldownOk) 3 else 0
+                    val period = if (cal.get(Calendar.HOUR_OF_DAY) < 12) "am" else "pm"
+                    db.recordVerificationUnit(
+                        period = period,
+                        noteText = "[实战教练3连局·${caseObj.moveCode}] ${caseObj.title}",
+                        unitMinutes = 10,
+                        bankAwardMin = awardMin,
+                        nowWallMs = now,
+                    )
+                    if (awardMin > 0) YumaoPrefs.addBreakBankMinutes(app, awardMin)
+                    YumaoPrefs.setPendingVerifyRequired(app, false)
+                    creditedToast = if (awardMin > 0) "✓ 连过 3 局！已记入 1 验收槽 + ${awardMin}m 存款" else "✓ 连过 3 局！已记入 1 验收槽"
+
+                    io.github.ccch1mneyyy.dsh_app.fish.anchor.service.TailscaleBridgeClient.postBridgeJsonSync(
+                        context = app,
+                        path = "/api/inbox/distill-capture",
+                        payload = mapOf(
+                            "raw_text" to "【六思考实战3连局】${out.takeawayRule} ｜ 底层机制：${caseObj.xrayMechanism}",
+                            "source_app" to "yumao_sparring_coach",
+                            "topic" to caseObj.domain,
+                        ),
+                        connectTimeoutMs = 3_500,
+                        readTimeoutMs = 4_500,
+                    )
+                }
+
+                val payloadJson = AnchorJson.encode(
+                    linkedMapOf<String, Any?>(
+                        "caseId" to out.caseId,
+                        "beat1Correct" to out.beat1Correct,
+                        "beat2Correct" to out.beat2Correct,
+                        "score" to out.score,
+                        "coachVerdictTitle" to out.coachVerdictTitle,
+                        "coachFeedbackLine" to out.coachFeedbackLine,
+                        "takeawayRule" to out.takeawayRule,
+                        "sparringRoundsToday" to sessionSparringRounds,
+                        "countsToday" to countsAfter,
+                        "creditedSlotToast" to creditedToast,
+                    ),
+                )
+                mainHandler.post {
+                    if (webReady && !isDestroyed) {
+                        webView.evaluateJavascript("window.onSparringOutcomeRecorded($payloadJson)", null)
                     }
                 }
             }

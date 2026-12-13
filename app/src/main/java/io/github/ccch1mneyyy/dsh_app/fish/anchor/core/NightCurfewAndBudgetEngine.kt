@@ -136,6 +136,19 @@ object NightCurfewAndBudgetEngine {
 
     private val SURVIVAL_CAMERA_AND_PAY = setOf(
         "com.eg.android.AlipayGphone",
+        "com.google.android.apps.authenticator2",
+        "com.azure.authenticator",
+        "com.authy.authy",
+        "com.beemdevelopment.aegis",
+        "org.fedorahosted.freeotp",
+        "com.bytedance.android.doubaoime",
+        "com.bytedance.ime",
+        "com.bytedance.android.ime",
+        "com.larus.ime",
+        "com.larus.nova",
+        "com.sohu.inputmethod.sogou.vivo",
+        "com.baidu.input_vivo",
+        "com.vivo.inputmethod",
         AppTierGuardEngine.TAILSCALE_PACKAGE,
         "moe.nb4a",
         "io.nekohasekai.sfa",
@@ -206,7 +219,11 @@ object NightCurfewAndBudgetEngine {
         if (clean in SURVIVAL_SETTINGS_PACKAGES) return true
         if (clean in SURVIVAL_CAMERA_AND_PAY) return true
         val low = clean.lowercase()
-        if (low.contains("ime") && (low.contains("doubao") || low.contains("inputmethod") || low.contains("sogou") || low.contains("gboard"))) {
+        if (low.contains("doubao") ||
+            (low.contains("bytedance") && (low.contains("ime") || low.contains("input"))) ||
+            (low.contains("larus") && (low.contains("ime") || low.contains("nova"))) ||
+            (low.contains("ime") && (low.contains("inputmethod") || low.contains("sogou") || low.contains("gboard") || low.contains("baidu") || low.contains("vivo")))
+        ) {
             return true
         }
         return false

@@ -14,7 +14,7 @@ object ProtectedAppPolicy {
     const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
 
     private val VALID_PKG_RE = Regex("^[a-zA-Z0-9._]{3,120}$")
-    private val IME_RE = Regex("(\\.ime($|_|\\.)|doubao.*ime|bytedance.*ime|larus.*ime|inputmethod|\\.input($|_|\\.)|keyboard|gboard|sogou|baidu\\.input|iflytek|wetype)")
+    private val IME_RE = Regex("(\\.ime($|_|\\.)|doubao|bytedance.*(ime|input|doubao)|larus.*(ime|nova)|inputmethod|\\.input($|_|\\.)|\\.input_|vivo\\.secime|keyboard|gboard|sogou|baidu\\.input|iflytek|wetype)")
     private val LAUNCHER_RE = Regex("(launcher|\\.home$|trebuchet)")
 
     val GEMINI_PACKAGES: Set<String> = setOf(
@@ -101,6 +101,18 @@ object ProtectedAppPolicy {
         "com.android.providers.media.module",
         "com.android.intentresolver",
         "com.bytedance.android.doubaoime",
+        "com.bytedance.ime",
+        "com.bytedance.android.ime",
+        "com.larus.ime",
+        "com.larus.nova",
+        "com.sohu.inputmethod.sogou.vivo",
+        "com.baidu.input_vivo",
+        "com.vivo.inputmethod",
+        "com.google.android.apps.authenticator2",
+        "com.azure.authenticator",
+        "com.authy.authy",
+        "com.beemdevelopment.aegis",
+        "org.fedorahosted.freeotp",
     )
 
     val SYSTEM_BROWSER_PACKAGES: Set<String> = setOf(

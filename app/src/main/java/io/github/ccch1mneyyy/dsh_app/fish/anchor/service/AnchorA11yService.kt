@@ -234,10 +234,10 @@ class AnchorA11yService : AccessibilityService() {
             return
         }
 
-        // Fast-drop non-Gemini/SystemUI TYPE_WINDOW_CONTENT_CHANGED (and throttled TYPE_WINDOWS_CHANGED) to kill IME lag
+        // Fast-drop non-Gemini TYPE_WINDOW_CONTENT_CHANGED & all IME events BEFORE any Binder IPC (kills Doubao typing lag!)
+        if (isDynamicImePackage(pkg)) return
         if (evtType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED &&
-            pkg !in ProtectedAppPolicy.GEMINI_PACKAGES &&
-            pkg != "com.android.systemui"
+            pkg !in ProtectedAppPolicy.GEMINI_PACKAGES
         ) {
             return
         }
@@ -260,9 +260,8 @@ class AnchorA11yService : AccessibilityService() {
         val isTransientPkg = pkg.isEmpty() ||
             pkg == "com.android.systemui" ||
             pkg == "android" ||
-            isDynamicImePackage(pkg) ||
             pkg in detectedOrganPackages
-        if (isHardwareTransientWindow || isDynamicImePackage(pkg)) {
+        if (isHardwareTransientWindow) {
             return
         }
 
@@ -1353,8 +1352,13 @@ class AnchorA11yService : AccessibilityService() {
             low.contains("keyboard") ||
             low.contains("gboard") ||
             low.contains("sogou") ||
+            low.contains("baidu.input") ||
+            low.contains("iflytek") ||
+            low.contains("secime") ||
             low.contains("wetype") ||
-            (low.contains("doubao") && low.contains("ime")) ||
+            low.contains("doubao") ||
+            (low.contains("bytedance") && (low.contains("ime") || low.contains("input"))) ||
+            (low.contains("larus") && (low.contains("ime") || low.contains("nova"))) ||
             low.endsWith(".ime")
     }
 

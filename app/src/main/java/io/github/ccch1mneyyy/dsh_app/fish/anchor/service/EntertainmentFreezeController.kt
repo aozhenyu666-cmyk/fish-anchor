@@ -378,4 +378,23 @@ object EntertainmentFreezeController {
             onDone = onDone,
         )
     }
+
+    @Volatile private var healedConstitutionalThisSession = false
+
+    /**
+     * Startup self-heal via Shizuku: ensures Camera, Doubao/OEM IMEs, and 2FA authenticators
+     * are never left accidentally suspended from earlier versions or manual ADB tests.
+     */
+    fun healConstitutionalAndImeUnsuspendAsync(context: Context) {
+        if (healedConstitutionalThisSession) return
+        healedConstitutionalThisSession = true
+        val app = context.applicationContext ?: context
+        if (!YumaoPrefs.shizukuFreezeEnabled(app)) return
+        exec.execute {
+            val (ready, _) = isShizukuReady()
+            if (!ready) return@execute
+            val targets = ProtectedAppPolicy.MEDIA_AND_VERIFY_PACKAGES.toList()
+            ShizukuProbeClient.runShellCommand(app, ProtectedAppPolicy.buildUnsuspendShellCmd(targets))
+        }
+    }
 }

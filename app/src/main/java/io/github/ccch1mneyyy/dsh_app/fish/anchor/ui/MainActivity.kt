@@ -208,6 +208,7 @@ class MainActivity : Activity() {
         handleIncomingShareIntent(intent)
         handlePairingDeepLinkIntent(intent)
         handleOpenSheetIntent(intent)
+        EntertainmentFreezeController.healConstitutionalAndImeUnsuspendAsync(this)
     }
 
     private fun handlePairingDeepLinkIntent(incoming: Intent?) {
