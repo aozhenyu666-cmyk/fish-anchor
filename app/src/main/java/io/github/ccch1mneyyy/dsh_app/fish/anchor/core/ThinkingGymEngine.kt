@@ -27,6 +27,28 @@ enum class CognitiveSkillCode(
     }
 }
 
+/**
+ * Six-Dice Layer-1 atomic cognitive moves (`M1–M6`) paired with Cognitive OS weapons (`S1–S6`).
+ */
+enum class ThinkingMoveCode(
+    val code: String,
+    val shortLabel: String,
+    val focusPrompt: String,
+) {
+    M1_DISTILL("M1", "精简", "提取核心主体与硬条件，剔除情绪与无关修饰"),
+    M2_PREDICT("M2", "预判", "正反推演改变 1 个关键变量后的后果变化"),
+    M3_ANALOGIZE("M3", "联想", "识别跨情境的底层同构规律，不靠表层词面生搬"),
+    M4_QUESTION("M4", "提问", "揪出缺失的一手底数，提出最能翻转结论的 1 个问题"),
+    M5_SYNTHESIZE("M5", "建网", "把新洞见挂进旧认知节点并修正原有假设"),
+    M6_RECALL("M6", "回想", "合上提示闭卷复现推导路径与 IF-THEN 动作"),
+    ;
+
+    companion object {
+        fun fromCode(raw: String?): ThinkingMoveCode =
+            entries.firstOrNull { it.code.equals(raw?.trim(), ignoreCase = true) } ?: M1_DISTILL
+    }
+}
+
 data class SkillMasteryItem(
     val skill: CognitiveSkillCode,
     val totalAttempts: Int,
@@ -183,6 +205,25 @@ object ThinkingGymEngine {
             text.contains("72h") || text.contains("预判") || text.contains("爆雷") || text.contains("死线") || text.contains("买菜") || text.contains("转院") -> CognitiveSkillCode.S5_PREMORTEM_72H
             text.contains("沉没") || text.contains("止损") || text.contains("伪努力") || text.contains("熬夜") || text.contains("归零") -> CognitiveSkillCode.S6_SUNK_COST_CUT
             else -> CognitiveSkillCode.S4_FIRST_PRINCIPLES
+        }
+    }
+
+    fun resolveMoveForDrill(drill: ThinkingDrillItem): ThinkingMoveCode {
+        val text = "${drill.dimension} ${drill.step1FactPrompt} ${drill.step3WhatIfPrompt} ${drill.defaultIfThenRule}"
+        return when {
+            text.contains("回想") || text.contains("复述") || text.contains("闭卷") -> ThinkingMoveCode.M6_RECALL
+            text.contains("类比") || text.contains("迁移") || text.contains("联想") -> ThinkingMoveCode.M3_ANALOGIZE
+            text.contains("缺失") || text.contains("底数") || text.contains("问") || text.contains("求证") -> ThinkingMoveCode.M4_QUESTION
+            text.contains("预判") || text.contains("推演") || text.contains("变化") || text.contains("72h") -> ThinkingMoveCode.M2_PREDICT
+            text.contains("体系") || text.contains("关联") || text.contains("归零") || text.contains("修正") -> ThinkingMoveCode.M5_SYNTHESIZE
+            else -> when (resolveSkillForDrill(drill)) {
+                CognitiveSkillCode.S1_BASE_RATE -> ThinkingMoveCode.M2_PREDICT
+                CognitiveSkillCode.S2_COSTLY_SIGNAL -> ThinkingMoveCode.M1_DISTILL
+                CognitiveSkillCode.S3_MIN_PROBE -> ThinkingMoveCode.M4_QUESTION
+                CognitiveSkillCode.S4_FIRST_PRINCIPLES -> ThinkingMoveCode.M1_DISTILL
+                CognitiveSkillCode.S5_PREMORTEM_72H -> ThinkingMoveCode.M2_PREDICT
+                CognitiveSkillCode.S6_SUNK_COST_CUT -> ThinkingMoveCode.M5_SYNTHESIZE
+            }
         }
     }
 

@@ -393,6 +393,41 @@
       html.push('<div class="compiler-pulse"><div class="compiler-pulse-bar"></div></div>');
     }
 
+    // V26.3.0 Single-Action Total Scheduler Card (non-intrusive top card above original Warm Linen cockpit)
+    var psV263 = s.personalStateV263 || {};
+    var psState = psV263.state8 || {};
+    var psRec = psV263.recommendation || {};
+    if (psRec.headline) {
+      var recAct = psRec.primaryActionCode === "nightWindDown" ? "openLockTomorrowModal" : (psRec.primaryActionCode || "openQuizSprintVerify");
+      html.push('<section class="porcelain-card v263-scheduler-card">');
+      html.push('<div class="row-between"><span class="pill pill-sapphire">总调度 · 此刻主建议</span><span class="pill pill-neutral">' + esc((psRec.matchedMoveCode || "M1") + " " + (psRec.matchedMoveLabel || "精简") + " × " + (psRec.matchedSkillCode || "S4")) + " · 约 " + (psRec.suggestedMinutes || 10) + "m</span></div>");
+      html.push('<div class="hero-title" style="font-size:17px;margin-top:8px;">' + esc(psRec.headline) + "</div>");
+      if (psRec.reasonLine) {
+        html.push('<p class="hero-sub" style="margin-top:4px;">' + esc(psRec.reasonLine) + "</p>");
+      }
+      if (psRec.verifyExpectation) {
+        html.push('<p class="hero-sub" style="margin-top:2px;color:#166534;font-weight:600;">验收标准：' + esc(psRec.verifyExpectation) + "</p>");
+      }
+      html.push('<div class="chip-group" style="margin-top:10px;">');
+      html.push('<button type="button" class="btn btn-obsidian btn-sm" data-act="' + esc(recAct) + '">' + esc(psRec.primaryActionLabel || "立即开始") + "</button>");
+      html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="openThinkingGymDirect">' + esc((psRec.matchedMoveCode || "M1") + "×" + (psRec.matchedSkillCode || "S4") + " 思维训练") + "</button>");
+      html.push("</div>");
+      html.push('<details class="v263-state-details"><summary>查看 8 项个人状态与 4 层规划</summary>');
+      html.push('<div class="v263-state-grid">');
+      [
+        ["主线", psState.activeTrack],
+        ["阶段目标", psState.stageGoal],
+        ["当前任务", psState.currentTask],
+        ["10s断点", psState.breakpoint10s],
+        ["精力 / 模式", (psState.energyScore || 3) + "/5 · " + (psState.currentMode || "独立学习")],
+        ["薄弱与复测", (psState.recentWeakness || "待定") + " · " + (psState.nextRecall || "待安排")]
+      ].forEach(function (row) {
+        html.push('<div class="v263-state-item"><small>' + esc(row[0]) + "</small><span>" + esc(row[1] || "—") + "</span></div>");
+      });
+      html.push("</div></details>");
+      html.push("</section>");
+    }
+
     // 0. V17/V18 Spring-Unfold Compiled Harvest Card
     if (s.compiledHarvest) {
       var ch = s.compiledHarvest;

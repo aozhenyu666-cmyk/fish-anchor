@@ -285,9 +285,7 @@ class VerificationSubmitActivity : Activity() {
                     if (YumaoPrefs.activeFocusSliceId(this) != activeSliceId) { recreate(); return@post }
                     snapshotLastWall = wall
                     verifiedTodayCount = count
-                    if (badge != null) root.addView(ClaudeTheme.makeMutedText(
-                        this, false, badge, 12.5f).apply { isSingleLine = true })
-                    renderVerification(scroll, root, store, nodes, wall, questions, slice, activeSliceId)
+                    renderVerification(scroll, root, store, nodes, wall, questions, slice, activeSliceId, badge)
                 }
             }.onFailure {
                 mainHandler.post {
@@ -325,6 +323,7 @@ class VerificationSubmitActivity : Activity() {
         starNodes: List<io.github.ccch1mneyyy.dsh_app.fish.anchor.core.StarNode>,
         lastMs: Long, openQs: List<String>,
         activeSlice: io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PlanSliceRow?, activeSliceId: String,
+        recommendedBadge: String? = null,
     ) {
         val dp = { v: Int -> ClaudeTheme.dp(this, v) }
         val now = System.currentTimeMillis()
@@ -357,36 +356,69 @@ class VerificationSubmitActivity : Activity() {
             )
         }
 
-        val card = ClaudeTheme.makePorcelainCard(this, topAccentColor = ClaudeTheme.signalAccent()).apply {
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#FCFBF8"))
-                cornerRadius = dp(18).toFloat()
-                setStroke(dp(1), Color.parseColor("#E2DCD0"))
+        fun makeWarmLinenCard(accentColor: Int = ClaudeTheme.signalAccent()): LinearLayout =
+            ClaudeTheme.makePorcelainCard(this, topAccentColor = accentColor).apply {
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#FCFBF8"))
+                    cornerRadius = dp(18).toFloat()
+                    setStroke(dp(1), Color.parseColor("#E2DCD0"))
+                }
             }
-        }
+
         val activeChallenge = YumaoPrefs.activeChallengeState(this)
         boundChallenge = activeChallenge?.code.orEmpty()
         val challengePillText = when {
             activeChallenge == null -> "待签发挑战码"
             activeChallenge.status == ChallengeCodeStatus.TAINTED -> "挑战码 ${activeChallenge.code} 已污染 (${activeChallenge.taintOffenderPkg})"
-            else -> "挑战码 ${activeChallenge.code} 干净有效"
+            else -> "挑战码 ${activeChallenge.code} 有效"
         }
         val challengePillColor = when {
             activeChallenge == null -> ClaudeTheme.inkMuted(false)
             activeChallenge.status == ChallengeCodeStatus.TAINTED -> ClaudeTheme.vermilion()
             else -> ClaudeTheme.sapphire()
         }
-        card.addView(
+
+        // Card 1: Target Overview & Fast-Track Sprint
+        val card1 = makeWarmLinenCard(ClaudeTheme.signalAccent())
+        card1.addView(ClaudeTheme.makeEyebrow(this, false, "CARD 1 · 本轮验收目标与极简快通"))
+        card1.addView(
+            ClaudeTheme.makeDisplayTitle(this, false, activeSliceProofSpec.take(28), 18f).apply {
+                setPadding(0, dp(4), 0, dp(8))
+            },
+        )
+        card1.addView(
             ClaudeTheme.makePillBadge(
                 this,
                 false,
-                if (wallOk) "9m 时间墙就绪 · $challengePillText" else "距上次 ${elapsedMin}m（满 9m 可交）· $challengePillText",
+                if (wallOk) "9m 间隔已就绪 · $challengePillText" else "距上次 ${elapsedMin}m（满 9m 才发奖）· $challengePillText",
                 if (activeChallenge?.status == ChallengeCodeStatus.TAINTED) challengePillColor else if (wallOk) ClaudeTheme.signalAccent() else ClaudeTheme.warnAmber(),
             ),
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = dp(8)
             },
         )
+        if (!recommendedBadge.isNullOrBlank()) {
+            val recBox = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(12).toFloat()
+                    setColor(Color.parseColor("#EEF4FF"))
+                }
+                setPadding(dp(11), dp(8), dp(11), dp(8))
+            }
+            recBox.addView(
+                ClaudeTheme.makeBodyText(this, false, recommendedBadge, 12.5f).apply {
+                    setTextColor(ClaudeTheme.sapphire())
+                    typeface = ClaudeTheme.thickTitleTypeface()
+                },
+            )
+            card1.addView(
+                recBox,
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(10)
+                },
+            )
+        }
 
         if (activeChallenge?.status == ChallengeCodeStatus.TAINTED) {
             val taintBox = LinearLayout(this).apply {
@@ -421,7 +453,7 @@ class VerificationSubmitActivity : Activity() {
                     topMargin = dp(6)
                 },
             )
-            card.addView(
+            card1.addView(
                 taintBox,
                 LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                     bottomMargin = dp(10)
@@ -429,9 +461,8 @@ class VerificationSubmitActivity : Activity() {
             )
         }
 
-        // V25.0 Zero-Lag Pre-Completion Sprint Shortcut (top of card)
-        card.addView(
-            ClaudeTheme.makeTerracottaButton(this, "⚡ 极简快通：连刷 6 题秒过硬验收（0 卡顿 · 正确率≥67%）").apply {
+        card1.addView(
+            ClaudeTheme.makeTerracottaButton(this, "⚡ 连刷 6 题秒核销（0 卡顿 · 正确率 ≥67%）").apply {
                 setOnClickListener {
                     AnchorA11yService.armOwnTransitionGrace(2_200L)
                     startActivityForResult(
@@ -445,36 +476,51 @@ class VerificationSubmitActivity : Activity() {
                 }
             },
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = dp(10)
+                bottomMargin = dp(6)
+            },
+        )
+        card1.addView(
+            ClaudeTheme.makeMutedText(this, false, "先核销执行切片拿正反馈；错题与待独立验证项会自动留给 FSRS 复测。", 11.5f),
+        )
+        root.addView(
+            card1,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(12)
             },
         )
 
-        // Unified Sharp Task Target + 3 Anti-Bluff Hard Gates (eliminates redundant wordy boxes)
-        val tplBox = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = GradientDrawable().apply {
-                cornerRadius = dp(14).toFloat()
-                setColor(Color.parseColor("#EEF4FF"))
-            }
-            setPadding(dp(12), dp(10), dp(12), dp(10))
+        // Card 2: Dual-Stage Proof-of-Thought Desk
+        val card = makeWarmLinenCard(ClaudeTheme.sapphire())
+        val stepHead = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
         }
-        tplBox.addView(ClaudeTheme.makeEyebrow(this, false, "双阶段思维证明 · 靶标：${activeSliceProofSpec.take(26)}"))
-        tplBox.addView(
-            ClaudeTheme.makeBodyText(
-                this,
-                false,
-                "Stage 1 交作业（仅入场 0存款 · 禁粘贴；附图仍须写 ≥8 字说明）→ Stage 2 当场过 1 轮反考/离线硬题（≥12s防秒答）才发存款！\n手写草稿暗号：$currentHandwrittenNonce（纸笔拍照请写角落）",
-                12f,
-            ),
+        stepHead.addView(
+            ClaudeTheme.makeEyebrow(this, false, "CARD 2 · 纸笔 / 真实成果双阶段验收"),
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        stepHead.addView(
+            ClaudeTheme.makePillBadge(this, false, "① 留证入场 → ② 反考过关", ClaudeTheme.sapphire()),
         )
         card.addView(
-            tplBox,
+            stepHead,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(6)
+            },
+        )
+        card.addView(
+            ClaudeTheme.makeMutedText(
+                this,
+                false,
+                "手写暗号：$currentHandwrittenNonce（纸笔拍照写角落）· 第 1 步入场仅作证，第 2 步口述/手写过反考（≥12s）发存款。",
+                12f,
+            ),
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = dp(10)
             },
         )
 
-        // Mechanical Tri-Latch Verification Bar (Zero Abstract Decor)
+        // Mechanical Tri-Latch Verification Bar
         val latchRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         fun mkLatch(label: String): TextView = TextView(this).apply {
             text = label
@@ -483,9 +529,9 @@ class VerificationSubmitActivity : Activity() {
             typeface = ClaudeTheme.thickTitleTypeface()
             setPadding(dp(6), dp(6), dp(6), dp(6))
         }
-        latch1Tv = mkLatch("9m 时间墙")
-        latch2Tv = mkLatch("20m 图戳+aHash")
-        latch3Tv = mkLatch("DS 多模态快审")
+        latch1Tv = mkLatch("9m 间隔")
+        latch2Tv = mkLatch("近20分钟图")
+        latch3Tv = mkLatch("PC冷裁判·本机兜底")
         listOf(latch1Tv, latch2Tv, latch3Tv).forEachIndexed { idx, tv ->
             latchRow.addView(
                 tv,
@@ -994,8 +1040,50 @@ class VerificationSubmitActivity : Activity() {
 
         card.addView(
             stage2Box,
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(4) },
         )
+        root.addView(
+            card,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(12)
+            },
+        )
+
+        // Card 3: Collapsible External Collaboration & Emergency Drawer
+        val needHonest = YumaoPrefs.consecutiveVerifyFailCount(this) >= 2 ||
+            (YumaoPrefs.pendingVerifyRequired(this) && YumaoPrefs.sanctuaryMode(this) == SanctuaryEnforcementMode.STRICT_PORTAL)
+        val card3 = makeWarmLinenCard(ClaudeTheme.inkMuted(false))
+        var drawerOpen = needHonest || activeChallenge?.status == ChallengeCodeStatus.TAINTED
+        val drawerBody = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = if (drawerOpen) View.VISIBLE else View.GONE
+        }
+        val drawerToggleBtn = TextView(this).apply {
+            text = if (drawerOpen) "CARD 3 · 外部协同与应急操作（收起）▴" else "CARD 3 · 外部协同与应急（Gemini 远程审 / 回执码 / 诚实止损）▾"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            typeface = ClaudeTheme.thickTitleTypeface()
+            setTextColor(ClaudeTheme.inkBody(false))
+            setPadding(0, dp(2), 0, dp(4))
+            setOnClickListener {
+                drawerOpen = !drawerOpen
+                drawerBody.visibility = if (drawerOpen) View.VISIBLE else View.GONE
+                text = if (drawerOpen) "CARD 3 · 外部协同与应急操作（收起）▴" else "CARD 3 · 外部协同与应急（Gemini 远程审 / 回执码 / 诚实止损）▾"
+            }
+        }
+        card3.addView(drawerToggleBtn)
+        drawerBody.addView(
+            ClaudeTheme.makeMutedText(
+                this,
+                false,
+                "需要 Gemini 看书桌照片远程批改时点「拍图远程审」；收到含 [YUMAO_PASS|CODE=...] 回复后复制并点右侧「核销回执码」即可免 Stage 2 过关。",
+                11.5f,
+            ),
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(6)
+                bottomMargin = dp(8)
+            },
+        )
+
         val geminiRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         geminiRow.addView(
             ClaudeTheme.makeStoneButton(this, false, "@BrainOS 拍图远程审").apply {
@@ -1036,24 +1124,22 @@ class VerificationSubmitActivity : Activity() {
             },
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
         )
-        card.addView(geminiRow)
+        drawerBody.addView(geminiRow)
 
-        val needHonest = YumaoPrefs.consecutiveVerifyFailCount(this) >= 2 ||
-            (YumaoPrefs.pendingVerifyRequired(this) && YumaoPrefs.sanctuaryMode(this) == SanctuaryEnforcementMode.STRICT_PORTAL)
         honestStopBtn = ClaudeTheme.makeGhostChip(this, false, "诚实止损归档（0奖励 · 记红账并重开 10m）") {
             performHonestStopAndRestart()
         }.apply {
             visibility = if (needHonest) View.VISIBLE else View.GONE
         }
-        card.addView(
+        drawerBody.addView(
             honestStopBtn,
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 gravity = Gravity.CENTER_HORIZONTAL
                 topMargin = dp(8)
             },
         )
-
-        root.addView(card)
+        card3.addView(drawerBody)
+        root.addView(card3)
         scroll.addView(root)
         setContentView(scroll)
     }
@@ -1082,8 +1168,8 @@ class VerificationSubmitActivity : Activity() {
                 }.start()
             }
         }
-        styleLatch(latch1Tv, timeOk, "9m 时间墙")
-        styleLatch(latch2Tv, picOk, if (picOk) "清晰图戳" else "20m 纹理图")
+        styleLatch(latch1Tv, timeOk, "9m 间隔")
+        styleLatch(latch2Tv, picOk, if (picOk) "清晰图戳" else "近20分钟图")
         val visReady = YumaoPrefs.apiVisionBaseUrl(this).isNotBlank() && YumaoPrefs.apiVisionModel(this).isNotBlank()
         styleLatch(
             latch3Tv,
@@ -1091,8 +1177,8 @@ class VerificationSubmitActivity : Activity() {
             when {
                 geminiVerifiedReceipt?.valid == true -> "Gem严审已过"
                 visReady -> "真视觉通道"
-                YumaoPrefs.apiKey(this).isNotBlank() -> "DS文本审"
-                else -> "离线硬核"
+                YumaoPrefs.apiKey(this).isNotBlank() -> "PC·文本审"
+                else -> "本机兜底"
             },
         )
     }

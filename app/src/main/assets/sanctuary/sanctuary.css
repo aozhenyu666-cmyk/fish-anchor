@@ -1289,3 +1289,82 @@ body.curfew-dark {
   background: #DCFCE7;
   color: var(--emerald);
 }
+
+.v263-state-strip {
+  margin-top: 6px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: var(--card-soft);
+  border: 1px solid rgba(28, 25, 23, 0.08);
+  font-size: 11.5px;
+  color: var(--muted);
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.v263-combo-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.v263-combo-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: #EEF4FF;
+  color: var(--cobalt);
+  border: 1px solid rgba(37, 78, 219, 0.22);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 11.5px;
+  font-weight: 800;
+}
+
+.v263-beat-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin: 6px 0;
+}
+
+.v263-beat-pill {
+  text-align: center;
+  padding: 5px 4px;
+  border-radius: 9px;
+  font-size: 11px;
+  font-weight: 700;
+  background: var(--card-soft);
+  color: var(--muted);
+  border: 1px solid var(--line);
+}
+
+.v263-beat-pill.active {
+  background: #ECF8F4;
+  color: var(--emerald);
+  border-color: rgba(22, 101, 52, 0.28);
+}
+
+.v263-reading-box {
+  background: #F6F3EC;
+  border-left: 3px solid var(--emerald);
+  border-radius: 0 12px 12px 0;
+  padding: 10px 12px;
+  font-size: 13.5px;
+  line-height: 1.65;
+  color: var(--ink);
+}
+
+.v263-rule-fold {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.v263-rule-fold > summary {
+  cursor: pointer;
+  font-weight: 700;
+  padding: 4px 2px;
+}

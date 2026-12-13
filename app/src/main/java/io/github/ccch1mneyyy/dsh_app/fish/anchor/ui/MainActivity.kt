@@ -814,7 +814,29 @@ class MainActivity : Activity() {
             bjCal.get(java.util.Calendar.MINUTE),
             curfewPolicy,
         )
+        val psSnapV263 = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PersonalStateSnapshot(
+            activeTrack = primaryActiveTrack?.title?.ifBlank { "考编 / 求职" } ?: "考编 / 求职",
+            stageGoal = primaryActiveTrack?.currentReadyMilestone()?.title?.ifBlank { weekVm.focusOneThing }?.ifBlank { "稳步推进主线" } ?: "稳步推进主线",
+            currentTask = curOpenSlices.firstOrNull()?.title?.ifBlank { anchor12 } ?: anchor12,
+            breakpoint10s = primaryActiveTrack?.lastBreakpoint10s?.ifBlank { "先翻开手头第 1 页做第 1 题" } ?: "先翻开手头第 1 页做第 1 题",
+            energyScore = dayJournal.energyScore,
+            currentMode = if (focusRemSec > 0) "专注推进" else "待命起步",
+            recentWeakness = weakestSkill?.let { "${it.skill.code} ${it.skill.shortLabel}" } ?: "S1 基准率与反事实",
+            nextRecall = if (fsrsSummary.second > 0) "今日 ${fsrsSummary.second} 条 FSRS 到期复测" else "暂无到期复测",
+        )
+        val psRecV263 = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PersonalStateSchedulerEngine.computeRecommendation(
+            state = psSnapV263,
+            openSlicesCount = curOpenSlices.size,
+            pendingVerify = YumaoPrefs.pendingVerifyRequired(this),
+            dueFsrsCount = fsrsSummary.second,
+            curfewStage = curfewStage,
+            weakestSkill = weakestSkill?.skill ?: io.github.ccch1mneyyy.dsh_app.fish.anchor.core.CognitiveSkillCode.S4_FIRST_PRINCIPLES,
+        )
         val state = linkedMapOf<String, Any?>(
+            "personalStateV263" to linkedMapOf(
+                "state8" to psSnapV263.toMap(),
+                "recommendation" to psRecV263.toMap(),
+            ),
             "nightCurfew" to linkedMapOf(
                 "enabled" to curfewPolicy.enabled,
                 "stage" to curfewStage.code,

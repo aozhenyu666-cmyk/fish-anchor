@@ -709,7 +709,20 @@ class FocusSanctuaryActivity : Activity() {
                     )
                     val skillStats = YumaoPrefs.skillMasteryStatsMap(app)
                     val activeSkill = ThinkingGymEngine.resolveSkillForDrill(activeDrill)
+                    val activeMove = ThinkingGymEngine.resolveMoveForDrill(activeDrill)
                     val skillList = ThinkingGymEngine.buildSkillMasteryList(skillStats)
+                    val weakestSkill = skillList.minByOrNull { it.independentPasses * 10 + it.totalAttempts }?.skill ?: activeSkill
+                    val psSnapshot = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PersonalStateSnapshot(
+                        activeTrack = activeTrack?.title?.ifBlank { "考编 / 求职" } ?: "考编 / 求职",
+                        stageGoal = activeTrack?.currentReadyMilestone()?.title?.ifBlank { weekRec?.focusOneThing.orEmpty() }?.ifBlank { "稳步推进主线" } ?: "稳步推进主线",
+                        currentTask = openSlices.firstOrNull()?.title?.ifBlank { anchor12 } ?: anchor12,
+                        breakpoint10s = (bpSnap?.toDisplayLine() ?: activeTrack?.lastBreakpoint10s.orEmpty().ifBlank { "先翻开手头第 1 页" }),
+                        energyScore = dayJournal?.energyScore ?: 3,
+                        currentMode = if (microEnd > now) "专注推进" else if (card.kind == SanctuaryCardKind.COGNITIVE_WARMUP) "思维训练" else "待命起步",
+                        recentWeakness = "${weakestSkill.code} ${weakestSkill.shortLabel}",
+                        nextRecall = dueRecall?.topic?.ifBlank { "待定变式复测" } ?: if (fsrsSum.second > 0) "今日 ${fsrsSum.second} 条 FSRS 到期" else "暂无到期复测",
+                    )
+                    payload["personalState8"] = psSnapshot.toMap()
                     val curfewPolicy = YumaoPrefs.nightCurfewPolicy(app).normalized()
                     val curfewStage = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewAndBudgetEngine.resolveStage(
                         hourOfDay = hourOfDay,
@@ -765,6 +778,9 @@ class FocusSanctuaryActivity : Activity() {
                         "activeSkillCode" to activeSkill.code,
                         "activeSkillLabel" to activeSkill.shortLabel,
                         "activeSkillRule" to activeSkill.coreRule,
+                        "activeMoveCode" to activeMove.code,
+                        "activeMoveLabel" to activeMove.shortLabel,
+                        "activeMovePrompt" to activeMove.focusPrompt,
                         "drill" to mapOf(
                             "id" to activeDrill.id,
                             "dimension" to activeDrill.dimension,

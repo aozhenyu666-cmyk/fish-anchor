@@ -607,11 +607,27 @@
         var d = tg.drill;
         var bp = tg.backpressure || {};
         var skillCode = tg.activeSkillCode || 'S1';
+        var moveCode = tg.activeMoveCode || 'M1';
+        var moveLabel = tg.activeMoveLabel || '精简';
+        var movePrompt = tg.activeMovePrompt || tg.activeSkillRule || '';
         var h = [];
         h.push(renderSkillPills(skillCode));
-        h.push('<div class="v23-gym-meta"><span>当前训练：' + escapeHtml(tg.activeSkillLabel || skillCode) + ' · ' + escapeHtml(tg.tierLabel || 'L0') + '</span><span>' + (tg.elapsedSec || 0) + 's</span></div>');
-        if (tg.activeSkillRule) {
-          h.push('<div style="font-size:11.5px;color:var(--muted);line-height:1.45;">核心元法：' + escapeHtml(tg.activeSkillRule) + '</div>');
+        h.push(
+          '<div class="v263-combo-bar">' +
+          '<span class="v263-combo-badge">' + escapeHtml(moveCode + ' ' + moveLabel + ' × ' + skillCode + ' ' + (tg.activeSkillLabel || skillCode)) + '</span>' +
+          '<span style="font-size:11.5px;font-weight:700;color:var(--muted);">' + escapeHtml(tg.tierLabel || 'L0') + ' · ' + (tg.elapsedSec || 0) + 's</span>' +
+          '</div>'
+        );
+        var beatStep = tg.awaitingFreshVariant ? 2 : (warmupChosenIdx >= 0 ? 2 : 1);
+        h.push(
+          '<div class="v263-beat-row">' +
+          '<div class="v263-beat-pill ' + (beatStep >= 1 ? 'active' : '') + '">① 锚定前提</div>' +
+          '<div class="v263-beat-pill ' + (beatStep >= 2 ? 'active' : '') + '">② 反事实推演</div>' +
+          '<div class="v263-beat-pill ' + (lastThinkingVerdict ? 'active' : '') + '">③ 锁 IF-THEN</div>' +
+          '</div>'
+        );
+        if (movePrompt) {
+          h.push('<div style="font-size:12px;color:var(--muted);line-height:1.5;margin-bottom:4px;">本步聚焦：' + escapeHtml(movePrompt) + '</div>');
         }
         if (bp.stageLevel >= 1 && bp.statusBanner) {
           h.push('<div class="v23-bp-alert">' + escapeHtml(bp.statusBanner) + '</div>');
@@ -619,16 +635,16 @@
         if (tg.awaitingFreshVariant) {
           h.push('<div class="v23-bp-alert" style="background:#EEF2FF;border-color:#C7D2FE;color:#3730A3;">脚手架已通（+0m），请独立完成这道同 Skill 新题</div>');
         }
-        h.push('<div class="v23-gym-material"><strong>材料：</strong>' + escapeHtml(d.shortMaterial || '') + '<br/><strong>第 1 拍 · 判定关键抓手：</strong>' + escapeHtml(d.step1FactPrompt || '') + '</div>');
+        h.push('<div class="v263-reading-box"><strong>材料：</strong>' + escapeHtml(d.shortMaterial || '') + '<br/><strong>第 1 步 · 判断抓手：</strong>' + escapeHtml(d.step1FactPrompt || '') + '</div>');
         (d.step2Choices || []).forEach(function (ch, idx) {
           var cls = 'quiz-choice' + (idx === warmupChosenIdx ? ' correct' : '');
           h.push('<button type="button" class="' + cls + '" onclick="onPickWarmupChoice(' + idx + ')">' + String.fromCharCode(65 + idx) + '. ' + escapeHtml(ch) + '</button>');
         });
-        h.push('<div style="font-size:12px;font-weight:700;color:var(--ink);margin-top:4px;">第 2 拍 · 推演变化与沉淀规律：' + escapeHtml(d.step3WhatIfPrompt || '') + '</div>');
+        h.push('<div style="font-size:12.5px;font-weight:700;color:var(--ink);margin-top:6px;">第 2 步 · ' + escapeHtml(d.step3WhatIfPrompt || '') + '</div>');
         if (bp.collapseTypingToBinaryVoice && !forceShowThinkingTyping) {
           h.push(
             '<div class="v23-voice-row">' +
-            '<button type="button" class="mini-pill-btn primary" style="flex:1;padding:10px;" onclick="onStartVoiceFor(\'warmupWhatIfIn\')">语音口述 1 句因果（免打字）</button>' +
+            '<button type="button" class="mini-pill-btn primary" style="flex:1;padding:10px;" onclick="onStartVoiceFor(\'warmupWhatIfIn\')">🎤 语音口述 1 句因果（免打字）</button>' +
             '<button type="button" class="mini-pill-btn" onclick="onRevealThinkingTyping()">手写</button>' +
             '</div>' +
             '<input id="warmupWhatIfIn" class="thought-input hidden" type="text" maxlength="160" onpaste="window.onThinkingPasteAttempt(event); return false;" />'
@@ -636,16 +652,17 @@
         } else {
           h.push(
             '<div class="v23-voice-row">' +
-            '<input id="warmupWhatIfIn" class="thought-input" style="flex:1;" type="text" maxlength="160" onpaste="window.onThinkingPasteAttempt(event); return false;" placeholder="写或口述变化后果(禁粘贴，>=6字)" />' +
-            '<button type="button" class="mini-pill-btn" onclick="onStartVoiceFor(\'warmupWhatIfIn\')">语音</button>' +
+            '<input id="warmupWhatIfIn" class="thought-input" style="flex:1;" type="text" maxlength="160" onpaste="window.onThinkingPasteAttempt(event); return false;" placeholder="写或口述变量变化后果（禁粘贴，≥6字）" />' +
+            '<button type="button" class="mini-pill-btn" onclick="onStartVoiceFor(\'warmupWhatIfIn\')">🎤 语音</button>' +
             '</div>'
           );
         }
         h.push(
-          '<div class="v23-voice-row">' +
-          '<input id="warmupIfThenIn" class="thought-input" style="flex:1;" type="text" maxlength="140" onpaste="window.onThinkingPasteAttempt(event); return false;" placeholder="IF-THEN 铁律（留空采用：' + escapeHtml((d.defaultIfThenRule || '').slice(0, 28)) + '）" />' +
+          '<details class="v263-rule-fold"><summary>自定义 IF-THEN 铁律（可选，留空自动沉淀默认规律）</summary>' +
+          '<div class="v23-voice-row" style="margin-top:6px;">' +
+          '<input id="warmupIfThenIn" class="thought-input" style="flex:1;" type="text" maxlength="140" onpaste="window.onThinkingPasteAttempt(event); return false;" placeholder="留空采用：' + escapeHtml((d.defaultIfThenRule || '').slice(0, 28)) + '" />' +
           '<button type="button" class="mini-pill-btn" onclick="onStartVoiceFor(\'warmupIfThenIn\')">语音</button>' +
-          '</div>'
+          '</div></details>'
         );
         if (bp.showGeminiLiveRescueBtn) {
           h.push('<button type="button" class="mini-pill-btn" style="background:#FEE2E2;border-color:#FCA5A5;color:#991B1B;padding:9px 12px;" onclick="onTapLivePill()">90s 卡死救场 · 拉 Gemini Live 带练本题</button>');
@@ -753,6 +770,11 @@
     var bpLineEl = document.getElementById('pinnedBreakpointLine');
     if (bpLineEl && !typingInInput) {
       bpLineEl.textContent = '停点：' + (bpSnap.line || '先翻开手头第 1 页做 1 题');
+    }
+    var ps8 = state.personalState8 || {};
+    var psStrip = document.getElementById('v263StateStrip');
+    if (psStrip && ps8.activeTrack) {
+      psStrip.textContent = (ps8.activeTrack || '主线') + ' · 精力 ' + (ps8.energyScore || 3) + '/5 · 薄弱 ' + (ps8.recentWeakness || '待评估') + ' · ' + (ps8.nextRecall || '待安排');
     }
 
     var flexToggleBtn = document.getElementById('flexDrawerToggleBtn');
