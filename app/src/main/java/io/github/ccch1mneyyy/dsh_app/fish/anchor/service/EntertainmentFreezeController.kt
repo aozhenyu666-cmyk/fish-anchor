@@ -382,19 +382,26 @@ object EntertainmentFreezeController {
     @Volatile private var healedConstitutionalThisSession = false
 
     /**
-     * Startup self-heal via Shizuku: ensures Camera, Doubao/OEM IMEs, and 2FA authenticators
+     * Startup self-heal via Shizuku: ensures Camera, QR Scanners, Doubao/OEM IMEs, and 2FA authenticators
      * are never left accidentally suspended from earlier versions or manual ADB tests.
      */
     fun healConstitutionalAndImeUnsuspendAsync(context: Context) {
         if (healedConstitutionalThisSession) return
         healedConstitutionalThisSession = true
         val app = context.applicationContext ?: context
-        if (!YumaoPrefs.shizukuFreezeEnabled(app)) return
         exec.execute {
             val (ready, _) = isShizukuReady()
             if (!ready) return@execute
-            val targets = ProtectedAppPolicy.MEDIA_AND_VERIFY_PACKAGES.toList()
-            ShizukuProbeClient.runShellCommand(app, ProtectedAppPolicy.buildUnsuspendShellCmd(targets))
+            val targets = (
+                ProtectedAppPolicy.MEDIA_AND_VERIFY_PACKAGES +
+                    ProtectedAppPolicy.SYSTEM_UTILITY_PACKAGES +
+                    ProtectedAppPolicy.LIFE_AND_NET_PACKAGES
+                ).distinct()
+            val staticCmd = ProtectedAppPolicy.buildUnsuspendShellCmd(targets)
+            val dynamicScanCmd = "pm list packages 2>/dev/null | sed 's/^package://' | " +
+                "grep -iE '(camera|scan|auth|otp|2fa|qr|vision|lens|github|doubao|\\.ime|input|bitwarden|onepassword|keepass)' | " +
+                "while read p; do [ -n \"\$p\" ] && pm unsuspend --user 0 \"\$p\" >/dev/null 2>&1 || true; done"
+            ShizukuProbeClient.runShellCommand(app, "$staticCmd; $dynamicScanCmd")
         }
     }
 }

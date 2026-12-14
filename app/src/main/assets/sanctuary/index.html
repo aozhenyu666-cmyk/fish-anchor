@@ -37,9 +37,9 @@
     <!-- 2.5 Paged Modal Switcher (Eliminates Vertical Stacking Overload) -->
     <nav id="sanctuaryPagerBar" class="sanctuary-pager-bar" aria-label="圣殿页面切换">
       <button type="button" class="sanctuary-arrow-btn" aria-label="上一页" onclick="onStepSanctuaryPage(-1)">◀</button>
-      <button type="button" class="sanctuary-page-tab active" data-page="0" onclick="onSwitchSanctuaryPage(0)">⏱ 起手</button>
-      <button type="button" class="sanctuary-page-tab" data-page="1" onclick="onSwitchSanctuaryPage(1)">🎯 互动卡</button>
-      <button type="button" class="sanctuary-page-tab" data-page="2" onclick="onSwitchSanctuaryPage(2)">🧭 白名单</button>
+      <button type="button" class="sanctuary-page-tab active" data-page="0" onclick="onSwitchSanctuaryPage(0)">起手</button>
+      <button type="button" class="sanctuary-page-tab" data-page="1" onclick="onSwitchSanctuaryPage(1)">互动卡</button>
+      <button type="button" class="sanctuary-page-tab" data-page="2" onclick="onSwitchSanctuaryPage(2)">白名单</button>
       <button type="button" class="sanctuary-arrow-btn" aria-label="下一页" onclick="onStepSanctuaryPage(1)">▶</button>
     </nav>
 
@@ -97,17 +97,17 @@
         </div>
 
         <div class="preset-row">
-          <button class="preset-chip" data-min="10" type="button" onclick="selectWheelMinutes(10)">10m</button>
-          <button class="preset-chip" data-min="15" type="button" onclick="selectWheelMinutes(15)">15m</button>
-          <button class="preset-chip" data-min="20" type="button" onclick="selectWheelMinutes(20)">20m</button>
-          <button class="preset-chip" data-min="25" type="button" onclick="selectWheelMinutes(25)">25m</button>
+          <button class="preset-chip" data-min="10" type="button" onclick="selectWheelMinutes(10, true)">10m</button>
+          <button class="preset-chip" data-min="15" type="button" onclick="selectWheelMinutes(15, true)">15m</button>
+          <button class="preset-chip" data-min="20" type="button" onclick="selectWheelMinutes(20, true)">20m</button>
+          <button class="preset-chip" data-min="25" type="button" onclick="selectWheelMinutes(25, true)">25m</button>
         </div>
 
         <div class="v24-secondary-actions">
           <button type="button" class="sec-action-btn" onclick="onPickDrawerCard('cognitive_warmup')">思维 Skill 训练</button>
           <button id="flexDrawerToggleBtn" type="button" class="sec-action-btn" onclick="onToggleFlexPanel()">缩半 / 换正事 (2/2)</button>
         </div>
-        <button type="button" class="secondary-cta" style="margin-top:8px;" onclick="onOpenQuizSprintVerify(6)">⚡ 极简快通 · 直接连刷 6 题秒过硬验收（可多刷）</button>
+        <button type="button" class="secondary-cta" style="margin-top:8px;" onclick="onOpenQuizSprintVerify(6)">极简快通 · 直接连刷 6 题秒过硬验收（可多刷）</button>
 
         <div id="flexDrawerPanel" class="v24-flex-panel hidden">
           <button id="flexDownscaleBtn" type="button" class="mini-pill-btn primary" onclick="onApplyFlexDownscale()">缩半破冰 (减时长不降真)</button>

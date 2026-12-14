@@ -1463,6 +1463,7 @@ class VerificationSubmitActivity : Activity() {
                 Toast.LENGTH_LONG,
             ).show()
         }
+        AnchorA11yService.armOwnTransitionGrace(4_000L)
         WindowOverlayGuard.dismissCapsule()
         val outUri = ScreenshotHandoffHelper.createCameraCaptureUri(this)
         pendingCameraUri = outUri
@@ -1573,7 +1574,9 @@ class VerificationSubmitActivity : Activity() {
     override fun onPause() {
         mainHandler.removeCallbacks(stage2AndBackpressureTicker)
         AnchorA11yService.ownUiResumed = false
-        WindowOverlayGuard.showOrUpdateCapsule(this)
+        if (pendingCameraUri == null) {
+            WindowOverlayGuard.showOrUpdateCapsule(this)
+        }
         super.onPause()
     }
 
@@ -1694,6 +1697,7 @@ class VerificationSubmitActivity : Activity() {
         }
         if (requestCode == REQ_CAPTURE_CAMERA) {
             val uri = pendingCameraUri ?: data?.data
+            pendingCameraUri = null
             @Suppress("DEPRECATION")
             val thumb = data?.extras?.get("data") as? Bitmap
             picInfoTv.text = "正在后台校验直拍照片清晰度与 SHA-256…"
@@ -1725,7 +1729,7 @@ class VerificationSubmitActivity : Activity() {
                     val vq = ScreenshotHandoffHelper.evaluateBitmapVisualQuality(thumb)
                     mainHandler.post {
                         if (!isDestroyed && !isFinishing) {
-                            applyPickedImageBitmap(pendingCameraUri, (bytes.size / 1024).coerceAtLeast(1), sha, System.currentTimeMillis(), thumb, "页内直拍", aHash, vq)
+                            applyPickedImageBitmap(uri, (bytes.size / 1024).coerceAtLeast(1), sha, System.currentTimeMillis(), thumb, "页内直拍", aHash, vq)
                         }
                     }
                     handled = true

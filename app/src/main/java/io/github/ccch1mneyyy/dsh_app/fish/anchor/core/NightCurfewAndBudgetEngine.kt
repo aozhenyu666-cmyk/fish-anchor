@@ -218,6 +218,7 @@ object NightCurfewAndBudgetEngine {
         if (clean in SURVIVAL_CAMERA_PACKAGES) return true
         if (clean in SURVIVAL_SETTINGS_PACKAGES) return true
         if (clean in SURVIVAL_CAMERA_AND_PAY) return true
+        if (ProtectedAppPolicy.isCameraQrOrPermissionPackage(clean)) return true
         val low = clean.lowercase()
         if (low.contains("doubao") ||
             (low.contains("bytedance") && (low.contains("ime") || low.contains("input"))) ||

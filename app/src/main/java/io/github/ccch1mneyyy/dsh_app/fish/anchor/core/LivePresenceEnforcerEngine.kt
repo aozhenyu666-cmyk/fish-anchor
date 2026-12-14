@@ -126,9 +126,10 @@ object LivePresenceEnforcerEngine {
             clean == ctx.ownPackage ||
             clean == ProtectedAppPolicy.SHIZUKU_PACKAGE ||
             clean in ProtectedAppPolicy.PHONE_AND_SMS_PACKAGES ||
-            clean in SYSTEM_CRITICAL_EXEMPT_PREFIXES
+            clean in SYSTEM_CRITICAL_EXEMPT_PREFIXES ||
+            ProtectedAppPolicy.isCameraQrOrPermissionPackage(clean)
         ) {
-            return LiveGateDecision(false, "系统通话/权限/设置安全通道豁免", ctx.offlineSec, cooldownRem, ctx.strikesIn10m)
+            return LiveGateDecision(false, "系统通话/相机/扫码/权限安全通道豁免", ctx.offlineSec, cooldownRem, ctx.strikesIn10m)
         }
 
         val inGeminiApp = clean in ProtectedAppPolicy.GEMINI_PACKAGES

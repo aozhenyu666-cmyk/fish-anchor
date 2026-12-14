@@ -148,7 +148,13 @@ object WindowOverlayGuard {
     fun showOrUpdateCapsule(context: Context) {
         val app = context.applicationContext ?: context
         main.post {
-            if (!YumaoPrefs.floatingCapsuleEnabled(app) || AnchorA11yService.ownUiResumed) {
+            val frontPkg = AnchorA11yService.latestFrontPackage
+            val inOwnTransitionGrace = System.currentTimeMillis() < AnchorA11yService.ownAppTransitionGraceUntilMs
+            if (!YumaoPrefs.floatingCapsuleEnabled(app) ||
+                AnchorA11yService.ownUiResumed ||
+                inOwnTransitionGrace ||
+                ProtectedAppPolicy.isCameraQrOrPermissionPackage(frontPkg)
+            ) {
                 dismissCapsuleInternal()
                 return@post
             }

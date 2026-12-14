@@ -195,7 +195,9 @@ class AnchorA11yService : AccessibilityService() {
                     tickV13TaintChatAndEscalation(app, now)
                 }
             }
-            if (YumaoPrefs.floatingCapsuleEnabled(app)) {
+            if (YumaoPrefs.floatingCapsuleEnabled(app) &&
+                !ProtectedAppPolicy.isCameraQrOrPermissionPackage(latestFrontPackage)
+            ) {
                 runOnMain { WindowOverlayGuard.showOrUpdateCapsule(app) }
             }
             (workerHandler ?: main).postDelayed(this, 2_000L)
@@ -221,7 +223,9 @@ class AnchorA11yService : AccessibilityService() {
         }
         AnchorLiveSignalSensor.ensureWatchers(app)
         AnchorGuardianService.startIfEnabled(app)
-        if (YumaoPrefs.floatingCapsuleEnabled(app)) {
+        if (YumaoPrefs.floatingCapsuleEnabled(app) &&
+            !ProtectedAppPolicy.isCameraQrOrPermissionPackage(latestFrontPackage)
+        ) {
             WindowOverlayGuard.showOrUpdateCapsule(app)
         }
         workerHandler?.removeCallbacks(arbiterWatchdog)
@@ -271,7 +275,9 @@ class AnchorA11yService : AccessibilityService() {
         val isTransientPkg = pkg.isEmpty() ||
             pkg == "com.android.systemui" ||
             pkg == "android" ||
-            pkg in detectedOrganPackages
+            pkg == "com.vivo.upslide" ||
+            pkg == "com.vivo.floatingwindow" ||
+            pkg == "com.vivo.smartmultiwindow"
         if (isHardwareTransientWindow) {
             return
         }
@@ -281,6 +287,13 @@ class AnchorA11yService : AccessibilityService() {
         ) {
             val prevFront = latestFrontPackage
             latestFrontPackage = pkg
+            if (ProtectedAppPolicy.isCameraQrOrPermissionPackage(pkg)) {
+                desktopEnteredWallMs = 0L
+                runOnMain {
+                    WindowOverlayGuard.dismissGuardLockOverlays()
+                    WindowOverlayGuard.dismissCapsule()
+                }
+            }
 
             // Entering Gemini or its launcher/voice assistant -> auto-arm 25s connecting runway & optional brief auto-fill
             if (geminiEntry.enter(pkg, detectedGeminiHelperPackages, latestLiveOnline)) {
@@ -309,7 +322,9 @@ class AnchorA11yService : AccessibilityService() {
             scanGeminiOutputForDispatchOrder(app, force = false)
         }
 
-        if (YumaoPrefs.floatingCapsuleEnabled(app)) {
+        if (YumaoPrefs.floatingCapsuleEnabled(app) &&
+            !ProtectedAppPolicy.isCameraQrOrPermissionPackage(latestFrontPackage)
+        ) {
             WindowOverlayGuard.showOrUpdateCapsule(app)
         }
 
@@ -494,7 +509,7 @@ class AnchorA11yService : AccessibilityService() {
 
         val ignoredForHop = detectedHomes + ProtectedAppPolicy.GEMINI_PACKAGES + detectedImePackages +
             setOf(app.packageName, "com.android.systemui", "android")
-        val (hopped, hopCount) = if (fromWatchdog) {
+        val (hopped, hopCount) = if (fromWatchdog || ProtectedAppPolicy.isCameraQrOrPermissionPackage(front)) {
             false to 0
         } else {
             hoppingDetector.recordForeground(front, ignoredForHop, nowWall)

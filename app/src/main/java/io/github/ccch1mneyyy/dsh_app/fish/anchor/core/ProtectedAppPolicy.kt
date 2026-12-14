@@ -16,6 +16,56 @@ object ProtectedAppPolicy {
     private val VALID_PKG_RE = Regex("^[a-zA-Z0-9._]{3,120}$")
     private val IME_RE = Regex("(\\.ime($|_|\\.)|doubao|bytedance.*(ime|input|doubao)|larus.*(ime|nova)|inputmethod|\\.input($|_|\\.)|\\.input_|vivo\\.secime|keyboard|gboard|sogou|baidu\\.input|iflytek|wetype)")
     private val LAUNCHER_RE = Regex("(launcher|\\.home$|trebuchet)")
+    private val CAMERA_QR_AUTH_RE = Regex("(camera|scanner|qrcode|barcode|authenticator|authy|bitwarden|onepassword|twofas|ente\\.auth|freeotp|yubioath|keepass|github\\.android|vivo\\.vision|vivo\\.ai\\.vision|vivo\\.lens|smartlens|camscanner|passwordbook)")
+
+    val PERMISSION_AND_CAMERA_OVERLAY_YIELD_PACKAGES: Set<String> = setOf(
+        "com.vivo.camera",
+        "com.iqoo.camera",
+        "com.bbk.camera",
+        "com.vivo.camerapicker",
+        "com.vivo.camera.watermark",
+        "com.vivo.ai.vision",
+        "com.vivo.vision",
+        "com.vivo.scanner",
+        "com.iqoo.scanner",
+        "com.vivo.ai.lens",
+        "com.vivo.smartlens",
+        "com.vivo.scan",
+        "com.vivo.passwordbook",
+        "com.android.camera",
+        "com.android.camera2",
+        "com.huawei.camera",
+        "com.miui.camera",
+        "com.oppo.camera",
+        "com.android.permissioncontroller",
+        "com.google.android.permissioncontroller",
+        "com.vivo.permissionmanager",
+        "com.github.android",
+        "com.google.android.apps.authenticator2",
+        "com.azure.authenticator",
+        "com.authy.authy",
+        "com.beemdevelopment.aegis",
+        "org.fedorahosted.freeotp",
+        "com.onepassword.android",
+        "com.agilebits.onepassword",
+        "com.x8bit.bitwarden",
+        "com.twofasapp",
+        "io.ente.auth",
+        "com.duosecurity.duomobile",
+        "com.okta.android.auth",
+        "com.salesforce.authenticator",
+        "com.yubico.yubioath",
+        "com.yubico.authenticator",
+        "com.kunzisoft.keepass.free",
+        "com.intsig.camscanner",
+    )
+
+    fun isCameraQrOrPermissionPackage(pkg: String?): Boolean {
+        val clean = pkg?.trim().orEmpty()
+        if (clean.isEmpty()) return false
+        if (clean in PERMISSION_AND_CAMERA_OVERLAY_YIELD_PACKAGES) return true
+        return CAMERA_QR_AUTH_RE.containsMatchIn(clean.lowercase())
+    }
 
     val GEMINI_PACKAGES: Set<String> = setOf(
         GEMINI_PACKAGE,
@@ -77,9 +127,17 @@ object ProtectedAppPolicy {
     val MEDIA_AND_VERIFY_PACKAGES: Set<String> = setOf(
         "com.vivo.camera",
         "com.iqoo.camera",
+        "com.bbk.camera",
+        "com.vivo.camerapicker",
         "com.vivo.camera.watermark",
         "com.vivo.ai.vision",
         "com.vivo.vision",
+        "com.vivo.scanner",
+        "com.iqoo.scanner",
+        "com.vivo.ai.lens",
+        "com.vivo.smartlens",
+        "com.vivo.scan",
+        "com.vivo.passwordbook",
         "com.android.camera",
         "com.android.camera2",
         "com.huawei.camera",
@@ -108,11 +166,24 @@ object ProtectedAppPolicy {
         "com.sohu.inputmethod.sogou.vivo",
         "com.baidu.input_vivo",
         "com.vivo.inputmethod",
+        "com.github.android",
         "com.google.android.apps.authenticator2",
         "com.azure.authenticator",
         "com.authy.authy",
         "com.beemdevelopment.aegis",
         "org.fedorahosted.freeotp",
+        "com.onepassword.android",
+        "com.agilebits.onepassword",
+        "com.x8bit.bitwarden",
+        "com.twofasapp",
+        "io.ente.auth",
+        "com.duosecurity.duomobile",
+        "com.okta.android.auth",
+        "com.salesforce.authenticator",
+        "com.yubico.yubioath",
+        "com.yubico.authenticator",
+        "com.kunzisoft.keepass.free",
+        "com.intsig.camscanner",
     )
 
     val SYSTEM_BROWSER_PACKAGES: Set<String> = setOf(
@@ -280,7 +351,7 @@ object ProtectedAppPolicy {
         if (clean in DEFAULT_L1_STUDY_TOOLS) return true
         if (extraSafePkgs.any { it.trim() == clean }) return true
         val low = clean.lowercase()
-        if (IME_RE.containsMatchIn(low) || LAUNCHER_RE.containsMatchIn(low)) return true
+        if (IME_RE.containsMatchIn(low) || LAUNCHER_RE.containsMatchIn(low) || CAMERA_QR_AUTH_RE.containsMatchIn(low)) return true
         if (low.startsWith("com.android.providers.")) return true
         return false
     }

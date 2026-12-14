@@ -176,8 +176,9 @@ html, body {
 
 .focus-anchor {
   margin-top: 3px;
-  font-size: 16px;
-  font-weight: 800;
+  font-family: "Noto Serif CJK SC", "Source Han Serif SC", Georgia, serif;
+  font-size: 16.5px;
+  font-weight: 700;
   color: var(--ink);
   line-height: 1.3;
 }
@@ -242,8 +243,9 @@ html, body {
 
 .wheel-digits {
   margin-top: 6px;
+  font-family: "Noto Serif CJK SC", "Source Han Serif SC", Georgia, serif;
   font-size: 42px;
-  font-weight: 800;
+  font-weight: 700;
   letter-spacing: -0.02em;
   color: var(--ink);
   font-variant-numeric: tabular-nums;
@@ -279,9 +281,9 @@ html, body {
 }
 
 .preset-chip.active {
-  background: var(--ink);
+  background: #C96442;
   color: #FFFFFF;
-  border-color: var(--ink);
+  border-color: #C96442;
 }
 
 .spotlight-head {
@@ -312,9 +314,10 @@ html, body {
 
 .card-title {
   margin-top: 10px;
-  font-size: 17px;
-  font-weight: 800;
-  line-height: 1.35;
+  font-family: "Noto Serif CJK SC", "Source Han Serif SC", Georgia, serif;
+  font-size: 17.5px;
+  font-weight: 700;
+  line-height: 1.38;
 }
 
 .card-subtitle {
@@ -1045,8 +1048,9 @@ body.curfew-dark {
 
 .curfew-headline {
   margin: 0;
+  font-family: "Noto Serif CJK SC", "Source Han Serif SC", Georgia, serif;
   font-size: 22px;
-  font-weight: 800;
+  font-weight: 700;
   color: var(--ink);
 }
 

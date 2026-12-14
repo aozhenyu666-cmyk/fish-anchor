@@ -196,6 +196,7 @@ object AppTierGuardEngine {
         if (clean == ownPackage || clean in STRICT_CONSTITUTIONAL_PACKAGES) return true
         if (clean in dynamicImePackages || clean in dynamicSystemTransientPackages || clean in dynamicOrganPackages) return true
         if (clean in detectedHomePackages) return true
+        if (ProtectedAppPolicy.isCameraQrOrPermissionPackage(clean)) return true
         if (extraSafePackages.any { it.trim() == clean }) return true
         val low = clean.lowercase()
         if (IME_RE.containsMatchIn(low) || LAUNCHER_RE.containsMatchIn(low)) return true

@@ -87,6 +87,10 @@
 
   var displayMinutes = 10;
   var lastSnappedMin = 10;
+  var userPickedMinutes = 0;
+  var wheelDragStartX = 0;
+  var wheelDragStartY = 0;
+  var wheelDragMoved = false;
   var negotiatingStartMs = 0;
   var animRaf = 0;
   var draggingWheel = false;
@@ -158,8 +162,8 @@
     var angle = Math.atan2(clientY - cy, clientX - cx) + Math.PI / 2;
     if (angle < 0) angle += Math.PI * 2;
     var ratio = angle / (Math.PI * 2);
-    var mins = Math.round((5 + ratio * 25) / 5) * 5;
-    if (mins < 5) mins = 5;
+    var mins = Math.round((10 + ratio * 20) / 5) * 5;
+    if (mins < 10) mins = 10;
     if (mins > 30) mins = 30;
     return mins;
   }
@@ -955,7 +959,9 @@
     } else {
       if (modeTag) modeTag.textContent = state.mandatoryTakeover ? '点此立即开跑解锁' : '点此直接开转';
       if (digitsEl) digitsEl.innerHTML = state.selectedMinutes + '<span class="unit">m</span>';
-      if (subHintEl) subHintEl.textContent = '点圆心开跑 · 拨环调时';
+      if (subHintEl) subHintEl.textContent = '点圆心立即开跑 ' + state.selectedMinutes + ' 分钟';
+      var tkQuick = document.getElementById('takeoverQuickBtn');
+      if (tkQuick) tkQuick.textContent = '立即转动 ' + state.selectedMinutes + 'm 开跑';
     }
 
     var presets = document.querySelectorAll('.preset-chip');
@@ -963,6 +969,13 @@
       var p = presets[i];
       var m = parseInt(p.getAttribute('data-min') || '0', 10);
       p.classList.toggle('active', m === state.selectedMinutes);
+    }
+
+    var curKindForCta = (card && card.kind) || 'wheel_ignite';
+    var ctaSyncEl = document.getElementById('primaryActionBtn');
+    if (ctaSyncEl && state.microBlockRemainingSec <= 0 &&
+        (curKindForCta === 'wheel_ignite' || curKindForCta === 'low_resistance_reset')) {
+      ctaSyncEl.textContent = '转动开跑 ' + state.selectedMinutes + 'm';
     }
 
     renderToolDrawer(card.kind || '');
@@ -1226,9 +1239,11 @@
     }
   };
   window.onSetEnergyBand = function (code) {
+    userPickedMinutes = 0;
     if (bridge() && bridge().setEnergyBand) bridge().setEnergyBand(code);
   };
   window.onActivateL0Recovery = function () {
+    userPickedMinutes = 0;
     if (bridge() && bridge().activateL0Recovery) bridge().activateL0Recovery();
   };
   window.onToggleBreakpointEdit = function () {
@@ -1247,6 +1262,7 @@
     if (row) row.classList.add('hidden');
   };
   window.onApplyFlexDownscale = function () {
+    userPickedMinutes = 0;
     if (bridge() && bridge().applyFlexDownscale) bridge().applyFlexDownscale();
   };
   window.onApplyFlexLateralPivot = function () {
@@ -1331,14 +1347,20 @@
     }
   };
 
-  window.selectWheelMinutes = function (mins) {
+  window.selectWheelMinutes = function (mins, fromUser, silentToast) {
     var next = Math.max(5, Math.min(30, parseInt(mins, 10) || 10));
     if (next !== lastSnappedMin) {
       lastSnappedMin = next;
       if (bridge() && bridge().hapticTick) bridge().hapticTick();
     }
+    if (fromUser !== false) {
+      userPickedMinutes = next;
+    }
     state.selectedMinutes = next;
     renderDom();
+    if (fromUser !== false && !silentToast && state.microBlockRemainingSec <= 0) {
+      showToast('已选定 ' + next + ' 分钟 · 点圆心开跑');
+    }
   };
 
   window.onNegotiateIcebreaker = function () {
@@ -1365,6 +1387,7 @@
     if (inp) inp.value = '';
     if (!res || typeof res !== 'object') return;
     var nextMin = Math.max(10, Math.min(25, parseInt(res.minutes || '10', 10)));
+    userPickedMinutes = 0;
     state.focusAnchor12 = res.anchor12 || state.focusAnchor12;
     state.selectedMinutes = nextMin;
     state.card = {
@@ -1709,7 +1732,11 @@
     Object.keys(next).forEach(function (k) {
       state[k] = next[k];
     });
-    if (next.card && next.card.suggestedMinutes && state.microBlockRemainingSec <= 0) {
+    if (state.microBlockRemainingSec > 0) {
+      userPickedMinutes = 0;
+    } else if (userPickedMinutes > 0) {
+      state.selectedMinutes = userPickedMinutes;
+    } else if (next.card && next.card.suggestedMinutes) {
       state.selectedMinutes = next.card.suggestedMinutes;
     }
     renderDom();
@@ -1722,16 +1749,34 @@
     var canvas = document.getElementById('wheelCanvas');
     if (!canvas) return;
     canvas.addEventListener('pointerdown', function (e) {
+      if (state.microBlockRemainingSec > 0) return;
+      var rect = canvas.getBoundingClientRect();
+      var cx = rect.left + rect.width / 2;
+      var cy = rect.top + rect.height / 2;
+      var dist = Math.hypot(e.clientX - cx, e.clientY - cy);
+      if (dist < rect.width * 0.27 || dist > rect.width * 0.52) return;
       draggingWheel = true;
-      window.selectWheelMinutes(minutesFromPointer(e.clientX, e.clientY));
+      wheelDragStartX = e.clientX;
+      wheelDragStartY = e.clientY;
+      wheelDragMoved = false;
     });
     window.addEventListener('pointermove', function (e) {
       if (!draggingWheel) return;
-      window.selectWheelMinutes(minutesFromPointer(e.clientX, e.clientY));
+      if (!wheelDragMoved && Math.hypot(e.clientX - wheelDragStartX, e.clientY - wheelDragStartY) < 14) {
+        return;
+      }
+      wheelDragMoved = true;
+      window.selectWheelMinutes(minutesFromPointer(e.clientX, e.clientY), true, true);
     });
-    window.addEventListener('pointerup', function () {
+    function finishWheelDrag() {
+      if (draggingWheel && wheelDragMoved && state.microBlockRemainingSec <= 0) {
+        showToast('已拨到 ' + state.selectedMinutes + ' 分钟 · 点圆心立刻开跑');
+      }
       draggingWheel = false;
-    });
+      wheelDragMoved = false;
+    }
+    window.addEventListener('pointerup', finishWheelDrag);
+    window.addEventListener('pointercancel', finishWheelDrag);
   }
 
   window.__sanctuarySmoke = function () {

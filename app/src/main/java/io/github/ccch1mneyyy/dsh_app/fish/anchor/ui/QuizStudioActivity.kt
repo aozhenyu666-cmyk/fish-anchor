@@ -94,7 +94,9 @@ class QuizStudioActivity : Activity() {
 
     override fun onPause() {
         AnchorA11yService.ownUiResumed = false
-        WindowOverlayGuard.showOrUpdateCapsule(this)
+        if (pendingMistakeCameraUri == null) {
+            WindowOverlayGuard.showOrUpdateCapsule(this)
+        }
         super.onPause()
     }
 
@@ -113,13 +115,17 @@ class QuizStudioActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (resultCode != RESULT_OK) return
+        if (resultCode != RESULT_OK) {
+            if (requestCode == REQ_CAPTURE_MISTAKE_PHOTO) pendingMistakeCameraUri = null
+            return
+        }
         if (requestCode == REQ_PICK_DOC) {
             val uri = data?.data ?: return
             loadUriTextIntoComposerAsync(uri)
         } else if (requestCode == REQ_CAPTURE_MISTAKE_PHOTO) {
-            val uri = pendingMistakeCameraUri ?: data?.data ?: return
-            scanMistakePhotoIntoFsrs(uri)
+            val uri = pendingMistakeCameraUri ?: data?.data
+            pendingMistakeCameraUri = null
+            if (uri != null) scanMistakePhotoIntoFsrs(uri)
         } else if (requestCode == REQ_PICK_MISTAKE_PHOTO) {
             val uri = data?.data ?: return
             scanMistakePhotoIntoFsrs(uri)
@@ -484,6 +490,7 @@ class QuizStudioActivity : Activity() {
                 if (hw.cameraBusy || hw.effectiveCamera) {
                     Toast.makeText(this@QuizStudioActivity, "检测到 Live 正在用摄像头，建议先关 Live 画面或点右侧选相册图", Toast.LENGTH_LONG).show()
                 }
+                AnchorA11yService.armOwnTransitionGrace(4_000L)
                 WindowOverlayGuard.dismissCapsule()
                 val outUri = ScreenshotHandoffHelper.createCameraCaptureUri(this@QuizStudioActivity)
                 pendingMistakeCameraUri = outUri
