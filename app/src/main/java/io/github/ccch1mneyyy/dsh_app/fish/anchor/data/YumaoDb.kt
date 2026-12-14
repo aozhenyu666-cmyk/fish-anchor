@@ -1177,6 +1177,31 @@ class YumaoDb private constructor(context: Context) : SQLiteOpenHelper(context, 
         return (if (unseen.isNotEmpty()) unseen else pool).random()
     }
 
+    fun findQuizQuestionById(id: String): OfflineSeedBank.SeedQuestion? {
+        val clean = id.trim()
+        if (clean.isEmpty()) return null
+        readableDatabase.rawQuery(
+            "SELECT id, topic, stem, options_json, answer, analysis FROM quiz_questions WHERE id = ? LIMIT 1",
+            arrayOf(clean),
+        ).use { c ->
+            if (c.moveToFirst()) {
+                val opts = (runCatching { AnchorJson.parse(c.getString(3)) as? List<*> }.getOrNull() ?: emptyList<Any?>())
+                    .mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.isNotEmpty() } }
+                if (opts.size >= 2) {
+                    return OfflineSeedBank.SeedQuestion(
+                        id = c.getString(0),
+                        topic = c.getString(1),
+                        stem = c.getString(2),
+                        options = opts,
+                        answer = c.getString(4),
+                        analysis = c.getString(5),
+                    )
+                }
+            }
+        }
+        return OfflineSeedBank.QUESTIONS.firstOrNull { it.id == clean }
+    }
+
     fun countQuizTopicsSummary(): Map<String, Int> {
         val out = LinkedHashMap<String, Int>()
         readableDatabase.rawQuery("SELECT topic, COUNT(*) FROM quiz_questions GROUP BY topic ORDER BY COUNT(*) DESC", null).use { c ->

@@ -512,6 +512,7 @@
         });
         parts.push('</div>');
       }
+      parts.push('<button type="button" class="mini-pill-btn primary" style="padding:9px 12px;margin-top:6px;width:100%;" onclick="onOpenStepPlanBuilder()">改用一页一步互动建计划（4 步成型）</button>');
       box.innerHTML = parts.join('');
       return;
     }
@@ -523,7 +524,8 @@
         '<input id="sanHzWeekOne" class="thought-input" value="' + escapeHtml(he.weekOneThing || '') + '" placeholder="本周唯一头等大事 (One Thing)" maxlength="50" />' +
         '<input id="sanHzDayNote" class="thought-input" value="' + escapeHtml(he.todayPlanNote || '') + '" placeholder="今日单句微排期（如：做完资料 P14 前 5 题）" maxlength="50" />' +
         '<input id="sanHzBp" class="thought-input" value="' + escapeHtml(he.breakpoint10s || '') + '" placeholder="精确到页码的 10 秒断点" maxlength="60" />' +
-        '<button type="button" class="mini-pill-btn primary" style="padding:9px 12px;" onclick="onSaveHorizonQuick()">直接保存周/日/断点</button>';
+        '<button type="button" class="mini-pill-btn primary" style="padding:9px 12px;" onclick="onSaveHorizonQuick()">直接保存周/日/断点</button>' +
+        '<button type="button" class="mini-pill-btn" style="padding:9px 12px;" onclick="onOpenStepPlanBuilder()">一页一步互动建计划（4 步成型）</button>';
       return;
     }
 
@@ -628,10 +630,11 @@
         { code: 'anti_stall_coach', title: '发呆破冰 10 秒起手', badge: '破冰起手' },
         { code: 'social_risk_radar', title: '72h 社会事务排雷', badge: '现实排雷' },
       ];
-      box.innerHTML = skills.map(function (sk) {
-        return '<div class="mini-row-card"><div class="mini-row-title">[' + escapeHtml(sk.badge || '') + '] ' + escapeHtml(sk.title || '') + '</div>' +
-          '<button type="button" class="mini-pill-btn primary" onclick="onSendGeminiSkill(\'' + escapeHtml(sk.code) + '\')">注入Gemini</button></div>';
-      }).join('');
+      box.innerHTML = '<button type="button" class="mini-pill-btn primary" style="padding:9px 12px;width:100%;margin-bottom:6px;" onclick="onOpenStepPlanBuilder()">先用一页一步互动建好今日 3 块计划</button>' +
+        skills.map(function (sk) {
+          return '<div class="mini-row-card"><div class="mini-row-title">[' + escapeHtml(sk.badge || '') + '] ' + escapeHtml(sk.title || '') + '</div>' +
+            '<button type="button" class="mini-pill-btn primary" onclick="onSendGeminiSkill(\'' + escapeHtml(sk.code) + '\')">注入Gemini</button></div>';
+        }).join('');
       return;
     }
 
@@ -935,6 +938,26 @@
       }
     }
 
+    var ss = state.systemSafety || {};
+    var adminBtn = document.getElementById('deactivateAdminBtn');
+    if (adminBtn) {
+      adminBtn.textContent = ss.deviceAdminActive
+        ? '一键解除防卸载（设备管理器激活中 -> 点此立刻停用）'
+        : '防卸载已解除（设备管理器已停用 · 可随时正常卸载）';
+    }
+    var exemptBtn = document.getElementById('systemToolsExemptBtn');
+    if (exemptBtn) {
+      exemptBtn.textContent = (ss.systemToolsExempt !== false)
+        ? '系统工具全免检模式：开启中（相机/扫码/设置零拦截）'
+        : '系统工具全免检模式：已关闭（点此开启）';
+    }
+    var antiBtn = document.getElementById('antiUninstallToggleBtn');
+    if (antiBtn) {
+      antiBtn.textContent = ss.antiUninstallEnabled
+        ? '防卸载保护开关：已开启（点此关闭）'
+        : '防卸载保护开关：已关闭（可随时自由卸载）';
+    }
+
     renderPriorityBanner();
 
     var anchorEl = document.getElementById('focusAnchorLabel');
@@ -1204,6 +1227,25 @@
     var target = parseInt(cnt || '6', 10) || 6;
     if (bridge() && bridge().openQuizSprintVerify) bridge().openQuizSprintVerify(target);
     else window.onPickDrawerCard('one_quiz_spark');
+  };
+  window.onOpenStepPlanBuilder = function () {
+    if (bridge() && bridge().openStepPlanBuilder) bridge().openStepPlanBuilder();
+    else window.onPickDrawerCard('horizon_edit');
+  };
+  window.onPauseAllGuard30m = function () {
+    if (bridge() && bridge().pauseAllGuardFor30m) bridge().pauseAllGuardFor30m();
+  };
+  window.onDeactivateDeviceAdminNow = function () {
+    if (bridge() && bridge().deactivateDeviceAdminNow) bridge().deactivateDeviceAdminNow();
+  };
+  window.onEmergencyUnfreezeAllNow = function () {
+    if (bridge() && bridge().emergencyUnfreezeAllNow) bridge().emergencyUnfreezeAllNow();
+  };
+  window.onToggleSystemToolsExempt = function () {
+    if (bridge() && bridge().toggleSystemToolsExempt) bridge().toggleSystemToolsExempt();
+  };
+  window.onToggleAntiUninstallGuard = function () {
+    if (bridge() && bridge().toggleAntiUninstallGuard) bridge().toggleAntiUninstallGuard();
   };
   window.onQuickPlanCobuildFromTakeover = function () {
     if (bridge() && bridge().executeSpotlightAction) {

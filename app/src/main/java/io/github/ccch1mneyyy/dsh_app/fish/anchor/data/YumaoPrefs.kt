@@ -2633,4 +2633,31 @@ object YumaoPrefs {
     fun setLastDraftSoftNudgeWallMs(context: Context, wallMs: Long) {
         prefs(context).edit().putLong("v2696_last_draft_soft_nudge_ms", wallMs.coerceAtLeast(0L)).apply()
     }
+
+    // ==================== V26.9.8 Safety Escapes & Quiz Sprint Persistence ====================
+
+    private const val KEY_ANTI_UNINSTALL_ENABLED = "anti_uninstall_enabled"
+    private const val KEY_SYSTEM_TOOLS_ALWAYS_EXEMPT = "system_tools_always_exempt"
+    private const val KEY_QUIZ_SPRINT_DRAFT_JSON = "quiz_sprint_draft_json"
+
+    fun antiUninstallEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_ANTI_UNINSTALL_ENABLED, false)
+
+    fun setAntiUninstallEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_ANTI_UNINSTALL_ENABLED, enabled).apply()
+    }
+
+    fun systemToolsAlwaysExempt(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_SYSTEM_TOOLS_ALWAYS_EXEMPT, true)
+
+    fun setSystemToolsAlwaysExempt(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_SYSTEM_TOOLS_ALWAYS_EXEMPT, enabled).apply()
+    }
+
+    fun quizSprintDraftJson(context: Context): String =
+        prefs(context).getString(KEY_QUIZ_SPRINT_DRAFT_JSON, "").orEmpty()
+
+    fun setQuizSprintDraftJson(context: Context, json: String) {
+        prefs(context).edit().putString(KEY_QUIZ_SPRINT_DRAFT_JSON, json).apply()
+    }
 }

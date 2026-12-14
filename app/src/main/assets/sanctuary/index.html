@@ -174,7 +174,13 @@
         <button type="button" class="inline-link-btn" onclick="closeMoreSheet()">关闭</button>
       </div>
       <div class="sheet-actions-col">
-        <button type="button" class="sheet-row-btn" onclick="closeMoreSheet(); onOpenQuizSprintVerify(6);">⚡ 极简连刷 6 题秒过硬验收（0 卡顿 · 可继续多刷）</button>
+        <button type="button" class="sheet-row-btn" onclick="closeMoreSheet(); onOpenStepPlanBuilder();">一页一步互动建计划（4 步定死今日交付物）</button>
+        <button type="button" class="sheet-row-btn" onclick="closeMoreSheet(); onOpenQuizSprintVerify(6);">极简连刷 6 题秒过硬验收（进度自动保存 · 可跳过重练）</button>
+        <button type="button" class="sheet-row-btn warn" onclick="closeMoreSheet(); onPauseAllGuard30m();">急事出门 · 一键全放行 30 分钟（零拦截零弹窗）</button>
+        <button id="deactivateAdminBtn" type="button" class="sheet-row-btn warn" onclick="onDeactivateDeviceAdminNow()">一键解除防卸载（停用设备管理器 · 可随时卸载）</button>
+        <button type="button" class="sheet-row-btn" onclick="onEmergencyUnfreezeAllNow()">一键恢复全部冻结应用（相机/扫码/输入法应急解锁）</button>
+        <button id="systemToolsExemptBtn" type="button" class="sheet-row-btn" onclick="onToggleSystemToolsExempt()">系统工具全免检模式：开启中</button>
+        <button id="antiUninstallToggleBtn" type="button" class="sheet-row-btn" onclick="onToggleAntiUninstallGuard()">防卸载保护开关：已关闭（推荐）</button>
         <button id="headsetBriefBtn" type="button" class="sheet-row-btn" onclick="onToggleHeadsetBriefing()">耳机复盘简报（自动播报今日错题与行动规则）</button>
         <button id="pcSyncTopBtn" type="button" class="sheet-row-btn" onclick="onSyncPcHubNow(); closeMoreSheet();">立刻同步电脑中枢 (BrainOS / DeepTutor)</button>
         <button id="trialPauseBtn" type="button" class="sheet-row-btn warn" onclick="closeMoreSheet(); onTapTrialPause();">应急暂停生活工具拦截 (10m · 日限2次且需连续答对2题)</button>

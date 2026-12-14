@@ -89,6 +89,7 @@ class AnchorA11yService : AccessibilityService() {
     }
 
     private fun checkSettingsAntiTamper(app: Context, front: String, nowWall: Long): Boolean {
+        if (!YumaoPrefs.antiUninstallEnabled(app)) return false
         if (YumaoPrefs.isMaintenanceWindowActive(app, nowWall)) return false
         val protectActive = YumaoPrefs.a11yGuardEnabled(app) ||
             YumaoDeviceAdminReceiver.isAdminActive(app) ||
@@ -570,6 +571,7 @@ class AnchorA11yService : AccessibilityService() {
         } else null
         val isHardCurfewSurvival = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewAndBudgetEngine
             .isHardCurfewSurvivalEssential(front, app.packageName, detectedImePackages) ||
+            (YumaoPrefs.systemToolsAlwaysExempt(app) && !isHomeLauncherNow && front in detectedOrganPackages) ||
             (front == "com.tencent.mm" && (!curfewPolicy.lockWeChatInHardCurfew || YumaoPrefs.wechatCurfewUsedSec(app, todayKey) < 5 * 60)) ||
             (isGeminiOrHelperNow && !geminiGov.curfewBlocked)
         val ownTransitionGrace = nowWall < ownAppTransitionGraceUntilMs

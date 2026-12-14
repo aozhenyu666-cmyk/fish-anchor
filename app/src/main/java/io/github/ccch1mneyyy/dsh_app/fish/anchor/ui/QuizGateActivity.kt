@@ -26,6 +26,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LedgerEntryType
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MemoryAssetKind
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewAndBudgetEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.OfflineSeedBank
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.QuizSprintDraft
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.QuizSprintVerificationEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UnifiedFsrsMemoryEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
@@ -63,6 +64,7 @@ class QuizGateActivity : Activity() {
     private var sprintSettled = false
     private var activeTopicFilter = ""
     private var mistakesOnlyFilter = false
+    private var retryOnlyFilter = false
     private var passTargetPkg = ""
     private var passTargetLabel = ""
     private var passTargetMinutes = 0
@@ -72,10 +74,14 @@ class QuizGateActivity : Activity() {
     private var currentCooldown = 0
     private var quizFontSp = 15.5f
     private val seenIds = HashSet<String>()
+    private val retryIds = LinkedHashSet<String>()
     private var currentQ: OfflineSeedBank.SeedQuestion? = null
+    private var preserveCurrentQuestionOnce = false
+    private var restoredDraftNotice = ""
     private val optionButtons = ArrayList<View>()
     private var cooldownLabel: TextView? = null
     private var feedbackLabel: TextView? = null
+    private var skipQuestionBtn: View? = null
     private var nextQuestionBtn: Button? = null
     private var settleNowBtn: View? = null
 
@@ -119,6 +125,25 @@ class QuizGateActivity : Activity() {
         passTargetLabel = intent?.getStringExtra(EXTRA_PASS_TARGET_LABEL).orEmpty().trim()
         passTargetMinutes = (intent?.getIntExtra(EXTRA_PASS_MINUTES, 0) ?: 0).coerceIn(0, 45)
 
+        if (verifySprintMode) {
+            val nowMs = System.currentTimeMillis()
+            val draft = QuizSprintVerificationEngine.decodeDraft(YumaoPrefs.quizSprintDraftJson(this))
+            if (QuizSprintVerificationEngine.isDraftValid(draft, nowMs) && draft != null) {
+                solvedCount = draft.solvedCount
+                wrongCount = draft.wrongCount
+                if (draft.openedWallMs > 0L) openedWallMs = draft.openedWallMs
+                seenIds.addAll(draft.seenIds)
+                retryIds.addAll(draft.retryIds)
+                activeTopicFilter = draft.topicFilter
+                mistakesOnlyFilter = draft.mistakesOnly
+                if (draft.currentQuestionId.isNotBlank()) {
+                    currentQ = runCatching { db.findQuizQuestionById(draft.currentQuestionId) }.getOrNull()
+                    if (currentQ != null) preserveCurrentQuestionOnce = true
+                }
+                restoredDraftNotice = "已自动续接进度：已对 $solvedCount/$targetCorrect 题（待重练 ${retryIds.size} 题）"
+            }
+        }
+
         val scroll = ScrollView(this).apply {
             setBackgroundColor(Color.parseColor("#F4F1EA"))
             isFillViewport = true
@@ -152,12 +177,50 @@ class QuizGateActivity : Activity() {
 
     override fun onPause() {
         AnchorA11yService.ownUiResumed = false
+        persistSprintDraft()
         super.onPause()
     }
 
     override fun onStop() {
         AnchorA11yService.verificationOrQuizShowing = false
+        persistSprintDraft()
         super.onStop()
+    }
+
+    private fun persistSprintDraft() {
+        if (!verifySprintMode || sprintSettled) return
+        val draft = QuizSprintDraft(
+            solvedCount = solvedCount,
+            wrongCount = wrongCount,
+            targetCorrect = targetCorrect,
+            openedWallMs = openedWallMs,
+            updatedWallMs = System.currentTimeMillis(),
+            seenIds = seenIds.toList(),
+            retryIds = retryIds.toList(),
+            currentQuestionId = currentQ?.id.orEmpty(),
+            topicFilter = activeTopicFilter,
+            mistakesOnly = mistakesOnlyFilter,
+        )
+        YumaoPrefs.setQuizSprintDraftJson(this, QuizSprintVerificationEngine.encodeDraft(draft))
+    }
+
+    private fun clearSprintDraft() {
+        YumaoPrefs.setQuizSprintDraftJson(this, "")
+    }
+
+    private fun resetSprintProgress() {
+        solvedCount = 0
+        wrongCount = 0
+        seenIds.clear()
+        retryIds.clear()
+        retryOnlyFilter = false
+        restoredDraftNotice = ""
+        openedWallMs = System.currentTimeMillis()
+        currentQ = null
+        preserveCurrentQuestionOnce = false
+        clearSprintDraft()
+        Toast.makeText(this, "已清零重开本轮刷题", Toast.LENGTH_SHORT).show()
+        renderCurrentState()
     }
 
     override fun onDestroy() {
@@ -216,6 +279,7 @@ class QuizGateActivity : Activity() {
                 quizFontSp < 19f -> 19.5f
                 else -> 15.5f
             }
+            preserveCurrentQuestionOnce = true
             renderCurrentState()
         }
         topBar.addView(fontBtn)
@@ -238,7 +302,7 @@ class QuizGateActivity : Activity() {
                 Triple("专刷错题", "", true),
             )
             chipSpecs.forEach { (label, topicVal, mistFlag) ->
-                val isSelected = if (mistFlag) mistakesOnlyFilter else (!mistakesOnlyFilter && activeTopicFilter == topicVal)
+                val isSelected = !retryOnlyFilter && if (mistFlag) mistakesOnlyFilter else (!mistakesOnlyFilter && activeTopicFilter == topicVal)
                 val chip = TextView(this).apply {
                     text = label
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
@@ -251,8 +315,11 @@ class QuizGateActivity : Activity() {
                         if (!isSelected) setStroke(dp(1), Color.parseColor("#DDD6C8"))
                     }
                     setOnClickListener {
+                        retryOnlyFilter = false
                         activeTopicFilter = topicVal
                         mistakesOnlyFilter = mistFlag
+                        preserveCurrentQuestionOnce = false
+                        persistSprintDraft()
                         renderCurrentState()
                     }
                 }
@@ -263,19 +330,73 @@ class QuizGateActivity : Activity() {
                     },
                 )
             }
+            val retryChip = TextView(this).apply {
+                text = "待重练 (${retryIds.size})"
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                typeface = ClaudeTheme.thickTitleTypeface()
+                setTextColor(if (retryOnlyFilter) Color.WHITE else Color.parseColor("#B91C1C"))
+                setPadding(dp(11), dp(6), dp(11), dp(6))
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(999).toFloat()
+                    setColor(if (retryOnlyFilter) Color.parseColor("#C96442") else Color.parseColor("#FFF3F2"))
+                    if (!retryOnlyFilter) setStroke(dp(1), Color.parseColor("#FECACA"))
+                }
+                setOnClickListener {
+                    if (retryIds.isEmpty()) {
+                        Toast.makeText(this@QuizGateActivity, "暂无待重练题目（点跳过或答错的题会自动加入这里）", Toast.LENGTH_SHORT).show()
+                        return@setOnClickListener
+                    }
+                    retryOnlyFilter = !retryOnlyFilter
+                    preserveCurrentQuestionOnce = false
+                    renderCurrentState()
+                }
+            }
+            filterRow.addView(
+                retryChip,
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    marginEnd = dp(6)
+                },
+            )
+            if (solvedCount > 0 || wrongCount > 0 || retryIds.isNotEmpty()) {
+                val resetChip = TextView(this).apply {
+                    text = "清零重开"
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    typeface = ClaudeTheme.thickTitleTypeface()
+                    setTextColor(Color.parseColor("#57534E"))
+                    setPadding(dp(11), dp(6), dp(11), dp(6))
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(999).toFloat()
+                        setColor(Color.parseColor("#EFECE4"))
+                        setStroke(dp(1), Color.parseColor("#DDD6C8"))
+                    }
+                    setOnClickListener { resetSprintProgress() }
+                }
+                filterRow.addView(resetChip)
+            }
             filterScroll.addView(filterRow)
             rootCol.addView(filterScroll)
         }
 
         val (shizukuReady, _) = EntertainmentFreezeController.isShizukuReady()
 
-        val q = YumaoDb.get(this).pickNextQuizQuestion(
-            excludeIds = seenIds,
-            topicFilter = if (verifySprintMode) activeTopicFilter else "",
-            mistakesOnly = if (verifySprintMode) mistakesOnlyFilter else false,
-        )
+        val db = YumaoDb.get(this)
+        val preserved = if (preserveCurrentQuestionOnce) currentQ else null
+        preserveCurrentQuestionOnce = false
+        val q = when {
+            preserved != null -> preserved
+            verifySprintMode && retryOnlyFilter && retryIds.isNotEmpty() -> {
+                retryIds.firstNotNullOfOrNull { runCatching { db.findQuizQuestionById(it) }.getOrNull() }
+                    ?: db.pickNextQuizQuestion(excludeIds = seenIds, topicFilter = activeTopicFilter, mistakesOnly = mistakesOnlyFilter)
+            }
+            else -> db.pickNextQuizQuestion(
+                excludeIds = seenIds,
+                topicFilter = if (verifySprintMode) activeTopicFilter else "",
+                mistakesOnly = if (verifySprintMode) mistakesOnlyFilter else false,
+            )
+        }
         currentQ = q
         seenIds.add(q.id)
+        persistSprintDraft()
 
         val infoCard = ClaudeTheme.makePorcelainCard(this).apply {
             background = GradientDrawable().apply {
@@ -319,7 +440,10 @@ class QuizGateActivity : Activity() {
                 this,
                 false,
                 when {
-                    sprintProg != null -> sprintProg.statusLine
+                    sprintProg != null -> {
+                        val prefix = if (restoredDraftNotice.isNotBlank()) "$restoredDraftNotice\n" else ""
+                        "$prefix${sprintProg.statusLine}"
+                    }
                     reviewOnlyMode -> "答对 $targetCorrect 题到期错题，巩固记忆并奖励 +5m 放风存款（不解冻娱乐）。"
                     passTargetPkg.isNotBlank() && passTargetMinutes > 0 ->
                         "答对 $targetCorrect 题后立即放行单应用「${passTargetLabel.ifBlank { passTargetPkg }}」$passTargetMinutes 分钟，到点强制收回。"
@@ -447,9 +571,36 @@ class QuizGateActivity : Activity() {
         feedbackLabel = fbTv
         infoCard.addView(fbTv)
 
+        if (verifySprintMode) {
+            val skipBtn = ClaudeTheme.makeStoneButton(this, dark, "暂跳过此题 · 加入待重练").apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                setOnClickListener {
+                    retryIds.add(q.id)
+                    restoredDraftNotice = ""
+                    preserveCurrentQuestionOnce = false
+                    persistSprintDraft()
+                    Toast.makeText(this@QuizGateActivity, "已放入「待重练 (${retryIds.size})」，进度不丢", Toast.LENGTH_SHORT).show()
+                    renderCurrentState()
+                }
+            }
+            skipQuestionBtn = skipBtn
+            infoCard.addView(
+                skipBtn,
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(8)
+                },
+            )
+        } else {
+            skipQuestionBtn = null
+        }
+
         val nextBtn = ClaudeTheme.makeTerracottaButton(this, "下一题 →").apply {
             visibility = View.GONE
-            setOnClickListener { renderCurrentState() }
+            setOnClickListener {
+                restoredDraftNotice = ""
+                preserveCurrentQuestionOnce = false
+                renderCurrentState()
+            }
         }
         nextQuestionBtn = nextBtn
         infoCard.addView(nextBtn)
@@ -495,6 +646,7 @@ class QuizGateActivity : Activity() {
             return
         }
         sprintSettled = true
+        clearSprintDraft()
         settleNowBtn?.isEnabled = false
         val anchorLabel = sprintAnchor.ifBlank { YumaoPrefs.pinnedFocusAnchor12(this) }.ifBlank { "连刷快通切片" }
 
@@ -610,6 +762,8 @@ class QuizGateActivity : Activity() {
         for (btn in optionButtons) {
             btn.isEnabled = false
         }
+        skipQuestionBtn?.visibility = View.GONE
+        restoredDraftNotice = ""
         val correct = selectedLetter.equals(q.answer.trim().take(1), ignoreCase = true)
         val app = applicationContext ?: this
         YumaoDb.persistAsync {
@@ -641,6 +795,9 @@ class QuizGateActivity : Activity() {
 
         if (correct) {
             solvedCount++
+            retryIds.remove(q.id)
+            if (retryIds.isEmpty()) retryOnlyFilter = false
+            persistSprintDraft()
             if (verifySprintMode) {
                 val elapsed = ((System.currentTimeMillis() - openedWallMs) / 1000L).toInt().coerceAtLeast(0)
                 val prog = QuizSprintVerificationEngine.evaluateProgress(
@@ -824,6 +981,10 @@ class QuizGateActivity : Activity() {
             }
         } else {
             wrongCount++
+            if (verifySprintMode) {
+                retryIds.add(q.id)
+                persistSprintDraft()
+            }
             feedbackLabel?.setTextColor(ClaudeTheme.vermilion())
             feedbackLabel?.text = if (verifySprintMode) {
                 "答错了（已记入 FSRS · 当前仍对 $solvedCount/$targetCorrect 题），正确答案：${q.answer}\n解析：${q.analysis}"

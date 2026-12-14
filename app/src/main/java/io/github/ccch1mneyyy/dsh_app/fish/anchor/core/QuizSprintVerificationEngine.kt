@@ -27,12 +27,80 @@ data class QuizSprintSettleVerdict(
     val summaryLine: String,
 )
 
+data class QuizSprintDraft(
+    val solvedCount: Int = 0,
+    val wrongCount: Int = 0,
+    val targetCorrect: Int = 6,
+    val openedWallMs: Long = 0L,
+    val updatedWallMs: Long = 0L,
+    val seenIds: List<String> = emptyList(),
+    val retryIds: List<String> = emptyList(),
+    val currentQuestionId: String = "",
+    val topicFilter: String = "",
+    val mistakesOnly: Boolean = false,
+)
+
 object QuizSprintVerificationEngine {
     const val DEFAULT_VERIFY_TARGET = 6
     const val MIN_READ_COOLDOWN_SEC = 3
     const val EXTRA_STEP_QUESTIONS = 3
     const val EXTRA_BONUS_PER_STEP_MIN = 1
     const val MAX_TOTAL_SPRINT_BANK_MIN = 8
+    const val DEFAULT_DRAFT_TTL_MS = 45 * 60_000L
+
+    fun encodeDraft(draft: QuizSprintDraft): String = AnchorJson.encode(
+        linkedMapOf<String, Any?>(
+            "solvedCount" to draft.solvedCount.coerceAtLeast(0),
+            "wrongCount" to draft.wrongCount.coerceAtLeast(0),
+            "targetCorrect" to draft.targetCorrect.coerceIn(1, 30),
+            "openedWallMs" to draft.openedWallMs,
+            "updatedWallMs" to draft.updatedWallMs,
+            "seenIds" to draft.seenIds.distinct().take(120),
+            "retryIds" to draft.retryIds.distinct().take(60),
+            "currentQuestionId" to draft.currentQuestionId,
+            "topicFilter" to draft.topicFilter,
+            "mistakesOnly" to draft.mistakesOnly,
+        ),
+    )
+
+    fun decodeDraft(raw: String?): QuizSprintDraft? {
+        if (raw.isNullOrBlank()) return null
+        val m = runCatching { AnchorJson.parse(raw) as? Map<*, *> }.getOrNull() ?: return null
+        return QuizSprintDraft(
+            solvedCount = (m["solvedCount"] as? Number)?.toInt()?.coerceAtLeast(0) ?: 0,
+            wrongCount = (m["wrongCount"] as? Number)?.toInt()?.coerceAtLeast(0) ?: 0,
+            targetCorrect = (m["targetCorrect"] as? Number)?.toInt()?.coerceIn(1, 30) ?: DEFAULT_VERIFY_TARGET,
+            openedWallMs = (m["openedWallMs"] as? Number)?.toLong() ?: 0L,
+            updatedWallMs = (m["updatedWallMs"] as? Number)?.toLong() ?: 0L,
+            seenIds = (m["seenIds"] as? List<*>)?.mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.isNotEmpty() } } ?: emptyList(),
+            retryIds = (m["retryIds"] as? List<*>)?.mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.isNotEmpty() } } ?: emptyList(),
+            currentQuestionId = m["currentQuestionId"]?.toString().orEmpty(),
+            topicFilter = m["topicFilter"]?.toString().orEmpty(),
+            mistakesOnly = (m["mistakesOnly"] as? Boolean) ?: false,
+        )
+    }
+
+    fun isDraftValid(
+        draft: QuizSprintDraft?,
+        nowMs: Long = System.currentTimeMillis(),
+        ttlMs: Long = DEFAULT_DRAFT_TTL_MS,
+    ): Boolean {
+        if (draft == null) return false
+        if (draft.updatedWallMs <= 0L || nowMs < draft.updatedWallMs) return false
+        if (nowMs - draft.updatedWallMs > ttlMs) return false
+        return draft.solvedCount > 0 || draft.wrongCount > 0 || draft.retryIds.isNotEmpty() || draft.currentQuestionId.isNotBlank()
+    }
+
+    fun addRetryId(existing: Collection<String>, qId: String): List<String> {
+        val clean = qId.trim()
+        if (clean.isEmpty()) return existing.distinct()
+        return (existing.map { it.trim() }.filter { it.isNotEmpty() } + clean).distinct().take(60)
+    }
+
+    fun removeRetryId(existing: Collection<String>, qId: String): List<String> {
+        val clean = qId.trim()
+        return existing.map { it.trim() }.filter { it.isNotEmpty() && it != clean }.distinct()
+    }
 
     fun evaluateProgress(
         solvedCount: Int,

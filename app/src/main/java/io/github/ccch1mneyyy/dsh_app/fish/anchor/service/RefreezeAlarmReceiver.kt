@@ -141,7 +141,8 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                 val verifyIntent = Intent(app, io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.VerificationSubmitActivity::class.java).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 }
-                if (wasActive && interactive) {
+                val quizOrVerifyActive = AnchorA11yService.verificationOrQuizShowing
+                if (wasActive && interactive && !quizOrVerifyActive) {
                     runCatching { app.startActivity(verifyIntent) }
                         .onFailure {
                             postPopupNotification(
@@ -152,13 +153,22 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                             )
                         }
                 } else {
-                    if (wasActive) {
+                    if (wasActive && !quizOrVerifyActive) {
                         YumaoPrefs.setPendingFeatureStage(app, FeaturePushStage.BREAK_BANK_VAULT.code)
+                    }
+                    if (wasActive && quizOrVerifyActive) {
+                        Handler(Looper.getMainLooper()).post {
+                            android.widget.Toast.makeText(
+                                app,
+                                "切片已到点：继续完成当前刷题即可直接核销",
+                                android.widget.Toast.LENGTH_LONG,
+                            ).show()
+                        }
                     }
                     postPopupNotification(
                         app,
-                        "⏰ 催命哨到点待核销：$label",
-                        "点击全屏完成硬验收后领取 +${reward}m 存款（当前余 ${newBal}m）。",
+                        if (quizOrVerifyActive) "切片已到点：请先做完当前刷题" else "⏰ 催命哨到点待核销：$label",
+                        "完成当前验收后领取 +${reward}m 存款（当前余 ${newBal}m）。",
                         verifyIntent,
                     )
                 }
@@ -186,7 +196,7 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                     )
                     triggerGentleChimeAndVibrate(app)
                     postPopupNotification(app, reason, "花 15 秒核对本段实推进度，马上接下一段！")
-                    if (interactive) {
+                    if (interactive && !AnchorA11yService.verificationOrQuizShowing) {
                         if (YumaoPrefs.sanctuaryMode(app) != io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryEnforcementMode.OFF) {
                             io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.launchWithCard(
                                 context = app,
@@ -382,7 +392,9 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
             ACTION_STILL_WORKING_CHECK -> {
                 val st = YumaoPrefs.stillWorkingCheckState(app)
                 val now = System.currentTimeMillis()
-                if (io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveEscalatorEngine.isStillWorkingCheckDue(st, now)) {
+                if (io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveEscalatorEngine.isStillWorkingCheckDue(st, now) &&
+                    !AnchorA11yService.verificationOrQuizShowing
+                ) {
                     val task = st?.anchorTask.orEmpty().ifBlank { "既定起手动作" }
                     triggerGentleChimeAndVibrate(app)
                     if (YumaoPrefs.sanctuaryMode(app) != io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryEnforcementMode.OFF) {

@@ -14,12 +14,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
  */
 class YumaoDeviceAdminReceiver : DeviceAdminReceiver() {
     override fun onDisableRequested(context: Context, intent: Intent): CharSequence {
-        val app = context.applicationContext ?: context
-        if (YumaoPrefs.isMaintenanceWindowActive(app)) {
-            return "维护窗已授权开启：允许停用语锚防卸载保护。"
-        }
-        TelemetryBlackbox.recordEvent(app, "device_admin_disable_blocked")
-        return "⚠️ 语锚防卸载保护激活中！请先在主台「防线 Tab」输入 24 位禁粘贴维护码或等待次日 04:00 解锁维护窗。"
+        return "已允许停用语锚设备管理器，可随时自由关闭或卸载。"
     }
 
     companion object {
@@ -40,9 +35,8 @@ class YumaoDeviceAdminReceiver : DeviceAdminReceiver() {
                 )
             }
 
-        fun deactivateInMaintenanceWindow(context: Context): Boolean {
+        fun deactivateNow(context: Context): Boolean {
             val app = context.applicationContext ?: context
-            if (!YumaoPrefs.isMaintenanceWindowActive(app)) return false
             return runCatching {
                 val dpm = app.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager ?: return false
                 if (dpm.isAdminActive(componentName(app))) {
@@ -51,5 +45,7 @@ class YumaoDeviceAdminReceiver : DeviceAdminReceiver() {
                 true
             }.getOrDefault(false)
         }
+
+        fun deactivateInMaintenanceWindow(context: Context): Boolean = deactivateNow(context)
     }
 }

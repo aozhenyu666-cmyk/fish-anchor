@@ -483,6 +483,24 @@ class ProactivePopupActivity : Activity() {
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
         )
         rescueCard.addView(realignRow)
+        rescueCard.addView(
+            ClaudeTheme.makeStoneButton(this, dark, "一页一步建计划（4 步成型）").apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                setOnClickListener {
+                    if (previewMode) {
+                        Toast.makeText(this@ProactivePopupActivity, "预览模式：打开 4 步互动建计划", Toast.LENGTH_SHORT).show()
+                        authorizedExit = true
+                        finish()
+                        return@setOnClickListener
+                    }
+                    markAccountabilityFulfilled()
+                    PlanBuilderActivity.launch(this@ProactivePopupActivity)
+                    authorizedExit = true
+                    finish()
+                }
+            },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) },
+        )
         box.addView(
             rescueCard,
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)

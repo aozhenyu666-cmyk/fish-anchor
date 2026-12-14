@@ -48,6 +48,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RealWorldTaskEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RelayQueueAndNegotiator
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryCardKind
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.EntertainmentFreezeController
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryEnforcementMode
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuarySpotlightCard
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryWheelContext
@@ -811,6 +812,11 @@ class FocusSanctuaryActivity : Activity() {
                     payload["tier2Budget"] = mapOf(
                         "usedToday" to YumaoPrefs.todayTier2PassCount(app, todayKey),
                         "maxPerDay" to io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewAndBudgetEngine.MAX_TIER2_FREE_PASSES_PER_DAY,
+                    )
+                    payload["systemSafety"] = mapOf(
+                        "deviceAdminActive" to io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoDeviceAdminReceiver.isAdminActive(app),
+                        "antiUninstallEnabled" to YumaoPrefs.antiUninstallEnabled(app),
+                        "systemToolsExempt" to YumaoPrefs.systemToolsAlwaysExempt(app),
                     )
                     payload["skillMastery"] = skillList.map { sk ->
                         mapOf(
@@ -1580,6 +1586,87 @@ class FocusSanctuaryActivity : Activity() {
                     targetCount = targetCount.coerceIn(3, 30),
                     anchorTitle = YumaoPrefs.pinnedFocusAnchor12(this@FocusSanctuaryActivity),
                 )
+            }
+        }
+
+        @JavascriptInterface
+        fun openStepPlanBuilder() {
+            notifyUserInteraction()
+            mainHandler.post { PlanBuilderActivity.launch(this@FocusSanctuaryActivity) }
+        }
+
+        @JavascriptInterface
+        fun deactivateDeviceAdminNow() {
+            val app = applicationContext ?: this@FocusSanctuaryActivity
+            YumaoPrefs.setAntiUninstallEnabled(app, false)
+            val ok = io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoDeviceAdminReceiver.deactivateNow(app)
+            mainHandler.post {
+                Toast.makeText(
+                    this@FocusSanctuaryActivity,
+                    if (ok) "已解除防卸载与设备管理器，现在可随时自由停用或卸载" else "防卸载开关已关闭（若系统未自动退订请在系统设备管理中点停用）",
+                    Toast.LENGTH_LONG,
+                ).show()
+                lastPushedHash = 0
+                pushStateAsync(shuffle = false)
+            }
+        }
+
+        @JavascriptInterface
+        fun emergencyUnfreezeAllNow() {
+            val app = applicationContext ?: this@FocusSanctuaryActivity
+            EntertainmentFreezeController.healConstitutionalAndImeUnsuspendAsync(app)
+            EntertainmentFreezeController.unfreezeAllForRecovery(app, "user_emergency_recover") { ok, msg ->
+                mainHandler.post {
+                    Toast.makeText(this@FocusSanctuaryActivity, if (ok) "已应急恢复全部冻结应用（含相机/扫码/输入法）" else msg, Toast.LENGTH_LONG).show()
+                    lastPushedHash = 0
+                    pushStateAsync(shuffle = false)
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun toggleSystemToolsExempt() {
+            val app = applicationContext ?: this@FocusSanctuaryActivity
+            val next = !YumaoPrefs.systemToolsAlwaysExempt(app)
+            YumaoPrefs.setSystemToolsAlwaysExempt(app, next)
+            mainHandler.post {
+                Toast.makeText(this@FocusSanctuaryActivity, if (next) "已开启：系统工具/相机/扫码全免检" else "已关闭系统工具全免检", Toast.LENGTH_SHORT).show()
+                lastPushedHash = 0
+                pushStateAsync(shuffle = false)
+            }
+        }
+
+        @JavascriptInterface
+        fun toggleAntiUninstallGuard() {
+            val app = applicationContext ?: this@FocusSanctuaryActivity
+            val next = !YumaoPrefs.antiUninstallEnabled(app)
+            YumaoPrefs.setAntiUninstallEnabled(app, next)
+            if (!next) {
+                io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoDeviceAdminReceiver.deactivateNow(app)
+            }
+            mainHandler.post {
+                Toast.makeText(this@FocusSanctuaryActivity, if (next) "已开启防卸载保护" else "已关闭防卸载保护，可随时卸载", Toast.LENGTH_SHORT).show()
+                lastPushedHash = 0
+                pushStateAsync(shuffle = false)
+            }
+        }
+
+        @JavascriptInterface
+        fun pauseAllGuardFor30m() {
+            val app = applicationContext ?: this@FocusSanctuaryActivity
+            val now = System.currentTimeMillis()
+            val until = now + 30 * 60_000L
+            YumaoPrefs.setGlobalSchedulerMutedUntilWallMs(app, until)
+            YumaoPrefs.setSanctuaryTrialPausedForMinutes(app, 30, now)
+            YumaoPrefs.setMandatoryTakeoverPending(app, false)
+            YumaoPrefs.clearEscalationState(app, now)
+            YumaoPrefs.setActiveBreakDeclaration(app, "*", "急事出门 30m 全放行", "全系统免打扰放行", now)
+            YumaoPrefs.setTempUnfreezeUntilWallMs(app, until)
+            RefreezeAlarmReceiver.scheduleRefreezeAlarm(app, until)
+            EntertainmentFreezeController.unfreezeAllForRecovery(app, "emergency_30m_mute") { _, _ -> }
+            mainHandler.post {
+                Toast.makeText(this@FocusSanctuaryActivity, "已开启 30 分钟全放行（可放心出门扫码办事，无拦截）", Toast.LENGTH_LONG).show()
+                finish()
             }
         }
 
