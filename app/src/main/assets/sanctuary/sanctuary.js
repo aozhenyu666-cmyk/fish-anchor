@@ -585,16 +585,19 @@
       var usedM = q.usedTextMin != null ? q.usedTextMin : 0;
       var remM = q.remainingTextMin != null ? q.remainingTextMin : Math.max(0, earnedM - usedM);
       var liveM = q.liveMin != null ? q.liveMin : 0;
+      var draftSec = av.draftStreakSec != null ? av.draftStreakSec : 0;
+      var draftMinLabel = Math.floor(draftSec / 60) + 'm' + (draftSec % 60 < 10 ? '0' : '') + (draftSec % 60) + 's';
+      var draftHeadline = av.draftHeadline || ('本轮文字备稿 ' + draftMinLabel + ' / 4m');
       var pct = earnedM > 0 ? Math.min(100, Math.round((usedM / earnedM) * 100)) : 100;
       var avParts = [
         '<div class="quota-gauge-box">' +
         '<div style="display:flex;justify-content:space-between;font-size:12px;font-weight:700;">' +
-        '<span>Gemini Live ' + liveM + 'm → 文字配额 (' + ratio + ':1)</span>' +
-        '<span style="color:' + (remM <= 0 ? '#B91C1C' : '#166534') + ';">余 ' + remM + 'm (' + usedM + '/' + earnedM + 'm)</span>' +
+        '<span>文字备稿 → Live 交棒阀 (' + draftMinLabel + ' / 4m)</span>' +
+        '<span style="color:' + (remM <= 0 || av.draftBatonDue ? '#B91C1C' : '#166534') + ';">日余 ' + remM + 'm (' + ratio + ':1)</span>' +
         '</div>' +
-        '<div class="quota-meter-track"><div class="quota-meter-fill ' + (pct >= 90 ? 'danger' : '') + '" style="width:' + pct + '%;"></div></div>' +
+        '<div class="quota-meter-track"><div class="quota-meter-fill ' + (pct >= 90 || av.draftBatonDue ? 'danger' : '') + '" style="width:' + pct + '%;"></div></div>' +
         '</div>',
-        '<div class="v23-bp-alert">文字空聊 <strong>' + (av.streakMin || 0) + ' 分钟</strong> · 仅限制纯打字闲聊，<strong>Gemini Live 语音随时放行</strong></div>',
+        '<div class="v23-bp-alert"><strong>' + escapeHtml(draftHeadline) + '</strong> · 文字模型负责梳理指令（4m 窗），到位后接棒进 <strong>Gemini Live 实时语音过招</strong>（Live 在线自动清零）</div>',
       ];
       if (av.lastContextSnippet) {
         avParts.push('<div class="quota-snippet-box"><strong>刚才停点摘要：</strong>' + escapeHtml(av.lastContextSnippet) + '</div>');
@@ -605,8 +608,8 @@
         '<button type="button" class="mini-pill-btn" onclick="onStartVoiceFor(\'aiValveInput\')">🎤 语音</button>' +
         '</div>' +
         '<div class="v23-voice-row" style="margin-top:6px;">' +
-        '<button type="button" class="mini-pill-btn primary" style="flex:1;" onclick="onTapLivePill()">🎙️ 切回 Gemini Live 赚文字额度</button>' +
-        (av.freeExtensionAvailable !== false ? '<button type="button" class="mini-pill-btn" onclick="onExtendAiValve15m()">+5m 应急延长 (1/1)</button>' : '') +
+        '<button type="button" class="mini-pill-btn primary" style="flex:1;" onclick="onTapLivePill()">一键接棒进 Gemini Live 开口过招</button>' +
+        (av.freeExtensionAvailable !== false ? '<button type="button" class="mini-pill-btn" onclick="onExtendAiValve15m()">+5m 补完文字稿 (1/1)</button>' : '') +
         '</div>',
       );
       box.innerHTML = avParts.join('');

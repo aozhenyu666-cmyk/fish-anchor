@@ -407,8 +407,8 @@ class ProactivePopupActivity : Activity() {
             ClaudeTheme.makeTerracottaButton(this, "破冰开 10m 最小起手哨").apply {
                 setOnClickListener {
                     val note = inputEt.text.toString().trim()
-                    if (selectedRescueReason.isBlank() && note.length < 6) {
-                        showErrorFeedback("请至少点选上方 1 个卡因，或手写 ≥6 字具体起手动作再开 10m 破冰哨。")
+                    if (selectedRescueReason.isBlank() && note.length < 4) {
+                        showErrorFeedback("请至少点选上方 1 个卡因，或手写 ≥4 字眼前动作再开 10m 破冰哨。")
                         return@setOnClickListener
                     }
                     if (previewMode) {
@@ -417,21 +417,72 @@ class ProactivePopupActivity : Activity() {
                         finish()
                         return@setOnClickListener
                     }
+                    if (note.length >= 4) {
+                        YumaoPrefs.setPinnedFocusAnchor12(this@ProactivePopupActivity, note.take(28))
+                    }
                     val goalLabel = note.take(24).ifBlank { "破冰：${selectedRescueReason}" }
                     MicroBlockService.startOrResume(this@ProactivePopupActivity, 10, goalLabel)
                     YumaoDb.get(this@ProactivePopupActivity).saveMemory(
                         kind = "micro_block",
-                        title = "🧊 破冰抢救启动 10m（$selectedRescueReason）",
+                        title = "破冰抢救启动 10m（${selectedRescueReason.ifBlank { "重写锚点" }}）",
                         content = note.ifBlank { selectedRescueReason },
                     )
                     markAccountabilityFulfilled()
                     RefreezeAlarmReceiver.scheduleNextProactivePopup(this@ProactivePopupActivity)
-                    Toast.makeText(this@ProactivePopupActivity, "已启动 10m 破冰起手哨，清零连逃状态！", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this@ProactivePopupActivity, "已启动 10m 破冰起手哨，调度已重对齐！", Toast.LENGTH_LONG).show()
                     authorizedExit = true
                     finish()
                 }
             },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) },
         )
+        val realignRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        realignRow.addView(
+            ClaudeTheme.makeStoneButton(this, dark, "顺停点先干 5m").apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                setOnClickListener {
+                    if (previewMode) {
+                        Toast.makeText(this@ProactivePopupActivity, "预览模式：顺停点启动 5m 低阻起步", Toast.LENGTH_SHORT).show()
+                        authorizedExit = true
+                        finish()
+                        return@setOnClickListener
+                    }
+                    val anchorNow = YumaoPrefs.pinnedFocusAnchor12(this@ProactivePopupActivity).ifBlank { card.title }.take(24)
+                    MicroBlockService.startOrResume(this@ProactivePopupActivity, 5, anchorNow)
+                    markAccountabilityFulfilled()
+                    RefreezeAlarmReceiver.scheduleNextProactivePopup(this@ProactivePopupActivity)
+                    Toast.makeText(this@ProactivePopupActivity, "零负罪起步：顺着「$anchorNow」先干 5m！", Toast.LENGTH_LONG).show()
+                    authorizedExit = true
+                    finish()
+                }
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) },
+        )
+        realignRow.addView(
+            ClaudeTheme.makeStoneButton(this, dark, "文字备稿 4m → Live").apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                setOnClickListener {
+                    if (previewMode) {
+                        Toast.makeText(this@ProactivePopupActivity, "预览模式：开 4m 文字备稿窗后进 Live", Toast.LENGTH_SHORT).show()
+                        authorizedExit = true
+                        finish()
+                        return@setOnClickListener
+                    }
+                    YumaoPrefs.resetContinuousGeminiTextStreakSec(this@ProactivePopupActivity)
+                    YumaoPrefs.armTextBriefGraceWindow(this@ProactivePopupActivity, 240)
+                    markAccountabilityFulfilled()
+                    RefreezeAlarmReceiver.scheduleNextProactivePopup(this@ProactivePopupActivity)
+                    val anchorNow = YumaoPrefs.pinnedFocusAnchor12(this@ProactivePopupActivity).ifBlank { card.title }
+                    val (_, launchMsg) = io.github.ccch1mneyyy.dsh_app.fish.anchor.service.GeminiLiveProbe
+                        .copyContextAndLaunchGemini(this@ProactivePopupActivity, extraScenario = "【4m文字备稿→Live交棒】当前靶心：$anchorNow")
+                    Toast.makeText(this@ProactivePopupActivity, launchMsg, Toast.LENGTH_LONG).show()
+                    authorizedExit = true
+                    finish()
+                }
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        rescueCard.addView(realignRow)
         box.addView(
             rescueCard,
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)

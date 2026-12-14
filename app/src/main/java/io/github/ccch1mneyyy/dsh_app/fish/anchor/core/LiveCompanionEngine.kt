@@ -21,17 +21,37 @@ data class LiveQuotaSnapshot(
     val blocked: Boolean,
 )
 
+enum class DraftBatonPhase(val code: String, val label: String) {
+    LIVE_ACTIVE("live_active", "Live 伴航中"),
+    DRAFTING_ALLOWED("drafting_allowed", "文字备稿窗"),
+    SOFT_HANDOFF_WARNING("soft_warning", "即将交棒 Live"),
+    BATON_DUE("baton_due", "备稿满 4m · 请转 Live"),
+}
+
+data class DraftBatonDecision(
+    val phase: DraftBatonPhase,
+    val textStreakSec: Int,
+    val remainingDraftSec: Int,
+    val shouldSoftNudge: Boolean,
+    val shouldForceLiveHandoff: Boolean,
+    val headline: String,
+    val actionHint: String,
+)
+
 /**
  * Pure JVM-testable Gemini Live companion & keepalive engine:
  * - Multi-signal fusion for determining true Live presence.
  * - 90s silence anti-drop heartbeat (speaker keepalive phrase vs headset whisper).
  * - 2:1 Live-to-Text quota economy (every 2m Live unlocks 1m Gemini text chat, plus 3m daily cold-start grace).
+ * - V26.9.6 Draft-to-Live Baton: lets smart text model draft for 4m, softly nudges at 3m30s, then hands baton to Live.
  */
 object LiveCompanionEngine {
     const val DEFAULT_HEARTBEAT_PHRASE = "还在，继续。"
     const val DEFAULT_SILENCE_INTERVAL_SEC = 90
     const val DAILY_COLD_START_TEXT_GRACE_SEC = 180
     const val DROPPED_ALERT_THRESHOLD_SEC = 180
+    const val DEFAULT_DRAFT_WINDOW_SEC = 240
+    const val DEFAULT_SOFT_WARN_SEC = 210
 
     fun isLiveReallyOnline(
         audioInComm: Boolean,
@@ -128,5 +148,77 @@ object LiveCompanionEngine {
             maxDailyEarnedCapSec = 45 * 60,
         )
         return base.copy(blocked = enabled && base.remainingTextSec <= 0)
+    }
+
+    /**
+     * V26.9.6 Draft-to-Live Baton:
+     * Recognizes that text Gemini is smart & low-friction for drafting instructions,
+     * while Gemini Live carries higher cognitive intensity. Allows a 4m drafting runway,
+     * whispers a soft handoff nudge at 3m30s, and hands the baton to Live at 4m00s.
+     */
+    fun evaluateDraftToLiveBaton(
+        liveOnline: Boolean,
+        continuousTextStreakSec: Int,
+        draftWindowSec: Int = DEFAULT_DRAFT_WINDOW_SEC,
+        softWarnSec: Int = DEFAULT_SOFT_WARN_SEC,
+        enabled: Boolean = true,
+    ): DraftBatonDecision {
+        val streak = continuousTextStreakSec.coerceAtLeast(0)
+        if (liveOnline) {
+            return DraftBatonDecision(
+                phase = DraftBatonPhase.LIVE_ACTIVE,
+                textStreakSec = 0,
+                remainingDraftSec = draftWindowSec,
+                shouldSoftNudge = false,
+                shouldForceLiveHandoff = false,
+                headline = "Live 伴航在线 · 已重置文字备稿计时",
+                actionHint = "正在语音实操中，当前不计入文字滞留。",
+            )
+        }
+        val win = draftWindowSec.coerceIn(120, 600)
+        val warn = softWarnSec.coerceIn(60, win - 15)
+        if (!enabled) {
+            return DraftBatonDecision(
+                phase = DraftBatonPhase.DRAFTING_ALLOWED,
+                textStreakSec = streak,
+                remainingDraftSec = (win - streak).coerceAtLeast(0),
+                shouldSoftNudge = false,
+                shouldForceLiveHandoff = false,
+                headline = "文字备稿放行中",
+                actionHint = "文字备稿交棒阀未开启，随时可切 Live。",
+            )
+        }
+        val rem = (win - streak).coerceAtLeast(0)
+        if (streak >= win) {
+            return DraftBatonDecision(
+                phase = DraftBatonPhase.BATON_DUE,
+                textStreakSec = streak,
+                remainingDraftSec = 0,
+                shouldSoftNudge = false,
+                shouldForceLiveHandoff = true,
+                headline = "文字备稿已满 ${win / 60} 分钟 · 交棒进 Gemini Live",
+                actionHint = "思路与命令已备好，切入 Live 实时语音过招；Live 接通后自动重置备稿窗。",
+            )
+        }
+        if (streak >= warn) {
+            return DraftBatonDecision(
+                phase = DraftBatonPhase.SOFT_HANDOFF_WARNING,
+                textStreakSec = streak,
+                remainingDraftSec = rem,
+                shouldSoftNudge = true,
+                shouldForceLiveHandoff = false,
+                headline = "备稿余 ${rem} 秒 · 准备转 Live",
+                actionHint = "发完当前这条指令，直接点右下角 Live 开口过招。",
+            )
+        }
+        return DraftBatonDecision(
+            phase = DraftBatonPhase.DRAFTING_ALLOWED,
+            textStreakSec = streak,
+            remainingDraftSec = rem,
+            shouldSoftNudge = false,
+            shouldForceLiveHandoff = false,
+            headline = "文字备稿窗（余 ${(rem + 59) / 60}m）",
+            actionHint = "先用文字模型梳理思路与命令，到点再转 Live 实操。",
+        )
     }
 }

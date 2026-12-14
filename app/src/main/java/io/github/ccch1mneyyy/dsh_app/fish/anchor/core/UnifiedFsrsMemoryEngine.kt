@@ -122,10 +122,11 @@ object UnifiedFsrsMemoryEngine {
         outlet: FsrsOutlet,
         limit: Int = 5,
     ): List<FsrsCognitiveAsset> {
-        val due = all.filter { it.nextDueWallMs <= nowWallMs }
-        val pool = due.ifEmpty {
-            if (outlet == FsrsOutlet.VERIFY_STAGE2_FALLBACK) all else emptyList()
-        }
+        // Self-authored hypotheses are for transfer practice, never a grading key.
+        val candidates = if (outlet == FsrsOutlet.VERIFY_STAGE2_FALLBACK)
+            all.filterNot { it.id.startsWith("transfer_") } else all
+        val due = candidates.filter { it.nextDueWallMs <= nowWallMs }
+        val pool = due.ifEmpty { if (outlet == FsrsOutlet.VERIFY_STAGE2_FALLBACK) candidates else emptyList() }
         return pool.sortedWith(
             compareByDescending<FsrsCognitiveAsset> { kindPriority(it.kind, outlet) }
                 .thenBy { it.nextDueWallMs }

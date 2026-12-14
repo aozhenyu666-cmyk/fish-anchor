@@ -76,6 +76,7 @@ object ProactivePushRouter {
                     inL0Recovery = inL0Gov,
                     curfewStage = govCurfew,
                     mutedUntilWallMs = YumaoPrefs.globalSchedulerMutedUntilWallMs(app),
+                    unansweredPopupStreak = YumaoPrefs.unansweredPopupStreak(app),
                 ),
             )
             if (!govDec.allowed) {

@@ -1,5 +1,7 @@
 package io.github.ccch1mneyyy.dsh_app.fish.anchor.ui
 
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ThinkingPractice
+
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.ClipData
@@ -176,6 +178,7 @@ class VerificationSubmitActivity : Activity() {
     private var boundFocusId = ""
     private var boundChallenge = ""
     private var committed = false
+    private fun practiceScope() = ThinkingPractice.key("verify", boundFocusId, boundChallenge, activeSliceProofSpec)
     private var snapshotLastWall = 0L
 
     private val stage2AndBackpressureTicker = object : Runnable {
@@ -586,10 +589,13 @@ class VerificationSubmitActivity : Activity() {
             },
         )
         card1.addView(
-            ClaudeTheme.makeStoneButton(this, false, "🚀 3 拍实战教练局（M1 精简思考）").apply {
+            ClaudeTheme.makeStoneButton(this, false, "六思考 · 先自问，再回来交实据").apply {
                 setOnClickListener {
                     AnchorA11yService.armOwnTransitionGrace(2_200L)
-                    ThinkingGraphActivity.launch(this@VerificationSubmitActivity, "M1")
+                    startActivityForResult(
+                        ThinkingGraphActivity.taskIntent(this@VerificationSubmitActivity,
+                            "verify", activeSliceProofSpec, practiceScope()), REQ_THINKING,
+                    )
                 }
             },
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
@@ -1641,6 +1647,20 @@ class VerificationSubmitActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_THINKING) {
+            // A practice return can only supply a clue. Never write into the evidence field or consume a challenge.
+            val own = data?.getStringExtra("own_question").orEmpty().take(100)
+            val valid = boundFocusId == YumaoPrefs.activeFocusSliceId(this) &&
+                io.github.ccch1mneyyy.dsh_app.fish.anchor.core.StudySettlement.matches(
+                    boundChallenge, YumaoPrefs.activeChallengeState(this), boundFocusId)
+            if (resultCode == RESULT_OK && own.isNotBlank() && ::step1FeedbackTv.isInitialized &&
+                currentStepIndex in 0..1 && ThinkingPractice.canReturn(data?.getStringExtra("practice_scope").orEmpty(),
+                    practiceScope(), !valid, committed)) {
+                switchToStep(1, animate = true)
+                showFeedback("你刚问「$own」\n现在能拿出哪一条原始记录作证？", isError = false, stepOverride = 1)
+            }
+            return
+        }
         if (requestCode == REQ_QUIZ_SPRINT_VERIFY) {
             if (resultCode == RESULT_OK) {
                 setResult(RESULT_OK)
@@ -2315,6 +2335,7 @@ class VerificationSubmitActivity : Activity() {
         private const val REQ_READ_MEDIA_PERM = 8102
         private const val REQ_CAPTURE_CAMERA = 8103
         private const val REQ_SPEECH_INPUT = 8104
+        private const val REQ_THINKING = 8106
         private const val REQ_QUIZ_SPRINT_VERIFY = 8105
         private const val KEY_PENDING_CAMERA_URI = "v269_pending_camera_uri"
         private const val KEY_STEP_INDEX = "v269_step_idx"

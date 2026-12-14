@@ -50,6 +50,8 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.LiveEnforcerGateActivity
  */
 class AnchorA11yService : AccessibilityService() {
     private val main = Handler(Looper.getMainLooper())
+    internal val trailLiveSwitch by lazy { TrailLiveSwitch(this) }
+    private val geminiEntry = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiConnectionEntry()
     private var workerThread: HandlerThread? = null
     @Volatile private var workerHandler: Handler? = null
     private val circuitBreaker = InterceptCircuitBreaker()
@@ -154,6 +156,9 @@ class AnchorA11yService : AccessibilityService() {
                     if (!latestLiveOnline) {
                         YumaoPrefs.addAiUnverifiedStreakSec(app, 2)
                         YumaoPrefs.addTodayGeminiTextUsedSec(app, 2)
+                        YumaoPrefs.addContinuousGeminiTextStreakSec(app, 2)
+                    } else {
+                        YumaoPrefs.resetContinuousGeminiTextStreakSec(app)
                     }
                     if (curfewStageTick == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewStage.EVENING_WIND_DOWN) {
                         YumaoPrefs.addGeminiWindDownUsedSec(app, 2, todayTickKey)
@@ -229,6 +234,9 @@ class AnchorA11yService : AccessibilityService() {
         val pkg = event?.packageName?.toString()?.trim().orEmpty()
         val evtType = event?.eventType ?: 0
 
+        if (pkg == app.packageName && evtType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            geminiEntry.enter(pkg, emptySet(), false)
+        }
         // V22.2 Ultra-fast U0 short-circuit: never scan signals, overlay, or binder IPC while user is typing in own screens
         if (ownUiResumed || sanctuaryResumed || verificationOrQuizShowing || pkg == app.packageName) {
             if (WindowOverlayGuard.isGuardLockShowing()) {
@@ -275,9 +283,7 @@ class AnchorA11yService : AccessibilityService() {
             latestFrontPackage = pkg
 
             // Entering Gemini or its launcher/voice assistant -> auto-arm 25s connecting runway & optional brief auto-fill
-            val enteringGeminiOrHelper = pkg in ProtectedAppPolicy.GEMINI_PACKAGES ||
-                ProtectedAppPolicy.isGeminiOrHelperPackage(pkg, detectedGeminiHelperPackages)
-            if (enteringGeminiOrHelper && !latestLiveOnline) {
+            if (geminiEntry.enter(pkg, detectedGeminiHelperPackages, latestLiveOnline)) {
                 YumaoPrefs.armConnectingProtectWindow(app, 25)
             }
             if (pkg in ProtectedAppPolicy.GEMINI_PACKAGES && prevFront !in ProtectedAppPolicy.GEMINI_PACKAGES) {
@@ -562,9 +568,36 @@ class AnchorA11yService : AccessibilityService() {
         )
         val inTextQuotaGrace = nowWall < YumaoPrefs.textBriefGraceUntilWallMs(app) ||
             nowWall < YumaoPrefs.connectingProtectUntilWallMs(app)
-        val geminiTextQuotaBlockedNow = latestGeminiInTextOnlyMode && textQuota.blocked && !inTextQuotaGrace
+        val draftBaton = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LiveCompanionEngine.evaluateDraftToLiveBaton(
+            liveOnline = rawLiveOn,
+            continuousTextStreakSec = YumaoPrefs.continuousGeminiTextStreakSec(app),
+            enabled = YumaoPrefs.geminiTextQuotaGuardEnabled(app),
+        )
+        if (latestGeminiInTextOnlyMode && draftBaton.shouldSoftNudge && !inTextQuotaGrace &&
+            nowWall - YumaoPrefs.lastDraftSoftNudgeWallMs(app) >= 5 * 60_000L
+        ) {
+            YumaoPrefs.setLastDraftSoftNudgeWallMs(app, nowWall)
+            TelemetryBlackbox.recordEvent(app, "gemini_draft_soft_handoff_nudge")
+            if (YumaoPrefs.headsetPrivateCoachEnabled(app)) {
+                YumaoVoiceSpeaker.speakPrivateHeadsetCoach(
+                    app,
+                    "文字备稿快满 4 分钟，发完这一句直接点 Live 开口练。",
+                    forceSpeakerIfStrict = false,
+                )
+            }
+            runOnMain {
+                android.widget.Toast.makeText(app, draftBaton.actionHint, android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
+        val geminiTextQuotaBlockedNow = latestGeminiInTextOnlyMode &&
+            (textQuota.blocked || draftBaton.shouldForceLiveHandoff) &&
+            !inTextQuotaGrace
         val quotaRatio = YumaoPrefs.geminiLiveToTextRatio(app)
-        val quotaSummary = "Gemini 文字配额已用 ${textQuota.todayGeminiTextUsedSec / 60}m / 限额 ${textQuota.earnedTextSec / 60}m（Live ${quotaRatio}:1）"
+        val quotaSummary = if (draftBaton.shouldForceLiveHandoff) {
+            "${draftBaton.headline}（文字已用 ${textQuota.todayGeminiTextUsedSec / 60}m / 限额 ${textQuota.earnedTextSec / 60}m）"
+        } else {
+            "Gemini 文字配额已用 ${textQuota.todayGeminiTextUsedSec / 60}m / 限额 ${textQuota.earnedTextSec / 60}m（Live ${quotaRatio}:1）"
+        }
         val morningGateDue = YumaoPrefs.morningThinkingGateEnabled(app) &&
             hourNow in 6..21 &&
             curfewStage == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewStage.DAYTIME &&
@@ -1006,9 +1039,10 @@ class AnchorA11yService : AccessibilityService() {
         }
     }
 
-    override fun onInterrupt() = Unit
+    override fun onInterrupt() = trailLiveSwitch.cancel()
 
     override fun onDestroy() {
+        trailLiveSwitch.cancel()
         watchdogAlive = false
         workerHandler?.removeCallbacks(arbiterWatchdog)
         main.removeCallbacks(arbiterWatchdog)
@@ -1582,6 +1616,7 @@ class AnchorA11yService : AccessibilityService() {
     }
 
     private fun tryAutoFillPendingGeminiBrief(app: Context) {
+        if (trailLiveSwitch.armed) return
         val brief = YumaoPrefs.lastPendingGeminiBrief(app).trim()
         if (brief.isEmpty()) return
         val hash = brief.hashCode().toString()
@@ -1813,7 +1848,7 @@ class AnchorA11yService : AccessibilityService() {
                 true
             }.getOrDefault(false)
             if (launchedWithCategory) {
-                return true to "已一键直启「随行视界 / Gemini Live」"
+                return true to "已请求打开随行入口，请确认 Live 是否接通"
             }
 
             val launchedDirect = runCatching {
@@ -1826,7 +1861,7 @@ class AnchorA11yService : AccessibilityService() {
                 true
             }.getOrDefault(false)
             if (launchedDirect) {
-                return true to "已一键直启「随行视界 / Gemini Live」"
+                return true to "已请求打开随行入口，请确认 Live 是否接通"
             }
 
             // Fallback: tap on-screen SystemUI Accessibility Button if visible

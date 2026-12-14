@@ -1,5 +1,7 @@
 package io.github.ccch1mneyyy.dsh_app.fish.anchor.ui
 
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ThinkingPractice
+
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
@@ -735,13 +737,23 @@ class FocusSanctuaryActivity : Activity() {
                         ratioLiveToText = quotaRatioNow,
                         enabled = YumaoPrefs.geminiTextQuotaGuardEnabled(app),
                     )
+                    val draftStreakNow = YumaoPrefs.continuousGeminiTextStreakSec(app)
+                    val draftBaton = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LiveCompanionEngine.evaluateDraftToLiveBaton(
+                        liveOnline = liveOn,
+                        continuousTextStreakSec = draftStreakNow,
+                        enabled = YumaoPrefs.geminiTextQuotaGuardEnabled(app),
+                    )
                     payload["aiValve"] = mapOf(
-                        "due" to (aiValveDecision.shouldTrigger || quotaEval.blocked),
+                        "due" to (aiValveDecision.shouldTrigger || quotaEval.blocked || draftBaton.shouldForceLiveHandoff),
                         "streakMin" to aiValveDecision.streakMin,
-                        "reason" to aiValveDecision.reason,
+                        "reason" to if (draftBaton.shouldForceLiveHandoff) draftBaton.actionHint else aiValveDecision.reason,
                         "freeExtensionAvailable" to aiValveDecision.freeExtensionAvailable,
                         "extensionsUsedToday" to YumaoPrefs.aiValveExtensionsUsedToday(app, todayKey),
                         "lastContextSnippet" to harvestRaw.take(120),
+                        "draftStreakSec" to draftStreakNow,
+                        "draftRemainingSec" to draftBaton.remainingDraftSec,
+                        "draftBatonDue" to draftBaton.shouldForceLiveHandoff,
+                        "draftHeadline" to draftBaton.headline,
                         "liveTextQuota" to mapOf(
                             "enabled" to YumaoPrefs.geminiTextQuotaGuardEnabled(app),
                             "ratio" to quotaRatioNow,
@@ -1140,7 +1152,13 @@ class FocusSanctuaryActivity : Activity() {
             notifyUserInteraction()
             mainHandler.post {
                 AnchorA11yService.armOwnTransitionGrace(2_200L)
-                ThinkingGraphActivity.launch(this@FocusSanctuaryActivity, moveCode.trim().ifBlank { "M1" })
+                val host = this@FocusSanctuaryActivity
+                val drill = currentDrill
+                val anchor = drill?.shortMaterial.orEmpty().ifBlank { YumaoPrefs.activeSliceProofSpec(host) }
+                val scope = ThinkingPractice.key("sanctuary", YumaoPrefs.activeFocusSliceId(host),
+                    drill?.id.orEmpty(), anchor)
+                startActivity(ThinkingGraphActivity.taskIntent(host, "sanctuary", anchor, scope,
+                    moveCode.trim().ifBlank { "M1" }))
             }
         }
 
@@ -1773,6 +1791,7 @@ class FocusSanctuaryActivity : Activity() {
                 YumaoPrefs.armConnectingProtectWindow(this@FocusSanctuaryActivity, 25)
                 YumaoPrefs.setGeminiRescueGraceUntilMs(this@FocusSanctuaryActivity, now + 6 * 60_000L)
                 YumaoPrefs.setAiUnverifiedStreakSec(this@FocusSanctuaryActivity, 0)
+                YumaoPrefs.resetContinuousGeminiTextStreakSec(this@FocusSanctuaryActivity)
                 val (_, msg) = AnchorA11yService.triggerGuidedVisionShortcut(this@FocusSanctuaryActivity)
                 Toast.makeText(this@FocusSanctuaryActivity, msg, Toast.LENGTH_SHORT).show()
             }
@@ -2321,6 +2340,7 @@ class FocusSanctuaryActivity : Activity() {
             YumaoPrefs.incrementAiValveExtensionsToday(app, today)
             YumaoPrefs.setAiUnverifiedStreakSec(app, 15 * 60)
             YumaoPrefs.armTextBriefGraceWindow(app, 5 * 60)
+            YumaoPrefs.resetContinuousGeminiTextStreakSec(app)
             YumaoPrefs.setLastAiValveResolvedWallMs(app, now)
             mainHandler.post {
                 Toast.makeText(this@FocusSanctuaryActivity, "已批今日唯一 1 次 +5m 应急文字延长（到期后切回 Live 或交规律卡）", Toast.LENGTH_LONG).show()

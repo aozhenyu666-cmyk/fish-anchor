@@ -746,6 +746,53 @@ html, body {
   z-index: 99;
 }
 
+details {
+  border: 1px solid var(--line);
+  background: #FAF8F2;
+  border-radius: 14px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+details > summary {
+  list-style: none;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--accent-deep);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  user-select: none;
+}
+
+details > summary::-webkit-details-marker {
+  display: none;
+}
+
+details > summary::after {
+  content: "▸";
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+details[open] > summary::after {
+  content: "▾";
+}
+
+.plan-anchor-card[role="button"],
+.ref-box[role="button"] {
+  cursor: pointer;
+  transition: transform 0.1s ease, border-color 0.15s ease;
+}
+
+.plan-anchor-card[role="button"]:active,
+.ref-box[role="button"]:active {
+  transform: scale(0.99);
+}
+
 .hidden { display: none !important; }
 
 @media (prefers-reduced-motion: reduce) {

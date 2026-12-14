@@ -2379,11 +2379,13 @@ class YumaoDb private constructor(context: Context) : SQLiteOpenHelper(context, 
         return writableDatabase.insertWithOnConflict("fsrs_cognitive_assets", null, cv, conflict)
     }
 
+    // Ordinary cards remain browsable in advance. Keep unseen transfer prompts out of
+    // the studio, review action and audio fallback until their own review time.
     fun listAllFsrsAssets(limit: Int = 60): List<FsrsCognitiveAsset> {
         val out = ArrayList<FsrsCognitiveAsset>()
         readableDatabase.rawQuery(
-            "SELECT id, kind, topic, prompt_stem, variant_question, expected_answer, ifthen_rule, stability_hours, difficulty, reps, lapses, next_due_wall_ms, created_at_ms FROM fsrs_cognitive_assets ORDER BY next_due_wall_ms ASC LIMIT ?",
-            arrayOf(limit.coerceIn(1, 200).toString()),
+            "SELECT id, kind, topic, prompt_stem, variant_question, expected_answer, ifthen_rule, stability_hours, difficulty, reps, lapses, next_due_wall_ms, created_at_ms FROM fsrs_cognitive_assets WHERE id NOT GLOB 'transfer_*' OR next_due_wall_ms <= ? ORDER BY next_due_wall_ms ASC LIMIT ?",
+            arrayOf(System.currentTimeMillis().toString(), limit.coerceIn(1, 200).toString()),
         ).use { c ->
             while (c.moveToNext()) {
                 out.add(

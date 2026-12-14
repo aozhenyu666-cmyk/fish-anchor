@@ -31,6 +31,12 @@
     scaffoldSpec: null,
     pingPongBubble: '',
     sheetOpen: false,
+    resumeTopic: '',
+    probeId: 0,
+    probeDraft: '',
+    probeMode: '',
+    firstBeat: null,
+    liveOpening: false,
     transitionDir: 'next',
   };
 
@@ -115,11 +121,14 @@
         pct = '33%';
         label = '01 / 03 · 钉死下一步 · ' + (state.trackTitle || '当前主线');
       } else if (state.stage === 2) {
-        pct = '66%';
-        label = '02 / 03 · ' + (MOVE_NAMES[state.activeMove] || state.activeMove) + ' 单步推演';
+        var step = state.step2Spec || {};
+      var pos = step.position || (state.firstBeat ? (state.firstBeat.result.position || 1) + 1 : 1);
+      var cap = step.limit || (state.firstBeat && state.firstBeat.result.limit) || 2;
+      pct = Math.min(95, Math.round(33 + 62 * pos / cap)) + '%';
+      label = '第 ' + pos + ' / ' + cap + ' 拍 · ' + (step.role === 'ask' ? '我来提问' : step.role === 'reply' ? '我先试答' : MOVE_NAMES[state.activeMove] || state.activeMove);
       } else {
         pct = '100%';
-        label = '03 / 03 · 本拍沉淀收口';
+        label = '已保存 · 可以停在这里';
       }
     }
 
@@ -285,21 +294,21 @@
     if (state.stage === 1) {
       host.innerHTML =
         '<section class="stage-card ' + anim + '">' +
-        '<div class="plan-anchor-card">' +
+        '<div class="plan-anchor-card"' + (state.resumeTopic ? ' role="button" tabindex="0" onclick="onResumeTrail()" onkeydown="activateCard(event,this)"' : '') + '>' +
         '<div class="plan-anchor-head"><span>ACTIVE PLAN TARGET · 眼前靶心</span><span>' + esc(state.trackTitle) + '</span></div>' +
-        '<div class="plan-anchor-body">' + esc(state.targetAnchor) + '</div>' +
+        '<div class="plan-anchor-body">' + esc(state.targetAnchor) + (state.resumeTopic ? ' · 点此续上「' + esc(state.resumeTopic.slice(0,24)) + '」' : '') + '</div>' +
         '</div>' +
         '<div class="badge-row"><span class="pill blue">第 1 步 · M1 精简定锚</span><button type="button" class="mini-link-btn" onclick="onSwitchTopMode(\'spar\')">切去热身对练 ' + ICONS.arrowRight + '</button></div>' +
-        '<h2 class="stage-title">盯住眼前这一小步，压出 1 句核心事实与卡点</h2>' +
+        '<h2 class="stage-title">你实际看到的哪一点最值得往下想？</h2>' +
         '<div class="anchor-chips">' +
-        '<button type="button" class="anchor-chip" onclick="onInsertRope(\'前因A：\')">+ 前因A：</button>' +
-        '<button type="button" class="anchor-chip" onclick="onInsertRope(\'卡在B：\')">+ 卡在B：</button>' +
-        '<button type="button" class="anchor-chip" onclick="onInsertRope(\'下一步10m动作：\')">+ 下一步10m动作：</button>' +
+        '<button type="button" class="anchor-chip" onclick="onInsertRope(\'我看到的是\')">+ 我看到的</button>' +
+        '<button type="button" class="anchor-chip" onclick="onInsertRope(\'我猜\')">+ 我的推断</button>' +
+        '<button type="button" class="anchor-chip" onclick="onInsertRope(\'还不知道\')">+ 尚不确定</button>' +
         '</div>' +
         '<textarea id="step1Input" class="input-box" rows="3" placeholder="例：刚才看资料分析比重差，关键要看部分增速 a 是否大于整体增速 b，卡在基期分母容易看串…">' + esc(state.step1Text) + '</textarea>' +
         '<div class="row-btns">' +
         '<button type="button" class="btn blue" onclick="onVoiceFor(\'step1\')">' + ICONS.mic + ' 语音口述</button>' +
-        '<button type="button" class="btn primary" onclick="onSubmitStep1()">翻到第 2 卡 ' + ICONS.arrowRight + '</button>' +
+        '<button type="button" class="btn primary" onclick="onSubmitStep1()">接下一问 ' + ICONS.arrowRight + '</button>' +
         '</div>' +
         '<div class="footer-quiet-row">' +
         '<span class="stage-sub" style="font-size:12.5px;">只想直接闭卷刷题抽背？</span>' +
@@ -311,7 +320,9 @@
 
     if (state.stage === 2) {
       var spec = state.step2Spec || {};
-      var srcBadge = spec.aiGenerated ? 'AI 主动接球' : '知识图谱引擎';
+      var srcBadge = state.firstBeat
+        ? '<button type="button" class="pill pill-action amber" onclick="onEndRally()">先停在上一拍</button>'
+        : '<span class="pill amber">只答一句</span>';
       var toneMap = { M2: 'blue', M3: 'amber', M4: 'plum', M5: 'green', M6: 'terracotta' };
       var pillTone = toneMap[state.activeMove] || 'blue';
 
@@ -324,21 +335,21 @@
           '<strong>' + esc(spec.referenceCardTitle || '关联底账') + '</strong>' +
           (spec.isRecallMasked ? '<button type="button" id="revealBtn" class="switch-chip" onclick="onToggleRevealRecall()">' + ICONS.eye + ' <span>' + (state.recallRevealed ? '重新盖住' : '揭晓对照') + '</span></button>' : '') +
           '</div>' +
-          '<div class="ref-body">' + esc(spec.referenceCardBody || '') + '</div>' +
+          '<div class="ref-body">' + esc(spec.isRecallMasked && !state.recallRevealed ? '先说出自己的版本' : spec.referenceCardBody || '') + '</div>' +
           '</div>';
       }
 
       var choicesHtml = (spec.choices || []).map(function (ch, idx) {
         var picked = state.pickedChoice === ch;
-        return '<button type="button" class="choice-btn ' + (picked ? 'picked' : '') + '" data-choice-idx="' + idx + '" onclick="onPickChoice(\'' + esc(ch).replace(/'/g, "\\'") + '\', this)">' + (picked ? '✓ ' : '') + esc(ch) + '</button>';
+        return '<button type="button" class="choice-btn ' + (picked ? 'picked' : '') + '" data-choice-idx="' + idx + '" onclick="onChooseIndex(' + idx + ',this)">' + (picked ? '✓ ' : '') + esc(ch) + '</button>';
       }).join('');
 
       var scaffoldHtml = '';
       if (state.scaffoldSpec && state.scaffoldSpec.scaffoldDowngraded) {
-        var sBtns = (state.scaffoldSpec.scaffoldOptions || []).map(function (opt) {
+        var sBtns = (state.scaffoldSpec.scaffoldOptions || []).map(function (opt, idx) {
           var pickedS = state.pickedChoice === opt;
           var shortOpt = opt.replace(/^台阶:/, '');
-          return '<button type="button" class="choice-btn ' + (pickedS ? 'picked' : '') + '" onclick="onPickScaffoldOption(\'' + esc(opt).replace(/'/g, "\\'") + '\')">' + (pickedS ? '✓ ' : '→ ') + esc(shortOpt) + '</button>';
+          return '<button type="button" class="choice-btn ' + (pickedS ? 'picked' : '') + '" onclick="onScaffoldIndex(' + idx + ')">' + (pickedS ? '✓ ' : '→ ') + esc(shortOpt) + '</button>';
         }).join('');
         scaffoldHtml =
           '<div class="scaffold-box coach-slide-up">' +
@@ -347,35 +358,34 @@
           '</div>';
       }
 
-      var pingPongHtml = state.pingPongBubble
-        ? '<div class="pingpong-bubble coach-slide-up"><strong>教练追问：</strong>' + esc(state.pingPongBubble) + '</div>'
-        : '';
-
       var m5Extra = state.activeMove === 'M5'
         ? '<input id="starNodeInput" class="input-box" style="padding:9px 11px;font-size:13.5px;" value="' + esc(state.newStarNodeName) + '" placeholder="可选：新建或指定星图节点名（如：资料分析比重陷阱）" />'
         : '';
 
       host.innerHTML =
         '<section class="stage-card ' + anim + '">' +
-        '<div class="locked-summary" onclick="onBackToStep1()"><span>卡 1：' + esc((state.step1Text || '').slice(0, 26)) + '</span><span>改写 ›</span></div>' +
+        '<div class="locked-summary" onclick="onBackToStep1()"><span>卡 1：' + (spec.isRecallMasked ? '先回想，后对照' : esc((state.step1Text || '').slice(0, 26))) + '</span><span>改写 ›</span></div>' +
         '<div class="badge-row">' +
-        '<button type="button" class="pill pill-action ' + pillTone + '" onclick="onToggleDeckSheet(true)">' + esc(spec.sotaTag || (MOVE_NAMES[state.activeMove] || state.activeMove)) + ' · 换动作 ▾</button>' +
-        '<span class="pill amber">' + srcBadge + '</span>' +
+        '<button type="button" class="pill pill-action ' + pillTone + '" onclick="onToggleDeckSheet(true)">' + esc(MOVE_NAMES[state.activeMove] || state.activeMove) + ' · 换动作 ▾</button>' +
+        srcBadge +
         '</div>' +
         (state.loadingStep2
           ? '<p class="stage-sub">正在联动历史断点与教练上下文，生成本拍单问…</p>'
-          : '<h2 class="stage-title">' + esc(spec.prompt || '') + '</h2>' +
-            '<p class="stage-sub">' + esc(spec.hint || '') + '</p>' +
-            refHtml +
-            (choicesHtml ? '<div class="choice-col" id="selfChoiceCol">' + choicesHtml + '</div>' : '') +
+          : '<h2 class="stage-title">' + esc(state.pingPongBubble || spec.prompt || '') + '</h2>' +
+            (spec.isRecallMasked ? refHtml : '') +
             scaffoldHtml +
-            pingPongHtml +
-            m5Extra +
-            '<textarea id="step2Input" class="input-box" rows="2" placeholder="用 1 句大白话作答（≥6字，支持语音直接口述）">' + esc(state.step2Text) + '</textarea>' +
+            '<details' + (state.pickedChoice || state.newStarNodeName ? ' open' : '') + '>' +
+            '<summary class="stage-sub" onclick="onHintOpen(this)">' + (state.activeMove === 'M5' ? '选知识节点 / 看提示' : '卡住了，看提示') + '</summary>' +
+            (state.pingPongBubble ? '<p class="stage-sub">上一问 · ' + esc(spec.prompt || '') + '</p>' : '') +
+            '<p class="stage-sub">' + esc(spec.hint || '') + '</p>' +
+            (spec.isRecallMasked ? '' : refHtml) +
+            (choicesHtml ? '<div class="choice-col" id="selfChoiceCol">' + choicesHtml + '</div>' : '') +
+            m5Extra + '</details>' +
+            '<textarea id="step2Input" class="input-box" rows="2" placeholder="' + (spec.role === 'ask' ? '你来问，可直接口述，不用替自己解答' : spec.role === 'reply' ? '先试答一句，没把握就说缺哪条证据' : '用 1 句大白话作答（≥6字，支持语音直接口述）') + '">' + esc(state.step2Text) + '</textarea>' +
             '<div class="row-btns">' +
             '<button type="button" class="btn blue" onclick="onVoiceFor(\'step2\')">' + ICONS.mic + ' 语音</button>' +
             '<button type="button" class="btn" onclick="onRequestPingPong()">' + ICONS.chat + ' 追问</button>' +
-            '<button type="button" class="btn green" onclick="onSubmitStep2()">' + ICONS.check + ' 过卡记录</button>' +
+            '<button type="button" class="btn green" onclick="onSubmitStep2()">' + ICONS.check + (spec.position && spec.position >= spec.limit ? ' 收这一拍' : ' 提交这一拍') + '</button>' +
             '</div>') +
         '</section>';
       return;
@@ -386,11 +396,12 @@
       '<section class="stage-card ' + anim + '">' +
       '<div class="badge-row"><span class="pill green">本轮联动已记录</span><span class="pill blue">M1 → ' + esc(state.activeMove) + '</span></div>' +
       '<h2 class="stage-title">' + esc(res.headline || '思考图谱 · 已记录') + '</h2>' +
-      '<div class="ref-box"><strong>本次沉淀动作：</strong><br/>' + esc(res.takeawayRule || '') + '</div>' +
+      '<div class="ref-box" role="button" tabindex="0" onclick="onCopyTrail()" onkeydown="activateCard(event,this)"><strong>点此复制本题给 Gemini</strong><br/>' + esc(res.takeawayRule || '') + '<br/>' + esc(res.nextQuestion || '') + '</div>' +
       '<p class="stage-sub">' + esc(res.bankNote || '已存本机复测。') + '</p>' +
+      '<button type="button" class="btn green" onclick="onOpenTrailLive()">带题去 Gemini · 发送后尝试转 Live</button>' +
       '<div class="row-btns">' +
-      '<button type="button" class="btn blue" onclick="onContinueAnotherMove()">继续下一拍 ' + ICONS.arrowRight + '</button>' +
-      '<button type="button" class="btn primary" onclick="onGoBack()">' + ICONS.check + ' 回主页去执行</button>' +
+      '<button type="button" class="btn blue" onclick="onContinueAnotherMove()">' + (res.nextMove ? (res.role === 'ask' && res.nextMove === 'M4' ? '继续 · 我先试答' : '继续 · ' + (MOVE_NAMES[res.nextMove] || res.nextMove)) : "开始新问题") + ' ' + ICONS.arrowRight + '</button>' +
+      '<button type="button" class="btn primary" onclick="onGoBack()">' + ICONS.check + ' ' + esc(state.returnLabel || '回主页去执行') + '</button>' +
       '</div>' +
       '</section>';
   }
@@ -412,6 +423,8 @@
   };
 
   window.onSwitchTopMode = function (mode, closeSheet) {
+    rememberDraft();
+    state.probeId++;
     state.topMode = mode === 'self' ? 'self' : 'spar';
     state.transitionDir = 'next';
     if (closeSheet) state.sheetOpen = false;
@@ -428,6 +441,7 @@
   };
 
   window.onRequestNextCase = function (moveOverride) {
+    state.probeId++;
     state.transitionDir = 'next';
     state.sparringBeat = 1;
     state.beat1Pick = -1;
@@ -485,7 +499,8 @@
     if (!c) return;
     if (bridge() && bridge().requestPingPongFollowUp) {
       showToast('正在向 AI 教练讨教延伸 1 问…');
-      bridge().requestPingPongFollowUp(c.moveCode || 'M2', c.scene, c.actionCue || '');
+      state.probeMode = 'spar';
+      bridge().requestPingPongFollowUp(c.moveCode || 'M2', c.scene, c.actionCue || '', ++state.probeId, false);
     }
   };
 
@@ -511,7 +526,7 @@
         ? (state.sparringCase.scene + '。' + state.sparringCase.beat1Question)
         : (state.sparringBeat === 2 ? state.sparringCase.beat2Question : state.sparringCase.actionCue);
     } else {
-      txt = state.stage === 1
+      txt = state.stage === 3 ? (state.settledResult.nextQuestion || '') : state.stage === 1
         ? ('第1步精简汇报，针对' + state.targetAnchor + '，用自己的话讲1句核心结论和卡点。')
         : (state.step2Spec && state.step2Spec.prompt ? state.step2Spec.prompt : '');
     }
@@ -537,6 +552,7 @@
 
   window.onTapRailNode = function (code) {
     state.sheetOpen = false;
+    rememberDraft();
     if (state.topMode === 'spar') {
       window.onRequestNextCase(code);
       return;
@@ -547,7 +563,9 @@
       renderStage();
       return;
     }
-    if (!state.step1Text || state.step1Text.length < 8) {
+    if (state.stage === 1 || !state.step1Text || state.step1Text.length < 8) {
+      state.initialMove = code;
+      if ((state.step1Text || '').trim().length >= 8) { window.onSubmitStep1(); return; }
       showToast('先写 1 句 M1 精简汇报，再点亮 ' + code);
       renderHeaderControls();
       return;
@@ -582,10 +600,14 @@
   };
 
   window.onStep1Accepted = function (recommendedMove, cleanText) {
+    state.firstBeat = null;
+    state.probeId++;
+    state.newStarNodeName = '';
     state.transitionDir = 'next';
     state.step1Text = cleanText;
     state.firstRecallDraft = null;
     state.activeMove = recommendedMove || 'M2';
+    state.step2Spec = null;
     state.pickedChoice = '';
     state.step2Text = '';
     state.step2Attempts = 0;
@@ -604,7 +626,15 @@
     showToast(reason || '再补充几个具体字');
   };
 
+  window.onHintOpen = function (summary) {
+    if (summary.parentNode.open || state.activeMove === 'M5') return;
+    if (bridge() && bridge().noteHelp) bridge().noteHelp(state.activeMove, state.step1Text);
+  };
+
   window.onSwitchStep2Move = function (code) {
+    state.probeId++;
+    state.newStarNodeName = '';
+    state.step2Spec = null;
     state.transitionDir = 'next';
     state.activeMove = code;
     state.pickedChoice = '';
@@ -622,6 +652,8 @@
   };
 
   window.onStep2SpecLoaded = function (specObj) {
+    if (!specObj || specObj.moveCode !== state.activeMove || state.stage !== 2 ||
+        (specObj.topic && specObj.topic !== state.step1Text)) return;
     state.loadingStep2 = false;
     state.step2Spec = specObj || null;
     if (specObj && specObj.moveCode) state.activeMove = specObj.moveCode;
@@ -629,6 +661,16 @@
   };
 
   // In-place DOM class update prevents tearing down <textarea> IME InputConnection while typing!
+  window.onChooseIndex = function (idx, el) {
+    var ch = state.step2Spec && state.step2Spec.choices[idx];
+    if (ch) window.onPickChoice(ch, el);
+  };
+
+  window.onScaffoldIndex = function (idx) {
+    var opt = state.scaffoldSpec && state.scaffoldSpec.scaffoldOptions[idx];
+    if (opt) window.onPickScaffoldOption(opt);
+  };
+
   window.onPickChoice = function (ch, btnEl) {
     state.pickedChoice = ch;
     var col = document.getElementById('selfChoiceCol');
@@ -653,7 +695,11 @@
     state.recallRevealed = !state.recallRevealed;
     var box = document.getElementById('recallRefBox');
     var btn = document.getElementById('revealBtn');
-    if (box && box.classList) box.classList.toggle('masked', !state.recallRevealed);
+    if (box) {
+      box.classList.toggle('masked', !state.recallRevealed);
+      var body = box.querySelector('.ref-body');
+      if (body) body.textContent = state.recallRevealed ? (state.step2Spec.referenceCardBody || '') : '先说出自己的版本';
+    }
     if (btn) btn.textContent = state.recallRevealed ? '重新盖住' : '揭晓对照';
   };
 
@@ -676,6 +722,7 @@
   };
 
   window.onPickScaffoldOption = function (opt) {
+    rememberDraft();
     state.pickedChoice = opt;
     if (bridge() && bridge().submitStep2AndSettle) {
       bridge().submitStep2AndSettle(
@@ -695,15 +742,36 @@
     state.step2Text = el ? String(el.value || '').trim() : state.step2Text;
     if (bridge() && bridge().requestPingPongFollowUp) {
       showToast('正在请求教练再追问 1 拍…');
-      bridge().requestPingPongFollowUp(state.activeMove, state.step1Text, state.step2Text);
+      state.probeDraft = state.step2Text;
+      state.probeMode = 'self';
+      bridge().requestPingPongFollowUp(state.activeMove, state.step1Text, state.step2Text, ++state.probeId, true);
     }
   };
 
-  window.onThinkingPingPongReply = function (msg) {
+  function rememberDraft() {
+    var first = document.getElementById('step1Input');
+    var second = document.getElementById('step2Input');
+    var node = document.getElementById('starNodeInput');
+    if (first) state.step1Text = first.value;
+    if (second) state.step2Text = second.value;
+    if (node) state.newStarNodeName = node.value;
+  }
+
+  window.onThinkingPingPongReply = function (msg, id) {
+    if (id !== state.probeId || state.probeMode !== state.topMode) return;
+    if (state.topMode === 'self') {
+      if (state.stage !== 2) return;
+      rememberDraft();
+      if (state.step2Text.trim() !== state.probeDraft) return;
+    }
+    if (state.headsetCoachEnabled && bridge() && bridge().speakPrompt) bridge().speakPrompt(msg);
     if (state.topMode === 'spar') {
       state.sparAiFollowUp = String(msg || '');
     } else {
       state.pingPongBubble = String(msg || '');
+      if (bridge() && bridge().acceptFollowUp) {
+        bridge().acceptFollowUp(state.activeMove, state.step1Text, state.pingPongBubble);
+      }
     }
     renderStage();
   };
@@ -722,17 +790,95 @@
     state.transitionDir = 'next';
     state.step2Attempts = 0;
     state.scaffoldSpec = null;
-    state.settledResult = res;
+    state.probeId++;
+    state.resumeTopic = res.topic || state.step1Text;
     if (res.countsToday) state.countsToday = res.countsToday;
+    var previous = state.firstBeat && state.firstBeat.result;
+    // Keep awards and transfer reminders once. The request to answer expires on the reply.
+    var notes = previous && previous.notes ? previous.notes.slice() : [];
+    if (previous && previous.role === 'ask' && res.role === 'reply' && previous.addedNote) notes.pop();
+    res.addedNote = !!res.bankNote && notes.indexOf(res.bankNote) === -1;
+    if (res.addedNote) notes.push(res.bankNote);
+    res.notes = notes;
+    res.bankNote = notes.join(' ');
+    var position = res.position || (previous ? 2 : 1);
+    var limit = res.limit || 2;
+    var inOrder = previous ? position === (previous.position || 1) + 1 : position === 1;
+    if (res.bounce === true && res.nextMove && inOrder && position < limit && limit <= 6 &&
+        state.topMode === 'self' && state.stage === 2) {
+      state.firstBeat = {move:state.activeMove, result:res};
+      window.onSwitchStep2Move(res.nextMove);
+      return;
+    }
+    state.firstBeat = null;
+    state.settledResult = res;
+    state.stage = 3;
+    renderStage();
+  };
+
+  window.activateCard = function (event, el) {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      el.click();
+    }
+  };
+
+  window.onEndRally = function () {
+    if (!state.firstBeat) return;
+    rememberDraft();
+    if (state.step2Text.trim() || state.newStarNodeName.trim()) {
+      showToast('还有未提交的内容，先收这一拍或清空草稿。');
+      return;
+    }
+    state.probeId++;
+    if (bridge() && bridge().stopRally) bridge().stopRally();
+    state.settledResult = state.firstBeat.result;
+    state.activeMove = state.firstBeat.move;
+    state.firstBeat = null;
+    state.stage = 3;
+    renderStage();
+  };
+
+  window.onOpenTrailLive = function () {
+    if (state.stage !== 3 || state.liveOpening || !bridge() || !bridge().openTrailLive) return;
+    state.liveOpening = true;
+    bridge().openTrailLive(state.step1Text);
+    setTimeout(function () { state.liveOpening = false; }, 1600);
+  };
+
+  window.onCopyTrail = function () {
+    if (bridge() && bridge().copyThinkingTrail) bridge().copyThinkingTrail(state.step1Text);
+  };
+
+  window.onResumeTrail = function () {
+    var input = document.getElementById('step1Input');
+    if (input && input.value.trim() && input.value.trim() !== state.resumeTopic) {
+      showToast('先保存或清空正在写的新问题，再接回上次记录。');
+      return;
+    }
+    if (bridge() && bridge().resumeThinkingTrail) bridge().resumeThinkingTrail();
+  };
+
+  window.onTrailRestored = function (res) {
+    if (!res || !res.topic) return;
+    state.probeId++;
+    state.firstRecallDraft = null;
+    state.topMode = 'self';
+    state.firstBeat = null;
+    state.step1Text = res.topic;
+    state.activeMove = res.move;
+    state.settledResult = res;
     state.stage = 3;
     renderStage();
   };
 
   window.onContinueAnotherMove = function () {
-    var order = ['M2', 'M3', 'M4', 'M5', 'M6'];
-    var idx = order.indexOf(state.activeMove);
-    var nextCode = order[(idx + 1) % order.length];
-    window.onSwitchStep2Move(nextCode);
+    var next = state.settledResult && state.settledResult.nextMove;
+    if (next) return window.onSwitchStep2Move(next);
+    state.step1Text = '';
+    state.initialMove = 'M1';
+    state.stage = 1;
+    renderStage();
   };
 
   window.renderThinkingFlowInit = function (initObj) {

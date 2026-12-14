@@ -154,6 +154,7 @@ class AnchorGuardianService : Service() {
         runCatching { nm?.notify(NOTIF_ID, buildNotification()) }
         if (liveOn) {
             YumaoPrefs.addTodayLiveOnlineSec(this, 15)
+            YumaoPrefs.resetContinuousGeminiTextStreakSec(this)
             val prevVoice = YumaoPrefs.lastVoiceActivityWallMs(this)
             if (prevVoice <= 0L) {
                 YumaoPrefs.setLastVoiceActivityWallMs(this, now)
@@ -283,6 +284,7 @@ class AnchorGuardianService : Service() {
                 inL0Recovery = inL0,
                 curfewStage = curfewStage,
                 mutedUntilWallMs = YumaoPrefs.globalSchedulerMutedUntilWallMs(this),
+                unansweredPopupStreak = YumaoPrefs.unansweredPopupStreak(this),
             ),
         )
         if (!verdict.allowed) {

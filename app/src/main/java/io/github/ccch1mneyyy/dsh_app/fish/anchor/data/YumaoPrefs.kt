@@ -1015,6 +1015,29 @@ object YumaoPrefs {
         prefs(context).edit().putString("v12_last_harvest_hash", hash.trim()).apply()
     }
 
+    fun thinkingPractice(context: Context): String =
+        prefs(context).getString("thinking_practice_v1", "").orEmpty()
+
+    fun taskThinkingTrail(context: Context, scope: String): String {
+        val p = prefs(context)
+        return if (scope.isNotEmpty() && p.getString("thinking_task_scope", "") == scope)
+            p.getString("thinking_task_trail", "").orEmpty() else ""
+    }
+
+    fun saveThinkingPractice(context: Context, pace: String, scope: String, trail: String) {
+        val edit = prefs(context).edit().putString("thinking_practice_v1", pace)
+        if (scope.isEmpty()) edit.putString("thinking_trail_v1", trail)
+        else edit.putString("thinking_task_scope", scope).putString("thinking_task_trail", trail)
+        edit.apply()
+    }
+
+    fun thinkingTrail(context: Context): String =
+        prefs(context).getString("thinking_trail_v1", "").orEmpty()
+
+    fun saveThinkingTrail(context: Context, json: String) {
+        prefs(context).edit().putString("thinking_trail_v1", json).apply()
+    }
+
     fun lastPendingGeminiBrief(context: Context): String =
         prefs(context).getString("v12_last_pending_gemini_brief", "").orEmpty()
 
@@ -2587,5 +2610,27 @@ object YumaoPrefs {
         cur.forEach { (k, v) -> ed.putInt("v269_verify_track_$k", v) }
         ed.apply()
         return cur
+    }
+
+    // ==================== V26.9.6 Draft-to-Live Baton Helpers ====================
+
+    fun continuousGeminiTextStreakSec(context: Context): Int =
+        prefs(context).getInt("v2696_gemini_draft_streak_sec", 0).coerceAtLeast(0)
+
+    fun addContinuousGeminiTextStreakSec(context: Context, deltaSec: Int): Int {
+        val next = (continuousGeminiTextStreakSec(context) + deltaSec.coerceAtLeast(0)).coerceAtLeast(0)
+        prefs(context).edit().putInt("v2696_gemini_draft_streak_sec", next).apply()
+        return next
+    }
+
+    fun resetContinuousGeminiTextStreakSec(context: Context) {
+        prefs(context).edit().putInt("v2696_gemini_draft_streak_sec", 0).apply()
+    }
+
+    fun lastDraftSoftNudgeWallMs(context: Context): Long =
+        prefs(context).getLong("v2696_last_draft_soft_nudge_ms", 0L)
+
+    fun setLastDraftSoftNudgeWallMs(context: Context, wallMs: Long) {
+        prefs(context).edit().putLong("v2696_last_draft_soft_nudge_ms", wallMs.coerceAtLeast(0L)).apply()
     }
 }

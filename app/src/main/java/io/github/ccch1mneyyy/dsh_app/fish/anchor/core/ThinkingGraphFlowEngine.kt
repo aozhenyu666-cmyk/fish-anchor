@@ -110,7 +110,11 @@ object ThinkingGraphFlowEngine {
     fun validateStep1Distill(rawText: String, minChars: Int = 8): Step1DistillVerdict {
         val clean = rawText.replace(Regex("\\s+"), " ").trim()
         if (clean.isEmpty()) {
-            return Step1DistillVerdict(false, "先用大白话写 1 句：刚才 10 分钟到底看/做了什么核心内容。", "")
+            return Step1DistillVerdict(false, "可以先用口语说一句你刚才看到的事，再补一个不确定的地方。", "")
+        }
+        val own = listOf("我看到的是", "我猜", "还不知道").fold(clean) { text, stem -> text.replace(stem, "") }
+        if (own.none { it.isLetterOrDigit() }) {
+            return Step1DistillVerdict(false, "补一个你亲眼看到的细节，先不用解释原因。", "")
         }
         if (clean.length < minChars) {
             return Step1DistillVerdict(false, "再补几个字（至少 $minChars 字），点出具体主题或卡住的地方。", "")
@@ -252,9 +256,9 @@ object ThinkingGraphFlowEngine {
         val cleanReply = currentReply.trim().take(36).ifBlank { step1Text.trim().take(28) }
         return when (moveCode.trim().uppercase()) {
             "M2" -> "继续追问 1 拍：围绕「$cleanReply」，只查 1 个最关键条件反转后的反例，结论哪一步会先断？"
-            "M3" -> "继续追问 1 拍：把刚才「$cleanReply」和旧卡点拉成 1 条通用避坑触发器，下次看见什么词就停手？"
+            "M3" -> "继续追问 1 拍：换个场景再用「$cleanReply」，哪个条件一变就不能照搬？"
             "M4" -> "继续追问 1 拍：为了验证「$cleanReply」，今天花 3 分钟能查到的最小一手证据是什么？"
-            "M5" -> "继续追问 1 拍：挂到节点后，明天早上打开电脑/做题的第 1 个具体物理动作是什么？"
+            "M5" -> "继续追问 1 拍：「$cleanReply」让你改掉了原规则中的哪一步？"
             else -> "继续追问 1 拍：闭眼 5 秒，再把「$cleanReply」的反向前提口述 1 句。"
         }
     }
