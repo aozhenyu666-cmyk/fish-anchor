@@ -1136,45 +1136,82 @@ class YumaoDb private constructor(context: Context) : SQLiteOpenHelper(context, 
         topicFilter: String = "",
         mistakesOnly: Boolean = false,
     ): OfflineSeedBank.SeedQuestion {
-        val all = ArrayList<OfflineSeedBank.SeedQuestion>()
         val cleanTopic = topicFilter.trim()
-        val whereParts = ArrayList<String>()
-        val args = ArrayList<String>()
-        if (cleanTopic.isNotEmpty() && cleanTopic != "全部") {
-            whereParts.add("topic = ?")
-            args.add(cleanTopic)
-        }
-        if (mistakesOnly) {
-            whereParts.add("wrong_count > 0")
-        }
-        val whereSql = if (whereParts.isEmpty()) "" else "WHERE ${whereParts.joinToString(" AND ")} "
-        readableDatabase.rawQuery(
-            "SELECT id, topic, stem, options_json, answer, analysis FROM quiz_questions ${whereSql}ORDER BY wrong_count DESC, last_seen_at ASC LIMIT 120",
-            args.toTypedArray(),
-        ).use { c ->
-            while (c.moveToNext()) {
-                val opts = (runCatching { AnchorJson.parse(c.getString(3)) as? List<*> }.getOrNull() ?: emptyList<Any?>())
-                    .mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.isNotEmpty() } }
-                if (opts.size >= 2) {
-                    all.add(
-                        OfflineSeedBank.SeedQuestion(
-                            id = c.getString(0),
-                            topic = c.getString(1),
-                            stem = c.getString(2),
-                            options = opts,
-                            answer = c.getString(4),
-                            analysis = c.getString(5),
-                        ),
-                    )
+        val now = System.currentTimeMillis()
+        val cooldown24h = now - 24L * 3600_000L
+        val cooldown2h = now - 2L * 3600_000L
+
+        fun queryPool(extraWhere: String, extraArgs: Array<String>, orderBy: String, limit: Int): List<OfflineSeedBank.SeedQuestion> {
+            val whereParts = ArrayList<String>()
+            val args = ArrayList<String>()
+            if (cleanTopic.isNotEmpty() && cleanTopic != "全部") {
+                whereParts.add("topic = ?")
+                args.add(cleanTopic)
+            }
+            if (extraWhere.isNotBlank()) {
+                whereParts.add(extraWhere)
+                args.addAll(extraArgs)
+            }
+            val whereSql = if (whereParts.isEmpty()) "" else "WHERE ${whereParts.joinToString(" AND ")} "
+            val out = ArrayList<OfflineSeedBank.SeedQuestion>()
+            readableDatabase.rawQuery(
+                "SELECT id, topic, stem, options_json, answer, analysis FROM quiz_questions ${whereSql}ORDER BY $orderBy LIMIT $limit",
+                args.toTypedArray(),
+            ).use { c ->
+                while (c.moveToNext()) {
+                    val opts = (runCatching { AnchorJson.parse(c.getString(3)) as? List<*> }.getOrNull() ?: emptyList<Any?>())
+                        .mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.isNotEmpty() } }
+                    if (opts.size >= 2) {
+                        out.add(
+                            OfflineSeedBank.SeedQuestion(
+                                id = c.getString(0),
+                                topic = c.getString(1),
+                                stem = c.getString(2),
+                                options = opts,
+                                answer = c.getString(4),
+                                analysis = c.getString(5),
+                            ),
+                        )
+                    }
                 }
             }
+            return out
         }
-        if (all.isEmpty() && (cleanTopic.isNotEmpty() || mistakesOnly)) {
+
+        if (mistakesOnly) {
+            val mistakePool = queryPool("wrong_count > 0", emptyArray(), "last_seen_at ASC", 120)
+            val unseenMistake = mistakePool.filterNot { it.id in excludeIds }
+            if (unseenMistake.isNotEmpty()) return unseenMistake.random()
+            if (mistakePool.isNotEmpty()) return mistakePool.random()
             return pickNextQuizQuestion(excludeIds, topicFilter = "", mistakesOnly = false)
         }
-        val pool = all.ifEmpty { OfflineSeedBank.QUESTIONS }
-        val unseen = pool.filterNot { it.id in excludeIds }
-        return (if (unseen.isNotEmpty()) unseen else pool).random()
+
+        val fresh24h = queryPool(
+            "(last_seen_at = 0 OR last_seen_at < ?)",
+            arrayOf(cooldown24h.toString()),
+            "last_seen_at ASC",
+            240,
+        ).filterNot { it.id in excludeIds }
+        if (fresh24h.isNotEmpty()) return fresh24h.random()
+
+        val fresh2h = queryPool(
+            "last_seen_at < ?",
+            arrayOf(cooldown2h.toString()),
+            "last_seen_at ASC",
+            240,
+        ).filterNot { it.id in excludeIds }
+        if (fresh2h.isNotEmpty()) return fresh2h.random()
+
+        val allPool = queryPool("", emptyArray(), "last_seen_at ASC", 240)
+        val allUnseen = allPool.filterNot { it.id in excludeIds }
+        if (allUnseen.isNotEmpty()) return allUnseen.random()
+        if (allPool.isNotEmpty()) return allPool.random()
+
+        if (cleanTopic.isNotEmpty() && cleanTopic != "全部") {
+            return pickNextQuizQuestion(excludeIds, topicFilter = "", mistakesOnly = false)
+        }
+        val seedUnseen = OfflineSeedBank.QUESTIONS.filterNot { it.id in excludeIds }
+        return (if (seedUnseen.isNotEmpty()) seedUnseen else OfflineSeedBank.QUESTIONS).random()
     }
 
     fun findQuizQuestionById(id: String): OfflineSeedBank.SeedQuestion? {
@@ -1215,7 +1252,7 @@ class YumaoDb private constructor(context: Context) : SQLiteOpenHelper(context, 
     fun recordQuizAttempt(id: String, correct: Boolean) {
         val now = System.currentTimeMillis()
         if (correct) {
-            writableDatabase.execSQL("UPDATE quiz_questions SET last_seen_at = ? WHERE id = ?", arrayOf<Any>(now, id))
+            writableDatabase.execSQL("UPDATE quiz_questions SET wrong_count = 0, last_seen_at = ? WHERE id = ?", arrayOf<Any>(now, id))
         } else {
             writableDatabase.execSQL("UPDATE quiz_questions SET wrong_count = wrong_count + 1, last_seen_at = ? WHERE id = ?", arrayOf<Any>(now, id))
         }
@@ -1849,7 +1886,7 @@ class YumaoDb private constructor(context: Context) : SQLiteOpenHelper(context, 
         var attempts = 0
         var wrong = 0
         readableDatabase.rawQuery(
-            "SELECT COALESCE(SUM(attempts), 0), COALESCE(SUM(wrong_count), 0) FROM quiz_questions",
+            "SELECT COUNT(CASE WHEN last_seen_at > 0 THEN 1 END), COALESCE(SUM(CASE WHEN wrong_count > 0 THEN 1 ELSE 0 END), 0) FROM quiz_questions",
             emptyArray(),
         ).use { c ->
             if (c.moveToFirst()) {
@@ -2655,10 +2692,25 @@ class YumaoDb private constructor(context: Context) : SQLiteOpenHelper(context, 
             }
         }
 
-        fun get(context: Context): YumaoDb =
-            instance ?: synchronized(this) {
+        @Volatile
+        private var v2610Synced = false
+
+        fun get(context: Context): YumaoDb {
+            val db = instance ?: synchronized(this) {
                 instance ?: YumaoDb(context.applicationContext ?: context).also { instance = it }
             }
+            if (!v2610Synced) {
+                v2610Synced = true
+                persistAsync {
+                    runCatching {
+                        if (db.quizBankCount() < 500) {
+                            db.seedV26OfflineAssetsIfNeeded(db.writableDatabase, System.currentTimeMillis())
+                        }
+                    }
+                }
+            }
+            return db
+        }
 
         fun todayKey(wallMs: Long = System.currentTimeMillis()): String =
             SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {

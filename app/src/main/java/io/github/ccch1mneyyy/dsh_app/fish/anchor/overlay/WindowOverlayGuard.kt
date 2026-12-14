@@ -1872,11 +1872,26 @@ object WindowOverlayGuard {
                     val spend = minOf(10, bankBal)
                     card.addView(
                         buildPorcelainBtn(ctx, "支取 ${spend}m 存款单用「$appLabel」(余 ${bankBal}m)", "#FFFFFF", PorcelainTokens.INK_PRIMARY) {
-                            YumaoPrefs.addBreakBankMinutes(app, -spend)
-                            YumaoPrefs.resetConsecutiveLockHits(app)
-                            EntertainmentFreezeController.grantTimedPassForApp(app, pkgToPlay, appLabel, spend, "entertainment", "存款放风")
-                            dismissGuardLockInternal()
-                            showOrUpdateCapsule(app)
+                            EntertainmentFreezeController.grantTimedPassForApp(app, pkgToPlay, appLabel, spend, "entertainment", "存款放风") { ok, msg ->
+                                main.post {
+                                    if (ok) {
+                                        YumaoPrefs.addBreakBankMinutes(app, -spend)
+                                        YumaoPrefs.resetConsecutiveLockHits(app)
+                                        dismissGuardLockInternal()
+                                        showOrUpdateCapsule(app)
+                                        Toast.makeText(app, "已扣 ${spend}m · $msg", Toast.LENGTH_SHORT).show()
+                                        val launchIntent = runCatching {
+                                            app.packageManager.getLaunchIntentForPackage(pkgToPlay)
+                                        }.getOrNull()
+                                        if (launchIntent != null) {
+                                            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+                                            runCatching { app.startActivity(launchIntent) }
+                                        }
+                                    } else {
+                                        Toast.makeText(app, msg, Toast.LENGTH_LONG).show()
+                                    }
+                                }
+                            }
                         },
                         LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 7) },
                     )
@@ -1921,9 +1936,9 @@ object WindowOverlayGuard {
             }
             emgBox.addView(TextView(ctx).apply {
                 text = if (pendingReceipt.isNotBlank()) {
-                    "⚠️ 紧急条例冻结中：上一笔「$pendingReceipt」尚未交回执"
+                    "紧急条例冻结中：上一笔「$pendingReceipt」尚未交回执"
                 } else {
-                    "3 · 紧急放松条例（今日余 10m:${2 - uUsed}/2 ｜ 外出30m:${1 - oUsed}/1）"
+                    "3 · 紧急 1 分钟放松条例（今日余 ${2 - uUsed}/2 次 · 到期自动收回）"
                 }
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
                 typeface = Typeface.DEFAULT_BOLD
@@ -1955,28 +1970,19 @@ object WindowOverlayGuard {
                     orientation = LinearLayout.HORIZONTAL
                     setPadding(0, dp(ctx, 6), 0, dp(ctx, 6))
                 }
-                val pill10 = TextView(ctx)
-                val pill30 = TextView(ctx)
-                fun syncQuotaPills() {
-                    listOf(EmergencyQuotaKind.URGENT_10M to pill10, EmergencyQuotaKind.OUTING_30M to pill30).forEach { (k, v) ->
-                        val active = chosenKind == k
-                        v.text = if (k == EmergencyQuotaKind.URGENT_10M) "紧急10m" else "外出30m"
-                        v.gravity = Gravity.CENTER
-                        v.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-                        v.typeface = Typeface.DEFAULT_BOLD
-                        v.setTextColor(if (active) Color.WHITE else Color.parseColor(PorcelainTokens.INK_SECONDARY))
-                        v.setPadding(dp(ctx, 8), dp(ctx, 5), dp(ctx, 8), dp(ctx, 5))
-                        v.background = GradientDrawable().apply {
-                            cornerRadius = dp(ctx, 999).toFloat()
-                            setColor(Color.parseColor(if (active) PorcelainTokens.INK_PRIMARY else "#E6E8EF"))
-                        }
+                val pill1m = TextView(ctx).apply {
+                    text = "紧急 1 分钟放松（统一收敛为 1 分钟 · 过期须交回执）"
+                    gravity = Gravity.CENTER
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                    typeface = Typeface.DEFAULT_BOLD
+                    setTextColor(Color.WHITE)
+                    setPadding(dp(ctx, 10), dp(ctx, 6), dp(ctx, 10), dp(ctx, 6))
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(ctx, 999).toFloat()
+                        setColor(Color.parseColor(PorcelainTokens.INK_PRIMARY))
                     }
                 }
-                pill10.setOnClickListener { chosenKind = EmergencyQuotaKind.URGENT_10M; syncQuotaPills() }
-                pill30.setOnClickListener { chosenKind = EmergencyQuotaKind.OUTING_30M; syncQuotaPills() }
-                syncQuotaPills()
-                qRow.addView(pill10, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(ctx, 6) })
-                qRow.addView(pill30, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                qRow.addView(pill1m, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
                 emgBox.addView(qRow)
 
                 val reasonEt = EditText(ctx).apply {
@@ -2022,22 +2028,29 @@ object WindowOverlayGuard {
                                 Toast.makeText(app, chk.reason, Toast.LENGTH_LONG).show()
                                 return
                             }
-                            if (chosenKind == EmergencyQuotaKind.URGENT_10M) {
-                                YumaoPrefs.incrementEmergencyUrgent10m(app, logicalDay)
-                            } else {
-                                YumaoPrefs.incrementEmergencyOuting30m(app, logicalDay)
-                            }
+                            val grantMin = 1
                             val targetPkg = pkgToPlay.ifBlank { ProtectedAppPolicy.GEMINI_PACKAGE }
-                            val untilMs = System.currentTimeMillis() + chosenKind.minutes * 60_000L
-                            YumaoPrefs.setEmergencyPendingReceipt(app, "${chosenKind.label}：$rText", untilMs)
-                            YumaoPrefs.resetConsecutiveLockHits(app)
-                            YumaoPrefs.setSilentFlipUntilWallMs(app, 0L)
-                            EntertainmentFreezeController.grantTimedPassForApp(app, targetPkg, appLabel, chosenKind.minutes, "emergency", rText)
-                            YumaoDb.get(app).insertLifeLedgerEntry(LedgerEntryType.FRAGMENT, LedgerCategory.REAL_LIFE, "紧急条例启用：${chosenKind.minutes}m", doneSlot = rText)
-                            LifeLedgerExporter.autoExportTodayAsync(app)
-                            dismissGuardLockInternal()
-                            showOrUpdateCapsule(app)
-                            Toast.makeText(app, "紧急条例已放行 ${chosenKind.minutes}m（到期必交结果回执）", Toast.LENGTH_LONG).show()
+                            EntertainmentFreezeController.grantTimedPassForApp(app, targetPkg, appLabel, grantMin, "emergency", rText) { ok, msg ->
+                                main.post {
+                                    if (ok) {
+                                        val untilMs = System.currentTimeMillis() + grantMin * 60_000L
+                                        YumaoPrefs.incrementEmergencyUrgent10m(app, logicalDay)
+                                        YumaoPrefs.setEmergencyPendingReceipt(app, "紧急 1m 放松：$rText", untilMs)
+                                        YumaoPrefs.resetConsecutiveLockHits(app)
+                                        YumaoPrefs.setSilentFlipUntilWallMs(app, 0L)
+                                        YumaoDb.get(app).insertLifeLedgerEntry(LedgerEntryType.FRAGMENT, LedgerCategory.REAL_LIFE, "紧急 1m 放松启用", doneSlot = rText)
+                                        LifeLedgerExporter.autoExportTodayAsync(app)
+                                        dismissGuardLockInternal()
+                                        showOrUpdateCapsule(app)
+                                        Toast.makeText(app, "已放行 1 分钟放松（到期必交结果回执）", Toast.LENGTH_LONG).show()
+                                    } else {
+                                        holdBar.visibility = View.GONE
+                                        holdBar.progress = 0
+                                        holdBtn.text = "按住此条 10 秒按紧急条例启用（先写上面事由）"
+                                        Toast.makeText(app, msg, Toast.LENGTH_LONG).show()
+                                    }
+                                }
+                            }
                         } else {
                             main.postDelayed(this, 100L)
                         }

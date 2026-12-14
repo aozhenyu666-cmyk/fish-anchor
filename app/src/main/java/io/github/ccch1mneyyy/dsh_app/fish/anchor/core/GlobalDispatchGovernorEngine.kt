@@ -109,13 +109,11 @@ object GlobalDispatchGovernorEngine {
             }
         }
 
-        val safeCap = if (input.persistentActiveMode) {
-            input.dailyCap.coerceAtLeast(PERSISTENT_DAILY_CAP).coerceIn(1, 48)
-        } else {
-            input.dailyCap.coerceIn(1, 20)
-        }
-        if (input.proactiveCountToday >= safeCap) {
-            return GovernorVerdict(false, "daily_cap_reached", "今日主动唤醒已达上限 (${input.proactiveCountToday}/$safeCap)", cooperationMode = coopMode)
+        if (!input.persistentActiveMode) {
+            val safeCap = input.dailyCap.coerceIn(1, 20)
+            if (input.proactiveCountToday >= safeCap) {
+                return GovernorVerdict(false, "daily_cap_reached", "今日主动唤醒已达上限 (${input.proactiveCountToday}/$safeCap)", cooperationMode = coopMode)
+            }
         }
 
         val effectiveGapMin = when {

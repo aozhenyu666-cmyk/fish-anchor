@@ -122,6 +122,7 @@ class ApiCoachActivity : Activity() {
     override fun onResume() {
         super.onResume()
         AnchorA11yService.ownUiResumed = true
+        io.github.ccch1mneyyy.dsh_app.fish.anchor.service.ServiceRevivalCoordinator.reviveAllBackgroundMonitors(this, "api_coach")
         WindowOverlayGuard.dismissCapsule()
         pushStateAsync()
     }

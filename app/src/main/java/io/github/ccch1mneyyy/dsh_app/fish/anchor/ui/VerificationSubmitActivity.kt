@@ -1590,6 +1590,7 @@ class VerificationSubmitActivity : Activity() {
         super.onResume()
         AnchorA11yService.verificationOrQuizShowing = true
         AnchorA11yService.ownUiResumed = true
+        io.github.ccch1mneyyy.dsh_app.fish.anchor.service.ServiceRevivalCoordinator.reviveAllBackgroundMonitors(this, "verify_submit")
         WindowOverlayGuard.dismissCapsule()
         WindowOverlayGuard.dismissInterceptOverlays()
         mainHandler.removeCallbacks(stage2AndBackpressureTicker)

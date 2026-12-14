@@ -615,7 +615,7 @@
         '</div>' +
         '<div class="v23-voice-row" style="margin-top:6px;">' +
         '<button type="button" class="mini-pill-btn primary" style="flex:1;" onclick="onTapLivePill()">一键接棒进 Gemini Live 开口过招</button>' +
-        (av.freeExtensionAvailable !== false ? '<button type="button" class="mini-pill-btn" onclick="onExtendAiValve15m()">+5m 补完文字稿 (1/1)</button>' : '') +
+        (av.freeExtensionAvailable !== false ? '<button type="button" class="mini-pill-btn" onclick="onExtendAiValve15m()">申请 +1m 应急延续（今日限 1 次）</button>' : '') +
         '</div>',
       );
       box.innerHTML = avParts.join('');
@@ -958,10 +958,9 @@
     if (pProBtn) {
       var pOn = ss.persistentProactiveEnabled !== false;
       var pCnt = ss.proactiveTodayCount || 0;
-      var pCap = ss.proactiveDailyCap || (pOn ? 36 : 6);
       var uStk = ss.unansweredStreak || 0;
       pProBtn.textContent = pOn
-        ? ('非休息时段永不冷却（持续主动）：开启中 · 今日 ' + pCnt + '/' + pCap + ' · 连略' + uStk)
+        ? ('非休息时段永不冷却（持续主动）：开启中 · 今日已唤 ' + pCnt + ' 次 · 无上限(15m间隔)')
         : ('非休息时段永不冷却：已关闭（当前连略' + uStk + ' · 点此开启）');
     }
     var adminBtn = document.getElementById('deactivateAdminBtn');
@@ -1276,6 +1275,9 @@
   };
   window.onTogglePersistentProactive = function () {
     if (bridge() && bridge().togglePersistentProactive) bridge().togglePersistentProactive();
+  };
+  window.onReviveBackgroundMonitorsNow = function () {
+    if (bridge() && bridge().reviveBackgroundMonitorsNow) bridge().reviveBackgroundMonitorsNow();
   };
   window.onResetProactiveStreakNow = function () {
     if (bridge() && bridge().resetProactiveStreakAndWakeNow) bridge().resetProactiveStreakAndWakeNow();

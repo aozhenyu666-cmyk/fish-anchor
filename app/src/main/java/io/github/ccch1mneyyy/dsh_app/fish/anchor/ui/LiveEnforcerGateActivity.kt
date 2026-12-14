@@ -116,6 +116,7 @@ class LiveEnforcerGateActivity : Activity() {
         super.onResume()
         isShowing = true
         AnchorA11yService.ownUiResumed = true
+        io.github.ccch1mneyyy.dsh_app.fish.anchor.service.ServiceRevivalCoordinator.reviveAllBackgroundMonitors(this, "live_gate")
         main.removeCallbacks(ticker)
         main.postDelayed(ticker, 1_000L)
     }

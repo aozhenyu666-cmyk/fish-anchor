@@ -71,6 +71,7 @@ class PlanBuilderActivity : Activity() {
         super.onResume()
         AnchorA11yService.ownUiResumed = true
         AnchorA11yService.verificationOrQuizShowing = true
+        io.github.ccch1mneyyy.dsh_app.fish.anchor.service.ServiceRevivalCoordinator.reviveAllBackgroundMonitors(this, "plan_builder")
         WindowOverlayGuard.dismissCapsule()
     }
 

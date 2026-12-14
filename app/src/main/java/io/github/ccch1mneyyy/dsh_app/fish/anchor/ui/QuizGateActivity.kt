@@ -172,6 +172,7 @@ class QuizGateActivity : Activity() {
         super.onResume()
         AnchorA11yService.verificationOrQuizShowing = true
         AnchorA11yService.ownUiResumed = true
+        io.github.ccch1mneyyy.dsh_app.fish.anchor.service.ServiceRevivalCoordinator.reviveAllBackgroundMonitors(this, "quiz_gate")
         if (currentQ == null) renderCurrentState()
     }
 

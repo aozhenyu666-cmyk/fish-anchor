@@ -113,6 +113,15 @@ object EntertainmentFreezeController {
      * blacklisted packages when Shizuku is online, or tracks the declaration + timer cleanly
      * in Companion Mode when Shizuku is offline.
      */
+    fun isPackageSystemSuspended(context: Context, pkg: String): Boolean {
+        if (pkg.isBlank()) return false
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            runCatching { context.packageManager.isPackageSuspended(pkg) }.getOrDefault(false)
+        } else {
+            false
+        }
+    }
+
     fun tempUnfreezeSingleAppForMinutes(
         context: Context,
         targetPkg: String,
@@ -132,8 +141,21 @@ object EntertainmentFreezeController {
         YumaoPrefs.setTempUnfreezeUntilWallMs(app, untilWall)
         RefreezeAlarmReceiver.scheduleRefreezeAlarm(app, untilWall)
 
+        fun rollbackUnfreezeDeclaration(reasonMsg: String) {
+            YumaoPrefs.setTempUnfreezeUntilWallMs(app, 0L)
+            YumaoPrefs.clearActiveBreakDeclaration(app)
+            RefreezeAlarmReceiver.cancelRefreezeAlarm(app)
+            isTempUnfrozen = false
+            lastStatus = reasonMsg
+            onDone?.invoke(false, reasonMsg)
+        }
+
         val (ready, _) = isShizukuReady()
         if (!ready) {
+            if (isPackageSystemSuspended(app, targetPkg)) {
+                rollbackUnfreezeDeclaration("Shizuku 已掉线，系统仍冻结着 $targetLabel（积分未扣，请先打开 Shizuku 激活后再放行）")
+                return
+            }
             isTempUnfrozen = true
             lastStatus = "伴侣模式放风 ${safeMin}m：仅限 $targetLabel（$purpose）"
             onDone?.invoke(true, lastStatus)
@@ -149,21 +171,30 @@ object EntertainmentFreezeController {
         )
         val otherTargets = allTargets.filterNot { it == targetPkg }
         exec.execute {
-            if (otherTargets.isNotEmpty()) {
-                ShizukuProbeClient.runShellCommand(app, ProtectedAppPolicy.buildSuspendShellCmd(otherTargets))
-            }
-            val (out, detail) = ShizukuProbeClient.runShellCommand(
+            var (out, detail) = ShizukuProbeClient.runShellCommand(
                 app,
                 ProtectedAppPolicy.buildUnsuspendShellCmd(listOf(targetPkg)),
             )
-            val ok = out != null && (out.contains("UNSUSPENDED:") || out.contains("NO_TARGETS"))
-            if (ok) {
+            var ok = out != null && (out.contains("UNSUSPENDED:") || out.contains("NO_TARGETS"))
+            if (isPackageSystemSuspended(app, targetPkg)) {
+                val retry = ShizukuProbeClient.runShellCommand(
+                    app,
+                    "pm unsuspend --user 0 \"$targetPkg\" >/dev/null 2>&1; echo UNSUSPENDED:\"$targetPkg\"",
+                )
+                out = retry.first
+                detail = retry.second
+                ok = out != null && out.contains("UNSUSPENDED:") && !isPackageSystemSuspended(app, targetPkg)
+            }
+            if (otherTargets.isNotEmpty()) {
+                ShizukuProbeClient.runShellCommand(app, ProtectedAppPolicy.buildSuspendShellCmd(otherTargets))
+            }
+            if (ok && !isPackageSystemSuspended(app, targetPkg)) {
                 isTempUnfrozen = true
                 lastStatus = "单App放风 ${safeMin}m：仅解冻 $targetLabel（其余黑名单保持灰显，$purpose）"
+                onDone?.invoke(true, lastStatus)
             } else {
-                lastStatus = "单App放风执行失败 ($detail)"
+                rollbackUnfreezeDeclaration("系统解冻 $targetLabel 失败，积分未扣（$detail）")
             }
-            onDone?.invoke(ok, lastStatus)
         }
     }
 

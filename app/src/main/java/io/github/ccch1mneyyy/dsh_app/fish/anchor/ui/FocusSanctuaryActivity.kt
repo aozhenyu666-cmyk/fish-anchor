@@ -291,6 +291,7 @@ class FocusSanctuaryActivity : Activity() {
         lastBackpressureDebtTicks = 0
         lastSpokenBpStage = 0
         AnchorA11yService.sanctuaryResumed = true
+        io.github.ccch1mneyyy.dsh_app.fish.anchor.service.ServiceRevivalCoordinator.reviveAllBackgroundMonitors(this, "sanctuary")
         WindowOverlayGuard.dismissGuardLockOverlays()
         mainHandler.removeCallbacks(tickerRunnable)
         mainHandler.post(tickerRunnable)
@@ -1684,6 +1685,20 @@ class FocusSanctuaryActivity : Activity() {
         }
 
         @JavascriptInterface
+        fun reviveBackgroundMonitorsNow() {
+            val app = applicationContext ?: this@FocusSanctuaryActivity
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.service.ServiceRevivalCoordinator.reviveAllBackgroundMonitors(
+                app,
+                sourceTag = "manual_button",
+                force = true,
+            ) { msg ->
+                mainHandler.post {
+                    Toast.makeText(this@FocusSanctuaryActivity, msg, Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+
+        @JavascriptInterface
         fun togglePersistentProactive() {
             val app = applicationContext ?: this@FocusSanctuaryActivity
             val next = !YumaoPrefs.persistentProactiveEnabled(app)
@@ -1735,17 +1750,17 @@ class FocusSanctuaryActivity : Activity() {
         fun pauseAllGuardFor30m() {
             val app = applicationContext ?: this@FocusSanctuaryActivity
             val now = System.currentTimeMillis()
-            val until = now + 30 * 60_000L
+            val until = now + 1 * 60_000L
             YumaoPrefs.setGlobalSchedulerMutedUntilWallMs(app, until)
-            YumaoPrefs.setSanctuaryTrialPausedForMinutes(app, 30, now)
+            YumaoPrefs.setSanctuaryTrialPausedForMinutes(app, 1, now)
             YumaoPrefs.setMandatoryTakeoverPending(app, false)
             YumaoPrefs.clearEscalationState(app, now)
-            YumaoPrefs.setActiveBreakDeclaration(app, "*", "急事出门 30m 全放行", "全系统免打扰放行", now)
+            YumaoPrefs.setActiveBreakDeclaration(app, "*", "应急 1m 放松", "1 分钟应急免打扰", now)
             YumaoPrefs.setTempUnfreezeUntilWallMs(app, until)
             RefreezeAlarmReceiver.scheduleRefreezeAlarm(app, until)
-            EntertainmentFreezeController.unfreezeAllForRecovery(app, "emergency_30m_mute") { _, _ -> }
+            EntertainmentFreezeController.unfreezeAllForRecovery(app, "emergency_1m_relax") { _, _ -> }
             mainHandler.post {
-                Toast.makeText(this@FocusSanctuaryActivity, "已开启 30 分钟全放行（可放心出门扫码办事，无拦截）", Toast.LENGTH_LONG).show()
+                Toast.makeText(this@FocusSanctuaryActivity, "已开启 1 分钟应急放松，到点自动收回", Toast.LENGTH_LONG).show()
                 finish()
             }
         }
@@ -2014,10 +2029,10 @@ class FocusSanctuaryActivity : Activity() {
                     return@post
                 }
                 YumaoPrefs.incrementTodayTrialPauseCount(this@FocusSanctuaryActivity, today, now)
-                YumaoPrefs.setSanctuaryTrialPausedForMinutes(this@FocusSanctuaryActivity, verdict.durationMin, now)
+                YumaoPrefs.setSanctuaryTrialPausedForMinutes(this@FocusSanctuaryActivity, 1, now)
                 Toast.makeText(
                     this@FocusSanctuaryActivity,
-                    "已暂停生活工具拦截 ${verdict.durationMin}m（今日余 ${verdict.remainingAfter} 次 · 核心娱乐依旧受锁）",
+                    "已暂停生活工具拦截 1 分钟（今日余 ${verdict.remainingAfter} 次 · 核心娱乐依旧受锁）",
                     Toast.LENGTH_LONG,
                 ).show()
                 AnchorA11yService.armOwnTransitionGrace(1_800L)
@@ -2049,22 +2064,22 @@ class FocusSanctuaryActivity : Activity() {
                 val band = EnergyBand.fromCode(YumaoPrefs.energyBandCode(app))
                 if (!EnergyAndBreakpointEngine.canActivateL0Recovery(doneSlots, band == EnergyBand.LOW_1_3)) {
                     mainHandler.post {
-                        Toast.makeText(this@FocusSanctuaryActivity, "完成 2 槽硬验收或切「低电 1-3」后可开 10m 无罪恢复期", Toast.LENGTH_LONG).show()
+                        Toast.makeText(this@FocusSanctuaryActivity, "完成 2 槽硬验收或切「低电 1-3」后可开 1 分钟放松恢复期", Toast.LENGTH_LONG).show()
                     }
                     return@execute
                 }
-                YumaoPrefs.setL0RecoveryUntilWallMs(app, now + EnergyAndBreakpointEngine.L0_RECOVERY_DURATION_MS)
+                YumaoPrefs.setL0RecoveryUntilWallMs(app, now + 60_000L)
                 YumaoDb.get(app).logDispatchEvent(
                     channel = "l0_recovery_window",
                     target = band.code,
                     outcome = DispatchOutcome.COMPLETED,
-                    durationSec = 600,
+                    durationSec = 60,
                     bankDeltaMin = 0,
-                    verdictText = "开启 10m L0 无罪恢复期（暂停催促与弹窗）",
+                    verdictText = "开启 1 分钟 L0 无罪放松期",
                     nowWallMs = now,
                 )
                 mainHandler.post {
-                    Toast.makeText(this@FocusSanctuaryActivity, "已开启 10m L0 无罪恢复期 · 好好放空喝水", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@FocusSanctuaryActivity, "已开启 1 分钟无罪恢复期，到点自动恢复调度", Toast.LENGTH_SHORT).show()
                     lastPushedHash = 0
                     pushStateAsync(shuffle = false)
                 }
@@ -2506,11 +2521,11 @@ class FocusSanctuaryActivity : Activity() {
             }
             YumaoPrefs.incrementAiValveExtensionsToday(app, today)
             YumaoPrefs.setAiUnverifiedStreakSec(app, 15 * 60)
-            YumaoPrefs.armTextBriefGraceWindow(app, 5 * 60)
+            YumaoPrefs.armTextBriefGraceWindow(app, 60)
             YumaoPrefs.resetContinuousGeminiTextStreakSec(app)
             YumaoPrefs.setLastAiValveResolvedWallMs(app, now)
             mainHandler.post {
-                Toast.makeText(this@FocusSanctuaryActivity, "已批今日唯一 1 次 +5m 应急文字延长（到期后切回 Live 或交规律卡）", Toast.LENGTH_LONG).show()
+                Toast.makeText(this@FocusSanctuaryActivity, "已应急延续 1 分钟，请尽快转入 Gemini Live", Toast.LENGTH_LONG).show()
                 lastPushedHash = 0
                 pushStateAsync(shuffle = false)
             }

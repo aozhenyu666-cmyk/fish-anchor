@@ -187,15 +187,16 @@
         <button type="button" class="sheet-row-btn" onclick="closeMoreSheet(); onOpenStepPlanBuilder();">一页一步互动建计划（4 步定死今日交付物）</button>
         <button type="button" class="sheet-row-btn" onclick="closeMoreSheet(); onOpenQuizSprintVerify(6);">极简连刷 6 题秒过硬验收（进度自动保存 · 可跳过重练）</button>
         <button id="persistentProactiveBtn" type="button" class="sheet-row-btn" onclick="onTogglePersistentProactive()">非休息时段永不冷却（持续主动）：开启中</button>
+        <button type="button" class="sheet-row-btn" onclick="onReviveBackgroundMonitorsNow()">一键复活全部后台守护与定时闹钟（后台断掉点此）</button>
         <button type="button" class="sheet-row-btn" onclick="onResetProactiveStreakNow()">重置未配合连击并立刻激活主动调度</button>
-        <button type="button" class="sheet-row-btn warn" onclick="closeMoreSheet(); onPauseAllGuard30m();">急事出门 · 一键全放行 30 分钟（零拦截零弹窗）</button>
+        <button type="button" class="sheet-row-btn warn" onclick="closeMoreSheet(); onPauseAllGuard30m();">应急 1 分钟放松（仅放行 1 分钟 · 到点自动收回）</button>
         <button id="deactivateAdminBtn" type="button" class="sheet-row-btn warn" onclick="onDeactivateDeviceAdminNow()">一键解除防卸载（停用设备管理器 · 可随时卸载）</button>
         <button type="button" class="sheet-row-btn" onclick="onEmergencyUnfreezeAllNow()">一键恢复全部冻结应用（相机/扫码/输入法应急解锁）</button>
         <button id="systemToolsExemptBtn" type="button" class="sheet-row-btn" onclick="onToggleSystemToolsExempt()">系统工具全免检模式：开启中</button>
         <button id="antiUninstallToggleBtn" type="button" class="sheet-row-btn" onclick="onToggleAntiUninstallGuard()">防卸载保护开关：已关闭（推荐）</button>
         <button id="headsetBriefBtn" type="button" class="sheet-row-btn" onclick="onToggleHeadsetBriefing()">耳机复盘简报（自动播报今日错题与行动规则）</button>
         <button id="pcSyncTopBtn" type="button" class="sheet-row-btn" onclick="onSyncPcHubNow(); closeMoreSheet();">立刻同步电脑中枢 (BrainOS / DeepTutor)</button>
-        <button id="trialPauseBtn" type="button" class="sheet-row-btn warn" onclick="closeMoreSheet(); onTapTrialPause();">应急暂停生活工具拦截 (10m · 日限2次且需连续答对2题)</button>
+        <button id="trialPauseBtn" type="button" class="sheet-row-btn warn" onclick="closeMoreSheet(); onTapTrialPause();">应急暂停生活工具拦截 (1m · 日限2次且需连续答对2题)</button>
       </div>
     </div>
   </div>
@@ -204,7 +205,7 @@
   <div id="pauseFrictionModal" class="friction-backdrop hidden">
     <div class="friction-card">
       <div class="eyebrow">ANTI-BYPASS GATE · 双题防绕过门禁</div>
-      <div class="card-title" style="margin-top:4px;">申请暂停生活工具拦截 10 分钟</div>
+      <div class="card-title" style="margin-top:4px;">申请暂停生活工具拦截 1 分钟</div>
       <div id="pauseFrictionHint" class="card-subtitle">须连续答对 2 道不同真题（每题冷静 4 秒，答错立刻换新题；核心娱乐黑名单仍保持锁定）。</div>
       <div id="pauseProgressPills" class="v24-pause-pills"></div>
       <div id="pauseQuizContainer" style="margin-top:10px;"></div>
