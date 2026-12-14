@@ -226,7 +226,7 @@ object UnifiedPopupPolicyEngine {
         }
 
         // U3: Gemini Live Presence Enforcement
-        if (!hasLegalPass && input.liveGateShouldTrigger && !input.isGeminiOrHelper) {
+        if (!hasLegalPass && input.liveGateShouldTrigger && !input.geminiLiveCurrentlyActive) {
             return if (input.sanctuaryMode != SanctuaryEnforcementMode.OFF) {
                 UnifiedPolicyDecision(
                     action = UnifiedPolicyAction.SANCTUARY_LIVE_PULLBACK,

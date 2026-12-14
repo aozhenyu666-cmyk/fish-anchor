@@ -387,14 +387,26 @@ object ProtectedAppPolicy {
     ).filterNot { it == ownPackage || it == SHIZUKU_PACKAGE }
 
     fun buildSuspendShellCmd(pkgs: List<String>): String {
-        if (pkgs.isEmpty()) return "echo NO_TARGETS"
-        val joined = pkgs.joinToString(" ")
-        return "for p in $joined; do pm suspend --user 0 \"${'$'}p\" >/dev/null 2>&1 || true; done; echo SUSPENDED:${pkgs.size}"
+        val clean = pkgs.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (clean.isEmpty()) return "echo NO_TARGETS"
+        return buildString {
+            clean.chunked(32).forEach { chunk ->
+                val joined = chunk.joinToString(" ")
+                append("cmd package suspend --user 0 $joined 2>&1 || { for p in $joined; do pm suspend --user 0 \"\${'$'}p\" 2>&1 || true; done; }; ")
+            }
+            append("echo SUSPENDED:${clean.size}")
+        }
     }
 
     fun buildUnsuspendShellCmd(pkgs: List<String>): String {
-        if (pkgs.isEmpty()) return "echo NO_TARGETS"
-        val joined = pkgs.joinToString(" ")
-        return "for p in $joined; do pm unsuspend --user 0 \"${'$'}p\" >/dev/null 2>&1 || true; done; echo UNSUSPENDED:${pkgs.size}"
+        val clean = pkgs.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (clean.isEmpty()) return "echo NO_TARGETS"
+        return buildString {
+            clean.chunked(32).forEach { chunk ->
+                val joined = chunk.joinToString(" ")
+                append("cmd package unsuspend --user 0 $joined 2>&1 || { for p in $joined; do pm unsuspend --user 0 \"\${'$'}p\" 2>&1 || true; done; }; ")
+            }
+            append("echo UNSUSPENDED:${clean.size}")
+        }
     }
 }

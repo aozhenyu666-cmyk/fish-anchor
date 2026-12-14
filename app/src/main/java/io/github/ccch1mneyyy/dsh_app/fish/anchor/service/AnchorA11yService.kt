@@ -396,7 +396,7 @@ class AnchorA11yService : AccessibilityService() {
                 YumaoPrefs.setLiveCooldownUntilWallMs(app, 0L)
             }
         } else {
-            if (firstOfflineWallMs == 0L && front !in ProtectedAppPolicy.GEMINI_PACKAGES) {
+            if (firstOfflineWallMs == 0L) {
                 firstOfflineWallMs = nowWall
                 latestOfflineSinceWallMs = nowWall
             } else if (latestOfflineSinceWallMs <= 0L && firstOfflineWallMs > 0L) {
@@ -704,17 +704,33 @@ class AnchorA11yService : AccessibilityService() {
                 return
             }
             io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UnifiedPolicyAction.SANCTUARY_AI_LANDING_VALVE -> {
-                if (nowWall - lastGateLaunchWallMs >= 3_000L && !io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.isShowing) {
+                if (nowWall - lastGateLaunchWallMs >= 3_000L &&
+                    !io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.isShowing &&
+                    !LiveEnforcerGateActivity.isShowing
+                ) {
                     lastGateLaunchWallMs = nowWall
                     runCatching { scanGeminiOutputForDispatchOrder(app, force = true) }
                     TelemetryBlackbox.recordEvent(app, if (geminiTextQuotaBlockedNow) "gemini_text_quota_blocked" else "ai_landing_valve_triggered")
-                    runOnMain {
-                        WindowOverlayGuard.dismissGuardLockOverlays()
-                        io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.launchWithCard(
-                            context = app,
-                            cardCode = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryCardKind.AI_LANDING_VALVE.code,
-                            reason = if (geminiTextQuotaBlockedNow || geminiGov.curfewBlocked) unified.reason else aiValveDec.reason,
-                        )
+                    if (geminiTextQuotaBlockedNow && !rawLiveOn && YumaoPrefs.strictLiveGuardEnabled(app) && YumaoPrefs.companionEnforced(app)) {
+                        runOnMain {
+                            WindowOverlayGuard.dismissGuardLockOverlays()
+                            LiveEnforcerGateActivity.launchLiveRequired(
+                                context = app,
+                                reason = unified.reason,
+                                offlineSec = offlineSecNow.coerceAtLeast(1),
+                                strikesIn10m = liveGateDec.strikesIn10m,
+                                cooldownSec = liveGateDec.cooldownRemainingSec,
+                            )
+                        }
+                    } else {
+                        runOnMain {
+                            WindowOverlayGuard.dismissGuardLockOverlays()
+                            io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.launchWithCard(
+                                context = app,
+                                cardCode = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryCardKind.AI_LANDING_VALVE.code,
+                                reason = if (geminiTextQuotaBlockedNow || geminiGov.curfewBlocked) unified.reason else aiValveDec.reason,
+                            )
+                        }
                     }
                 }
                 return
@@ -765,16 +781,33 @@ class AnchorA11yService : AccessibilityService() {
                 return
             }
             io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UnifiedPolicyAction.SANCTUARY_LIVE_PULLBACK -> {
-                if (nowWall - lastGateLaunchWallMs >= 1_600L && !io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.isShowing) {
+                if (nowWall - lastGateLaunchWallMs >= 1_600L &&
+                    !io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.isShowing &&
+                    !LiveEnforcerGateActivity.isShowing
+                ) {
                     lastGateLaunchWallMs = nowWall
                     TelemetryBlackbox.recordEvent(app, "policy_live_pullback")
+                    val hardLiveRequired = YumaoPrefs.strictLiveGuardEnabled(app) &&
+                        YumaoPrefs.companionEnforced(app) &&
+                        !rawLiveOn &&
+                        (isGeminiOrHelperNow || liveGateDec.cooldownRemainingSec > 0 || offlineSecNow >= 15)
                     runOnMain {
                         WindowOverlayGuard.dismissGuardLockOverlays()
-                        io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.launchLivePullback(
-                            context = app,
-                            reason = liveGateDec.reason,
-                            offlineSec = liveGateDec.offlineSec,
-                        )
+                        if (hardLiveRequired) {
+                            LiveEnforcerGateActivity.launchLiveRequired(
+                                context = app,
+                                reason = liveGateDec.reason,
+                                offlineSec = offlineSecNow.coerceAtLeast(1),
+                                strikesIn10m = liveGateDec.strikesIn10m,
+                                cooldownSec = liveGateDec.cooldownRemainingSec,
+                            )
+                        } else {
+                            io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.launchLivePullback(
+                                context = app,
+                                reason = liveGateDec.reason,
+                                offlineSec = liveGateDec.offlineSec,
+                            )
+                        }
                     }
                 }
                 return

@@ -17,7 +17,7 @@ class YumaoShizukuUserService : Binder {
         when (code) {
             TRANSACT_PROBE -> {
                 data.enforceInterface(DESCRIPTOR)
-                val out = runShell(PROBE_SCRIPT)
+                val out = runShell(PROBE_SCRIPT, timeoutMs = 6_000L)
                 reply?.writeNoException()
                 reply?.writeString(out)
                 return true
@@ -25,7 +25,7 @@ class YumaoShizukuUserService : Binder {
             TRANSACT_EXEC -> {
                 data.enforceInterface(DESCRIPTOR)
                 val script = data.readString().orEmpty()
-                val out = if (script.isBlank()) "ERR:empty_script" else runShell(script)
+                val out = if (script.isBlank()) "ERR:empty_script" else runShell(script, timeoutMs = 15_000L)
                 reply?.writeNoException()
                 reply?.writeString(out)
                 return true
@@ -39,7 +39,7 @@ class YumaoShizukuUserService : Binder {
         return super.onTransact(code, data, reply, flags)
     }
 
-    private fun runShell(script: String): String {
+    private fun runShell(script: String, timeoutMs: Long = 15_000L): String {
         return runCatching {
             val proc = ProcessBuilder("sh", "-c", script)
                 .redirectErrorStream(true)
@@ -51,7 +51,7 @@ class YumaoShizukuUserService : Binder {
                 }.getOrDefault("")
             }, "AnchorShizukuRead")
             reader.start()
-            val finished = proc.waitFor(5_000L, TimeUnit.MILLISECONDS)
+            val finished = proc.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
             if (!finished) {
                 runCatching { proc.destroyForcibly() }
                 runCatching { reader.join(500L) }

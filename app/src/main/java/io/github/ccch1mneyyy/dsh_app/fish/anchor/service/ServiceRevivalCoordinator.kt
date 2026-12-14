@@ -54,6 +54,9 @@ object ServiceRevivalCoordinator {
                 okItems.add("无障碍自愈")
             }
             runCatching {
+                EntertainmentFreezeController.healSuspendedAppsWhenFreezeOffAsync(app)
+            }
+            runCatching {
                 TailscaleBridgeClient.ensureSseStreamRunning(app)
                 okItems.add("PC双端同步")
             }

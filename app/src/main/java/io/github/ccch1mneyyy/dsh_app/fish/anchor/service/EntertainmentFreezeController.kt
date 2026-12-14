@@ -179,13 +179,13 @@ object EntertainmentFreezeController {
             if (isPackageSystemSuspended(app, targetPkg)) {
                 val retry = ShizukuProbeClient.runShellCommand(
                     app,
-                    "pm unsuspend --user 0 \"$targetPkg\" >/dev/null 2>&1; echo UNSUSPENDED:\"$targetPkg\"",
+                    "cmd package unsuspend --user 0 \"$targetPkg\" 2>&1; pm unsuspend --user 0 \"$targetPkg\" 2>&1; echo UNSUSPENDED:\"$targetPkg\"",
                 )
                 out = retry.first
                 detail = retry.second
                 ok = out != null && out.contains("UNSUSPENDED:") && !isPackageSystemSuspended(app, targetPkg)
             }
-            if (otherTargets.isNotEmpty()) {
+            if (YumaoPrefs.shizukuFreezeEnabled(app) && otherTargets.isNotEmpty()) {
                 ShizukuProbeClient.runShellCommand(app, ProtectedAppPolicy.buildSuspendShellCmd(otherTargets))
             }
             if (ok && !isPackageSystemSuspended(app, targetPkg)) {
@@ -193,7 +193,9 @@ object EntertainmentFreezeController {
                 lastStatus = "单App放风 ${safeMin}m：仅解冻 $targetLabel（其余黑名单保持灰显，$purpose）"
                 onDone?.invoke(true, lastStatus)
             } else {
-                rollbackUnfreezeDeclaration("系统解冻 $targetLabel 失败，积分未扣（$detail）")
+                val snippet = out?.replace('\n', ' ')?.trim()?.take(80).orEmpty()
+                val errSuffix = if (snippet.isNotBlank()) "$detail · $snippet" else detail
+                rollbackUnfreezeDeclaration("系统解冻 $targetLabel 失败，积分未扣（$errSuffix）")
             }
         }
     }
@@ -304,17 +306,30 @@ object EntertainmentFreezeController {
         }
         exec.execute {
             val installed = listInstalledThirdPartyPackages(app)
-            val targets = ProtectedAppPolicy.sanitizePackageList(
+            val candidateTargets = ProtectedAppPolicy.sanitizePackageList(
                 ProtectedAppPolicy.allUnfreezeTargets(
                     YumaoPrefs.blacklistPackages(app) + YumaoPrefs.controlledUtilityPackages(app),
                     app.packageName,
                 ) + installed,
                 maxCount = 256,
             ).filterNot { it == app.packageName || it == ProtectedAppPolicy.SHIZUKU_PACKAGE }
+            val suspendedTargets = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                candidateTargets.filter { isPackageSystemSuspended(app, it) }
+            } else {
+                emptyList()
+            }
+            val targets = if (suspendedTargets.isNotEmpty()) {
+                suspendedTargets
+            } else {
+                ProtectedAppPolicy.sanitizePackageList(
+                    YumaoPrefs.blacklistPackages(app) + YumaoPrefs.controlledUtilityPackages(app),
+                    maxCount = 64,
+                ).filterNot { it == app.packageName || it == ProtectedAppPolicy.SHIZUKU_PACKAGE }
+            }
             val (out, detail) = ShizukuProbeClient.runShellCommand(app, ProtectedAppPolicy.buildUnsuspendShellCmd(targets))
             val ok = out != null && (out.contains("UNSUSPENDED:") || out.contains("NO_TARGETS"))
             if (ok) isTempUnfrozen = false
-            lastStatus = if (ok) "已恢复全部已冻结软件 ($reason)" else "恢复未执行 ($detail)"
+            lastStatus = if (ok) "已恢复全部已冻结软件 (${targets.size} 个 · $reason)" else "恢复未执行 ($detail)"
             onDone?.invoke(ok, lastStatus)
         }
     }
@@ -411,6 +426,29 @@ object EntertainmentFreezeController {
     }
 
     @Volatile private var healedConstitutionalThisSession = false
+    @Volatile private var lastFreezeOffHealMs = 0L
+
+    fun healSuspendedAppsWhenFreezeOffAsync(context: Context) {
+        val app = context.applicationContext ?: context
+        if (YumaoPrefs.shizukuFreezeEnabled(app)) return
+        val now = System.currentTimeMillis()
+        if (now - lastFreezeOffHealMs < 60_000L) return
+        lastFreezeOffHealMs = now
+        exec.execute {
+            val (ready, _) = isShizukuReady()
+            if (!ready) return@execute
+            val candidates = ProtectedAppPolicy.sanitizePackageList(
+                YumaoPrefs.blacklistPackages(app) +
+                    YumaoPrefs.controlledUtilityPackages(app) +
+                    ProtectedAppPolicy.DEFAULT_L4_BLACKLIST,
+                maxCount = 96,
+            ).filterNot { it == app.packageName || it == ProtectedAppPolicy.SHIZUKU_PACKAGE }
+            val suspended = candidates.filter { isPackageSystemSuspended(app, it) }
+            if (suspended.isNotEmpty()) {
+                ShizukuProbeClient.runShellCommand(app, ProtectedAppPolicy.buildUnsuspendShellCmd(suspended))
+            }
+        }
+    }
 
     /**
      * Startup self-heal via Shizuku: ensures Camera, QR Scanners, Doubao/OEM IMEs, and 2FA authenticators
@@ -429,9 +467,9 @@ object EntertainmentFreezeController {
                     ProtectedAppPolicy.LIFE_AND_NET_PACKAGES
                 ).distinct()
             val staticCmd = ProtectedAppPolicy.buildUnsuspendShellCmd(targets)
-            val dynamicScanCmd = "pm list packages 2>/dev/null | sed 's/^package://' | " +
-                "grep -iE '(camera|scan|auth|otp|2fa|qr|vision|lens|github|doubao|\\.ime|input|bitwarden|onepassword|keepass)' | " +
-                "while read p; do [ -n \"\$p\" ] && pm unsuspend --user 0 \"\$p\" >/dev/null 2>&1 || true; done"
+            val dynamicScanCmd = "PKGS=\$(pm list packages 2>/dev/null | sed 's/^package://' | " +
+                "grep -iE '(camera|scan|auth|otp|2fa|qr|vision|lens|github|doubao|\\.ime|input|bitwarden|onepassword|keepass)' | tr '\\n' ' '); " +
+                "[ -n \"\$PKGS\" ] && { cmd package unsuspend --user 0 \$PKGS >/dev/null 2>&1 || for p in \$PKGS; do pm unsuspend --user 0 \"\$p\" >/dev/null 2>&1 || true; done; } || true"
             ShizukuProbeClient.runShellCommand(app, "$staticCmd; $dynamicScanCmd")
         }
     }

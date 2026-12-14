@@ -159,7 +159,7 @@ object ShizukuProbeClient {
         }
     }
 
-    private fun legacyNewProcess(script: String): String? {
+    private fun legacyNewProcess(script: String, timeoutMs: Long = 15_000L): String? {
         return runCatching {
             val method = Shizuku::class.java.getDeclaredMethod(
                 "newProcess",
@@ -179,7 +179,7 @@ object ShizukuProbeClient {
                 }.getOrDefault("")
             }, "AnchorLegacyShizukuRead")
             reader.start()
-            val finished = proc.waitFor(5_000L, TimeUnit.MILLISECONDS)
+            val finished = proc.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
             if (!finished) {
                 runCatching { proc.destroyForcibly() }
                 runCatching { reader.join(500L) }
@@ -244,7 +244,8 @@ object ShizukuProbeClient {
             if (out != null && out.startsWith("ERR:")) lastError = out
         }
 
-        val fallback = legacyNewProcess(script)
+        val timeoutMs = if (code == YumaoShizukuUserService.TRANSACT_PROBE) 6_000L else 15_000L
+        val fallback = legacyNewProcess(script, timeoutMs)
         if (!fallback.isNullOrBlank()) {
             lastStatus = "legacy_newProcess_ok"
             lastRawSnippet = fallback.take(700)

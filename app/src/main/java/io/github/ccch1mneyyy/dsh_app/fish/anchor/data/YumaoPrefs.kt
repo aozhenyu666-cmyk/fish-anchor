@@ -26,7 +26,7 @@ object YumaoPrefs {
         (context.applicationContext ?: context).getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
 
     fun shizukuFreezeEnabled(context: Context): Boolean =
-        prefs(context).getBoolean("shizuku_freeze_enabled", true)
+        prefs(context).getBoolean("shizuku_freeze_enabled", false)
 
     fun setShizukuFreezeEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean("shizuku_freeze_enabled", enabled).apply()

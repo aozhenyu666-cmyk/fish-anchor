@@ -65,7 +65,8 @@ class LiveEnforcerGateActivity : Activity() {
             val now = System.currentTimeMillis()
             if (gateMode == MODE_LIVE_REQUIRED) {
                 val hw = AnchorLiveSignalSensor.collectSync(this@LiveEnforcerGateActivity)
-                val liveOn = hw.effectiveMicOrVoice || hw.effectiveScreenShare || hw.effectiveCamera || AnchorA11yService.latestGuidedVisionOverlay
+                val liveOn = hw.effectiveMicOrVoice || hw.effectiveScreenShare || hw.effectiveCamera ||
+                    AnchorA11yService.latestGuidedVisionOverlay || AnchorA11yService.latestGeminiFullscreenLiveUi
                 if (liveOn) {
                     Toast.makeText(this@LiveEnforcerGateActivity, "Gemini Live 已恢复在线，门禁自动解除", Toast.LENGTH_SHORT).show()
                     finish()
@@ -409,7 +410,7 @@ class LiveEnforcerGateActivity : Activity() {
                 yieldPanel.addView(buildReplyWaitYieldRow())
                 yieldPanel.addView(buildYieldRow("正在学习软件看网课（静音让行 30 分钟）", 30, "网课学习静音让行"))
                 yieldPanel.addView(buildYieldRow("接电话 / 现实紧急沟通（让行 15 分钟）", 15, "现实通话沟通让行"))
-                yieldPanel.addView(buildYieldRow("去 Gemini 文字主页写说明（90 秒保护窗）", -1, "文字沟通"))
+                yieldPanel.addView(buildYieldRow("去 Gemini 文字页粘贴指令（60 秒保护窗 · 10m 限 1 次）", -1, "文字沟通"))
                 card.addView(yieldPanel, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
             }
         }
@@ -464,11 +465,18 @@ class LiveEnforcerGateActivity : Activity() {
     private fun buildYieldRow(label: String, minutes: Int, reasonTag: String): View {
         val dp = { v: Int -> ClaudeTheme.dp(this, v) }
         return buildPorcelainActionButton(label, "#EFF8F3", "#18794E", 42) {
+            val now = System.currentTimeMillis()
             if (minutes < 0) {
-                YumaoPrefs.armTextBriefGraceWindow(this, 90)
-                GeminiLiveProbe.copyContextAndLaunchGemini(this, "从 Live 门禁请假进入文字沟通")
+                val prevAt = lastTextBriefYieldWallMs
+                if (prevAt > 0L && (now - prevAt) < 600_000L) {
+                    val waitSec = ((600_000L - (now - prevAt) + 999L) / 1000L).toInt().coerceAtLeast(1)
+                    Toast.makeText(this, "10 分钟内已用过 1 次文字保护窗（还需等 ${waitSec}s），请直接开启 Gemini Live", Toast.LENGTH_LONG).show()
+                    return@buildPorcelainActionButton
+                }
+                lastTextBriefYieldWallMs = now
+                YumaoPrefs.armTextBriefGraceWindow(this, 60)
+                GeminiLiveProbe.copyContextAndLaunchGemini(this, "从 Live 门禁请假进入文字粘贴指令（限60秒）")
             } else {
-                val now = System.currentTimeMillis()
                 YumaoPrefs.setManualYieldUntilWallMs(this, now + minutes * 60_000L)
                 YumaoDb.get(this).saveMemory("system_audit", "Live 合法请假 ${minutes}m", reasonTag)
                 LifeLedgerExporter.autoExportTodayAsync(this)
@@ -554,6 +562,9 @@ class LiveEnforcerGateActivity : Activity() {
         const val MODE_IDLE_ICEBREAKER = "idle_icebreaker"
 
         @Volatile var isShowing: Boolean = false
+            private set
+
+        @Volatile var lastTextBriefYieldWallMs: Long = 0L
             private set
 
         fun launchLiveRequired(
