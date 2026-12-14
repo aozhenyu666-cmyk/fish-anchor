@@ -25,9 +25,11 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.overlay.WindowOverlayGuard
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorA11yService
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.LifeLedgerExporter
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.MicroBlockService
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.RefreezeAlarmReceiver
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.ScreenshotHandoffHelper
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.TelemetryBlackbox
 import java.util.concurrent.Executors
 
 /**
@@ -42,6 +44,7 @@ class PlanBuilderActivity : Activity() {
     }
     @Volatile private var webReady = false
     @Volatile private var pendingVoiceTarget = "deliverable"
+    @Volatile private var planCommitted = false
 
     @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -71,6 +74,7 @@ class PlanBuilderActivity : Activity() {
         super.onResume()
         AnchorA11yService.ownUiResumed = true
         AnchorA11yService.verificationOrQuizShowing = true
+        TelemetryBlackbox.markScreenEnter(this, "plan_builder")
         io.github.ccch1mneyyy.dsh_app.fish.anchor.service.ServiceRevivalCoordinator.reviveAllBackgroundMonitors(this, "plan_builder")
         WindowOverlayGuard.dismissCapsule()
     }
@@ -78,6 +82,7 @@ class PlanBuilderActivity : Activity() {
     override fun onPause() {
         AnchorA11yService.verificationOrQuizShowing = false
         AnchorA11yService.ownUiResumed = false
+        TelemetryBlackbox.recordScreenExit(this, "plan_builder", if (planCommitted) "committed" else "abandoned")
         super.onPause()
     }
 
@@ -148,6 +153,7 @@ class PlanBuilderActivity : Activity() {
             verdictText = "生成 ${plan.slices.size} 块积木 + 1 条 IF-THEN 止损",
             nowWallMs = now,
         )
+        LifeLedgerExporter.autoExportTodayAsync(app)
         return plan
     }
 
@@ -175,6 +181,8 @@ class PlanBuilderActivity : Activity() {
             val app = applicationContext ?: this@PlanBuilderActivity
             bgExec.execute {
                 val plan = persistPlan(app, draftJson)
+                planCommitted = true
+                TelemetryBlackbox.recordTrace(app, "plan_builder", "commit_start", plan.anchor12)
                 mainHandler.post {
                     val inferredTunnel = MissionAppTunnelEngine.inferChannelFromText(plan.deliverable)
                     val tunnelMsg = if (inferredTunnel != MissionChannelPreset.OPEN_STUDY) {
@@ -192,8 +200,11 @@ class PlanBuilderActivity : Activity() {
             val app = applicationContext ?: this@PlanBuilderActivity
             bgExec.execute {
                 val plan = persistPlan(app, draftJson)
+                planCommitted = true
+                TelemetryBlackbox.recordTrace(app, "plan_builder", "commit_gemini", plan.anchor12)
                 mainHandler.post {
-                    YumaoPrefs.armTextBriefGraceWindow(app, 240)
+                    YumaoPrefs.armTextBriefGraceWindow(app, 60)
+                    YumaoPrefs.armConnectingProtectWindow(app, 25)
                     val (_, msg) = ScreenshotHandoffHelper.sendToGeminiMultimodal(app, plan.geminiTriggerBrief, null)
                     Toast.makeText(this@PlanBuilderActivity, "计划已写入 · $msg", Toast.LENGTH_LONG).show()
                     finish()

@@ -57,6 +57,9 @@ object ServiceRevivalCoordinator {
                 EntertainmentFreezeController.healSuspendedAppsWhenFreezeOffAsync(app)
             }
             runCatching {
+                ShizukuProbeClient.applyLiveKeepalivePolicyIfStale(app)
+            }
+            runCatching {
                 TailscaleBridgeClient.ensureSseStreamRunning(app)
                 okItems.add("PC双端同步")
             }

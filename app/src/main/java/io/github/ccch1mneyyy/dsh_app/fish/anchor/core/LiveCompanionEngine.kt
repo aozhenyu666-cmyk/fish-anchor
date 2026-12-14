@@ -13,6 +13,18 @@ sealed interface LiveHeartbeatDecision {
     data class HEADSET_WHISPER(val phrase: String) : LiveHeartbeatDecision
 }
 
+enum class LiveKeepaliveAction {
+    NONE,
+    SPEAK_ACOUSTIC,
+    HEADSET_WHISPER,
+    MUTED_REMINDER,
+}
+
+data class LiveKeepaliveOutcome(
+    val action: LiveKeepaliveAction,
+    val prompt: String = "",
+)
+
 data class LiveQuotaSnapshot(
     val todayLiveSec: Int,
     val todayGeminiTextUsedSec: Int,
@@ -48,10 +60,14 @@ data class DraftBatonDecision(
 object LiveCompanionEngine {
     const val DEFAULT_HEARTBEAT_PHRASE = "还在，继续。"
     const val DEFAULT_SILENCE_INTERVAL_SEC = 90
+    const val DEFAULT_KEEPALIVE_INTERVAL_SEC = 80
+    const val MUTED_REMINDER_COOLDOWN_MS = 120_000L
     const val DAILY_COLD_START_TEXT_GRACE_SEC = 180
     const val DROPPED_ALERT_THRESHOLD_SEC = 180
     const val DEFAULT_DRAFT_WINDOW_SEC = 240
     const val DEFAULT_SOFT_WARN_SEC = 210
+    const val DEFAULT_DAILY_TEXT_CAP_SEC = 18 * 60
+    const val MIN_LIVE_SEC_TO_RESET_TEXT_ROUND = 60
     const val MAX_REPLY_WAIT_EXT_PER_ROUND = 1
     const val REPLY_WAIT_GRACE_SEC = 120
 
@@ -60,6 +76,11 @@ object LiveCompanionEngine {
             "死规矩三条：第一，每次只抽1张牌针对眼前内容问1句，回复不超2句；" +
             "第二，等我15秒答完先戳穿1个漏洞再抛下一牌，严禁顺着我敷衍或替我作答；" +
             "第三，打满3到6张牌立刻催我动手。回复收到并直接出第1张牌。"
+
+    fun shouldResetTextRoundOnLive(
+        continuousLiveSec: Int,
+        minRequiredSec: Int = MIN_LIVE_SEC_TO_RESET_TEXT_ROUND,
+    ): Boolean = continuousLiveSec >= minRequiredSec.coerceIn(15, 300)
 
     fun evaluateReplyWaitExtension(extensionsUsedInRound: Int): Pair<Boolean, Int> {
         return if (extensionsUsedInRound < MAX_REPLY_WAIT_EXT_PER_ROUND) {
@@ -116,6 +137,45 @@ object LiveCompanionEngine {
         }
     }
 
+    fun evaluateLiveKeepalive(
+        nowMs: Long,
+        liveOnline: Boolean,
+        liveMuted: Boolean,
+        geminiSpeakingNow: Boolean,
+        lastVoiceOrAudioActiveMs: Long,
+        lastHeartbeatMs: Long,
+        headsetConnected: Boolean,
+        intervalSec: Int = DEFAULT_KEEPALIVE_INTERVAL_SEC,
+    ): LiveKeepaliveOutcome {
+        if (!liveOnline || lastVoiceOrAudioActiveMs <= 0L || geminiSpeakingNow) {
+            return LiveKeepaliveOutcome(LiveKeepaliveAction.NONE)
+        }
+        val intervalMs = intervalSec.coerceIn(45, 180) * 1000L
+        if (nowMs - lastVoiceOrAudioActiveMs < intervalMs) {
+            return LiveKeepaliveOutcome(LiveKeepaliveAction.NONE)
+        }
+        if (liveMuted) {
+            if (lastHeartbeatMs > 0L && (nowMs - lastHeartbeatMs) < MUTED_REMINDER_COOLDOWN_MS) {
+                return LiveKeepaliveOutcome(LiveKeepaliveAction.NONE)
+            }
+            return LiveKeepaliveOutcome(
+                LiveKeepaliveAction.MUTED_REMINDER,
+                "Gemini Live 当前已静音，请取消静音或说句话防超时断开。",
+            )
+        }
+        if (lastHeartbeatMs > 0L && (nowMs - lastHeartbeatMs) < intervalMs) {
+            return LiveKeepaliveOutcome(LiveKeepaliveAction.NONE)
+        }
+        return if (headsetConnected) {
+            LiveKeepaliveOutcome(
+                LiveKeepaliveAction.HEADSET_WHISPER,
+                "静默已超八十秒，顺口说句继续，防 Live 超时断开。",
+            )
+        } else {
+            LiveKeepaliveOutcome(LiveKeepaliveAction.SPEAK_ACOUSTIC, DEFAULT_HEARTBEAT_PHRASE)
+        }
+    }
+
     fun computeTextQuota(
         todayLiveSec: Int,
         todayGeminiTextUsedSec: Int,
@@ -161,7 +221,7 @@ object LiveCompanionEngine {
             coldStartGraceSec = coldStartGraceSec,
             verifiedSlotsToday = verifiedSlotsToday,
             bonusSecPerVerifiedSlot = bonusSecPerSlot,
-            maxDailyEarnedCapSec = 45 * 60,
+            maxDailyEarnedCapSec = DEFAULT_DAILY_TEXT_CAP_SEC,
         )
         return base.copy(blocked = enabled && base.remainingTextSec <= 0)
     }

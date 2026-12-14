@@ -291,8 +291,11 @@ class FocusSanctuaryActivity : Activity() {
         lastBackpressureDebtTicks = 0
         lastSpokenBpStage = 0
         AnchorA11yService.sanctuaryResumed = true
+        io.github.ccch1mneyyy.dsh_app.fish.anchor.service.TelemetryBlackbox.markScreenEnter(this, "sanctuary", if (mandatoryTakeover) "takeover" else "normal")
         io.github.ccch1mneyyy.dsh_app.fish.anchor.service.ServiceRevivalCoordinator.reviveAllBackgroundMonitors(this, "sanctuary")
         WindowOverlayGuard.dismissGuardLockOverlays()
+        lastPushedHash = 0
+        pushStateAsync(shuffle = false)
         mainHandler.removeCallbacks(tickerRunnable)
         mainHandler.post(tickerRunnable)
         io.github.ccch1mneyyy.dsh_app.fish.anchor.service.TailscaleBridgeClient.syncIfStaleOnResume(this) {
@@ -325,6 +328,7 @@ class FocusSanctuaryActivity : Activity() {
     override fun onPause() {
         isShowing = false
         AnchorA11yService.sanctuaryResumed = false
+        io.github.ccch1mneyyy.dsh_app.fish.anchor.service.TelemetryBlackbox.recordScreenExit(this, "sanctuary", "leave", lastTelemetryExposedCode)
         mainHandler.removeCallbacks(tickerRunnable)
         super.onPause()
     }
@@ -1632,6 +1636,7 @@ class FocusSanctuaryActivity : Activity() {
         @JavascriptInterface
         fun emergencyUnfreezeAllNow() {
             val app = applicationContext ?: this@FocusSanctuaryActivity
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.service.TelemetryBlackbox.recordTrace(app, "sanctuary", "emergency_unfreeze_all")
             EntertainmentFreezeController.healConstitutionalAndImeUnsuspendAsync(app)
             EntertainmentFreezeController.unfreezeAllForRecovery(app, "user_emergency_recover") { ok, msg ->
                 mainHandler.post {
@@ -1751,6 +1756,12 @@ class FocusSanctuaryActivity : Activity() {
             val app = applicationContext ?: this@FocusSanctuaryActivity
             val now = System.currentTimeMillis()
             val until = now + 1 * 60_000L
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.service.TelemetryBlackbox.recordTrace(
+                app,
+                "sanctuary",
+                "emergency_1m_relax",
+                if (YumaoPrefs.shizukuFreezeEnabled(app)) "freeze_on" else "companion",
+            )
             YumaoPrefs.setGlobalSchedulerMutedUntilWallMs(app, until)
             YumaoPrefs.setSanctuaryTrialPausedForMinutes(app, 1, now)
             YumaoPrefs.setMandatoryTakeoverPending(app, false)
@@ -1758,7 +1769,11 @@ class FocusSanctuaryActivity : Activity() {
             YumaoPrefs.setActiveBreakDeclaration(app, "*", "应急 1m 放松", "1 分钟应急免打扰", now)
             YumaoPrefs.setTempUnfreezeUntilWallMs(app, until)
             RefreezeAlarmReceiver.scheduleRefreezeAlarm(app, until)
-            EntertainmentFreezeController.unfreezeAllForRecovery(app, "emergency_1m_relax") { _, _ -> }
+            if (YumaoPrefs.shizukuFreezeEnabled(app)) {
+                EntertainmentFreezeController.tempUnfreezeForMinutes(app, 1, "emergency_1m_relax") { _, _ -> }
+            } else {
+                EntertainmentFreezeController.healSuspendedAppsWhenFreezeOffAsync(app)
+            }
             mainHandler.post {
                 Toast.makeText(this@FocusSanctuaryActivity, "已开启 1 分钟应急放松，到点自动收回", Toast.LENGTH_LONG).show()
                 finish()
@@ -1769,7 +1784,7 @@ class FocusSanctuaryActivity : Activity() {
         fun fireGeminiAudit() {
             val app = applicationContext ?: this@FocusSanctuaryActivity
             mainHandler.post {
-                YumaoPrefs.armTextBriefGraceWindow(app, 90)
+                YumaoPrefs.armTextBriefGraceWindow(app, 60)
                 val (_, msg) = GeminiLiveProbe.dispatchToGeminiViaRouter(
                     app,
                     io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ContextRouterKind.BEHAVIOR_AUDIT,
@@ -1783,6 +1798,12 @@ class FocusSanctuaryActivity : Activity() {
         fun executeSpotlightAction(kindCode: String, minutes: Int, extraText: String) {
             val app = applicationContext ?: this@FocusSanctuaryActivity
             io.github.ccch1mneyyy.dsh_app.fish.anchor.service.TelemetryBlackbox.recordEvent(app, "sanctuary_action_${kindCode.trim()}")
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.service.TelemetryBlackbox.recordTrace(
+                app,
+                "sanctuary",
+                "spotlight_${kindCode.trim()}",
+                "min=$minutes ${extraText.trim().take(40)}".trim(),
+            )
             if (kindCode == SanctuaryCardKind.VERIFY_RESULT_CHECK.code) {
                 openVerifyScreen()
                 return
@@ -2108,8 +2129,26 @@ class FocusSanctuaryActivity : Activity() {
             YumaoPrefs.setLastBreakpointJson(app, EnergyAndBreakpointEngine.encodeBreakpoint(snap))
             YumaoPrefs.setPinnedFocusAnchor12(app, snap.toDisplayLine().take(12))
             YumaoPrefs.setLastProductiveProgressWallMs(app, now)
+            val slicePaused = YumaoPrefs.microBlockEndWallMs(app) > now
+            if (slicePaused) {
+                MicroBlockService.stop(app)
+                YumaoPrefs.clearMicroBlockState(app)
+                RefreezeAlarmReceiver.cancelMicroBlockAlarm(app)
+            }
+            YumaoPrefs.setL0RecoveryUntilWallMs(app, now + 3 * 60_000L)
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.service.TelemetryBlackbox.recordTrace(
+                app,
+                "sanctuary",
+                if (slicePaused) "breakpoint_pause_3m" else "breakpoint_saved",
+                loc,
+            )
+            val toastLine = if (slicePaused) {
+                "✓ 断点已保存并暂停当前计时（3m 喘息窗）"
+            } else {
+                "断点已钉牢：${snap.toDisplayLine()}"
+            }
             mainHandler.post {
-                Toast.makeText(this@FocusSanctuaryActivity, "断点已钉牢：${snap.toDisplayLine()}", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@FocusSanctuaryActivity, toastLine, Toast.LENGTH_SHORT).show()
                 lastPushedHash = 0
                 pushStateAsync(shuffle = false)
             }

@@ -1345,9 +1345,9 @@
     userPickedMinutes = 0;
     if (bridge() && bridge().applyFlexDownscale) bridge().applyFlexDownscale();
   };
-  window.onApplyFlexLateralPivot = function () {
+  window.onApplyFlexLateralPivot = function (explicitTarget) {
     var sel = document.getElementById('flexPivotSelect');
-    var targetCode = sel ? String(sel.value || 'thinking_gym') : 'thinking_gym';
+    var targetCode = explicitTarget ? String(explicitTarget) : (sel ? String(sel.value || 'thinking_gym') : 'thinking_gym');
     if (bridge() && bridge().applyFlexLateralPivot) bridge().applyFlexLateralPivot(targetCode);
   };
   window.onFireChiefOfStaffReplan = function () {

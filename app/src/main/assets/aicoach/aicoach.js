@@ -27,6 +27,8 @@
   var attachments = { ledger: false, image: false, deadlines: false };
   var trayOpen = false;
 
+  var toastTimer = 0;
+
   function bridge() { return window.AiStudioBridge || null; }
 
   function esc(s) {
@@ -42,7 +44,8 @@
     if (!t) return;
     t.textContent = msg || '';
     t.classList.remove('hidden');
-    setTimeout(function () { t.classList.add('hidden'); }, 2400);
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { t.classList.add('hidden'); }, 2400);
   }
 
   function renderRichMarkdown(raw) {
@@ -130,10 +133,11 @@
     msgs.forEach(function (m, idx) {
       var isUser = m.role === 'user';
       var rawContent = m.content || '';
-      var isAuth401 = !isUser && (/401|model_api_key_required|认证失败/i.test(rawContent));
+      var userDisplay = isUser ? rawContent.replace(/^\[角色:[^\]]+\]\s*/, '') : rawContent;
+      var isAuth401 = !isUser && (/401|model_api_key_required|model_api_key_invalid|拒绝了当前 Key|认证失败/i.test(rawContent));
       parts.push('<div class="msg-card ' + (isUser ? 'user' : 'assistant') + '">');
       parts.push('<div class="msg-meta"><span>' + esc(isUser ? '我' : (m.moodTag || '语锚主脑')) + '</span><span>' + esc(m.timeText || '') + '</span></div>');
-      parts.push('<div class="msg-body">' + (isUser ? esc(rawContent).replace(/\n/g, '<br/>') : renderRichMarkdown(rawContent)) + '</div>');
+      parts.push('<div class="msg-body">' + (isUser ? esc(userDisplay).replace(/\n/g, '<br/>') : renderRichMarkdown(rawContent)) + '</div>');
       if (isAuth401) {
         parts.push('<div class="auth-fix-box">');
         parts.push('<div><strong>401 鉴权排查：</strong>当前走电脑 Agent2API 中枢时，电脑尚未填网关 Key；或者当前第三方 API Key 无效。点下面任一按钮立刻修通：</div>');

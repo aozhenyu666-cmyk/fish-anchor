@@ -79,6 +79,7 @@ class AnchorA11yService : AccessibilityService() {
     @Volatile private var lastFrictionShownAtMs: Long = 0L
     @Volatile private var lastWinChangedScanMs: Long = 0L
     @Volatile private var lastInstantTamperCheckMs: Long = 0L
+    @Volatile private var continuousLiveOnlineSec: Int = 0
 
     private inline fun runOnMain(crossinline block: () -> Unit) {
         if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -153,12 +154,24 @@ class AnchorA11yService : AccessibilityService() {
                     minuteOfHour = tickCal.get(java.util.Calendar.MINUTE),
                     policy = curfewPolicyTick,
                 )
+                if (latestLiveOnline) {
+                    val prevCont = continuousLiveOnlineSec
+                    continuousLiveOnlineSec = (prevCont + 2).coerceAtMost(3_600)
+                    if (io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LiveCompanionEngine.shouldResetTextRoundOnLive(continuousLiveOnlineSec) &&
+                        !io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LiveCompanionEngine.shouldResetTextRoundOnLive(prevCont)
+                    ) {
+                        YumaoPrefs.resetContinuousGeminiTextStreakSec(app)
+                        YumaoPrefs.resetReplyWaitExtUsedInRound(app)
+                    }
+                } else {
+                    continuousLiveOnlineSec = 0
+                }
                 if (frontNow in ProtectedAppPolicy.REAL_GEMINI_INTERACTIVE_PACKAGES && !inBreakPass && !inL0Recovery) {
                     if (!latestLiveOnline) {
                         YumaoPrefs.addAiUnverifiedStreakSec(app, 2)
                         YumaoPrefs.addTodayGeminiTextUsedSec(app, 2)
                         YumaoPrefs.addContinuousGeminiTextStreakSec(app, 2)
-                    } else {
+                    } else if (io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LiveCompanionEngine.shouldResetTextRoundOnLive(continuousLiveOnlineSec)) {
                         YumaoPrefs.resetContinuousGeminiTextStreakSec(app)
                         YumaoPrefs.resetReplyWaitExtUsedInRound(app)
                     }
@@ -197,7 +210,13 @@ class AnchorA11yService : AccessibilityService() {
                     tickV13TaintChatAndEscalation(app, now)
                 }
             }
-            if (YumaoPrefs.floatingCapsuleEnabled(app) &&
+            val anyOwnUiNow = ownUiResumed ||
+                sanctuaryResumed ||
+                verificationOrQuizShowing ||
+                LiveEnforcerGateActivity.isShowing
+            if (anyOwnUiNow) {
+                runOnMain { WindowOverlayGuard.dismissCapsule() }
+            } else if (YumaoPrefs.floatingCapsuleEnabled(app) &&
                 !ProtectedAppPolicy.isCameraQrOrPermissionPackage(latestFrontPackage)
             ) {
                 runOnMain { WindowOverlayGuard.showOrUpdateCapsule(app) }
@@ -225,7 +244,9 @@ class AnchorA11yService : AccessibilityService() {
         }
         AnchorLiveSignalSensor.ensureWatchers(app)
         AnchorGuardianService.startIfEnabled(app)
-        if (YumaoPrefs.floatingCapsuleEnabled(app) &&
+        if (ownUiResumed || sanctuaryResumed || verificationOrQuizShowing || LiveEnforcerGateActivity.isShowing) {
+            WindowOverlayGuard.dismissCapsule()
+        } else if (YumaoPrefs.floatingCapsuleEnabled(app) &&
             !ProtectedAppPolicy.isCameraQrOrPermissionPackage(latestFrontPackage)
         ) {
             WindowOverlayGuard.showOrUpdateCapsule(app)
@@ -297,9 +318,12 @@ class AnchorA11yService : AccessibilityService() {
                 }
             }
 
-            // Entering Gemini or its launcher/voice assistant -> auto-arm 25s connecting runway & optional brief auto-fill
+            // Entering Gemini or its launcher/voice assistant -> auto-arm 25s connecting runway (rate-limited 3m) & optional brief auto-fill
             if (geminiEntry.enter(pkg, detectedGeminiHelperPackages, latestLiveOnline)) {
-                YumaoPrefs.armConnectingProtectWindow(app, 25)
+                if (nowWall - lastPassiveGeminiConnectArmMs >= 180_000L) {
+                    lastPassiveGeminiConnectArmMs = nowWall
+                    YumaoPrefs.armConnectingProtectWindow(app, 25)
+                }
             }
             if (pkg in ProtectedAppPolicy.GEMINI_PACKAGES && prevFront !in ProtectedAppPolicy.GEMINI_PACKAGES) {
                 main.postDelayed({ tryAutoFillPendingGeminiBrief(app) }, 900L)
@@ -324,7 +348,9 @@ class AnchorA11yService : AccessibilityService() {
             scanGeminiOutputForDispatchOrder(app, force = false)
         }
 
-        if (YumaoPrefs.floatingCapsuleEnabled(app) &&
+        if (ownUiResumed || sanctuaryResumed || verificationOrQuizShowing || LiveEnforcerGateActivity.isShowing) {
+            WindowOverlayGuard.dismissCapsule()
+        } else if (YumaoPrefs.floatingCapsuleEnabled(app) &&
             !ProtectedAppPolicy.isCameraQrOrPermissionPackage(latestFrontPackage)
         ) {
             WindowOverlayGuard.showOrUpdateCapsule(app)
@@ -411,25 +437,52 @@ class AnchorA11yService : AccessibilityService() {
                 nowWall < YumaoPrefs.connectingProtectUntilWallMs(app) ||
                 (!wartime && (dayPhase == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayPhase.BEDTIME_SHIELD ||
                     dayPhase == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayPhase.MIDDAY_BUFFER))
-            if (justDropped && !inLegalYield && YumaoPrefs.strictLiveGuardEnabled(app)) {
-                val strike = LivePresenceEnforcerEngine.recordManualClose(
-                    existingTimestamps = YumaoPrefs.liveManualCloseTimestamps(app),
-                    nowMs = nowWall,
+            if (justDropped) {
+                val pmScreen = app.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                val interactiveNow = pmScreen?.isInteractive ?: true
+                val unlockAt = AnchorGuardianService.lastUnlockWallMs
+                val recentUnlockSec = if (unlockAt > 0L && nowWall >= unlockAt) {
+                    ((nowWall - unlockAt) / 1000L).toInt()
+                } else -1
+                val netDropAt = AnchorGuardianService.lastVpnOrNetDropWallMs
+                val recentNetDrop = netDropAt > 0L && (nowWall - netDropAt) in 0L..12_000L
+                val (shouldPenalize, causeCode) = LivePresenceEnforcerEngine.classifyDropReason(
+                    inLegalYield = inLegalYield,
+                    screenInteractive = interactiveNow,
+                    recentUnlockSec = recentUnlockSec,
+                    recentNetworkOrVpnDrop = recentNetDrop,
+                    pausedNotifResumable = AnchorLiveNotifListener.pausedResumeAvailable,
                 )
-                YumaoPrefs.setLiveManualCloseTimestamps(app, strike.updatedTimestamps)
-                if (strike.bankPenaltyMin > 0) {
-                    YumaoPrefs.addBreakBankMinutes(app, -strike.bankPenaltyMin)
+                TelemetryBlackbox.recordTrace(app, "live", "live_drop", causeCode)
+                if (causeCode == "vpn_or_net_drop" && interactiveNow) {
+                    runOnMain {
+                        android.widget.Toast.makeText(
+                            app,
+                            "⚠️ 检测到网络/VPN 波动导致 Live 断线（免罚扣）",
+                            android.widget.Toast.LENGTH_LONG,
+                        ).show()
+                    }
                 }
-                if (strike.triggerCooldownSec > 0) {
-                    YumaoPrefs.setLiveCooldownUntilWallMs(app, nowWall + strike.triggerCooldownSec * 1000L)
-                }
-                if (strike.geminiAuditLine.isNotBlank()) {
-                    YumaoPrefs.setLastLiveAuditBriefNote(app, strike.geminiAuditLine)
-                    YumaoDb.get(app).saveMemory(
-                        kind = "system_audit",
-                        title = "⚠️ 手动关断 Gemini Live（10m 内第 ${strike.recentManualKills} 次）",
-                        content = strike.geminiAuditLine,
+                if (shouldPenalize && YumaoPrefs.strictLiveGuardEnabled(app)) {
+                    val strike = LivePresenceEnforcerEngine.recordManualClose(
+                        existingTimestamps = YumaoPrefs.liveManualCloseTimestamps(app),
+                        nowMs = nowWall,
                     )
+                    YumaoPrefs.setLiveManualCloseTimestamps(app, strike.updatedTimestamps)
+                    if (strike.bankPenaltyMin > 0) {
+                        YumaoPrefs.addBreakBankMinutes(app, -strike.bankPenaltyMin)
+                    }
+                    if (strike.triggerCooldownSec > 0) {
+                        YumaoPrefs.setLiveCooldownUntilWallMs(app, nowWall + strike.triggerCooldownSec * 1000L)
+                    }
+                    if (strike.geminiAuditLine.isNotBlank()) {
+                        YumaoPrefs.setLastLiveAuditBriefNote(app, strike.geminiAuditLine)
+                        YumaoDb.get(app).saveMemory(
+                            kind = "system_audit",
+                            title = "⚠️ 手动关断 Gemini Live（10m 内第 ${strike.recentManualKills} 次）",
+                            content = strike.geminiAuditLine,
+                        )
+                    }
                 }
             }
         }
@@ -711,6 +764,7 @@ class AnchorA11yService : AccessibilityService() {
                     lastGateLaunchWallMs = nowWall
                     runCatching { scanGeminiOutputForDispatchOrder(app, force = true) }
                     TelemetryBlackbox.recordEvent(app, if (geminiTextQuotaBlockedNow) "gemini_text_quota_blocked" else "ai_landing_valve_triggered")
+                    TelemetryBlackbox.recordTrace(app, "policy", if (geminiTextQuotaBlockedNow) "ai_quota_hard_gate" else "ai_landing_valve", front)
                     if (geminiTextQuotaBlockedNow && !rawLiveOn && YumaoPrefs.strictLiveGuardEnabled(app) && YumaoPrefs.companionEnforced(app)) {
                         runOnMain {
                             WindowOverlayGuard.dismissGuardLockOverlays()
@@ -787,6 +841,7 @@ class AnchorA11yService : AccessibilityService() {
                 ) {
                     lastGateLaunchWallMs = nowWall
                     TelemetryBlackbox.recordEvent(app, "policy_live_pullback")
+                    TelemetryBlackbox.recordTrace(app, "policy", "live_pullback", "$front (${offlineSecNow}s)")
                     val hardLiveRequired = YumaoPrefs.strictLiveGuardEnabled(app) &&
                         YumaoPrefs.companionEnforced(app) &&
                         !rawLiveOn &&
@@ -832,6 +887,7 @@ class AnchorA11yService : AccessibilityService() {
                 if (nowWall - lastGateLaunchWallMs >= 1_400L) {
                     lastGateLaunchWallMs = nowWall
                     TelemetryBlackbox.recordEvent(app, "policy_blacklist_pullback")
+                    TelemetryBlackbox.recordTrace(app, "policy", "blacklist_pullback", blockedLabel)
                     YumaoVoiceSpeaker.speakAcousticToGeminiLive(
                         app,
                         io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AcousticCueKind.DRIFT_ESCAPE,
@@ -975,6 +1031,7 @@ class AnchorA11yService : AccessibilityService() {
                     )
                     if (tunnelDec.shouldRedirect) {
                         TelemetryBlackbox.recordEvent(app, "mission_tunnel_redirect_${tunnelDec.channelCode}")
+                        TelemetryBlackbox.recordTrace(app, "policy", "tunnel_redirect_${tunnelDec.channelCode}", front)
                         runOnMain { WindowOverlayGuard.showMissionTunnelRedirectOverlay(app, tunnelDec) }
                         return
                     }
@@ -1841,6 +1898,8 @@ class AnchorA11yService : AccessibilityService() {
 
     companion object {
         @Volatile var instance: AnchorA11yService? = null
+        @Volatile var lastPassiveGeminiConnectArmMs: Long = 0L
+            private set
         @Volatile var ownUiResumed: Boolean = false
         @Volatile var sanctuaryResumed: Boolean = false
         @Volatile var verificationOrQuizShowing: Boolean = false
@@ -1926,6 +1985,14 @@ class AnchorA11yService : AccessibilityService() {
 
             if (AnchorLiveNotifListener.liveNotificationActive && latestLiveOnline && AnchorLiveNotifListener.triggerReturnToActiveLive()) {
                 return true to "已无损切回进行中的 Gemini Live"
+            }
+
+            if (!latestLiveOnline &&
+                AnchorLiveNotifListener.pausedResumeAvailable &&
+                AnchorLiveNotifListener.triggerPausedResume()
+            ) {
+                TelemetryBlackbox.recordTrace(app, "live", "live_notif_resume")
+                return true to "已一键无损续连暂停中的 Gemini Live"
             }
 
             // Screenless direct Intent launch using real Android 16 accessibility shortcut component

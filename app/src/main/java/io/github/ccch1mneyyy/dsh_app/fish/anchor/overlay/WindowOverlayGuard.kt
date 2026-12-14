@@ -156,6 +156,9 @@ object WindowOverlayGuard {
             val inOwnTransitionGrace = System.currentTimeMillis() < AnchorA11yService.ownAppTransitionGraceUntilMs
             if (!YumaoPrefs.floatingCapsuleEnabled(app) ||
                 AnchorA11yService.ownUiResumed ||
+                AnchorA11yService.sanctuaryResumed ||
+                AnchorA11yService.verificationOrQuizShowing ||
+                io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.LiveEnforcerGateActivity.isShowing ||
                 inOwnTransitionGrace ||
                 ProtectedAppPolicy.isCameraQrOrPermissionPackage(frontPkg)
             ) {
@@ -193,8 +196,24 @@ object WindowOverlayGuard {
     private fun setCapsuleFocusable(focusable: Boolean) {
         val v = capsuleView ?: return
         val lp = capsuleLp ?: return
-        val base = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+        val keepScreenBit = lp.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        val base = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+            keepScreenBit
         lp.flags = if (focusable) base else (base or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
+        runCatching { capsuleWm?.updateViewLayout(v, lp) }
+    }
+
+    private fun updateCapsuleKeepScreenOn(shouldKeepOn: Boolean) {
+        val v = capsuleView ?: return
+        val lp = capsuleLp ?: return
+        val had = (lp.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) != 0
+        if (had == shouldKeepOn) return
+        lp.flags = if (shouldKeepOn) {
+            lp.flags or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        } else {
+            lp.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON.inv()
+        }
         runCatching { capsuleWm?.updateViewLayout(v, lp) }
     }
 
@@ -365,6 +384,7 @@ object WindowOverlayGuard {
         val passUntil = YumaoPrefs.tempUnfreezeUntilWallMs(app)
         val microEnd = YumaoPrefs.microBlockEndWallMs(app)
         val anchor12 = YumaoPrefs.pinnedFocusAnchor12(app)
+        updateCapsuleKeepScreenOn(AnchorA11yService.latestLiveOnline && microEnd > now)
 
         val inGeminiTextOnly = AnchorA11yService.latestGeminiInTextOnlyMode && !AnchorA11yService.latestLiveOnline
         val textGraceUntil = YumaoPrefs.textBriefGraceUntilWallMs(app)
@@ -412,8 +432,10 @@ object WindowOverlayGuard {
             AnchorA11yService.latestLiveOnline -> {
                 val hb = YumaoPrefs.lastLiveHeartbeatWallMs(app)
                 val rem90 = if (hb > 0L) (90 - ((now - hb) / 1000L).toInt()).coerceIn(0, 90) else 90
-                " L${rem90}s"
+                val muteSuffix = if (io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorLiveNotifListener.liveMuted) " 🔇静音" else ""
+                " L${rem90}s$muteSuffix"
             }
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorLiveNotifListener.pausedResumeAvailable -> " ⏸点续"
             else -> ""
         }
         val baseLabel = if (inGeminiTextOnly && effectiveTextRemSec >= 0) {

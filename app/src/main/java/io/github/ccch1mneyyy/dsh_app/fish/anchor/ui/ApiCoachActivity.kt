@@ -122,6 +122,7 @@ class ApiCoachActivity : Activity() {
     override fun onResume() {
         super.onResume()
         AnchorA11yService.ownUiResumed = true
+        io.github.ccch1mneyyy.dsh_app.fish.anchor.service.TelemetryBlackbox.markScreenEnter(this, "ai_coach")
         io.github.ccch1mneyyy.dsh_app.fish.anchor.service.ServiceRevivalCoordinator.reviveAllBackgroundMonitors(this, "api_coach")
         WindowOverlayGuard.dismissCapsule()
         pushStateAsync()
@@ -129,6 +130,7 @@ class ApiCoachActivity : Activity() {
 
     override fun onPause() {
         AnchorA11yService.ownUiResumed = false
+        io.github.ccch1mneyyy.dsh_app.fish.anchor.service.TelemetryBlackbox.recordScreenExit(this, "ai_coach", "leave")
         WindowOverlayGuard.showOrUpdateCapsule(this)
         super.onPause()
     }
@@ -271,8 +273,14 @@ class ApiCoachActivity : Activity() {
                         sb.append("\n\n[附带最新截图视觉线索] ").append(note)
                     }
                 }
-                YumaoApiAgent.sendUserMessage(app, sb.toString()) { _, _ ->
+                YumaoApiAgent.sendUserMessage(app, sb.toString()) { ok, note ->
                     sending = false
+                    io.github.ccch1mneyyy.dsh_app.fish.anchor.service.TelemetryBlackbox.recordTrace(
+                        app,
+                        "ai_coach",
+                        if (ok) "reply_ok" else "reply_fail",
+                        note.take(45),
+                    )
                     pushStateAsync()
                 }
             }

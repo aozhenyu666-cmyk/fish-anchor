@@ -105,12 +105,16 @@ object AnchorLiveSignalSensor {
     @Volatile private var firstNotifOnlyWallMs: Long = 0L
     @Volatile private var lastRecordingDropWallMs: Long = 0L
     @Volatile private var wasRecordingActive: Boolean = false
+    @Volatile private var pendingRecordingDropRunnable: Runnable? = null
     @Volatile private var lastUrgentProbeMs: Long = 0L
     @Volatile private var lastMediaPlayingObserved: Boolean = false
     @Volatile private var mediaPausedAtWallMs: Long = 0L
     @Volatile private var cachedSnapshot: HardwareLiveSignals? = null
     @Volatile private var cachedSnapshotWallMs: Long = 0L
     private val cacheRefreshInFlight = AtomicBoolean(false)
+
+    private fun isOwnTtsWindow(nowMs: Long): Boolean =
+        (nowMs - YumaoVoiceSpeaker.lastOwnTtsWallMs) in 0L..4_500L
 
     fun mediaPausedAtMs(): Long = mediaPausedAtWallMs
 
@@ -187,11 +191,14 @@ object AnchorLiveSignalSensor {
                     object : AudioManager.AudioPlaybackCallback() {
                         override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>?) {
                             val nowCb = System.currentTimeMillis()
+                            val ownTtsActive = isOwnTtsWindow(nowCb) &&
+                                am.mode != AudioManager.MODE_IN_COMMUNICATION &&
+                                runCatching { am.activeRecordingConfigurations.isEmpty() }.getOrDefault(true)
                             val hitVoice = configs?.any { cfg ->
                                 val u = cfg.audioAttributes.usage
                                 u == AudioAttributes.USAGE_VOICE_COMMUNICATION ||
-                                    u == AudioAttributes.USAGE_ASSISTANT ||
-                                    u == AudioAttributes.USAGE_VOICE_COMMUNICATION_SIGNALLING
+                                    u == AudioAttributes.USAGE_VOICE_COMMUNICATION_SIGNALLING ||
+                                    (!ownTtsActive && u == AudioAttributes.USAGE_ASSISTANT)
                             } == true
                             if (hitVoice) lastVoicePlaybackMs = nowCb
 
@@ -208,17 +215,28 @@ object AnchorLiveSignalSensor {
                     object : AudioManager.AudioRecordingCallback() {
                         override fun onRecordingConfigChanged(configs: MutableList<AudioRecordingConfiguration>?) {
                             val activeNow = !configs.isNullOrEmpty()
-                            val nowCb = System.currentTimeMillis()
                             if (activeNow) {
+                                pendingRecordingDropRunnable?.let { main.removeCallbacks(it) }
+                                pendingRecordingDropRunnable = null
                                 wasRecordingActive = true
                                 lastRecordingDropWallMs = 0L
                             } else if (wasRecordingActive) {
-                                wasRecordingActive = false
-                                lastRecordingDropWallMs = nowCb
-                                kernelMic = false
-                                lastVoicePlaybackMs = 0L
-                                triggerUrgentProbe(app)
-                                AnchorA11yService.onInstantLiveDrop(app)
+                                pendingRecordingDropRunnable?.let { main.removeCallbacks(it) }
+                                val checkRunnable = Runnable {
+                                    pendingRecordingDropRunnable = null
+                                    val stillEmpty = runCatching { am.activeRecordingConfigurations.isEmpty() }.getOrDefault(true)
+                                    val notInComm = am.mode != AudioManager.MODE_IN_COMMUNICATION
+                                    if (stillEmpty && notInComm && wasRecordingActive) {
+                                        wasRecordingActive = false
+                                        lastRecordingDropWallMs = System.currentTimeMillis()
+                                        kernelMic = false
+                                        lastVoicePlaybackMs = 0L
+                                        triggerUrgentProbe(app)
+                                        AnchorA11yService.onInstantLiveDrop(app)
+                                    }
+                                }
+                                pendingRecordingDropRunnable = checkRunnable
+                                main.postDelayed(checkRunnable, 1_200L)
                             }
                         }
                     },
@@ -267,18 +285,19 @@ object AnchorLiveSignalSensor {
             mediaPausedAtWallMs = now
         }
 
+        val ownTtsGuard = isOwnTtsWindow(now) && !audioInComm && !micRec
         val liveVoiceActiveNow = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && am != null) {
             runCatching {
                 am.activePlaybackConfigurations.any { cfg ->
                     val u = cfg.audioAttributes.usage
                     u == AudioAttributes.USAGE_VOICE_COMMUNICATION ||
-                        u == AudioAttributes.USAGE_ASSISTANT ||
-                        u == AudioAttributes.USAGE_VOICE_COMMUNICATION_SIGNALLING
+                        u == AudioAttributes.USAGE_VOICE_COMMUNICATION_SIGNALLING ||
+                        (!ownTtsGuard && u == AudioAttributes.USAGE_ASSISTANT)
                 }
             }.getOrDefault(false)
         } else false
         if (liveVoiceActiveNow) lastVoicePlaybackMs = now
-        val voicePlay = liveVoiceActiveNow || (now - lastVoicePlaybackMs) <= 5_000L
+        val voicePlay = liveVoiceActiveNow || (!ownTtsGuard && (now - lastVoicePlaybackMs) <= 5_000L)
 
         val virtualDisplay = runCatching {
             val dm = app.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager ?: return@runCatching false

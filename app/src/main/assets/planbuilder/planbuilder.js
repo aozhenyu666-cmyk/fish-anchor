@@ -125,7 +125,7 @@
         }).join('') +
         '</div>' +
         '<div class="pb-input-wrap">' +
-        '<textarea id="pbDeliverableIn" class="pb-textarea" rows="2" maxlength="60" placeholder="写明页码/题数/成果（例：资料分析 P14 前 5 题写出草稿）">' + escapeHtml(draft.deliverable) + '</textarea>' +
+        '<textarea id="pbDeliverableIn" class="pb-textarea" rows="2" maxlength="60" oninput="onSyncDraftField(\'deliverable\', this.value)" placeholder="写明页码/题数/成果（例：资料分析 P14 前 5 题写出草稿）">' + escapeHtml(draft.deliverable) + '</textarea>' +
         '<button type="button" class="pb-voice-btn" onclick="onVoiceField(\'deliverable\')">语音说</button>' +
         '</div>' +
         (validationError ? '<div class="pb-warn-box">' + escapeHtml(validationError) + '</div>' : '') +
@@ -144,7 +144,7 @@
         }).join('') +
         '</div>' +
         (draft.trapCode === 'custom'
-          ? '<input id="pbCustomTrapIn" class="pb-input" maxlength="50" value="' + escapeHtml(draft.customTrap) + '" placeholder="写 1 句你最容易在哪卡住/想逃" />'
+          ? '<input id="pbCustomTrapIn" class="pb-input" maxlength="50" oninput="onSyncDraftField(\'customTrap\', this.value)" value="' + escapeHtml(draft.customTrap) + '" placeholder="写 1 句你最容易在哪卡住/想逃" />'
           : '') +
         '<div class="pb-actions">' +
         '<button type="button" class="pb-btn-ghost" onclick="onGoStep(1)">上一页</button>' +
@@ -164,7 +164,7 @@
         }).join('') +
         '</div>' +
         '<div class="pb-input-wrap">' +
-        '<input id="pbFirst10sIn" class="pb-input" maxlength="60" value="' + escapeHtml(draft.first10sAction) + '" placeholder="或手写第 10 秒动作（如：打开 P14 写第 1 行）" />' +
+        '<input id="pbFirst10sIn" class="pb-input" maxlength="60" oninput="onSyncDraftField(\'first10sAction\', this.value)" value="' + escapeHtml(draft.first10sAction) + '" placeholder="或手写第 10 秒动作（如：打开 P14 写第 1 行）" />' +
         '<button type="button" class="pb-voice-btn" onclick="onVoiceField(\'first10s\')">语音说</button>' +
         '</div>' +
         '<div class="pb-step-meta">主攻时长：</div>' +
@@ -209,10 +209,24 @@
       '</div>';
   }
 
+  function syncVisibleInputsToDraft() {
+    var dEl = document.getElementById('pbDeliverableIn');
+    if (dEl) draft.deliverable = String(dEl.value || '').trim();
+    var cEl = document.getElementById('pbCustomTrapIn');
+    if (cEl) draft.customTrap = String(cEl.value || '').trim();
+    var fEl = document.getElementById('pbFirst10sIn');
+    if (fEl) draft.first10sAction = String(fEl.value || '').trim();
+  }
+  window.onSyncDraftField = function (field, val) {
+    if (field === 'deliverable' || field === 'customTrap' || field === 'first10sAction') {
+      draft[field] = String(val || '');
+    }
+  };
   window.onCloseBuilder = function () {
     if (bridge() && bridge().closeBuilder) bridge().closeBuilder();
   };
   window.onGoStep = function (s) {
+    syncVisibleInputsToDraft();
     validationError = '';
     step = Math.max(1, Math.min(4, s));
     render();
@@ -225,8 +239,7 @@
     render();
   };
   window.onNextFromStep1 = function () {
-    var el = document.getElementById('pbDeliverableIn');
-    if (el) draft.deliverable = String(el.value || '').trim();
+    syncVisibleInputsToDraft();
     var err = validateDeliverableJs(draft.deliverable);
     if (err) {
       validationError = err;
@@ -238,12 +251,12 @@
     render();
   };
   window.onPickTrap = function (code) {
+    syncVisibleInputsToDraft();
     draft.trapCode = code;
     render();
   };
   window.onNextFromStep2 = function () {
-    var cEl = document.getElementById('pbCustomTrapIn');
-    if (cEl) draft.customTrap = String(cEl.value || '').trim();
+    syncVisibleInputsToDraft();
     step = 3;
     render();
   };

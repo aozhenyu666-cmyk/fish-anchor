@@ -2,20 +2,24 @@ package io.github.ccch1mneyyy.dsh_app.fish.anchor.service
 
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.content.ServiceConnection
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.Parcel
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import rikka.shizuku.Shizuku
 
 object ShizukuProbeClient {
-    private val main = Handler(Looper.getMainLooper())
+    private val main: Handler by lazy { Handler(Looper.getMainLooper()) }
     private val guard = Any()
     private val listenersRegistered = AtomicBoolean(false)
     private val bindingInFlight = AtomicBoolean(false)
@@ -42,13 +46,24 @@ object ShizukuProbeClient {
     }
 
     fun clearBinding(note: String = "cleared") {
+        val oldArgs: Shizuku.UserServiceArgs?
+        val oldConn: ServiceConnection?
         synchronized(guard) {
+            oldArgs = activeArgs
+            oldConn = activeConnection
             remoteBinder = null
             activeConnection = null
             activeArgs = null
         }
+        bindingInFlight.set(false)
+        if (oldArgs != null && oldConn != null) {
+            runCatching { Shizuku.unbindUserService(oldArgs, oldConn, true) }
+        }
         lastStatus = note
     }
+
+    fun diagnosticSummary(): String =
+        if (lastError.isBlank()) lastStatus else "$lastStatus ($lastError)"
 
     private fun packageVersionCode(context: Context): Int = runCatching {
         val pm = context.packageManager
@@ -248,6 +263,7 @@ object ShizukuProbeClient {
         val fallback = legacyNewProcess(script, timeoutMs)
         if (!fallback.isNullOrBlank()) {
             lastStatus = "legacy_newProcess_ok"
+            lastError = ""
             lastRawSnippet = fallback.take(700)
             return fallback to "legacy_newProcess_ok"
         }
@@ -255,10 +271,55 @@ object ShizukuProbeClient {
         return null to "shizuku_probe_failed"
     }
 
+    fun buildLiveKeepaliveShellScript(targetPackages: List<String>, ownPackage: String): String {
+        val cleanPkgs = targetPackages.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        return buildString {
+            for (p in cleanPkgs) {
+                append("dumpsys deviceidle whitelist +$p >/dev/null 2>&1 || true; ")
+                append("am set-standby-bucket $p active >/dev/null 2>&1 || true; ")
+                append("cmd appops set $p RUN_IN_BACKGROUND allow >/dev/null 2>&1 || true; ")
+                append("cmd appops set $p RUN_ANY_IN_BACKGROUND allow >/dev/null 2>&1 || true; ")
+                append("cmd appops set $p START_FOREGROUND allow >/dev/null 2>&1 || true; ")
+                append("cmd appops set $p RECORD_AUDIO allow >/dev/null 2>&1 || true; ")
+                append("cmd appops set $p WAKE_LOCK allow >/dev/null 2>&1 || true; ")
+            }
+            append(A11ySelfHealer.buildPermanentSelfHealGrantScript(ownPackage))
+            append("; echo KEEPALIVE_OK")
+        }
+    }
+
+    fun discoverInstalledVpnPackages(context: Context): List<String> = runCatching {
+        val pm = context.packageManager
+        val intent = Intent("android.net.VpnService")
+        val services = if (Build.VERSION.SDK_INT >= 33) {
+            pm.queryIntentServices(intent, PackageManager.ResolveInfoFlags.of(0))
+        } else {
+            @Suppress("DEPRECATION")
+            pm.queryIntentServices(intent, 0)
+        }
+        val blacklist = YumaoPrefs.blacklistPackages(context)
+        services.mapNotNull { ri ->
+            val si = ri.serviceInfo ?: return@mapNotNull null
+            val pkg = si.packageName?.trim().orEmpty()
+            val ai = si.applicationInfo
+            val isSys = ai != null && ((ai.flags and ApplicationInfo.FLAG_SYSTEM) != 0)
+            if (pkg.isEmpty() || pkg == context.packageName || pkg in blacklist || isSys) null else pkg
+        }.distinct().take(3)
+    }.getOrDefault(emptyList())
+
+    fun applyLiveKeepalivePolicyIfStale(context: Context, minIntervalMs: Long = 6 * 3_600_000L) {
+        val app = context.applicationContext ?: context
+        if (!checkStatus().first) return
+        val now = System.currentTimeMillis()
+        val last = YumaoPrefs.lastShizukuKeepaliveAppliedMs(app)
+        if (last > 0L && (now - last) < minIntervalMs) return
+        applyLiveKeepalivePolicy(app, onDone = null)
+    }
+
     /**
      * V14 OS Keepalive Policy (X-KeepAlive / Service-Keeper pattern):
      * Grants battery Doze exemption, active standby bucket, and persistent background/mic AppOps
-     * to Google Live host, Gemini App, and FishAnchor itself via Shizuku without Root.
+     * to Google Live host, Gemini App, GMS, active VPN host, and FishAnchor itself via Shizuku without Root.
      */
     fun applyLiveKeepalivePolicy(
         context: Context,
@@ -271,30 +332,21 @@ object ShizukuProbeClient {
             onDone?.invoke(false, msg)
             return
         }
-        val pkgs = listOf(
-            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy.GOOGLE_LIVE_HOST_PACKAGE,
-            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy.GEMINI_PACKAGE,
+        val vpnPkgs = discoverInstalledVpnPackages(app)
+        val pkgs = (listOf(
+            ProtectedAppPolicy.GOOGLE_LIVE_HOST_PACKAGE,
+            ProtectedAppPolicy.GEMINI_PACKAGE,
+            "com.google.android.gms",
             app.packageName,
-        ).distinct()
-        val script = buildString {
-            for (p in pkgs) {
-                append("dumpsys deviceidle whitelist +$p >/dev/null 2>&1 || true; ")
-                append("am set-standby-bucket $p active >/dev/null 2>&1 || true; ")
-                append("cmd appops set $p RUN_IN_BACKGROUND allow >/dev/null 2>&1 || true; ")
-                append("cmd appops set $p RUN_ANY_IN_BACKGROUND allow >/dev/null 2>&1 || true; ")
-                append("cmd appops set $p RECORD_AUDIO allow >/dev/null 2>&1 || true; ")
-                append("cmd appops set $p WAKE_LOCK allow >/dev/null 2>&1 || true; ")
-            }
-            append(A11ySelfHealer.buildPermanentSelfHealGrantScript(app.packageName))
-            append("; echo KEEPALIVE_OK")
-        }
+        ) + vpnPkgs).distinct()
+        val script = buildLiveKeepaliveShellScript(pkgs, app.packageName)
         Thread({
             val (out, detail) = runShellCommand(app, script)
             val ok = out != null && out.contains("KEEPALIVE_OK")
             if (ok) {
-                io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs.setLastShizukuKeepaliveAppliedMs(app, System.currentTimeMillis())
+                YumaoPrefs.setLastShizukuKeepaliveAppliedMs(app, System.currentTimeMillis())
             }
-            val msg = if (ok) "已通过 Shizuku 注入防杀/Doze白名单/常驻麦权限 (3 宿主)" else "保活注入未生效 ($detail)"
+            val msg = if (ok) "已通过 Shizuku 注入防杀/Doze白名单/常驻麦权限 (${pkgs.size} 宿主)" else "保活注入未生效 ($detail)"
             onDone?.invoke(ok, msg)
         }, "YumaoLiveKeepalive").start()
     }

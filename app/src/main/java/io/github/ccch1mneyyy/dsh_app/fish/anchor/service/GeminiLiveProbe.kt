@@ -90,7 +90,8 @@ object GeminiLiveProbe {
         nowMs: Long = System.currentTimeMillis(),
     ): Pair<HardwareLiveSignals, io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LiveStateEvaluation> {
         val hw = AnchorLiveSignalSensor.collectCachedFast(app)
-        val liveOn = hw.effectiveMicOrVoice || hw.effectiveScreenShare || hw.effectiveCamera || AnchorA11yService.latestGuidedVisionOverlay
+        val liveOn = hw.effectiveMicOrVoice || hw.effectiveScreenShare || hw.effectiveCamera ||
+            AnchorA11yService.latestGuidedVisionOverlay || AnchorA11yService.latestGeminiFullscreenLiveUi
         val phase = resolveCurrentDayPhase(app, nowMs)
         val eval = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayLifecycleEngine.evaluateLiveFrameworkState(
             liveSignalOnline = liveOn,

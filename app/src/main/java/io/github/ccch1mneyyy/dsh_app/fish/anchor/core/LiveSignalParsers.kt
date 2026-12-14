@@ -218,6 +218,8 @@ data class GeminiNotifSignal(
     val liveActive: Boolean = false,
     val screenShareActive: Boolean = false,
     val cameraActive: Boolean = false,
+    val pausedResumable: Boolean = false,
+    val muted: Boolean = false,
 )
 
 /**
@@ -239,6 +241,7 @@ object GeminiNotifSignalParser {
     private val LIVE_KEYWORDS = listOf("live", "通话", "语音", "正在听", "正在聆听", "挂断", "静音", "屏幕", "listening")
     private val SHARE_KEYWORDS = listOf("共享屏幕", "屏幕共享", "正在投屏", "sharing your screen", "stop sharing")
     private val CAMERA_KEYWORDS = listOf("摄像头", "相机", "camera", "video")
+    private val MUTED_MARKERS = listOf("取消静音", "unmute", "已静音", "muted")
 
     fun parse(
         pkg: String,
@@ -270,7 +273,9 @@ object GeminiNotifSignalParser {
             }
         }.lowercase()
 
-        if (ENDED_MARKERS.any { joined.contains(it) } && ACTIVE_MARKERS.none { joined.contains(it) }) {
+        val isLiveChannel = channelId?.trim() == LIVE_CHANNEL_ID
+        val endedHit = ENDED_MARKERS.any { joined.contains(it) } && ACTIVE_MARKERS.none { joined.contains(it) }
+        if (endedHit) {
             return GeminiNotifSignal()
         }
         val hasPausedOrGhostMarker = PAUSED_OR_GHOST_MARKERS.any { joined.contains(it) }
@@ -282,11 +287,11 @@ object GeminiNotifSignalParser {
                 joined.contains("已关闭") || joined.contains("paused") ||
                 joined.contains("disconnected") || joined.contains("tap to resume") || joined.contains("reconnect")
             if (explicitPausedText || !activeWords) {
-                return GeminiNotifSignal()
+                val resumable = isLiveChannel || isCallCategory
+                return GeminiNotifSignal(liveActive = false, pausedResumable = resumable)
             }
         }
 
-        val isLiveChannel = channelId?.trim() == LIVE_CHANNEL_ID
         if (cleanPkg == "com.google.android.gms" && !isLiveChannel && !joined.contains("gemini")) {
             return GeminiNotifSignal()
         }
@@ -298,10 +303,13 @@ object GeminiNotifSignalParser {
 
         val screenShareActive = isScreenShareLiveUpdateExtra || SHARE_KEYWORDS.any { joined.contains(it) }
         val cameraActive = callIsVideoExtra || CAMERA_KEYWORDS.any { joined.contains(it) }
+        val muted = MUTED_MARKERS.any { joined.contains(it) }
         return GeminiNotifSignal(
             liveActive = true,
             screenShareActive = screenShareActive,
             cameraActive = cameraActive,
+            pausedResumable = false,
+            muted = muted,
         )
     }
 }

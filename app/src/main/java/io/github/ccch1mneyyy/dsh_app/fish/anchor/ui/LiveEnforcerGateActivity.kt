@@ -28,11 +28,13 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.A11ySelfHealer
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorA11yService
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorLiveNotifListener
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorLiveSignalSensor
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.GeminiLiveProbe
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.LifeLedgerExporter
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.MicroBlockService
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.RefreezeAlarmReceiver
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.TelemetryBlackbox
 
 /**
  * V15 Full-Screen Hard Gate Activity:
@@ -68,6 +70,7 @@ class LiveEnforcerGateActivity : Activity() {
                 val liveOn = hw.effectiveMicOrVoice || hw.effectiveScreenShare || hw.effectiveCamera ||
                     AnchorA11yService.latestGuidedVisionOverlay || AnchorA11yService.latestGeminiFullscreenLiveUi
                 if (liveOn) {
+                    TelemetryBlackbox.recordTrace(this@LiveEnforcerGateActivity, "live_gate", "live_reconnected", "offline=${offlineSec}s")
                     Toast.makeText(this@LiveEnforcerGateActivity, "Gemini Live 已恢复在线，门禁自动解除", Toast.LENGTH_SHORT).show()
                     finish()
                     return
@@ -117,6 +120,7 @@ class LiveEnforcerGateActivity : Activity() {
         super.onResume()
         isShowing = true
         AnchorA11yService.ownUiResumed = true
+        TelemetryBlackbox.markScreenEnter(this, "live_gate", gateMode)
         io.github.ccch1mneyyy.dsh_app.fish.anchor.service.ServiceRevivalCoordinator.reviveAllBackgroundMonitors(this, "live_gate")
         main.removeCallbacks(ticker)
         main.postDelayed(ticker, 1_000L)
@@ -125,6 +129,7 @@ class LiveEnforcerGateActivity : Activity() {
     override fun onPause() {
         isShowing = false
         AnchorA11yService.ownUiResumed = false
+        TelemetryBlackbox.recordScreenExit(this, "live_gate", "leave", "mode=$gateMode offline=${offlineSec}s")
         main.removeCallbacks(ticker)
         super.onPause()
     }
@@ -341,8 +346,16 @@ class LiveEnforcerGateActivity : Activity() {
                 card.addView(geminiConsultBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
             }
             else -> {
+                val primaryLabel = when {
+                    gateMode == MODE_LIVE_REQUIRED && AnchorLiveNotifListener.pausedResumeAvailable ->
+                        "⚡ 一键无损续连暂停中的 Gemini Live"
+                    gateMode == MODE_LIVE_REQUIRED ->
+                        "立刻重开 Gemini Live / 随行视界"
+                    else ->
+                        "回到正轨 · 唤起随行视界"
+                }
                 val primaryBtn = buildPorcelainActionButton(
-                    text = if (gateMode == MODE_LIVE_REQUIRED) "立刻重开 Gemini Live / 随行视界" else "回到正轨 · 唤起随行视界",
+                    text = primaryLabel,
                     bgHex = "#1C1917",
                     fgHex = "#FFFFFF",
                     heightDp = 54,
@@ -474,9 +487,11 @@ class LiveEnforcerGateActivity : Activity() {
                     return@buildPorcelainActionButton
                 }
                 lastTextBriefYieldWallMs = now
+                TelemetryBlackbox.recordTrace(this, "live_gate", "yield_text_60s")
                 YumaoPrefs.armTextBriefGraceWindow(this, 60)
                 GeminiLiveProbe.copyContextAndLaunchGemini(this, "从 Live 门禁请假进入文字粘贴指令（限60秒）")
             } else {
+                TelemetryBlackbox.recordTrace(this, "live_gate", "yield_${minutes}m", reasonTag)
                 YumaoPrefs.setManualYieldUntilWallMs(this, now + minutes * 60_000L)
                 YumaoDb.get(this).saveMemory("system_audit", "Live 合法请假 ${minutes}m", reasonTag)
                 LifeLedgerExporter.autoExportTodayAsync(this)

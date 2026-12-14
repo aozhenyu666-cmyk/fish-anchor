@@ -33,7 +33,7 @@ object LifeLedgerExporter {
         val entries = db.listLifeLedgerByPrefix(day, limit = 120)
         val todaySum = db.summarizeDays(1).firstOrNull()
         val liveMin = YumaoPrefs.todayLiveOnlineSec(app) / 60
-        val md = LifeLedgerModels.buildDailyMarkdown(
+        val baseMd = LifeLedgerModels.buildDailyMarkdown(
             day = day,
             entries = entries,
             usageSummary = todaySum,
@@ -43,6 +43,8 @@ object LifeLedgerExporter {
             entertainmentPackages = YumaoPrefs.blacklistPackages(app).toSet(),
             energyModeLabel = c.energyMode.label,
         )
+        val traceMd = TelemetryBlackbox.buildTodayTraceSummaryMarkdownSync(app, maxLines = 35)
+        val md = if (traceMd.isNotBlank()) "$baseMd\n\n$traceMd\n" else baseMd
         return day to md
     }
 

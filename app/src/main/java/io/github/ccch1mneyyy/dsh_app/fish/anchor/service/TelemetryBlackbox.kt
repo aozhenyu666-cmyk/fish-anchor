@@ -5,6 +5,7 @@ import android.os.Build
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorJson
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.CrashRecord
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DailyOutputMetrics
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SessionTraceEvent
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TelemetryBlackboxEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TelemetryDaySnapshot
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
@@ -18,6 +19,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -32,6 +34,7 @@ object TelemetryBlackbox {
     }
     private val fileLock = Any()
     private val crashHandlerInstalled = AtomicBoolean(false)
+    private val screenEnterWallMs = ConcurrentHashMap<String, Long>()
     @Volatile private var prevWatchdogTickWallMs: Long = 0L
     @Volatile private var resetGapOnNextWake: Boolean = false
 
@@ -118,6 +121,73 @@ object TelemetryBlackbox {
                 }
             }
         }
+    }
+
+    fun recordTrace(
+        context: Context,
+        screen: String,
+        action: String,
+        detail: String = "",
+        dwellSec: Int = 0,
+    ) {
+        val app = context.applicationContext ?: context
+        val cleanScreen = screen.trim()
+        val cleanAction = action.trim()
+        if (cleanScreen.isEmpty() || cleanAction.isEmpty()) return
+        val now = System.currentTimeMillis()
+        val hhmmss = hhmmssNow(now)
+        exec.execute {
+            runCatching {
+                val day = YumaoDb.todayKey(now)
+                synchronized(fileLock) {
+                    val snap = readSnapshotLocked(app, day)
+                    TelemetryBlackboxEngine.appendSessionTrace(
+                        snap,
+                        SessionTraceEvent(
+                            ts = hhmmss,
+                            screen = cleanScreen,
+                            action = cleanAction,
+                            detail = detail,
+                            dwellSec = dwellSec,
+                        ),
+                    )
+                    writeSnapshotLocked(app, snap.copy(generatedAtIso = isoNow(now)))
+                }
+            }
+        }
+    }
+
+    fun markScreenEnter(context: Context, screen: String, detail: String = "") {
+        val clean = screen.trim()
+        if (clean.isEmpty()) return
+        screenEnterWallMs[clean] = System.currentTimeMillis()
+        recordTrace(context, clean, "enter", detail, 0)
+    }
+
+    fun recordScreenExit(
+        context: Context,
+        screen: String,
+        outcome: String = "leave",
+        detail: String = "",
+    ) {
+        val clean = screen.trim()
+        if (clean.isEmpty()) return
+        val entered = screenEnterWallMs.remove(clean)
+        val dwellSec = if (entered != null && entered > 0L) {
+            ((System.currentTimeMillis() - entered) / 1000L).toInt().coerceIn(0, 86_400)
+        } else 0
+        recordTrace(context, clean, "exit_${outcome.trim().ifEmpty { "leave" }}", detail, dwellSec)
+    }
+
+    fun buildTodayTraceSummaryMarkdownSync(context: Context, maxLines: Int = 35): String {
+        val app = context.applicationContext ?: context
+        return runCatching {
+            val day = YumaoDb.todayKey()
+            synchronized(fileLock) {
+                val snap = readSnapshotLocked(app, day)
+                TelemetryBlackboxEngine.buildBehaviorTraceMarkdown(snap, maxLines)
+            }
+        }.getOrDefault("")
     }
 
     fun recordWebError(context: Context, source: String, message: String) {

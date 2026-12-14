@@ -194,7 +194,8 @@ object EntertainmentFreezeController {
                 onDone?.invoke(true, lastStatus)
             } else {
                 val snippet = out?.replace('\n', ' ')?.trim()?.take(80).orEmpty()
-                val errSuffix = if (snippet.isNotBlank()) "$detail · $snippet" else detail
+                val diag = ShizukuProbeClient.diagnosticSummary()
+                val errSuffix = if (snippet.isNotBlank()) "$diag · $snippet" else diag
                 rollbackUnfreezeDeclaration("系统解冻 $targetLabel 失败，积分未扣（$errSuffix）")
             }
         }

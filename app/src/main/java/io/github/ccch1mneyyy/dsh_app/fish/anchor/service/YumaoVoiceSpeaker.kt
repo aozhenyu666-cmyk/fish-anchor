@@ -35,6 +35,8 @@ object YumaoVoiceSpeaker {
     @Volatile private var pendingUtterance = ""
     @Volatile private var pendingAcousticWake = false
     @Volatile private var pendingSegments: List<String> = emptyList()
+    @Volatile var lastOwnTtsWallMs: Long = 0L
+        private set
 
     fun isHeadsetConnected(context: Context): Boolean = runCatching {
         val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false
@@ -194,6 +196,7 @@ object YumaoVoiceSpeaker {
             val params = Bundle().apply {
                 putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC)
             }
+            lastOwnTtsWallMs = System.currentTimeMillis()
             engine.setSpeechRate(0.98f)
             var first = true
             var seq = System.currentTimeMillis()
@@ -305,6 +308,7 @@ object YumaoVoiceSpeaker {
                 putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC)
             }
             val now = System.currentTimeMillis()
+            lastOwnTtsWallMs = now
             val mode = if (isAcousticWake) {
                 // 0.90f 稍慢清晰吐字 + 180ms 静音前置，减轻手机端 DSP 回声消除吞掉开头音节
                 engine.setSpeechRate(0.90f)

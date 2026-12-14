@@ -14,6 +14,7 @@ import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -24,7 +25,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AccountabilityEscalator
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.FeaturePushStage
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GovernanceRules
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LiveCompanionEngine
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LiveHeartbeatDecision
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LiveKeepaliveAction
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveCardEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveCardKind
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
@@ -53,12 +54,33 @@ class AnchorGuardianService : Service() {
     private val checkInFlight = AtomicBoolean(false)
     private var receiverRegistered = false
     private var networkCallbackRegistered = false
+    @Volatile private var hadVpnTransport = false
 
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
             if (YumaoPrefs.guardianEnabled(this@AnchorGuardianService)) {
                 TailscaleBridgeClient.wakeSseAndSync(this@AnchorGuardianService)
             }
+        }
+
+        override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+            val vpnNow = networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+            if (hadVpnTransport && !vpnNow) {
+                markNetworkOrVpnDrop("vpn_lost")
+            }
+            hadVpnTransport = vpnNow
+        }
+
+        override fun onLost(network: Network) {
+            markNetworkOrVpnDrop("network_lost")
+            hadVpnTransport = false
+        }
+    }
+
+    private fun markNetworkOrVpnDrop(tag: String) {
+        lastVpnOrNetDropWallMs = System.currentTimeMillis()
+        if (AnchorA11yService.latestLiveOnline) {
+            TelemetryBlackbox.recordTrace(this, "live", "vpn_or_net_drop", tag)
         }
     }
 
@@ -71,6 +93,7 @@ class AnchorGuardianService : Service() {
                     YumaoPrefs.setLastScreenOffWallMs(this@AnchorGuardianService, now)
                 }
                 Intent.ACTION_USER_PRESENT -> {
+                    lastUnlockWallMs = now
                     handleUserUnlock(now)
                 }
             }
@@ -111,6 +134,7 @@ class AnchorGuardianService : Service() {
 
     @Volatile private var lastShizukuTelemetryCheckMs: Long = 0L
     @Volatile private var lastPcAutoSyncWallMs: Long = 0L
+    @Volatile private var guardianContinuousLiveSec: Int = 0
 
     private fun runLiveHeartbeatTickInner(now: Long) {
         ArbiterRuntimeCache.refreshIfStaleSync(this, now)
@@ -142,7 +166,8 @@ class AnchorGuardianService : Service() {
             }
         }
         val (hw, eval) = GeminiLiveProbe.resolveLiveEvaluationSync(this, AnchorA11yService.latestFrontPackage, now)
-        val liveOn = hw.effectiveMicOrVoice || hw.effectiveScreenShare || hw.effectiveCamera || AnchorA11yService.latestGuidedVisionOverlay
+        val liveOn = hw.effectiveMicOrVoice || hw.effectiveScreenShare || hw.effectiveCamera ||
+            AnchorA11yService.latestGuidedVisionOverlay || AnchorA11yService.latestGeminiFullscreenLiveUi
         val inGeminiText = eval.state == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LiveFrameworkState.TEXT_BRAIN_ACTIVE
         AnchorA11yService.latestLiveOnline = liveOn
         AnchorA11yService.latestLiveFrameworkState = eval.state
@@ -154,34 +179,77 @@ class AnchorGuardianService : Service() {
         runCatching { nm?.notify(NOTIF_ID, buildNotification()) }
         if (liveOn) {
             YumaoPrefs.addTodayLiveOnlineSec(this, 15)
-            YumaoPrefs.resetContinuousGeminiTextStreakSec(this)
-            YumaoPrefs.resetReplyWaitExtUsedInRound(this)
+            guardianContinuousLiveSec = (guardianContinuousLiveSec + 15).coerceAtMost(3_600)
+            if (LiveCompanionEngine.shouldResetTextRoundOnLive(guardianContinuousLiveSec)) {
+                YumaoPrefs.resetContinuousGeminiTextStreakSec(this)
+                YumaoPrefs.resetReplyWaitExtUsedInRound(this)
+            }
             val prevVoice = YumaoPrefs.lastVoiceActivityWallMs(this)
-            if (prevVoice <= 0L) {
+            if (hw.voicePlayback || prevVoice <= 0L) {
                 YumaoPrefs.setLastVoiceActivityWallMs(this, now)
             } else {
                 val headset = isHeadsetConnected()
-                val decision = LiveCompanionEngine.decideSilenceHeartbeat(
+                val outcome = LiveCompanionEngine.evaluateLiveKeepalive(
                     nowMs = now,
                     liveOnline = true,
+                    liveMuted = AnchorLiveNotifListener.liveMuted,
+                    geminiSpeakingNow = hw.voicePlayback,
                     lastVoiceOrAudioActiveMs = prevVoice,
                     lastHeartbeatMs = YumaoPrefs.lastHeartbeatSpokenWallMs(this),
                     headsetConnected = headset,
                 )
-                when (decision) {
-                    is LiveHeartbeatDecision.SPEAK_SHORT_KEEPALIVE,
-                    is LiveHeartbeatDecision.HEADSET_WHISPER -> {
-                        YumaoPrefs.setLastHeartbeatSpokenWallMs(this, now)
-                        YumaoVoiceSpeaker.speakAcousticToGeminiLive(
+                when (outcome.action) {
+                    LiveKeepaliveAction.SPEAK_ACOUSTIC -> {
+                        val verdict = YumaoVoiceSpeaker.speakAcousticToGeminiLive(
                             this,
                             io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AcousticCueKind.LIVE_KEEPALIVE,
                             YumaoPrefs.pinnedFocusAnchor12(this),
                         )
+                        if (verdict.allowSpeak) {
+                            YumaoPrefs.setLastHeartbeatSpokenWallMs(this, now)
+                            YumaoPrefs.setLastLiveHeartbeatWallMs(this, now)
+                        }
                     }
-                    LiveHeartbeatDecision.NONE -> {}
+                    LiveKeepaliveAction.HEADSET_WHISPER -> {
+                        YumaoPrefs.setLastHeartbeatSpokenWallMs(this, now)
+                        YumaoPrefs.setLastLiveHeartbeatWallMs(this, now)
+                        YumaoVoiceSpeaker.speakPrivateHeadsetCoach(this, outcome.prompt, forceSpeakerIfStrict = false)
+                        TelemetryBlackbox.recordEvent(this, "live_keepalive_headset_whisper")
+                        runCatching {
+                            val vib = if (Build.VERSION.SDK_INT >= 31) {
+                                (getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? android.os.VibratorManager)?.defaultVibrator
+                            } else {
+                                @Suppress("DEPRECATION")
+                                getSystemService(Context.VIBRATOR_SERVICE) as? android.os.Vibrator
+                            }
+                            if (vib != null && vib.hasVibrator()) {
+                                vib.vibrate(android.os.VibrationEffect.createWaveform(longArrayOf(0L, 70L, 60L, 70L), -1))
+                            }
+                        }
+                    }
+                    LiveKeepaliveAction.MUTED_REMINDER -> {
+                        YumaoPrefs.setLastHeartbeatSpokenWallMs(this, now)
+                        TelemetryBlackbox.recordEvent(this, "live_keepalive_muted_warn")
+                        if (headset) {
+                            YumaoVoiceSpeaker.speakPrivateHeadsetCoach(this, outcome.prompt, forceSpeakerIfStrict = false)
+                        } else {
+                            val pmScreen = getSystemService(Context.POWER_SERVICE) as? PowerManager
+                            if (pmScreen?.isInteractive != false) {
+                                main.post {
+                                    android.widget.Toast.makeText(
+                                        this@AnchorGuardianService,
+                                        "⚠️ ${outcome.prompt}",
+                                        android.widget.Toast.LENGTH_LONG,
+                                    ).show()
+                                }
+                            }
+                        }
+                    }
+                    LiveKeepaliveAction.NONE -> {}
                 }
             }
         } else {
+            guardianContinuousLiveSec = 0
             YumaoPrefs.setLastVoiceActivityWallMs(this, 0L)
             if (inGeminiText && AnchorA11yService.instance == null) {
                 YumaoPrefs.addTodayGeminiTextUsedSec(this, 15)
@@ -844,6 +912,8 @@ class AnchorGuardianService : Service() {
         private const val CHECK_INTERVAL_MS = 3 * 60_000L
         private const val LIVE_TICK_INTERVAL_MS = 15_000L
         private val isRunningFlag = AtomicBoolean(false)
+        @Volatile var lastVpnOrNetDropWallMs: Long = 0L
+        @Volatile var lastUnlockWallMs: Long = 0L
 
         fun isRunning(): Boolean = isRunningFlag.get()
 

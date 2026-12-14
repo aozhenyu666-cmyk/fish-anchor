@@ -71,6 +71,21 @@ object LivePresenceEnforcerEngine {
         "com.vivo.permissionmanager",
     )
 
+    fun classifyDropReason(
+        inLegalYield: Boolean,
+        screenInteractive: Boolean,
+        recentUnlockSec: Int,
+        recentNetworkOrVpnDrop: Boolean,
+        pausedNotifResumable: Boolean,
+    ): Pair<Boolean, String> = when {
+        inLegalYield -> false to "legal_yield"
+        !screenInteractive -> false to "screen_off"
+        recentUnlockSec in 0..8 -> false to "post_unlock"
+        recentNetworkOrVpnDrop -> false to "vpn_or_net_drop"
+        pausedNotifResumable -> false to "google_idle_pause"
+        else -> true to "manual_close"
+    }
+
     fun recordManualClose(
         existingTimestamps: List<Long>,
         nowMs: Long,

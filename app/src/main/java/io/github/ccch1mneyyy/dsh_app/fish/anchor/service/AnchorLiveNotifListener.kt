@@ -47,9 +47,16 @@ class AnchorLiveNotifListener : NotificationListenerService() {
         liveNotificationActive = false
         notifScreenShareActive = false
         notifCameraActive = false
+        liveMuted = false
         liveContentIntent = null
         liveScreenShareActionIntent = null
         liveMuteActionIntent = null
+    }
+
+    private fun clearPausedState() {
+        pausedResumeAvailable = false
+        pausedResumeActionIntent = null
+        pausedContentIntent = null
     }
 
     private fun refreshFromActive() {
@@ -57,9 +64,13 @@ class AnchorLiveNotifListener : NotificationListenerService() {
         var foundLive = false
         var foundScreenShare = false
         var foundCamera = false
+        var foundMuted = false
+        var foundPaused = false
         var contentPi: PendingIntent? = null
         var screenSharePi: PendingIntent? = null
         var mutePi: PendingIntent? = null
+        var pausedResumePi: PendingIntent? = null
+        var pausedContentPi: PendingIntent? = null
         val rawSnapshot = ArrayList<String>()
 
         for (sbn in list) {
@@ -97,6 +108,7 @@ class AnchorLiveNotifListener : NotificationListenerService() {
                 foundLive = true
                 foundScreenShare = foundScreenShare || sig.screenShareActive
                 foundCamera = foundCamera || sig.cameraActive
+                foundMuted = foundMuted || sig.muted
                 if (contentPi == null) contentPi = n.contentIntent
                 for (act in actions) {
                     val actTitle = act.title?.toString()?.trim()?.lowercase().orEmpty()
@@ -108,6 +120,22 @@ class AnchorLiveNotifListener : NotificationListenerService() {
                         mutePi = act.actionIntent
                     }
                 }
+            } else if (sig.pausedResumable) {
+                foundPaused = true
+                if (pausedContentPi == null) pausedContentPi = n.contentIntent
+                for (act in actions) {
+                    val actTitle = act.title?.toString()?.trim()?.lowercase().orEmpty()
+                    if (actTitle.isEmpty()) continue
+                    if (pausedResumePi == null && (
+                            actTitle.contains("继续") ||
+                                actTitle.contains("resume") ||
+                                actTitle.contains("重连") ||
+                                actTitle.contains("reconnect")
+                            )
+                    ) {
+                        pausedResumePi = act.actionIntent
+                    }
+                }
             }
         }
 
@@ -116,11 +144,20 @@ class AnchorLiveNotifListener : NotificationListenerService() {
             liveNotificationActive = true
             notifScreenShareActive = foundScreenShare
             notifCameraActive = foundCamera
+            liveMuted = foundMuted
             liveContentIntent = contentPi
             liveScreenShareActionIntent = screenSharePi
             liveMuteActionIntent = mutePi
+            clearPausedState()
         } else {
             clearLiveState()
+            if (foundPaused) {
+                pausedResumeAvailable = true
+                pausedResumeActionIntent = pausedResumePi
+                pausedContentIntent = pausedContentPi
+            } else {
+                clearPausedState()
+            }
         }
 
         val media = queryActivePlayingMedia(this)
@@ -143,6 +180,14 @@ class AnchorLiveNotifListener : NotificationListenerService() {
             private set
         @Volatile var liveMuteActionIntent: PendingIntent? = null
             private set
+        @Volatile var liveMuted: Boolean = false
+            private set
+        @Volatile var pausedResumeAvailable: Boolean = false
+            private set
+        @Volatile var pausedResumeActionIntent: PendingIntent? = null
+            private set
+        @Volatile var pausedContentIntent: PendingIntent? = null
+            private set
         @Volatile var activeMediaPkg: String = ""
             private set
         @Volatile var activeMediaTitle: String = ""
@@ -162,6 +207,27 @@ class AnchorLiveNotifListener : NotificationListenerService() {
 
         fun triggerReturnToActiveLive(): Boolean {
             val pi = liveContentIntent ?: return false
+            return runCatching {
+                pi.send()
+                true
+            }.getOrDefault(false)
+        }
+
+        fun triggerPausedResume(): Boolean {
+            val resumePi = pausedResumeActionIntent
+            if (resumePi != null && runCatching { resumePi.send(); true }.getOrDefault(false)) {
+                return true
+            }
+            val contentPi = pausedContentIntent ?: return false
+            return runCatching {
+                contentPi.send()
+                true
+            }.getOrDefault(false)
+        }
+
+        fun triggerUnmuteIfMuted(): Boolean {
+            if (!liveMuted) return false
+            val pi = liveMuteActionIntent ?: return false
             return runCatching {
                 pi.send()
                 true

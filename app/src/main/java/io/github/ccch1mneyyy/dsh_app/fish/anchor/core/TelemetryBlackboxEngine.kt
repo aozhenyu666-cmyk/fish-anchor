@@ -11,6 +11,14 @@ data class CrashRecord(
     val stackTop: String,
 )
 
+data class SessionTraceEvent(
+    val ts: String,
+    val screen: String,
+    val action: String,
+    val detail: String = "",
+    val dwellSec: Int = 0,
+)
+
 data class DailyOutputMetrics(
     val studyMin: Int = 0,
     val aiMin: Int = 0,
@@ -38,6 +46,7 @@ data class TelemetryDaySnapshot(
     val recentCrashes: MutableList<CrashRecord> = mutableListOf(),
     val a11yGapLog: MutableList<String> = mutableListOf(),
     val dailyOutput: DailyOutputMetrics = DailyOutputMetrics(),
+    val sessionTrace: MutableList<SessionTraceEvent> = mutableListOf(),
 )
 
 /**
@@ -96,6 +105,63 @@ object TelemetryBlackboxEngine {
             snap.a11yGapLog.removeAt(snap.a11yGapLog.lastIndex)
         }
         incrementCounter(snap, "a11y_watchdog_gap_30s", 1)
+    }
+
+    fun appendSessionTrace(snap: TelemetryDaySnapshot, event: SessionTraceEvent, maxKeep: Int = 180) {
+        val cleanScreen = event.screen.trim().take(28)
+        val cleanAction = event.action.trim().take(36)
+        if (cleanScreen.isEmpty() || cleanAction.isEmpty()) return
+        val safeEvent = SessionTraceEvent(
+            ts = event.ts.trim().take(16),
+            screen = cleanScreen,
+            action = cleanAction,
+            detail = event.detail.trim().replace('\n', ' ').replace('|', '｜').take(90),
+            dwellSec = event.dwellSec.coerceIn(0, 86_400),
+        )
+        snap.sessionTrace.add(safeEvent)
+        val cap = maxKeep.coerceAtLeast(1)
+        while (snap.sessionTrace.size > cap) {
+            snap.sessionTrace.removeAt(0)
+        }
+    }
+
+    fun buildBehaviorTraceMarkdown(snap: TelemetryDaySnapshot, maxLines: Int = 35): String {
+        if (snap.sessionTrace.isEmpty()) return ""
+        val cap = maxLines.coerceIn(5, 180)
+        val recent = snap.sessionTrace.takeLast(cap)
+
+        val stats = linkedMapOf<String, IntArray>() // [0]=visits, [1]=dwellSecSum, [2]=abandons
+        snap.sessionTrace.forEach { ev ->
+            val arr = stats.getOrPut(ev.screen) { IntArray(3) }
+            if (ev.action == "enter") arr[0] += 1
+            if (ev.action.startsWith("exit_")) {
+                arr[1] += ev.dwellSec
+                if (ev.action == "exit_abandoned") arr[2] += 1
+            }
+        }
+
+        val sb = StringBuilder()
+        sb.append("## 🔎 今日细粒度页面与功能轨迹（最近 ").append(recent.size).append(" 条）\n")
+        if (stats.isNotEmpty()) {
+            val summaryParts = stats.entries.map { (scr, arr) ->
+                val visits = arr[0].coerceAtLeast(1)
+                val avgDwell = arr[1] / visits
+                if (arr[2] > 0) "$scr:${visits}次/均${avgDwell}s(放弃${arr[2]})" else "$scr:${visits}次/均${avgDwell}s"
+            }
+            sb.append("- **页面停留与退出汇总**：").append(summaryParts.joinToString(" · ")).append("\n\n")
+        }
+        sb.append("| 时间 | 页面 | 动作 | 停留 | 细节 |\n")
+        sb.append("|---|---|---|---:|---|\n")
+        recent.forEach { ev ->
+            val dwellLabel = if (ev.dwellSec > 0) "${ev.dwellSec}s" else "-"
+            sb.append("| ").append(ev.ts.ifBlank { "-" })
+                .append(" | ").append(ev.screen)
+                .append(" | ").append(ev.action)
+                .append(" | ").append(dwellLabel)
+                .append(" | ").append(ev.detail.ifBlank { "-" })
+                .append(" |\n")
+        }
+        return sb.toString().trimEnd()
     }
 
     fun decodeSnapshot(rawJson: String?, day: String): TelemetryDaySnapshot {
@@ -158,6 +224,25 @@ object TelemetryBlackboxEngine {
             DailyOutputMetrics()
         }
 
+        val traces = mutableListOf<SessionTraceEvent>()
+        val rawTraces = root["sessionTrace"] as? List<*>
+        rawTraces?.forEach { item ->
+            val m = item as? Map<*, *> ?: return@forEach
+            val scr = (m["screen"] as? String).orEmpty()
+            val act = (m["action"] as? String).orEmpty()
+            if (scr.isNotBlank() && act.isNotBlank()) {
+                traces.add(
+                    SessionTraceEvent(
+                        ts = (m["ts"] as? String).orEmpty(),
+                        screen = scr,
+                        action = act,
+                        detail = (m["detail"] as? String).orEmpty(),
+                        dwellSec = (m["dwellSec"] as? Number)?.toInt()?.coerceIn(0, 86_400) ?: 0,
+                    ),
+                )
+            }
+        }
+
         return TelemetryDaySnapshot(
             schemaVersion = (root["schemaVersion"] as? String).orEmpty().ifBlank { "v18.1" },
             day = (root["day"] as? String).orEmpty().ifBlank { day },
@@ -168,6 +253,7 @@ object TelemetryBlackboxEngine {
             recentCrashes = crashes,
             a11yGapLog = gaps,
             dailyOutput = out,
+            sessionTrace = traces,
         )
     }
 
@@ -207,6 +293,15 @@ object TelemetryBlackboxEngine {
                     "thread" to c.thread,
                     "summary" to c.summary,
                     "stackTop" to c.stackTop,
+                )
+            },
+            "sessionTrace" to snap.sessionTrace.map { t ->
+                linkedMapOf<String, Any?>(
+                    "ts" to t.ts,
+                    "screen" to t.screen,
+                    "action" to t.action,
+                    "detail" to t.detail,
+                    "dwellSec" to t.dwellSec,
                 )
             },
         )

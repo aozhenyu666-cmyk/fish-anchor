@@ -162,6 +162,16 @@ class QuizGateActivity : Activity() {
         renderCurrentState()
     }
 
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        if (verifySprintMode && !sprintSettled && solvedCount > 0) {
+            persistSprintDraft()
+            Toast.makeText(this, "已保留当前连刷进度（$solvedCount/$targetCorrect）", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (intent != null) setIntent(intent)
+    }
+
     override fun onStart() {
         super.onStart()
         AnchorA11yService.verificationOrQuizShowing = true
@@ -172,6 +182,11 @@ class QuizGateActivity : Activity() {
         super.onResume()
         AnchorA11yService.verificationOrQuizShowing = true
         AnchorA11yService.ownUiResumed = true
+        io.github.ccch1mneyyy.dsh_app.fish.anchor.service.TelemetryBlackbox.markScreenEnter(
+            this,
+            "quiz_gate",
+            if (verifySprintMode) "sprint_${targetCorrect}" else "gate_${targetCorrect}",
+        )
         io.github.ccch1mneyyy.dsh_app.fish.anchor.service.ServiceRevivalCoordinator.reviveAllBackgroundMonitors(this, "quiz_gate")
         if (currentQ == null) renderCurrentState()
     }
@@ -179,6 +194,13 @@ class QuizGateActivity : Activity() {
     override fun onPause() {
         AnchorA11yService.ownUiResumed = false
         persistSprintDraft()
+        val outcome = if (sprintSettled || solvedCount >= targetCorrect) "completed" else "abandoned"
+        io.github.ccch1mneyyy.dsh_app.fish.anchor.service.TelemetryBlackbox.recordScreenExit(
+            this,
+            "quiz_gate",
+            outcome,
+            "ok=$solvedCount/$targetCorrect wrong=$wrongCount",
+        )
         super.onPause()
     }
 
@@ -649,6 +671,13 @@ class QuizGateActivity : Activity() {
         sprintSettled = true
         clearSprintDraft()
         settleNowBtn?.isEnabled = false
+        io.github.ccch1mneyyy.dsh_app.fish.anchor.service.TelemetryBlackbox.recordTrace(
+            this,
+            "quiz_gate",
+            "sprint_settled",
+            "ok=$solvedCount wrong=$wrongCount",
+            elapsedSec,
+        )
         val anchorLabel = sprintAnchor.ifBlank { YumaoPrefs.pinnedFocusAnchor12(this) }.ifBlank { "连刷快通切片" }
 
         var challengeTainted = false
@@ -683,6 +712,9 @@ class QuizGateActivity : Activity() {
         YumaoPrefs.setConsecutiveVerifyFailCount(this, 0)
         YumaoPrefs.setAiUnverifiedStreakSec(this, 0)
         YumaoPrefs.setLastProductiveProgressWallMs(this, now)
+        YumaoPrefs.setMandatoryTakeoverPending(this, false)
+        YumaoPrefs.setL0RecoveryUntilWallMs(this, now + 3 * 60_000L)
+        YumaoPrefs.setActiveSliceProofSpec(this, "")
         YumaoPrefs.resetConsecutiveLockHits(this)
         YumaoPrefs.setSilentFlipUntilWallMs(this, 0L)
         YumaoPrefs.clearEscalationState(this, now)
@@ -732,6 +764,19 @@ class QuizGateActivity : Activity() {
                     val firstOpen = db.listTodaySlices().firstOrNull { it.status == "open" }
                     if (firstOpen != null) db.markPlanSliceDone(firstOpen.id, true)
                 }
+                val nextOpen = db.listTodaySlices().firstOrNull { it.status == "open" }
+                YumaoPrefs.setPinnedFocusAnchor12(app, nextOpen?.title?.take(12) ?: "今日队列已清零")
+                YumaoPrefs.setLastBreakpointJson(
+                    app,
+                    io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EnergyAndBreakpointEngine.encodeBreakpoint(
+                        io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TaskBreakpointSnapshot(
+                            taskTitle = anchorLabel,
+                            exactLocation = "连刷完成 ${solvedCount} 题",
+                            next10sAction = nextOpen?.title ?: "今日队列已清零，可收工或新建 1 块",
+                            savedAtWallMs = now,
+                        ),
+                    ),
+                )
                 val starNodes = db.listStarNodes().filter { it.ringLayer >= 1 }
                 val targetStarId = savedSliceStarId.ifBlank { starNodes.firstOrNull()?.id.orEmpty() }
                 if (targetStarId.isNotBlank()) {
@@ -753,7 +798,7 @@ class QuizGateActivity : Activity() {
 
         WindowOverlayGuard.showOrUpdateCapsule(this)
         YumaoVoiceSpeaker.triggerAlertFeedback(this, longArrayOf(0L, 65L, 45L, 85L), toneLevel = 1)
-        Toast.makeText(this, "$summaryNote（余额 ${newBal}m）", Toast.LENGTH_LONG).show()
+        Toast.makeText(this, "✓ 本轮已核销并存断点（3m 喘息窗）· $summaryNote（余额 ${newBal}m）", Toast.LENGTH_LONG).show()
         setResult(RESULT_OK)
         finish()
     }
@@ -835,24 +880,32 @@ class QuizGateActivity : Activity() {
             feedbackLabel?.text = "回答正确！（$solvedCount/$targetCorrect）\n解析：${q.analysis}"
             if (solvedCount >= targetCorrect) {
                 val db = YumaoDb.get(this)
-                val elapsedSec = ((System.currentTimeMillis() - openedWallMs) / 1000L).toInt().coerceAtLeast(1)
+                val nowDone = System.currentTimeMillis()
+                val elapsedSec = ((nowDone - openedWallMs) / 1000L).toInt().coerceAtLeast(1)
+                val daytimeRewardAllowed = currentCurfewStage() == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewStage.DAYTIME
                 if (reviewOnlyMode) {
-                    val newBal = YumaoPrefs.addBreakBankMinutes(this, 5)
+                    val reqAward = if (daytimeRewardAllowed) 5 else 0
+                    val (newBal, actualAward) = if (reqAward > 0) YumaoPrefs.creditStudy(this, reqAward, nowDone) else (YumaoPrefs.breakBankBalanceMin(this) to 0)
                     db.logDispatchEvent(
                         channel = "ebbinghaus_review",
                         target = "到期错题复刷 ${targetCorrect} 题",
                         outcome = DispatchOutcome.COMPLETED,
                         durationSec = elapsedSec,
-                        bankDeltaMin = 5,
-                        verdictText = "艾宾浩斯/DeepTutor 复习通关（+5m存款）",
+                        bankDeltaMin = actualAward,
+                        verdictText = if (daytimeRewardAllowed) "艾宾浩斯/DeepTutor 复习通关（+${actualAward}m存款）" else "夜间收敛期复习通关（0存款仅记学习）",
                     )
                     db.saveMemory(
                         kind = "review",
-                        title = "到期错题巩固 +5m (${q.topic})",
-                        content = "完成 $targetCorrect 题复刷，放风存款余额增至 ${newBal}m。",
+                        title = if (actualAward > 0) "到期错题巩固 +${actualAward}m (${q.topic})" else "夜间错题巩固 0m (${q.topic})",
+                        content = "完成 $targetCorrect 题复刷，放风存款余额 ${newBal}m。",
                     )
-                    YumaoVoiceSpeaker.speak(this, "到期错题复习过关！放风金库入账5分钟。")
-                    Toast.makeText(this, "复习过关！入账 +5m 放风存款（余 ${newBal}m）", Toast.LENGTH_LONG).show()
+                    val toastMsg = if (actualAward > 0) {
+                        YumaoVoiceSpeaker.speak(this, "到期错题复习过关！放风金库入账${actualAward}分钟。")
+                        "复习过关！入账 +${actualAward}m 放风存款（余 ${newBal}m）"
+                    } else {
+                        "复习过关！夜间收敛期仅记学习不发存款（余 ${newBal}m）"
+                    }
+                    Toast.makeText(this, toastMsg, Toast.LENGTH_LONG).show()
                     finish()
                     return
                 }
@@ -898,10 +951,6 @@ class QuizGateActivity : Activity() {
                     }
                     val grantedMin = passTargetMinutes.coerceAtMost(verdict.grantMinutes.coerceAtLeast(1))
                     val label = passTargetLabel.ifBlank { passTargetPkg.substringAfterLast('.') }
-                    YumaoPrefs.incrementTodayTier2PassCount(this, YumaoDb.todayKey(nowPass))
-                    YumaoPrefs.setWave2ExtensionsUsedForPass(this, 0)
-                    YumaoPrefs.resetConsecutiveLockHits(this)
-                    YumaoPrefs.setSilentFlipUntilWallMs(this, 0L)
                     EntertainmentFreezeController.grantTimedPassForApp(
                         this,
                         passTargetPkg,
@@ -910,30 +959,53 @@ class QuizGateActivity : Activity() {
                         "quiz_single_pass",
                         "刷满${targetCorrect}题换取",
                     ) { ok, msg ->
+                        if (ok) {
+                            YumaoPrefs.incrementTodayTier2PassCount(this, YumaoDb.todayKey(nowPass))
+                            YumaoPrefs.setWave2ExtensionsUsedForPass(this, 0)
+                            YumaoPrefs.resetConsecutiveLockHits(this)
+                            YumaoPrefs.setSilentFlipUntilWallMs(this, 0L)
+                        }
                         db.logDispatchEvent(
                             channel = "quiz_gate",
                             target = "刷${targetCorrect}题单放行 $label ${grantedMin}m",
-                            outcome = DispatchOutcome.COMPLETED,
+                            outcome = if (ok) DispatchOutcome.COMPLETED else DispatchOutcome.OVERRIDDEN,
                             durationSec = elapsedSec,
                             verdictText = msg,
                         )
                         main.post {
                             Toast.makeText(
                                 this@QuizGateActivity,
-                                if (ok) "通关！已放行「$label」${grantedMin}分钟（余${verdict.remainingFreeToday}次）" else msg,
+                                if (ok) "通关！已放行「$label」${grantedMin}分钟（余${(verdict.remainingFreeToday - 1).coerceAtLeast(0)}次）" else msg,
                                 Toast.LENGTH_LONG,
                             ).show()
-                            val launch = packageManager.getLaunchIntentForPackage(passTargetPkg)?.apply {
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            if (ok) {
+                                val launch = packageManager.getLaunchIntentForPackage(passTargetPkg)?.apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                if (launch != null) runCatching { startActivity(launch) }
                             }
-                            if (launch != null) runCatching { startActivity(launch) }
                             finish()
                         }
                     }
                     return
                 }
+                if (!daytimeRewardAllowed) {
+                    YumaoPrefs.resetConsecutiveLockHits(this)
+                    YumaoPrefs.setSilentFlipUntilWallMs(this, 0L)
+                    db.logDispatchEvent(
+                        channel = "quiz_gate",
+                        target = "夜间刷题 ${targetCorrect} 题",
+                        outcome = DispatchOutcome.COMPLETED,
+                        durationSec = elapsedSec,
+                        bankDeltaMin = 0,
+                        verdictText = "22:30 夜间收敛期：仅记学习，0 放风存款且不解冻娱乐",
+                    )
+                    Toast.makeText(this, "通关！夜间收敛期仅记学习，0 放风奖励", Toast.LENGTH_LONG).show()
+                    finish()
+                    return
+                }
                 val (shizukuOnline, _) = EntertainmentFreezeController.isShizukuReady()
-                if (shizukuOnline) {
+                if (shizukuOnline && YumaoPrefs.shizukuFreezeEnabled(this)) {
                     EntertainmentFreezeController.tempUnfreezeForMinutes(this, defaultBreakMin, "quiz_gate_$targetCorrect") { ok, msg ->
                         YumaoPrefs.resetConsecutiveLockHits(this@QuizGateActivity)
                         YumaoPrefs.setSilentFlipUntilWallMs(this@QuizGateActivity, 0L)
@@ -959,7 +1031,7 @@ class QuizGateActivity : Activity() {
                         }
                     }
                 } else {
-                    val newBal = YumaoPrefs.addBreakBankMinutes(this, defaultBreakMin)
+                    val (newBal, awarded) = YumaoPrefs.creditStudy(this, defaultBreakMin, nowDone)
                     YumaoPrefs.resetConsecutiveLockHits(this)
                     YumaoPrefs.setSilentFlipUntilWallMs(this, 0L)
                     db.logDispatchEvent(
@@ -967,15 +1039,16 @@ class QuizGateActivity : Activity() {
                         target = "无障碍伴航刷题 ${targetCorrect} 题",
                         outcome = DispatchOutcome.COMPLETED,
                         durationSec = elapsedSec,
-                        bankDeltaMin = defaultBreakMin,
-                        verdictText = "无障碍伴航通关奖 +${defaultBreakMin}m",
+                        bankDeltaMin = awarded,
+                        verdictText = "无障碍伴航通关奖 +${awarded}m",
                     )
                     db.saveMemory(
                         kind = "unlock_quiz",
-                        title = "本地题库答对 ${targetCorrect} 题奖 +${defaultBreakMin}m",
+                        title = "本地题库答对 ${targetCorrect} 题奖 +${awarded}m",
                         content = "放风存款增至 ${newBal}m，已重置撞锁记录。",
                     )
-                    Toast.makeText(this, "通关！放风存款入账 +${defaultBreakMin}m（余 ${newBal}m）", Toast.LENGTH_LONG).show()
+                    val tip = if (awarded > 0) "通关！放风存款入账 +${awarded}m（余 ${newBal}m）" else "通关！9分钟冷却期内仅记学习（余 ${newBal}m）"
+                    Toast.makeText(this, tip, Toast.LENGTH_LONG).show()
                     finish()
                 }
                 return

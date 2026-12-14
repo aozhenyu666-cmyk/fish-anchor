@@ -45,6 +45,7 @@ data class AcousticVerdict(
 object AcousticLiveBridgeEngine {
     const val GLOBAL_COOLDOWN_MS = 90_000L
     const val SAME_KIND_COOLDOWN_MS = 180_000L
+    const val KEEPALIVE_COOLDOWN_MS = 75_000L
 
     fun evaluate(input: AcousticGateInput): AcousticVerdict {
         if (!input.enabled) {
@@ -71,12 +72,22 @@ object AcousticLiveBridgeEngine {
         if (input.mediaVolumeZero) {
             return AcousticVerdict(false, "媒体音量为零：声音发不出", "", "acoustic_skip_vol0")
         }
-        if (input.lastGlobalSpeakMs > 0L && (input.nowMs - input.lastGlobalSpeakMs) < GLOBAL_COOLDOWN_MS) {
-            val left = ((GLOBAL_COOLDOWN_MS - (input.nowMs - input.lastGlobalSpeakMs) + 999L) / 1000L).toInt()
+        val effectiveGlobalCooldownMs = if (input.kind == AcousticCueKind.LIVE_KEEPALIVE) {
+            KEEPALIVE_COOLDOWN_MS
+        } else {
+            GLOBAL_COOLDOWN_MS
+        }
+        val effectiveSameKindCooldownMs = if (input.kind == AcousticCueKind.LIVE_KEEPALIVE) {
+            KEEPALIVE_COOLDOWN_MS
+        } else {
+            SAME_KIND_COOLDOWN_MS
+        }
+        if (input.lastGlobalSpeakMs > 0L && (input.nowMs - input.lastGlobalSpeakMs) < effectiveGlobalCooldownMs) {
+            val left = ((effectiveGlobalCooldownMs - (input.nowMs - input.lastGlobalSpeakMs) + 999L) / 1000L).toInt()
             return AcousticVerdict(false, "全局声学防循环冷却中 (${left}s)", "", "acoustic_skip_cooldown")
         }
-        if (input.lastSameKindSpeakMs > 0L && (input.nowMs - input.lastSameKindSpeakMs) < SAME_KIND_COOLDOWN_MS) {
-            val left = ((SAME_KIND_COOLDOWN_MS - (input.nowMs - input.lastSameKindSpeakMs) + 999L) / 1000L).toInt()
+        if (input.lastSameKindSpeakMs > 0L && (input.nowMs - input.lastSameKindSpeakMs) < effectiveSameKindCooldownMs) {
+            val left = ((effectiveSameKindCooldownMs - (input.nowMs - input.lastSameKindSpeakMs) + 999L) / 1000L).toInt()
             return AcousticVerdict(false, "同类播报冷却中 (${left}s)", "", "acoustic_skip_cooldown")
         }
 
