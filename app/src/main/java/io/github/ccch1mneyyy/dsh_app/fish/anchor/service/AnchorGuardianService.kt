@@ -155,6 +155,7 @@ class AnchorGuardianService : Service() {
         if (liveOn) {
             YumaoPrefs.addTodayLiveOnlineSec(this, 15)
             YumaoPrefs.resetContinuousGeminiTextStreakSec(this)
+            YumaoPrefs.resetReplyWaitExtUsedInRound(this)
             val prevVoice = YumaoPrefs.lastVoiceActivityWallMs(this)
             if (prevVoice <= 0L) {
                 YumaoPrefs.setLastVoiceActivityWallMs(this, now)
@@ -270,6 +271,7 @@ class AnchorGuardianService : Service() {
         )
         val inL0 = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EnergyAndBreakpointEngine
             .evaluateRecoveryWindow(YumaoPrefs.l0RecoveryUntilWallMs(this), nowWall).active
+        val persistentProactive = YumaoPrefs.persistentProactiveEnabled(this)
         val verdict = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GlobalDispatchGovernorEngine.evaluate(
             io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GovernorInput(
                 priority = priority,
@@ -277,6 +279,8 @@ class AnchorGuardianService : Service() {
                 nowWallMs = nowWall,
                 lastAnyProactiveWallMs = YumaoPrefs.lastGlobalProactiveWallMs(this),
                 proactiveCountToday = YumaoPrefs.todayGlobalProactiveCount(this, dayKey),
+                dailyCap = if (persistentProactive) io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GlobalDispatchGovernorEngine.PERSISTENT_DAILY_CAP else io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GlobalDispatchGovernorEngine.DEFAULT_DAILY_CAP,
+                minGapMinutes = if (persistentProactive) io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GlobalDispatchGovernorEngine.PERSISTENT_MIN_GAP_MIN else io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GlobalDispatchGovernorEngine.DEFAULT_MIN_GAP_MIN,
                 focusSliceRunning = YumaoPrefs.microBlockEndWallMs(this) > nowWall,
                 breakPassActive = YumaoPrefs.tempUnfreezeUntilWallMs(this) > nowWall,
                 geminiLiveOnline = AnchorA11yService.latestLiveOnline,
@@ -285,6 +289,7 @@ class AnchorGuardianService : Service() {
                 curfewStage = curfewStage,
                 mutedUntilWallMs = YumaoPrefs.globalSchedulerMutedUntilWallMs(this),
                 unansweredPopupStreak = YumaoPrefs.unansweredPopupStreak(this),
+                persistentActiveMode = persistentProactive,
             ),
         )
         if (!verdict.allowed) {

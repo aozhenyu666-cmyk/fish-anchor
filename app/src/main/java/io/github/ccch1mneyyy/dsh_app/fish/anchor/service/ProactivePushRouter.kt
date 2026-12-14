@@ -62,6 +62,7 @@ object ProactivePushRouter {
             )
             val inL0Gov = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EnergyAndBreakpointEngine
                 .evaluateRecoveryWindow(YumaoPrefs.l0RecoveryUntilWallMs(app), now).active
+            val persistentProactive = YumaoPrefs.persistentProactiveEnabled(app)
             val govDec = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GlobalDispatchGovernorEngine.evaluate(
                 io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GovernorInput(
                     priority = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchPriority.P3_AMBIENT_NUDGE,
@@ -69,6 +70,8 @@ object ProactivePushRouter {
                     nowWallMs = now,
                     lastAnyProactiveWallMs = YumaoPrefs.lastGlobalProactiveWallMs(app),
                     proactiveCountToday = YumaoPrefs.todayGlobalProactiveCount(app, dayGov),
+                    dailyCap = if (persistentProactive) io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GlobalDispatchGovernorEngine.PERSISTENT_DAILY_CAP else io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GlobalDispatchGovernorEngine.DEFAULT_DAILY_CAP,
+                    minGapMinutes = if (persistentProactive) io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GlobalDispatchGovernorEngine.PERSISTENT_MIN_GAP_MIN else io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GlobalDispatchGovernorEngine.DEFAULT_MIN_GAP_MIN,
                     focusSliceRunning = YumaoPrefs.microBlockEndWallMs(app) > now,
                     breakPassActive = YumaoPrefs.tempUnfreezeUntilWallMs(app) > now,
                     geminiLiveOnline = AnchorA11yService.latestLiveOnline,
@@ -77,6 +80,7 @@ object ProactivePushRouter {
                     curfewStage = govCurfew,
                     mutedUntilWallMs = YumaoPrefs.globalSchedulerMutedUntilWallMs(app),
                     unansweredPopupStreak = YumaoPrefs.unansweredPopupStreak(app),
+                    persistentActiveMode = persistentProactive,
                 ),
             )
             if (!govDec.allowed) {

@@ -18,7 +18,7 @@
   };
 
   var personas = [
-    { code: 'pingpong', label: '乒乓球短回合教练', prefix: '[角色:乒乓球短回合教练-每轮只问1个尖锐问题不超过60字] ' },
+    { code: 'pingpong', label: '六牌单发乒乓教练', prefix: '[角色:六牌单发乒乓教练-仅围绕1精简/2预判/3联想/4提问/5体系/6回想每次只出1张牌，先戳1个漏洞再抛下一球，不超60字] ' },
     { code: 'verifier', label: '冷峻验收裁判', prefix: '[角色:严苛验收裁判] ' },
     { code: 'planner', label: '计划破冰参谋', prefix: '[角色:低阻破冰参谋] ' },
     { code: 'scout', label: '72h排雷侦察员', prefix: '[角色:现实排雷侦察] ' },
@@ -121,7 +121,7 @@
       stream.innerHTML =
         '<div class="msg-card assistant">' +
         '<div class="msg-meta"><span>语锚内置 AI 参谋工作室</span><span>就绪</span></div>' +
-        '<div class="msg-body">可直接切换模型与人格预设，支持 <code>Markdown</code>、公式排版、思考链折叠与一键挂载 24h 用时/最新拍照，每条回复都能直接切成今日 10m 积木或写入 Obsidian。</div>' +
+        '<div class="msg-body"><strong class="serif-head" style="display:block;font-size:16px;margin-bottom:6px;">慢思考与六牌单发交接台</strong>支持点击顶部切换「六牌单发乒乓教练 / 冷峻验收裁判」，可一键挂载 24h 用时、书桌照片，或直接切入 10m 切片与 BOSS/粉笔定向专道。</div>' +
         '</div>';
       return;
     }
@@ -129,13 +129,23 @@
     var parts = [];
     msgs.forEach(function (m, idx) {
       var isUser = m.role === 'user';
+      var rawContent = m.content || '';
+      var isAuth401 = !isUser && (/401|model_api_key_required|认证失败/i.test(rawContent));
       parts.push('<div class="msg-card ' + (isUser ? 'user' : 'assistant') + '">');
       parts.push('<div class="msg-meta"><span>' + esc(isUser ? '我' : (m.moodTag || '语锚主脑')) + '</span><span>' + esc(m.timeText || '') + '</span></div>');
-      parts.push('<div class="msg-body">' + (isUser ? esc(m.content || '').replace(/\n/g, '<br/>') : renderRichMarkdown(m.content || '')) + '</div>');
+      parts.push('<div class="msg-body">' + (isUser ? esc(rawContent).replace(/\n/g, '<br/>') : renderRichMarkdown(rawContent)) + '</div>');
+      if (isAuth401) {
+        parts.push('<div class="auth-fix-box">');
+        parts.push('<div><strong>401 鉴权排查：</strong>当前走电脑 Agent2API 中枢时，电脑尚未填网关 Key；或者当前第三方 API Key 无效。点下面任一按钮立刻修通：</div>');
+        parts.push('<div class="auth-fix-actions">');
+        parts.push('<button type="button" class="act-mini primary" onclick="openApiConfigInMode(\'direct\')">切到直连 DeepSeek / 第三方 API</button>');
+        parts.push('<button type="button" class="act-mini" onclick="openApiConfigInMode(\'pc_relay\')">补填电脑 Agent2API 网关 Key</button>');
+        parts.push('</div></div>');
+      }
       if (!isUser && Array.isArray(m.toolBadges) && m.toolBadges.length > 0) {
         parts.push('<div class="tool-badges">' + esc(m.toolBadges.join(' · ')) + '</div>');
       }
-      if (!isUser && (m.content || '').length >= 16) {
+      if (!isUser && !isAuth401 && rawContent.length >= 16) {
         parts.push('<div class="msg-actions">');
         parts.push('<button type="button" class="act-mini primary" onclick="msgToSlices(' + idx + ')">+ 切入今日 10m 队列</button>');
         parts.push('<button type="button" class="act-mini" onclick="msgToMistake(' + idx + ')">+ 存错题卡</button>');
@@ -213,6 +223,26 @@
     }
     attachments.image = false;
     render();
+  };
+
+  window.onActivateMissionTunnelFromAi = function (code, mins) {
+    trayOpen = false;
+    render();
+    if (bridge() && bridge().activateMissionTunnelFromAi) {
+      bridge().activateMissionTunnelFromAi(code, mins || 25);
+    }
+  };
+
+  window.startSixCardPingPongRound = function () {
+    personaIdx = 0;
+    trayOpen = false;
+    attachments.deadlines = true;
+    window.sendQuick('针对我当前最紧迫的一条现实目标，立刻用「六牌单发乒乓」出第 1 张牌（先抽 1精简 或 4提问，只问 1 句，不超过 50 字），等我回答后再戳漏洞并抛下一牌。');
+  };
+
+  window.openApiConfigInMode = function (mode) {
+    window.openApiDrawer();
+    window.switchApiModeTab(mode === 'pc_relay' ? 'pc_relay' : 'direct');
   };
 
   window.onJumpExternalGemini = function () {

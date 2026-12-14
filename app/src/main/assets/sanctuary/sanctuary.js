@@ -939,6 +939,31 @@
     }
 
     var ss = state.systemSafety || {};
+    var vMini = document.getElementById('verifAbilityMiniLine');
+    if (vMini && ss.verificationStatsSummary) {
+      vMini.textContent = '30天验收画像 · ' + ss.verificationStatsSummary;
+    }
+    var mtSum = document.getElementById('missionTunnelSummary');
+    var activeTunnel = ss.missionChannelCode || 'open_study';
+    if (mtSum) {
+      mtSum.textContent = (activeTunnel === 'open_study')
+        ? 'MISSION TUNNEL · 任务定向专道（当前：默认全学习白名单）'
+        : ('MISSION TUNNEL · 已锁定「' + (ss.missionChannelLabel || activeTunnel) + '」' + (ss.missionRemainingMin ? ('余 ' + ss.missionRemainingMin + 'm') : ''));
+    }
+    ['open_study', 'job_hunt', 'exam_drill', 'deep_review'].forEach(function (code) {
+      var btn = document.getElementById('tunnel_' + code);
+      if (btn) btn.classList.toggle('active', activeTunnel === code);
+    });
+    var pProBtn = document.getElementById('persistentProactiveBtn');
+    if (pProBtn) {
+      var pOn = ss.persistentProactiveEnabled !== false;
+      var pCnt = ss.proactiveTodayCount || 0;
+      var pCap = ss.proactiveDailyCap || (pOn ? 36 : 6);
+      var uStk = ss.unansweredStreak || 0;
+      pProBtn.textContent = pOn
+        ? ('非休息时段永不冷却（持续主动）：开启中 · 今日 ' + pCnt + '/' + pCap + ' · 连略' + uStk)
+        : ('非休息时段永不冷却：已关闭（当前连略' + uStk + ' · 点此开启）');
+    }
     var adminBtn = document.getElementById('deactivateAdminBtn');
     if (adminBtn) {
       adminBtn.textContent = ss.deviceAdminActive
@@ -1243,6 +1268,17 @@
   };
   window.onToggleSystemToolsExempt = function () {
     if (bridge() && bridge().toggleSystemToolsExempt) bridge().toggleSystemToolsExempt();
+  };
+  window.onSetMissionTunnel = function (code, mins) {
+    if (bridge() && bridge().openMissionTunnelPreset) {
+      bridge().openMissionTunnelPreset(code, mins || 25);
+    }
+  };
+  window.onTogglePersistentProactive = function () {
+    if (bridge() && bridge().togglePersistentProactive) bridge().togglePersistentProactive();
+  };
+  window.onResetProactiveStreakNow = function () {
+    if (bridge() && bridge().resetProactiveStreakAndWakeNow) bridge().resetProactiveStreakAndWakeNow();
   };
   window.onToggleAntiUninstallGuard = function () {
     if (bridge() && bridge().toggleAntiUninstallGuard) bridge().toggleAntiUninstallGuard();

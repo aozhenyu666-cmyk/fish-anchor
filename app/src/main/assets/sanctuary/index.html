@@ -174,8 +174,20 @@
         <button type="button" class="inline-link-btn" onclick="closeMoreSheet()">关闭</button>
       </div>
       <div class="sheet-actions-col">
+        <div id="verifAbilityMiniLine" class="card-subtitle" style="margin:0;padding:8px 10px;border-radius:10px;background:#EFECE4;font-size:12px;">30 天验收统计加载中…</div>
+        <div class="sheet-tunnel-box">
+          <div id="missionTunnelSummary" class="eyebrow" style="margin-bottom:6px;">MISSION TUNNEL · 任务定向专道（当前：全学习白名单）</div>
+          <div class="sheet-tunnel-row">
+            <button id="tunnel_open_study" type="button" class="sheet-tunnel-pill active" onclick="onSetMissionTunnel('open_study', 25)">全学习</button>
+            <button id="tunnel_job_hunt" type="button" class="sheet-tunnel-pill" onclick="onSetMissionTunnel('job_hunt', 25)">BOSS求职</button>
+            <button id="tunnel_exam_drill" type="button" class="sheet-tunnel-pill" onclick="onSetMissionTunnel('exam_drill', 25)">粉笔刷题</button>
+            <button id="tunnel_deep_review" type="button" class="sheet-tunnel-pill" onclick="onSetMissionTunnel('deep_review', 25)">复盘沉淀</button>
+          </div>
+        </div>
         <button type="button" class="sheet-row-btn" onclick="closeMoreSheet(); onOpenStepPlanBuilder();">一页一步互动建计划（4 步定死今日交付物）</button>
         <button type="button" class="sheet-row-btn" onclick="closeMoreSheet(); onOpenQuizSprintVerify(6);">极简连刷 6 题秒过硬验收（进度自动保存 · 可跳过重练）</button>
+        <button id="persistentProactiveBtn" type="button" class="sheet-row-btn" onclick="onTogglePersistentProactive()">非休息时段永不冷却（持续主动）：开启中</button>
+        <button type="button" class="sheet-row-btn" onclick="onResetProactiveStreakNow()">重置未配合连击并立刻激活主动调度</button>
         <button type="button" class="sheet-row-btn warn" onclick="closeMoreSheet(); onPauseAllGuard30m();">急事出门 · 一键全放行 30 分钟（零拦截零弹窗）</button>
         <button id="deactivateAdminBtn" type="button" class="sheet-row-btn warn" onclick="onDeactivateDeviceAdminNow()">一键解除防卸载（停用设备管理器 · 可随时卸载）</button>
         <button type="button" class="sheet-row-btn" onclick="onEmergencyUnfreezeAllNow()">一键恢复全部冻结应用（相机/扫码/输入法应急解锁）</button>

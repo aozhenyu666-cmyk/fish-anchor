@@ -1246,6 +1246,36 @@ body.curfew-dark {
   color: var(--amber);
 }
 
+.sheet-tunnel-box {
+  border: 1px solid var(--line);
+  background: var(--card-soft);
+  border-radius: 12px;
+  padding: 10px 12px;
+}
+
+.sheet-tunnel-row {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+
+.sheet-tunnel-pill {
+  min-height: 44px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--ink);
+  border-radius: 10px;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 6px 4px;
+}
+
+.sheet-tunnel-pill.active {
+  background: #C96442;
+  border-color: #C96442;
+  color: #FFFFFF;
+}
+
 .v24-pause-pills {
   display: flex;
   gap: 6px;

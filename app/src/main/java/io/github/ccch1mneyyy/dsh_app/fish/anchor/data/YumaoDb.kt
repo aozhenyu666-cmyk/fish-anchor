@@ -1822,6 +1822,49 @@ class YumaoDb private constructor(context: Context) : SQLiteOpenHelper(context, 
         return out
     }
 
+    fun summarizeVerificationAbility(nowWallMs: Long = System.currentTimeMillis()): io.github.ccch1mneyyy.dsh_app.fish.anchor.core.VerificationAbilityReport {
+        val since30 = nowWallMs - 30L * 86_400_000L
+        val units = ArrayList<VerificationUnitRow>()
+        readableDatabase.rawQuery(
+            "SELECT id, day, period, note_text, screenshot_uri, screenshot_hash, unit_minutes, bank_award_min, created_at " +
+                "FROM verification_units WHERE created_at >= ? ORDER BY created_at DESC LIMIT 500",
+            arrayOf(since30.toString()),
+        ).use { c ->
+            while (c.moveToNext()) {
+                units.add(
+                    VerificationUnitRow(
+                        id = c.getLong(0),
+                        day = c.getString(1),
+                        period = c.getString(2),
+                        noteText = c.getString(3),
+                        screenshotUri = c.getString(4),
+                        screenshotHash = c.getString(5),
+                        unitMinutes = c.getInt(6),
+                        bankAwardMin = c.getInt(7),
+                        createdAt = c.getLong(8),
+                    ),
+                )
+            }
+        }
+        var attempts = 0
+        var wrong = 0
+        readableDatabase.rawQuery(
+            "SELECT COALESCE(SUM(attempts), 0), COALESCE(SUM(wrong_count), 0) FROM quiz_questions",
+            emptyArray(),
+        ).use { c ->
+            if (c.moveToFirst()) {
+                attempts = c.getInt(0)
+                wrong = c.getInt(1)
+            }
+        }
+        return io.github.ccch1mneyyy.dsh_app.fish.anchor.core.VerificationAbilityStatsEngine.evaluate(
+            unitsLast30d = units,
+            quizAttempts = attempts,
+            quizWrong = wrong,
+            nowWallMs = nowWallMs,
+        )
+    }
+
     // ==================== V9 Long-Term Execution Collector & Proactive Questions ====================
 
     fun insertLifeLedgerEntry(

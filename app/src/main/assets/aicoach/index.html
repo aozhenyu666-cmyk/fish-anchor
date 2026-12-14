@@ -8,15 +8,15 @@
 </head>
 <body>
   <div class="studio-shell">
-    <!-- Material 3 / Porcelain Top Studio Bar -->
+    <!-- Material 3 / Editorial Serif Top Studio Bar -->
     <header class="top-studio-bar">
-      <button type="button" class="nav-pill" onclick="onBack()">‹ 返回</button>
+      <button type="button" class="nav-pill" onclick="onBack()">返回</button>
       <button type="button" class="persona-pill" id="personaBtn" onclick="cyclePersona()">
         <span class="status-dot" id="apiDot"></span>
-        <span id="personaLabel">乒乓球短回合教练</span>
+        <span id="personaLabel">六牌单发乒乓教练</span>
         <span class="model-tag" id="modelTag">未配置</span>
       </button>
-      <button type="button" class="nav-pill primary" onclick="openApiDrawer()">⚙ 配置</button>
+      <button type="button" class="nav-pill primary" onclick="openApiDrawer()">模型配置</button>
     </header>
 
     <!-- Rich Chat Stream (~80% viewport) -->
@@ -26,6 +26,9 @@
     <footer class="composer-dock">
       <div id="composerTray" class="composer-tray hidden">
         <div class="quick-strip" style="padding:0 0 6px;">
+          <button type="button" class="q-chip accent" onclick="startSixCardPingPongRound()">六牌乒乓 1 轮</button>
+          <button type="button" class="q-chip" onclick="onActivateMissionTunnelFromAi('job_hunt', 25)">开 BOSS 求职专道 25m</button>
+          <button type="button" class="q-chip" onclick="onActivateMissionTunnelFromAi('exam_drill', 25)">开粉笔刷题专道 25m</button>
           <button type="button" class="q-chip" onclick="sendQuick('请读取我今天的客观用时与待办战役，只给我接下来 2 小时的 3 个 10-15m 接力切片（含名称/时长/唯一允许App）。')">排2h切片</button>
           <button type="button" class="q-chip" onclick="sendQuick('我刚完成 1 个 15 分钟切片，请结合客观用时严格验收，并追问我 1 个防假动作反例细节问题。')">严苛验收15m</button>
           <button type="button" class="q-chip" onclick="sendQuick('请清淤我未归类的碎碎念与 72h 现实事务，只指出最容易爆雷的 1 件事以及今天先打哪一通电话/找谁问哪 3 个参数。')">72h排雷侦察</button>
@@ -41,7 +44,7 @@
       </div>
       <div class="composer-row">
         <button type="button" id="trayToggleBtn" class="tool-toggle-btn" onclick="toggleComposerTray()">+ 工具</button>
-        <button type="button" class="tool-toggle-btn" onclick="onVoiceInputClick()">🎤</button>
+        <button type="button" class="tool-toggle-btn" onclick="onVoiceInputClick()">语音</button>
         <textarea id="msgInput" class="composer-input" rows="1" placeholder="输入问题、语音转写或直接短回合互抛…"></textarea>
         <button type="button" id="sendBtn" class="send-btn" onclick="onSend()">发送</button>
       </div>

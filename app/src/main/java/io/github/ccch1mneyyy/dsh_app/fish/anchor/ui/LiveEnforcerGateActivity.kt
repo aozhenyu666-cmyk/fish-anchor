@@ -2,6 +2,8 @@ package io.github.ccch1mneyyy.dsh_app.fish.anchor.ui
 
 import android.app.Activity
 import android.app.KeyguardManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
@@ -20,6 +22,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LiveCompanionEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PorcelainTokens
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
@@ -64,7 +67,7 @@ class LiveEnforcerGateActivity : Activity() {
                 val hw = AnchorLiveSignalSensor.collectSync(this@LiveEnforcerGateActivity)
                 val liveOn = hw.effectiveMicOrVoice || hw.effectiveScreenShare || hw.effectiveCamera || AnchorA11yService.latestGuidedVisionOverlay
                 if (liveOn) {
-                    Toast.makeText(this@LiveEnforcerGateActivity, "✅ Gemini Live 已恢复在线，门禁自动解除", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@LiveEnforcerGateActivity, "Gemini Live 已恢复在线，门禁自动解除", Toast.LENGTH_SHORT).show()
                     finish()
                     return
                 }
@@ -72,7 +75,7 @@ class LiveEnforcerGateActivity : Activity() {
                 metaTv.text = buildMetaSummary(now)
             } else if (gateMode == MODE_A11Y_REPAIR_REQUIRED) {
                 if (AnchorA11yService.instance != null) {
-                    Toast.makeText(this@LiveEnforcerGateActivity, "✅ 无障碍防线已重绑恢复，门禁解除", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@LiveEnforcerGateActivity, "无障碍防线已重绑恢复，门禁解除", Toast.LENGTH_SHORT).show()
                     finish()
                     return
                 }
@@ -168,7 +171,7 @@ class LiveEnforcerGateActivity : Activity() {
         val dp = { v: Int -> ClaudeTheme.dp(this, v) }
         val scroll = ScrollView(this).apply {
             isFillViewport = true
-            setBackgroundColor(Color.parseColor("#F4F1EA"))
+            setBackgroundColor(Color.parseColor("#F5F3EE"))
         }
         val outer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -181,29 +184,29 @@ class LiveEnforcerGateActivity : Activity() {
             setPadding(dp(22), dp(24), dp(22), dp(22))
             background = GradientDrawable().apply {
                 cornerRadius = dp(24).toFloat()
-                setColor(Color.WHITE)
-                setStroke(dp(1), Color.parseColor("#E3E8F0"))
+                setColor(Color.parseColor("#FCFBF8"))
+                setStroke(dp(1), Color.parseColor("#E3DED3"))
             }
-            elevation = dp(10).toFloat()
+            elevation = dp(8).toFloat()
         }
 
         badgeTv = TextView(this).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
             typeface = Typeface.DEFAULT_BOLD
             setPadding(dp(12), dp(5), dp(12), dp(5))
-            setTextColor(Color.parseColor(PorcelainTokens.SIGNAL_VERMILION))
+            setTextColor(Color.parseColor("#C96442"))
             background = GradientDrawable().apply {
                 cornerRadius = dp(999).toFloat()
-                setColor(Color.parseColor("#FDF1EC"))
+                setColor(Color.parseColor("#FDF2EC"))
             }
         }
         card.addView(badgeTv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(14) })
 
         titleTv = TextView(this).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 23f)
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.parseColor("#141923"))
-            setLineSpacing(0f, 1.22f)
+            typeface = ClaudeTheme.thickTitleTypeface()
+            setTextColor(Color.parseColor("#1C1917"))
+            setLineSpacing(0f, 1.24f)
         }
         card.addView(titleTv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) })
 
@@ -338,7 +341,7 @@ class LiveEnforcerGateActivity : Activity() {
             else -> {
                 val primaryBtn = buildPorcelainActionButton(
                     text = if (gateMode == MODE_LIVE_REQUIRED) "立刻重开 Gemini Live / 随行视界" else "回到正轨 · 唤起随行视界",
-                    bgHex = "#141923",
+                    bgHex = "#1C1917",
                     fgHex = "#FFFFFF",
                     heightDp = 54,
                 ) {
@@ -347,7 +350,26 @@ class LiveEnforcerGateActivity : Activity() {
                     Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
                     finish()
                 }
-                card.addView(primaryBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) })
+                card.addView(primaryBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) })
+
+                if (gateMode == MODE_LIVE_REQUIRED) {
+                    val pingPongLiveBtn = buildPorcelainActionButton(
+                        text = "复制六牌乒乓口令 + 进 Gemini Live",
+                        bgHex = "#C96442",
+                        fgHex = "#FFFFFF",
+                        heightDp = 48,
+                    ) {
+                        runCatching {
+                            (getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
+                                ?.setPrimaryClip(ClipData.newPlainText("语锚六牌乒乓口令", LiveCompanionEngine.LIVE_SIX_CARD_PINGPONG_PROMPT))
+                        }
+                        YumaoPrefs.armConnectingProtectWindow(this, 25)
+                        val (_, msg) = AnchorA11yService.triggerGuidedVisionShortcut(this)
+                        Toast.makeText(this, "已复制六牌单发乒乓口令 · $msg", Toast.LENGTH_LONG).show()
+                        finish()
+                    }
+                    card.addView(pingPongLiveBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) })
+                }
 
                 if (gateMode == MODE_HARD_BLOCK) {
                     val verifyBtn = buildPorcelainActionButton(
@@ -367,9 +389,9 @@ class LiveEnforcerGateActivity : Activity() {
                 }
 
                 val yieldToggle = buildPorcelainActionButton(
-                    text = if (gateMode == MODE_LIVE_REQUIRED) "合法请假（看网课 / 接电话 / 交报备）" else "需与 Gemini 书面说明并申请裁决",
-                    bgHex = "#F4F6FA",
-                    fgHex = "#4B5565",
+                    text = if (gateMode == MODE_LIVE_REQUIRED) "合法请假（看网课 / 接电话 / 等长回复 / 报备）" else "需与 Gemini 书面说明并申请裁决",
+                    bgHex = "#EFECE4",
+                    fgHex = "#57534E",
                     heightDp = 44,
                 ) {
                     if (gateMode == MODE_HARD_BLOCK) {
@@ -383,6 +405,7 @@ class LiveEnforcerGateActivity : Activity() {
                 }
                 card.addView(yieldToggle, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
 
+                yieldPanel.addView(buildReplyWaitYieldRow())
                 yieldPanel.addView(buildYieldRow("正在学习软件看网课（静音让行 30 分钟）", 30, "网课学习静音让行"))
                 yieldPanel.addView(buildYieldRow("接电话 / 现实紧急沟通（让行 15 分钟）", 15, "现实通话沟通让行"))
                 yieldPanel.addView(buildYieldRow("去 Gemini 文字主页写说明（90 秒保护窗）", -1, "文字沟通"))
@@ -409,6 +432,32 @@ class LiveEnforcerGateActivity : Activity() {
         scroll.addView(outer)
         setContentView(scroll)
         refreshStaticLabels()
+    }
+
+    private fun buildReplyWaitYieldRow(): View {
+        val dp = { v: Int -> ClaudeTheme.dp(this, v) }
+        val used = YumaoPrefs.replyWaitExtUsedInRound(this)
+        val label = if (used < LiveCompanionEngine.MAX_REPLY_WAIT_EXT_PER_ROUND) {
+            "正在等 Gemini 长回复（+2m 防打断 · 本轮限 1 次）"
+        } else {
+            "本轮等待长回复（+2m）次数已用完 · 请切入 Live"
+        }
+        return buildPorcelainActionButton(label, "#FDF2EC", "#9A3D22", 44) {
+            val (allowed, addSec) = LiveCompanionEngine.evaluateReplyWaitExtension(YumaoPrefs.replyWaitExtUsedInRound(this))
+            if (allowed) {
+                YumaoPrefs.incrementReplyWaitExtUsedInRound(this)
+                YumaoPrefs.armTextBriefGraceWindow(this, addSec)
+                YumaoDb.get(this).saveMemory("system_audit", "Gemini 长回复防打断 +2m", "本轮限 1 次放行")
+                Toast.makeText(this, "已放行 +2 分钟等待 Gemini 回复，到点再转 Live", Toast.LENGTH_LONG).show()
+                finish()
+            } else {
+                Toast.makeText(this, "本轮 +2 分钟等待机会已用完，请直接启动 Gemini Live", Toast.LENGTH_LONG).show()
+            }
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(8)
+            }
+        }
     }
 
     private fun buildYieldRow(label: String, minutes: Int, reasonTag: String): View {
@@ -462,7 +511,7 @@ class LiveEnforcerGateActivity : Activity() {
         return when (gateMode) {
             MODE_A11Y_REPAIR_REQUIRED -> "$reasonText\n掉线触发拦截应用「$blockedLabel」· 恢复无障碍后 1 秒自动关闭"
             MODE_IDLE_ICEBREAKER -> "$reasonText\n空转升级 S$stageLevel · 放风存款 ${bal}m"
-            else -> "$reasonText\n已离线 ${offlineSec}s · 10m内关断 ${recentStrikes}次 · 放风存款 ${bal}m"
+            else -> "$reasonText\n不重开 Live 将一直锁留本页 · 已离线 ${offlineSec}s · 10m 内关断 ${recentStrikes} 次（2 次扣 5m / 3 次冷静锁 180s）· 存款 ${bal}m"
         }
     }
 
@@ -470,19 +519,19 @@ class LiveEnforcerGateActivity : Activity() {
         val now = System.currentTimeMillis()
         when (gateMode) {
             MODE_A11Y_REPAIR_REQUIRED -> {
-                badgeTv.text = "● USAGE 兜底 · 无障碍修复必过门禁"
+                badgeTv.text = "USAGE 兜底 · 无障碍修复必过门禁"
                 titleTv.text = "无障碍防线暂离线\n先一键重启恢复再进「$blockedLabel」"
             }
             MODE_IDLE_ICEBREAKER -> {
-                badgeTv.text = "● S$stageLevel 学习窗空转破冰接管"
+                badgeTv.text = "S$stageLevel 学习窗空转破冰接管"
                 titleTv.text = "停止干坐发呆\n接住断点立刻跑 10 分钟"
             }
             MODE_HARD_BLOCK -> {
-                badgeTv.text = "● 娱乐红区全屏铁闸"
+                badgeTv.text = "娱乐红区全屏铁闸"
                 titleTv.text = "「$blockedLabel」已拦截\n专心期间禁止刷娱乐"
             }
             else -> {
-                badgeTv.text = "● GEMINI LIVE 铁律强守门"
+                badgeTv.text = "GEMINI LIVE 铁律强守门"
                 titleTv.text = "Gemini Live 已断开\n不许溜号，先接通随行伴航"
             }
         }

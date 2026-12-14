@@ -21,6 +21,8 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ApiProviderPresets
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ContextRouterKind
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiSkillFirmware
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiSkillKind
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MissionAppTunnelEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MissionChannelPreset
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PlanSliceRow
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.QuizDocumentParserEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TailscaleBridgeProtocol
@@ -62,6 +64,7 @@ class ApiCoachActivity : Activity() {
         super.onCreate(savedInstanceState)
         ClaudeTheme.isDark(this)
         ClaudeTheme.applyEdgeBars(window, false)
+        window.statusBarColor = Color.parseColor("#F5F3EE")
 
         webView = WebView(this).apply {
             ClaudeTheme.configurePorcelainWebView(this, dark = false, allowFileAccess = true)
@@ -307,9 +310,12 @@ class ApiCoachActivity : Activity() {
                 }
                 return
             }
-            YumaoApiAgent.testApiConnectionAsync(app) { _, _, detail ->
+            YumaoApiAgent.testApiConnectionAsync(app) { ok, _, detail ->
+                val hint = if (!ok && (detail.contains("401") || detail.contains("model_api_key_required"))) {
+                    "401 鉴权失败：若是电脑中枢请在上方补填网关 Key；若用直连请切换「直连第三方 API」填入有效 sk- Key"
+                } else detail
                 main.post {
-                    Toast.makeText(this@ApiCoachActivity, detail, Toast.LENGTH_LONG).show()
+                    Toast.makeText(this@ApiCoachActivity, hint, Toast.LENGTH_LONG).show()
                     pushStateAsync()
                 }
             }
@@ -457,13 +463,40 @@ class ApiCoachActivity : Activity() {
         }
 
         @JavascriptInterface
+        fun activateMissionTunnelFromAi(channelCode: String, durationMin: Int) {
+            val app = applicationContext ?: this@ApiCoachActivity
+            val preset = MissionChannelPreset.fromCode(channelCode)
+            val now = System.currentTimeMillis()
+            if (preset == MissionChannelPreset.OPEN_STUDY) {
+                YumaoPrefs.clearActiveMissionTunnel(app)
+                main.post {
+                    Toast.makeText(this@ApiCoachActivity, "已恢复默认全学习白名单", Toast.LENGTH_SHORT).show()
+                }
+                return
+            }
+            val safeMin = durationMin.coerceIn(10, 90)
+            YumaoPrefs.setActiveMissionTunnel(app, preset.code, emptyList(), now + safeMin * 60_000L)
+            main.post {
+                Toast.makeText(this@ApiCoachActivity, "已开启「${preset.label}」${safeMin}m · 仅允许 ${preset.primaryAppName} 等", Toast.LENGTH_LONG).show()
+                if (preset.primaryPkg.isNotBlank()) {
+                    val launchIntent = runCatching { app.packageManager.getLaunchIntentForPackage(preset.primaryPkg) }.getOrNull()
+                    if (launchIntent != null) {
+                        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        runCatching { startActivity(launchIntent) }
+                    }
+                }
+            }
+        }
+
+        @JavascriptInterface
         fun convertMessageToSlices(rawContent: String) {
             val app = applicationContext ?: this@ApiCoachActivity
             YumaoApiAgent.parseGeminiReplyToRelaySlicesAsync(app, rawContent) { parsed, note ->
                 main.post {
+                    var finalNote = note
                     if (parsed.isNotEmpty()) {
-                        val day = YumaoDb.todayKey()
                         val nowTs = System.currentTimeMillis()
+                        val day = YumaoDb.todayKey(nowTs)
                         val rows = parsed.mapIndexed { idx, p ->
                             PlanSliceRow(
                                 id = "sl_ai_${nowTs.toString(36)}_$idx",
@@ -476,8 +509,13 @@ class ApiCoachActivity : Activity() {
                             )
                         }
                         YumaoDb.get(app).replaceTodaySlices(rows, day)
+                        val inferred = MissionAppTunnelEngine.inferChannelFromText(rawContent)
+                        if (inferred != MissionChannelPreset.OPEN_STUDY) {
+                            YumaoPrefs.setActiveMissionTunnel(app, inferred.code, emptyList(), nowTs + 25 * 60_000L)
+                            finalNote = "$note · 已绑定「${inferred.label}」"
+                        }
                     }
-                    Toast.makeText(this@ApiCoachActivity, note, Toast.LENGTH_LONG).show()
+                    Toast.makeText(this@ApiCoachActivity, finalNote, Toast.LENGTH_LONG).show()
                 }
             }
         }

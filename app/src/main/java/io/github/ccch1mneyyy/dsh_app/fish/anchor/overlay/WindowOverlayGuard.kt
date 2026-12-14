@@ -1,6 +1,8 @@
 package io.github.ccch1mneyyy.dsh_app.fish.anchor.overlay
 
 import android.animation.ValueAnimator
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
@@ -47,8 +49,10 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HardVerificationEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LedgerCategory
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LedgerEntryType
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LegalNegotiationOp
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LiveCompanionEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LiveFrameworkState
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MicroReportKind
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MissionTunnelDecision
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NegotiationRequest
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.OneBoxVerificationInput
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PlanSliceRow
@@ -362,18 +366,49 @@ object WindowOverlayGuard {
         val microEnd = YumaoPrefs.microBlockEndWallMs(app)
         val anchor12 = YumaoPrefs.pinnedFocusAnchor12(app)
 
-        val dotHex = when (liveState) {
-            LiveFrameworkState.LIVE_ONLINE -> PorcelainTokens.SIGNAL_SAGE
-            LiveFrameworkState.MEDIA_MUTUAL_YIELD, LiveFrameworkState.YIELD_COOLDOWN -> "#0D7D8C"
-            LiveFrameworkState.TEXT_BRAIN_ACTIVE -> PorcelainTokens.ACCENT_SAPPHIRE
-            LiveFrameworkState.NIGHT_OR_BUFFER_STANDBY -> PorcelainTokens.INK_MUTED
-            LiveFrameworkState.LIVE_PULLBACK_REQUIRED -> PorcelainTokens.SIGNAL_VERMILION
+        val inGeminiTextOnly = AnchorA11yService.latestGeminiInTextOnlyMode && !AnchorA11yService.latestLiveOnline
+        val textGraceUntil = YumaoPrefs.textBriefGraceUntilWallMs(app)
+        val draftBatonCapsule = if (inGeminiTextOnly) {
+            LiveCompanionEngine.evaluateDraftToLiveBaton(
+                liveOnline = false,
+                continuousTextStreakSec = YumaoPrefs.continuousGeminiTextStreakSec(app),
+                enabled = YumaoPrefs.geminiTextQuotaGuardEnabled(app),
+            )
+        } else null
+        val textGraceRemSec = if (inGeminiTextOnly && textGraceUntil > now) {
+            ((textGraceUntil - now + 999L) / 1000L).toInt().coerceAtLeast(1)
+        } else 0
+        val effectiveTextRemSec = when {
+            !inGeminiTextOnly -> -1
+            textGraceRemSec > 0 -> textGraceRemSec
+            draftBatonCapsule != null -> draftBatonCapsule.remainingDraftSec
+            else -> -1
+        }
+        val textCountdownUrgent = effectiveTextRemSec in 0..30
+
+        val dotHex = when {
+            textCountdownUrgent -> PorcelainTokens.SIGNAL_VERMILION
+            liveState == LiveFrameworkState.LIVE_ONLINE -> PorcelainTokens.SIGNAL_SAGE
+            liveState == LiveFrameworkState.MEDIA_MUTUAL_YIELD || liveState == LiveFrameworkState.YIELD_COOLDOWN -> "#0D7D8C"
+            liveState == LiveFrameworkState.TEXT_BRAIN_ACTIVE -> PorcelainTokens.ACCENT_SAPPHIRE
+            liveState == LiveFrameworkState.NIGHT_OR_BUFFER_STANDBY -> PorcelainTokens.INK_MUTED
+            else -> PorcelainTokens.SIGNAL_VERMILION
         }
         (dotView.background as? GradientDrawable)?.setColor(Color.parseColor(dotHex))
 
         val extraTimer = when {
             passUntil > now -> " 放${((passUntil - now) / 1000L)}s"
             microEnd > now -> " 专${((microEnd - now) / 60_000L + 1)}m"
+            inGeminiTextOnly && effectiveTextRemSec >= 0 -> {
+                val mm = effectiveTextRemSec / 60
+                val ss = effectiveTextRemSec % 60
+                val clock = "%02d:%02d".format(mm, ss)
+                when {
+                    effectiveTextRemSec <= 30 -> " ⚠${effectiveTextRemSec}s转Live"
+                    textGraceRemSec > 0 -> " 等回$clock"
+                    else -> " 文转L$clock"
+                }
+            }
             AnchorA11yService.latestLiveOnline -> {
                 val hb = YumaoPrefs.lastLiveHeartbeatWallMs(app)
                 val rem90 = if (hb > 0L) (90 - ((now - hb) / 1000L).toInt()).coerceIn(0, 90) else 90
@@ -381,7 +416,11 @@ object WindowOverlayGuard {
             }
             else -> ""
         }
-        val baseLabel = anchor12.take(10).ifBlank { compMode.label.take(4) }
+        val baseLabel = if (inGeminiTextOnly && effectiveTextRemSec >= 0) {
+            anchor12.take(6).ifBlank { "备稿中" }
+        } else {
+            anchor12.take(10).ifBlank { compMode.label.take(4) }
+        }
         labelTv.text = "$baseLabel$extraTimer"
 
         if (!capsuleExpanded) {
@@ -584,7 +623,45 @@ object WindowOverlayGuard {
             },
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
         )
-        drawer.addView(row3)
+        drawer.addView(row3, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 6) })
+
+        val usedWaitExt = YumaoPrefs.replyWaitExtUsedInRound(app)
+        val rowLiveSafe = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+        rowLiveSafe.addView(
+            makeTile(
+                R.drawable.ic_v10_now,
+                "#C96442",
+                "等长回复 +2m",
+                if (usedWaitExt < LiveCompanionEngine.MAX_REPLY_WAIT_EXT_PER_ROUND) "防打断·限1次" else "本轮已用",
+                "#FDF6F2",
+            ) {
+                val (allowed, addSec) = LiveCompanionEngine.evaluateReplyWaitExtension(YumaoPrefs.replyWaitExtUsedInRound(app))
+                collapseDrawer()
+                if (allowed) {
+                    YumaoPrefs.incrementReplyWaitExtUsedInRound(app)
+                    YumaoPrefs.armTextBriefGraceWindow(app, addSec)
+                    refreshCapsuleUi(app)
+                    Toast.makeText(app, "已续保 +2 分钟（防打断 Gemini 生成，本轮限用 1 次）", Toast.LENGTH_LONG).show()
+                } else {
+                    Toast.makeText(app, "本轮等待长回复次数已用完，请切入 Gemini Live", Toast.LENGTH_LONG).show()
+                }
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(ctx, 6) },
+        )
+        rowLiveSafe.addView(
+            makeTile(R.drawable.ic_v10_live, PorcelainTokens.SIGNAL_SAGE, "复制六牌口令进Live", "15s乒乓", "#EFF8F3") {
+                collapseDrawer()
+                runCatching {
+                    (app.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
+                        ?.setPrimaryClip(ClipData.newPlainText("语锚六牌乒乓口令", LiveCompanionEngine.LIVE_SIX_CARD_PINGPONG_PROMPT))
+                }
+                YumaoPrefs.armConnectingProtectWindow(app, 25)
+                val (_, msg) = AnchorA11yService.triggerGuidedVisionShortcut(app)
+                Toast.makeText(app, "已复制六牌乒乓口令 · $msg", Toast.LENGTH_LONG).show()
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        drawer.addView(rowLiveSafe)
 
         capsuleSubCol?.let { sub ->
             (sub.parent as? LinearLayout)?.removeView(sub)
@@ -1556,6 +1633,76 @@ object WindowOverlayGuard {
             appLabel = appLabel,
             silentFlipSec = forceSilentFlipSec,
         )
+    }
+
+    fun showMissionTunnelRedirectOverlay(
+        context: Context,
+        decision: MissionTunnelDecision,
+    ) {
+        val app = context.applicationContext ?: context
+        presentGuardLock(
+            app = app,
+            tag = "mission_tunnel:${decision.channelCode}",
+            stickyNoAutoDismiss = true,
+            consumeBackKey = true,
+            focusableInput = true,
+        ) { ctx, card ->
+            card.addView(
+                makeHeaderBlock(
+                    ctx,
+                    R.drawable.ic_v10_now,
+                    "#C96442",
+                    "任务定向专道 · ${decision.channelLabel}",
+                    "请先回到 ${decision.targetAppName}",
+                ),
+            )
+            card.addView(
+                TextView(ctx).apply {
+                    text = decision.reason
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                    setTextColor(Color.parseColor(PorcelainTokens.INK_SECONDARY))
+                    setPadding(0, dp(ctx, 8), 0, dp(ctx, 14))
+                },
+            )
+            val launchBtn = buildPorcelainBtn(
+                ctx,
+                "立刻回到【${decision.targetAppName}】",
+                "#1C1917",
+                "#FFFFFF",
+            ) {
+                dismissGuardLockInternal()
+                val launched = if (decision.targetPackage.isNotBlank()) {
+                    val launchIntent = runCatching {
+                        app.packageManager.getLaunchIntentForPackage(decision.targetPackage)
+                    }.getOrNull()
+                    if (launchIntent != null) {
+                        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        runCatching { app.startActivity(launchIntent) }.isSuccess
+                    } else false
+                } else false
+                if (!launched) {
+                    goHome(app)
+                    Toast.makeText(app, "未检测到 ${decision.targetAppName}，已回到桌面", Toast.LENGTH_SHORT).show()
+                }
+            }
+            card.addView(
+                launchBtn,
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(ctx, 8)
+                },
+            )
+            val exitTunnelBtn = buildPorcelainBtn(
+                ctx,
+                "退出定向专道（恢复默认全学习白名单）",
+                "#EFECE4",
+                "#57534E",
+            ) {
+                YumaoPrefs.clearActiveMissionTunnel(app)
+                dismissGuardLockInternal()
+                Toast.makeText(app, "已退出定向专道，恢复全学习白名单", Toast.LENGTH_SHORT).show()
+            }
+            card.addView(exitTunnelBtn)
+        }
     }
 
     fun forceTakeoverOnExpiry(context: Context, appLabel: String) {

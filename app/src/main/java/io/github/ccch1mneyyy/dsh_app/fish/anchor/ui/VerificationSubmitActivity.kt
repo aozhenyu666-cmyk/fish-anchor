@@ -319,12 +319,13 @@ class VerificationSubmitActivity : Activity() {
                 val slice = store.listTodaySlices().firstOrNull { it.id == activeSliceId && it.status == "open" }
                 val count = store.countTodayVerificationUnits().first
                 val badge = runCatching { recommendationBadge(store, System.currentTimeMillis()) }.getOrNull()
+                val abilityStats = runCatching { store.summarizeVerificationAbility(System.currentTimeMillis()) }.getOrNull()
                 mainHandler.post {
                     if (isDestroyed || isFinishing) return@post
                     if (YumaoPrefs.activeFocusSliceId(this) != activeSliceId) { recreate(); return@post }
                     snapshotLastWall = wall
                     verifiedTodayCount = count
-                    renderVerificationWizard(wizardScroll, root, store, nodes, wall, questions, slice, activeSliceId, badge)
+                    renderVerificationWizard(wizardScroll, root, store, nodes, wall, questions, slice, activeSliceId, badge, abilityStats)
                 }
             }.onFailure {
                 mainHandler.post {
@@ -380,6 +381,7 @@ class VerificationSubmitActivity : Activity() {
         activeSlice: PlanSliceRow?,
         activeSliceId: String,
         recommendedBadge: String? = null,
+        abilityReport: io.github.ccch1mneyyy.dsh_app.fish.anchor.core.VerificationAbilityReport? = null,
     ) {
         val dp = { v: Int -> ClaudeTheme.dp(this, v) }
         val now = System.currentTimeMillis()
@@ -1167,6 +1169,32 @@ class VerificationSubmitActivity : Activity() {
                 topMargin = dp(10)
             },
         )
+
+        if (abilityReport != null) {
+            val statsStrip = makeWarmLinenCard(ClaudeTheme.inkMuted(false)).apply {
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                addView(
+                    ClaudeTheme.makeEyebrow(this@VerificationSubmitActivity, false, "30 天验收能力长期统计 · 趋势：${abilityReport.trendLabel}"),
+                )
+                addView(
+                    ClaudeTheme.makeBodyText(
+                        this@VerificationSubmitActivity,
+                        false,
+                        abilityReport.summaryLine + "\n近 30 天共核销赚取 ${abilityReport.totalBankAwardMin30d}m · 6题快通 ${abilityReport.fastQuizSlots30d} 格",
+                        12f,
+                    ),
+                    LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                        topMargin = dp(4)
+                    },
+                )
+            }
+            root.addView(
+                statsStrip,
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dp(10)
+                },
+            )
+        }
 
         // Bottom Prev / Next Pager Row
         val navBar = LinearLayout(this).apply {

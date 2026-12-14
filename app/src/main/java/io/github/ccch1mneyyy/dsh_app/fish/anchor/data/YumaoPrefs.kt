@@ -2587,6 +2587,13 @@ object YumaoPrefs {
         prefs(context).edit().putLong("v269_global_scheduler_muted_until_ms", untilWallMs.coerceAtLeast(0L)).apply()
     }
 
+    fun resetGlobalProactiveCooldown(context: Context) {
+        prefs(context).edit()
+            .putLong("v269_last_global_proactive_ms", 0L)
+            .putLong("v269_global_scheduler_muted_until_ms", 0L)
+            .apply()
+    }
+
     fun todayVerificationTrackCounts(context: Context, dayKey: String = YumaoDb.todayKey()): Map<String, Int> {
         val p = prefs(context)
         val keys = listOf("exec", "understand", "independent", "transfer")
@@ -2659,5 +2666,67 @@ object YumaoPrefs {
 
     fun setQuizSprintDraftJson(context: Context, json: String) {
         prefs(context).edit().putString(KEY_QUIZ_SPRINT_DRAFT_JSON, json).apply()
+    }
+
+    // ==================== V26.9.9 Persistent Proactive, Reply Wait & Mission Tunnel ====================
+
+    private const val KEY_PERSISTENT_PROACTIVE_ON = "v2699_persistent_proactive_on"
+    private const val KEY_REPLY_WAIT_EXT_ROUND = "v2699_reply_wait_ext_round"
+    private const val KEY_MISSION_CHANNEL_CODE = "v2699_mission_channel_code"
+    private const val KEY_MISSION_CUSTOM_PKGS = "v2699_mission_custom_pkgs"
+    private const val KEY_MISSION_UNTIL_MS = "v2699_mission_until_ms"
+
+    fun persistentProactiveEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_PERSISTENT_PROACTIVE_ON, true)
+
+    fun setPersistentProactiveEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_PERSISTENT_PROACTIVE_ON, enabled).apply()
+    }
+
+    fun replyWaitExtUsedInRound(context: Context): Int =
+        prefs(context).getInt(KEY_REPLY_WAIT_EXT_ROUND, 0).coerceAtLeast(0)
+
+    fun incrementReplyWaitExtUsedInRound(context: Context): Int {
+        val next = replyWaitExtUsedInRound(context) + 1
+        prefs(context).edit().putInt(KEY_REPLY_WAIT_EXT_ROUND, next).apply()
+        return next
+    }
+
+    fun resetReplyWaitExtUsedInRound(context: Context) {
+        prefs(context).edit().putInt(KEY_REPLY_WAIT_EXT_ROUND, 0).apply()
+    }
+
+    fun activeMissionChannelCode(context: Context): String =
+        prefs(context).getString(KEY_MISSION_CHANNEL_CODE, "open_study").orEmpty().ifBlank { "open_study" }
+
+    fun activeMissionCustomPkgs(context: Context): Set<String> =
+        prefs(context).getString(KEY_MISSION_CUSTOM_PKGS, "").orEmpty()
+            .split(',', ';', '\n')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toSet()
+
+    fun activeMissionUntilWallMs(context: Context): Long =
+        prefs(context).getLong(KEY_MISSION_UNTIL_MS, 0L)
+
+    fun setActiveMissionTunnel(
+        context: Context,
+        channelCode: String,
+        customPkgs: Collection<String> = emptyList(),
+        untilWallMs: Long,
+    ) {
+        prefs(context).edit()
+            .putString(KEY_MISSION_CHANNEL_CODE, channelCode.trim().ifBlank { "open_study" })
+            .putString(KEY_MISSION_CUSTOM_PKGS, customPkgs.map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString(","))
+            .putLong(KEY_MISSION_UNTIL_MS, untilWallMs.coerceAtLeast(0L))
+            .apply()
+    }
+
+    fun clearActiveMissionTunnel(context: Context) {
+        prefs(context).edit()
+            .putString(KEY_MISSION_CHANNEL_CODE, "open_study")
+            .putString(KEY_MISSION_CUSTOM_PKGS, "")
+            .putLong(KEY_MISSION_UNTIL_MS, 0L)
+            .apply()
     }
 }

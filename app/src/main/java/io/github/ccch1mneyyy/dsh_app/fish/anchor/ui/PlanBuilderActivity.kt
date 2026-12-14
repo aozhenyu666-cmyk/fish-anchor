@@ -17,6 +17,8 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorJson
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.CompiledInteractivePlan
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchOutcome
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EnergyAndBreakpointEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MissionAppTunnelEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MissionChannelPreset
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PlanBuilderEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TaskBreakpointSnapshot
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
@@ -126,6 +128,12 @@ class PlanBuilderActivity : Activity() {
         YumaoPrefs.setUnansweredPopupStreak(app, 0)
         YumaoPrefs.clearEscalationState(app, now)
         RefreezeAlarmReceiver.cancelEscalationTick(app)
+        val inferredTunnel = MissionAppTunnelEngine.inferChannelFromText(plan.deliverable)
+        if (inferredTunnel != MissionChannelPreset.OPEN_STUDY) {
+            YumaoPrefs.setActiveMissionTunnel(app, inferredTunnel.code, emptyList(), now + 25 * 60_000L)
+        } else {
+            YumaoPrefs.clearActiveMissionTunnel(app)
+        }
 
         db.saveMemory(
             kind = "plan_builder",
@@ -167,8 +175,12 @@ class PlanBuilderActivity : Activity() {
             bgExec.execute {
                 val plan = persistPlan(app, draftJson)
                 mainHandler.post {
+                    val inferredTunnel = MissionAppTunnelEngine.inferChannelFromText(plan.deliverable)
+                    val tunnelMsg = if (inferredTunnel != MissionChannelPreset.OPEN_STUDY) {
+                        " · 已开启「${inferredTunnel.label}」"
+                    } else ""
                     MicroBlockService.startOrResume(this@PlanBuilderActivity, 10, plan.first10sAction.take(36))
-                    Toast.makeText(this@PlanBuilderActivity, "已写入 3 块计划并开转第 1 块 10m 起手哨！", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this@PlanBuilderActivity, "已写入 3 块计划并开转第 1 块 10m 起手哨$tunnelMsg", Toast.LENGTH_LONG).show()
                     finish()
                 }
             }

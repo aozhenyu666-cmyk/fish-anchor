@@ -813,10 +813,27 @@ class FocusSanctuaryActivity : Activity() {
                         "usedToday" to YumaoPrefs.todayTier2PassCount(app, todayKey),
                         "maxPerDay" to io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewAndBudgetEngine.MAX_TIER2_FREE_PASSES_PER_DAY,
                     )
+                    val missionCodeNow = YumaoPrefs.activeMissionChannelCode(app)
+                    val missionUntilNow = YumaoPrefs.activeMissionUntilWallMs(app)
+                    val missionPresetNow = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MissionChannelPreset.fromCode(missionCodeNow)
+                    val missionActiveNow = missionPresetNow != io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MissionChannelPreset.OPEN_STUDY &&
+                        (missionUntilNow > now || YumaoPrefs.microBlockEndWallMs(app) > now)
+                    val missionRemMin = if (missionActiveNow && missionUntilNow > now) {
+                        ((missionUntilNow - now + 59_999L) / 60_000L).toInt().coerceAtLeast(1)
+                    } else 0
+                    val verifReport = db.summarizeVerificationAbility(now)
                     payload["systemSafety"] = mapOf(
                         "deviceAdminActive" to io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoDeviceAdminReceiver.isAdminActive(app),
                         "antiUninstallEnabled" to YumaoPrefs.antiUninstallEnabled(app),
                         "systemToolsExempt" to YumaoPrefs.systemToolsAlwaysExempt(app),
+                        "persistentProactiveEnabled" to YumaoPrefs.persistentProactiveEnabled(app),
+                        "proactiveTodayCount" to YumaoPrefs.todayGlobalProactiveCount(app, todayKey),
+                        "proactiveDailyCap" to if (YumaoPrefs.persistentProactiveEnabled(app)) io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GlobalDispatchGovernorEngine.PERSISTENT_DAILY_CAP else io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GlobalDispatchGovernorEngine.DEFAULT_DAILY_CAP,
+                        "unansweredStreak" to YumaoPrefs.unansweredPopupStreak(app),
+                        "missionChannelCode" to if (missionActiveNow) missionPresetNow.code else "open_study",
+                        "missionChannelLabel" to if (missionActiveNow) missionPresetNow.label else "默认全学习白名单",
+                        "missionRemainingMin" to missionRemMin,
+                        "verificationStatsSummary" to verifReport.summaryLine,
                     )
                     payload["skillMastery"] = skillList.map { sk ->
                         mapOf(
@@ -1631,6 +1648,69 @@ class FocusSanctuaryActivity : Activity() {
             YumaoPrefs.setSystemToolsAlwaysExempt(app, next)
             mainHandler.post {
                 Toast.makeText(this@FocusSanctuaryActivity, if (next) "已开启：系统工具/相机/扫码全免检" else "已关闭系统工具全免检", Toast.LENGTH_SHORT).show()
+                lastPushedHash = 0
+                pushStateAsync(shuffle = false)
+            }
+        }
+
+        @JavascriptInterface
+        fun openMissionTunnelPreset(channelCode: String, durationMin: Int) {
+            val app = applicationContext ?: this@FocusSanctuaryActivity
+            val preset = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MissionChannelPreset.fromCode(channelCode)
+            val now = System.currentTimeMillis()
+            if (preset == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MissionChannelPreset.OPEN_STUDY) {
+                YumaoPrefs.clearActiveMissionTunnel(app)
+                mainHandler.post {
+                    Toast.makeText(this@FocusSanctuaryActivity, "已切回：默认全学习白名单", Toast.LENGTH_SHORT).show()
+                    lastPushedHash = 0
+                    pushStateAsync(shuffle = false)
+                }
+                return
+            }
+            val safeMin = durationMin.coerceIn(10, 90)
+            YumaoPrefs.setActiveMissionTunnel(app, preset.code, emptyList(), now + safeMin * 60_000L)
+            mainHandler.post {
+                Toast.makeText(this@FocusSanctuaryActivity, "已锁定「${preset.label}」${safeMin}m · 仅放行 ${preset.primaryAppName} 等", Toast.LENGTH_LONG).show()
+                lastPushedHash = 0
+                pushStateAsync(shuffle = false)
+                if (preset.primaryPkg.isNotBlank()) {
+                    val launchIntent = runCatching { app.packageManager.getLaunchIntentForPackage(preset.primaryPkg) }.getOrNull()
+                    if (launchIntent != null) {
+                        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        runCatching { startActivity(launchIntent) }
+                    }
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun togglePersistentProactive() {
+            val app = applicationContext ?: this@FocusSanctuaryActivity
+            val next = !YumaoPrefs.persistentProactiveEnabled(app)
+            YumaoPrefs.setPersistentProactiveEnabled(app, next)
+            if (next) {
+                YumaoPrefs.setUnansweredPopupStreak(app, 0)
+                YumaoPrefs.setGlobalSchedulerMutedUntilWallMs(app, 0L)
+            }
+            mainHandler.post {
+                Toast.makeText(
+                    this@FocusSanctuaryActivity,
+                    if (next) "已开启：非休息时段永不冷却（持续主动唤醒）" else "已切回普通防逆反冷却模式",
+                    Toast.LENGTH_SHORT,
+                ).show()
+                lastPushedHash = 0
+                pushStateAsync(shuffle = false)
+            }
+        }
+
+        @JavascriptInterface
+        fun resetProactiveStreakAndWakeNow() {
+            val app = applicationContext ?: this@FocusSanctuaryActivity
+            YumaoPrefs.setUnansweredPopupStreak(app, 0)
+            YumaoPrefs.resetGlobalProactiveCooldown(app)
+            YumaoPrefs.setPersistentProactiveEnabled(app, true)
+            mainHandler.post {
+                Toast.makeText(this@FocusSanctuaryActivity, "已清零未配合连击并解除静音冷却，主动调度立刻恢复", Toast.LENGTH_SHORT).show()
                 lastPushedHash = 0
                 pushStateAsync(shuffle = false)
             }

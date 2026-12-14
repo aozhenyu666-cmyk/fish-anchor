@@ -160,6 +160,7 @@ class AnchorA11yService : AccessibilityService() {
                         YumaoPrefs.addContinuousGeminiTextStreakSec(app, 2)
                     } else {
                         YumaoPrefs.resetContinuousGeminiTextStreakSec(app)
+                        YumaoPrefs.resetReplyWaitExtUsedInRound(app)
                     }
                     if (curfewStageTick == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewStage.EVENING_WIND_DOWN) {
                         YumaoPrefs.addGeminiWindDownUsedSec(app, 2, todayTickKey)
@@ -919,6 +920,31 @@ class AnchorA11yService : AccessibilityService() {
             io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UnifiedPolicyAction.HARD_BLOCK_OVERLAY,
             io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UnifiedPolicyAction.ALLOW_SAFE -> {
                 if (unified.action == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UnifiedPolicyAction.ALLOW_SAFE) {
+                    val hasAnyLegalPassNow = activePassValidNow || restDayActive ||
+                        (YumaoPrefs.activeBreakPkg(app) == "*" && nowWall < YumaoPrefs.tempUnfreezeUntilWallMs(app))
+                    val tunnelDec = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MissionAppTunnelEngine.evaluateTunnel(
+                        io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MissionTunnelInput(
+                            frontPackage = front,
+                            ownPackage = app.packageName,
+                            channelCode = YumaoPrefs.activeMissionChannelCode(app),
+                            customAllowedPackages = YumaoPrefs.activeMissionCustomPkgs(app),
+                            activeUntilWallMs = YumaoPrefs.activeMissionUntilWallMs(app),
+                            nowMs = nowWall,
+                            focusSliceRunning = focusRunning,
+                            hasActiveBreakPass = hasAnyLegalPassNow,
+                            isImePackage = isDynamicImePackage(front),
+                            isSystemEssential = isSystemCoreOrPhone,
+                            isSystemOrgan = front in detectedOrganPackages,
+                            systemToolsAlwaysExempt = YumaoPrefs.systemToolsAlwaysExempt(app),
+                            isGeminiOrHelper = isGeminiOrHelperNow,
+                            isHomeLauncher = isHomeLauncherNow,
+                        ),
+                    )
+                    if (tunnelDec.shouldRedirect) {
+                        TelemetryBlackbox.recordEvent(app, "mission_tunnel_redirect_${tunnelDec.channelCode}")
+                        runOnMain { WindowOverlayGuard.showMissionTunnelRedirectOverlay(app, tunnelDec) }
+                        return
+                    }
                     val wavePkg = YumaoPrefs.pendingMidSessionCheckPkg(app)
                     val waveDue = YumaoPrefs.pendingMidSessionCheckWallMs(app)
                     if (wavePkg == front && waveDue > 0L && nowWall >= waveDue) {
@@ -992,6 +1018,29 @@ class AnchorA11yService : AccessibilityService() {
 
         when (decision.kind) {
             ArbiterDecisionKind.ALLOW -> {
+                val tunnelDec = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MissionAppTunnelEngine.evaluateTunnel(
+                    io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MissionTunnelInput(
+                        frontPackage = front,
+                        ownPackage = app.packageName,
+                        channelCode = YumaoPrefs.activeMissionChannelCode(app),
+                        customAllowedPackages = YumaoPrefs.activeMissionCustomPkgs(app),
+                        activeUntilWallMs = YumaoPrefs.activeMissionUntilWallMs(app),
+                        nowMs = nowWall,
+                        focusSliceRunning = focusRunning,
+                        hasActiveBreakPass = activePassValidNow || restDayActive,
+                        isImePackage = isDynamicImePackage(front),
+                        isSystemEssential = isSystemCoreOrPhone,
+                        isSystemOrgan = front in detectedOrganPackages,
+                        systemToolsAlwaysExempt = YumaoPrefs.systemToolsAlwaysExempt(app),
+                        isGeminiOrHelper = isGeminiOrHelperNow,
+                        isHomeLauncher = isHomeLauncherNow,
+                    ),
+                )
+                if (tunnelDec.shouldRedirect) {
+                    TelemetryBlackbox.recordEvent(app, "mission_tunnel_redirect_${tunnelDec.channelCode}")
+                    runOnMain { WindowOverlayGuard.showMissionTunnelRedirectOverlay(app, tunnelDec) }
+                    return
+                }
                 if (ownUiResumed || (!WindowOverlayGuard.isGuardLockSticky() && front !in detectedHomes)) {
                     runOnMain { WindowOverlayGuard.dismissGuardLockOverlays() }
                 }

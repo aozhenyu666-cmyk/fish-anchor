@@ -52,6 +52,22 @@ object LiveCompanionEngine {
     const val DROPPED_ALERT_THRESHOLD_SEC = 180
     const val DEFAULT_DRAFT_WINDOW_SEC = 240
     const val DEFAULT_SOFT_WARN_SEC = 210
+    const val MAX_REPLY_WAIT_EXT_PER_ROUND = 1
+    const val REPLY_WAIT_GRACE_SEC = 120
+
+    const val LIVE_SIX_CARD_PINGPONG_PROMPT =
+        "接下来用六牌单发乒乓带我过当前画面，不许闲聊。牌组：1精简、2预判、3联想、4提问、5归入体系、6闭眼回想。" +
+            "死规矩三条：第一，每次只抽1张牌针对眼前内容问1句，回复不超2句；" +
+            "第二，等我15秒答完先戳穿1个漏洞再抛下一牌，严禁顺着我敷衍或替我作答；" +
+            "第三，打满3到6张牌立刻催我动手。回复收到并直接出第1张牌。"
+
+    fun evaluateReplyWaitExtension(extensionsUsedInRound: Int): Pair<Boolean, Int> {
+        return if (extensionsUsedInRound < MAX_REPLY_WAIT_EXT_PER_ROUND) {
+            true to REPLY_WAIT_GRACE_SEC
+        } else {
+            false to 0
+        }
+    }
 
     fun isLiveReallyOnline(
         audioInComm: Boolean,
