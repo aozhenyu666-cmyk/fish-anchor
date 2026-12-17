@@ -130,6 +130,18 @@
             android:windowSoftInputMode="adjustResize" />
 
         <activity
+            android:name=".ui.MorningRitualActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".ui.PlanningIntelHubActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
             android:name=".ui.ProactivePopupActivity"
             android:exported="false"
             android:launchMode="singleTop"
@@ -262,6 +274,9 @@
                 <action android:name="io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_STILL_WORKING_CHECK" />
                 <action android:name="io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_NIGHT_CURFEW_WARN" />
                 <action android:name="io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_NIGHT_CURFEW_LOCK" />
+                <action android:name="io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_MORNING_RITUAL_ALARM" />
+                <action android:name="io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_DAILY_AUTOSTART_REFRESH" />
+                <action android:name="io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_MICRO_PING_10M" />
             </intent-filter>
         </receiver>
 

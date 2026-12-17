@@ -59,6 +59,7 @@ object ProactivePushRouter {
                 calGov.get(Calendar.HOUR_OF_DAY),
                 calGov.get(Calendar.MINUTE),
                 YumaoPrefs.nightCurfewPolicy(app),
+                dayOfWeek = calGov.get(Calendar.DAY_OF_WEEK),
             )
             val inL0Gov = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EnergyAndBreakpointEngine
                 .evaluateRecoveryWindow(YumaoPrefs.l0RecoveryUntilWallMs(app), now).active

@@ -18,21 +18,29 @@ import android.webkit.WebViewClient
 import android.widget.Toast
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorJson
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ApiProviderPresets
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.CoachWidgetEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ContextRouterKind
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DailyKpiAndVaultEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchOutcome
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiSkillFirmware
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiSkillKind
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MicroPingCheckinEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MicroPingVerifyInput
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MissionAppTunnelEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MissionChannelPreset
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PlanSliceRow
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.QuizDocumentParserEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TailscaleBridgeProtocol
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TelemetryBlackboxEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.WechatNotifAggregatorEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.WorkProfile
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.overlay.WindowOverlayGuard
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorA11yService
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.GeminiLiveProbe
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.LifeLedgerExporter
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.MicroBlockService
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.ScreenshotHandoffHelper
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.UsageStatsCollector
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoApiAgent
@@ -82,12 +90,14 @@ class ApiCoachActivity : Activity() {
             fetchedModels = YumaoPrefs.cachedModelList(this)
         }
         handleIncomingMistakeCritique(intent)
+        handleIncomingCoachExtras(intent)
     }
 
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
         setIntent(intent)
         handleIncomingMistakeCritique(intent)
+        handleIncomingCoachExtras(intent)
     }
 
     @Suppress("DEPRECATION")
@@ -116,6 +126,25 @@ class ApiCoachActivity : Activity() {
                 )
             }
             pushStateAsync()
+        }
+    }
+
+    private fun handleIncomingCoachExtras(incoming: Intent?) {
+        val proactive = incoming?.getBooleanExtra(EXTRA_PROACTIVE_INTERROGATE, false) == true
+        val initialPrompt = incoming?.getStringExtra(EXTRA_INITIAL_PROMPT)?.trim().orEmpty()
+        if (proactive) {
+            incoming?.removeExtra(EXTRA_PROACTIVE_INTERROGATE)
+            sending = true
+            pushStateAsync()
+            YumaoApiAgent.triggerProactiveInterrogationAsync(this) { _, _ ->
+                sending = false
+                pushStateAsync()
+            }
+            return
+        }
+        if (initialPrompt.isNotEmpty()) {
+            incoming?.removeExtra(EXTRA_INITIAL_PROMPT)
+            AiStudioBridge().sendStudioMessage(initialPrompt, attachLedger = true, attachImage = false, attachDeadlines = true)
         }
     }
 
@@ -151,15 +180,27 @@ class ApiCoachActivity : Activity() {
                 val fmt = SimpleDateFormat("HH:mm", Locale.US).apply {
                     timeZone = TimeZone.getTimeZone("Asia/Shanghai")
                 }
+                val widgetsMap = YumaoPrefs.coachWidgetsMap(app)
                 val msgs = db.recentChatMessages(36).map { m ->
+                    val wList = widgetsMap[m.id].orEmpty()
                     linkedMapOf<String, Any?>(
+                        "id" to m.id,
                         "role" to m.role,
                         "content" to m.content,
                         "moodTag" to m.moodTag,
                         "toolBadges" to m.toolBadges,
+                        "widgets" to CoachWidgetEngine.toMaps(wList),
                         "timeText" to fmt.format(Date(m.createdAt)),
                     )
                 }
+                val kpiSnap = YumaoApiAgent.collectLiveKpiSnapshot(app)
+                val kpiMap = LinkedHashMap<String, Any?>(kpiSnap.toMap()).apply {
+                    put("bankMin", YumaoPrefs.breakBankBalanceMin(app))
+                }
+                val vaultSyncedCnt = DailyKpiAndVaultEngine.decodeVaultCards(YumaoPrefs.cachedVaultCardsJson(app)).size
+                val unreadHighIntel = WechatNotifAggregatorEngine.summarize(
+                    WechatNotifAggregatorEngine.decodeList(YumaoPrefs.aggregatedNotifInboxJson(app)),
+                ).unreadHighCount
                 val key = YumaoPrefs.apiKey(app)
                 val vKey = YumaoPrefs.apiVisionApiKey(app)
                 val baseUrlNow = YumaoPrefs.apiBaseUrl(app)
@@ -184,6 +225,9 @@ class ApiCoachActivity : Activity() {
                     "probeNote" to YumaoApiAgent.lastApiProbeNote,
                     "sending" to sending,
                     "freshImageAvailable" to freshImg,
+                    "dailyKpi" to kpiMap,
+                    "vaultSyncedCount" to vaultSyncedCnt,
+                    "unreadHighIntelCount" to unreadHighIntel,
                     "fetchedModels" to fetchedModels,
                     "presets" to ApiProviderPresets.PRESETS.map { p ->
                         linkedMapOf(
@@ -641,10 +685,189 @@ class ApiCoachActivity : Activity() {
                 GeminiLiveProbe.dispatchToGeminiViaRouter(this@ApiCoachActivity, ContextRouterKind.SCHEDULE_DISPATCH)
             }
         }
+
+        @JavascriptInterface
+        fun triggerProactiveInterrogation(topic: String) {
+            if (sending) return
+            val app = applicationContext ?: this@ApiCoachActivity
+            sending = true
+            pushStateAsync()
+            YumaoApiAgent.triggerProactiveInterrogationAsync(app, topic) { _, _ ->
+                sending = false
+                pushStateAsync()
+            }
+        }
+
+        @JavascriptInterface
+        fun logDailyKpiFromCoach(kind: String, delta: Int, note: String) {
+            val app = applicationContext ?: this@ApiCoachActivity
+            val safeDelta = delta.coerceIn(1, 180)
+            val toastMsg = when (kind.trim().lowercase()) {
+                "resumes", "resume" -> {
+                    val v = YumaoPrefs.addDailyResumesSent(app, safeDelta)
+                    "✓ 今日投递简历 +$safeDelta（共 $v 份）"
+                }
+                "questions", "quiz" -> {
+                    val v = YumaoPrefs.addDailyQuestionsSolved(app, safeDelta)
+                    "✓ 今日刷题 +$safeDelta（共 $v 题）"
+                }
+                else -> {
+                    val v = YumaoPrefs.addDailyManualStudyMin(app, safeDelta)
+                    "✓ 今日学习 +${safeDelta}m（手工计 ${v}m）"
+                }
+            }
+            YumaoPrefs.setLastProductiveProgressWallMs(app, System.currentTimeMillis())
+            bgExec.execute {
+                if (note.isNotBlank()) {
+                    YumaoDb.get(app).saveMemory("daily_kpi", "指标记录：$kind+$safeDelta", note.take(160), deltaUnits = safeDelta)
+                }
+                LifeLedgerExporter.autoExportTodayAsync(app)
+                pushStateAsync()
+            }
+            main.post { Toast.makeText(this@ApiCoachActivity, toastMsg, Toast.LENGTH_SHORT).show() }
+        }
+
+        @JavascriptInterface
+        fun submitVaultAnswerFromWidget(cardId: String, source: String, question: String, answer: String) {
+            val clean = answer.trim()
+            if (clean.isEmpty()) {
+                main.post { Toast.makeText(this@ApiCoachActivity, "请先写一句具体实答，禁止交白卷", Toast.LENGTH_SHORT).show() }
+                return
+            }
+            val app = applicationContext ?: this@ApiCoachActivity
+            val now = System.currentTimeMillis()
+            val bucket = MicroPingCheckinEngine.hourBucketKey(now)
+            val verdict = MicroPingCheckinEngine.verifyAndCredit(
+                MicroPingVerifyInput(
+                    rawReply = clean,
+                    recentReplies = YumaoPrefs.recentMicroPingReplies(app),
+                    hourlyEarnedCount = YumaoPrefs.microPingHourlyEarnedCount(app, bucket),
+                    lastEarnedWallMs = YumaoPrefs.lastMicroPingEarnedWallMs(app),
+                    nowWallMs = now,
+                    fromIntelHandled = false,
+                ),
+            )
+            if (verdict.passed) {
+                YumaoPrefs.pushRecentMicroPingReply(app, verdict.normalizedReply)
+                YumaoPrefs.setLastProductiveProgressWallMs(app, now)
+                if (verdict.earnedMin > 0) {
+                    YumaoPrefs.recordMicroPingEarned(app, bucket, verdict.hourlyEarnedAfter, now)
+                    YumaoPrefs.addBreakBankMinutes(app, verdict.earnedMin)
+                }
+                val srcTag = source.ifBlank { cardId }.take(28)
+                main.post {
+                    if (verdict.earnedMin > 0) {
+                        Toast.makeText(this@ApiCoachActivity, "✓ 实答合格 +${verdict.earnedMin}m，已回传参谋追评", Toast.LENGTH_SHORT).show()
+                    }
+                }
+                sendStudioMessage(
+                    "[回复知识库质询 · $srcTag] 问题：${question.take(90)}\n我的实答：$clean",
+                    attachLedger = false,
+                    attachImage = false,
+                    attachDeadlines = false,
+                )
+            } else {
+                main.post { Toast.makeText(this@ApiCoachActivity, verdict.reason, Toast.LENGTH_LONG).show() }
+            }
+        }
+
+        @JavascriptInterface
+        fun executeWidgetSliceAction(title: String, durationMin: Int, channelCode: String, startNow: Boolean) {
+            val cleanTitle = title.trim().ifBlank { "10m 最小物理重启" }
+            val safeMin = durationMin.coerceIn(5, 60)
+            val app = applicationContext ?: this@ApiCoachActivity
+            val now = System.currentTimeMillis()
+            val today = YumaoDb.todayKey(now)
+            val preset = MissionChannelPreset.fromCode(channelCode)
+            bgExec.execute {
+                val db = YumaoDb.get(app)
+                val cur = db.listTodaySlices(today).filter { it.status != "done" }
+                val newRow = PlanSliceRow(
+                    id = "sl_w_${now.toString(36)}",
+                    day = today,
+                    title = cleanTitle.take(48),
+                    durationMin = safeMin,
+                    workProfileCode = WorkProfile.GENERAL_STUDY.code,
+                    status = "open",
+                    orderIndex = 0,
+                    createdAt = now,
+                )
+                val updated = listOf(newRow) + cur.filter { it.title != newRow.title }
+                db.replaceTodaySlices(updated.mapIndexed { idx, r -> r.copy(orderIndex = idx) }, today)
+                YumaoPrefs.setPinnedFocusAnchor12(app, cleanTitle.take(12))
+                if (preset != MissionChannelPreset.OPEN_STUDY) {
+                    YumaoPrefs.setActiveMissionTunnel(app, preset.code, emptyList(), now + safeMin * 60_000L)
+                }
+                if (startNow) {
+                    MicroBlockService.startOrResume(app, safeMin, cleanTitle.take(28))
+                }
+                main.post {
+                    val note = if (startNow) "✓ 已置顶并开启 ${safeMin}m 切片：$cleanTitle" else "✓ 已锁定到今天第 1 槽：$cleanTitle"
+                    Toast.makeText(this@ApiCoachActivity, note, Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun handleIntelFromWidget(itemId: String, action: String) {
+            val app = applicationContext ?: this@ApiCoachActivity
+            val inbox = WechatNotifAggregatorEngine.decodeList(YumaoPrefs.aggregatedNotifInboxJson(app)).toMutableList()
+            val idx = inbox.indexOfFirst { it.id == itemId }
+            if (idx < 0) {
+                main.post { Toast.makeText(this@ApiCoachActivity, "该消息已清理", Toast.LENGTH_SHORT).show() }
+                return
+            }
+            val item = inbox[idx]
+            val now = System.currentTimeMillis()
+            val today = YumaoDb.todayKey(now)
+            inbox[idx] = item.copy(handled = true)
+            YumaoPrefs.setAggregatedNotifInboxJson(app, WechatNotifAggregatorEngine.encodeList(inbox))
+            if (action == "to_slice") {
+                val sliceTitle = "回${item.appLabel}(${item.sender.take(6)})：${item.body.take(14)}"
+                bgExec.execute {
+                    val db = YumaoDb.get(app)
+                    val cur = db.listTodaySlices(today).filter { it.status != "done" }
+                    val row = PlanSliceRow(
+                        id = "sl_in_${now.toString(36)}",
+                        day = today,
+                        title = sliceTitle,
+                        durationMin = 10,
+                        workProfileCode = WorkProfile.GENERAL_STUDY.code,
+                        status = "open",
+                        orderIndex = 0,
+                        createdAt = now,
+                    )
+                    db.replaceTodaySlices((listOf(row) + cur).mapIndexed { i, r -> r.copy(orderIndex = i) }, today)
+                    pushStateAsync()
+                }
+                main.post { Toast.makeText(this@ApiCoachActivity, "✓ 已转为 10m 切片：$sliceTitle", Toast.LENGTH_SHORT).show() }
+            } else {
+                YumaoPrefs.setLastProductiveProgressWallMs(app, now)
+                bgExec.execute {
+                    YumaoDb.get(app).logDispatchEvent(
+                        channel = "coach_intel_done",
+                        target = item.sender.take(24),
+                        outcome = DispatchOutcome.COMPLETED,
+                        bankDeltaMin = 0,
+                        verdictText = "在参谋方框标为已处理",
+                        nowWallMs = now,
+                    )
+                    pushStateAsync()
+                }
+                main.post { Toast.makeText(this@ApiCoachActivity, "✓ 已标记处理：${item.sender}", Toast.LENGTH_SHORT).show() }
+            }
+        }
+
+        @JavascriptInterface
+        fun openPlanningHubFromCoach() {
+            main.post { PlanningIntelHubActivity.launch(this@ApiCoachActivity) }
+        }
     }
 
     companion object {
         const val EXTRA_MISTAKE_CRITIQUE_PROMPT = "mistake_critique_prompt"
+        const val EXTRA_PROACTIVE_INTERROGATE = "proactive_interrogate"
+        const val EXTRA_INITIAL_PROMPT = "initial_prompt"
         private const val REQ_SPEECH_STUDIO = 9412
     }
 }

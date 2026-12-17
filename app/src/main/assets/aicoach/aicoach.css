@@ -502,3 +502,359 @@ html, body {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* ==================== V26.10.10 V5 Coss Porcelain + Generative UI Widgets ==================== */
+.kpi-coach-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 12px;
+  background: #EFECE3;
+  border-bottom: 1px solid var(--line);
+}
+
+.kpi-pills-scroll {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  flex: 1;
+  min-width: 0;
+}
+.kpi-pills-scroll::-webkit-scrollbar { display: none; }
+
+.kpi-mini-pill {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ink-2);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 4px 8px;
+  font-variant-numeric: tabular-nums;
+}
+.kpi-mini-pill strong {
+  color: var(--ink);
+  font-weight: 800;
+}
+.kpi-mini-pill.warn strong {
+  color: var(--terracotta);
+}
+
+.kpi-coach-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.kpi-act-btn {
+  min-height: 32px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  border-radius: 10px;
+  padding: 4px 9px;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.kpi-act-btn.accent {
+  background: #181A20;
+  color: #F6F7FA;
+  border-color: #181A20;
+}
+
+.msg-card.assistant {
+  border-radius: 20px;
+  box-shadow:
+    0 0 0 4px #EAE6DC,
+    0 4px 12px rgba(28, 25, 23, 0.05);
+}
+
+.msg-card.user {
+  background: linear-gradient(180deg, #2B2F3A 0%, #171920 100%);
+  border-radius: 18px 18px 6px 18px;
+}
+
+.coss-widget-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 11px;
+}
+
+.coss-widget-frame {
+  padding: 4px;
+  border-radius: 18px;
+  background: #E8E3D8;
+  border: 1px solid rgba(28, 25, 23, 0.08);
+  box-shadow: inset 0 1px 2px rgba(28, 25, 23, 0.05);
+}
+
+.coss-widget-card {
+  background: linear-gradient(180deg, #FCFDFE 0%, #F7F6F1 100%);
+  border: 1px solid rgba(28, 25, 23, 0.09);
+  border-radius: 14px;
+  padding: 11px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.coss-widget-card.vault {
+  border-left: 3.5px solid #D15334;
+}
+.coss-widget-card.intel {
+  border-left: 3.5px solid #C96442;
+}
+.coss-widget-card.slice {
+  border-left: 3.5px solid #277453;
+}
+
+.w-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.w-title {
+  font-size: 13px;
+  font-weight: 800;
+  color: #181A20;
+  line-height: 1.35;
+}
+
+.w-badge {
+  flex-shrink: 0;
+  font-size: 10px;
+  font-weight: 800;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: #EDEFF3;
+  color: #525866;
+}
+.w-badge.vermilion {
+  background: rgba(209, 83, 52, 0.12);
+  color: #B93B1D;
+}
+.w-badge.sage {
+  background: rgba(39, 116, 83, 0.12);
+  color: #1F5E4B;
+}
+
+.w-source {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #78716C;
+}
+
+.w-sub {
+  font-size: 12px;
+  line-height: 1.5;
+  color: #525866;
+}
+
+.w-question {
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.55;
+  color: #181A20;
+  background: #EFECE3;
+  padding: 8px 10px;
+  border-radius: 10px;
+}
+
+.w-answer-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.w-input {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  border: 1px solid var(--line);
+  background: #FFFFFF;
+  border-radius: 11px;
+  padding: 8px 10px;
+  font-size: 12.5px;
+  color: #181A20;
+}
+
+.w-btn-ink {
+  min-height: 44px;
+  border: 1px solid rgba(20, 24, 34, 0.30);
+  background: linear-gradient(180deg, #2B2F3A 0%, #171920 100%);
+  color: #F7F8FA;
+  border-radius: 11px;
+  padding: 8px 12px;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.w-btn-ghost {
+  min-height: 44px;
+  border: 1px solid var(--line);
+  background: #FFFFFF;
+  color: #181A20;
+  border-radius: 11px;
+  padding: 8px 11px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.w-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.w-choice-col {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.w-choice-btn {
+  min-height: 44px;
+  width: 100%;
+  text-align: left;
+  border: 1px solid var(--line);
+  background: #FFFFFF;
+  color: #181A20;
+  border-radius: 11px;
+  padding: 9px 12px;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.w-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.w-kpi-tile {
+  background: #EFECE3;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  padding: 8px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.w-kpi-label {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #57534E;
+}
+
+.w-kpi-val {
+  font-size: 16px;
+  font-weight: 900;
+  color: #181A20;
+  font-variant-numeric: tabular-nums;
+}
+
+.w-kpi-bar {
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(28, 25, 23, 0.10);
+  overflow: hidden;
+}
+.w-kpi-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: #181A20;
+}
+.w-kpi-fill.sage { background: #277453; }
+.w-kpi-fill.vermilion { background: #D15334; }
+
+/* ==================== Museum Porcelain High-Craft Polish ==================== */
+body {
+  background: linear-gradient(180deg, #ECE8DF 0%, #F5F3EE 42%, #F7F5EF 100%);
+}
+
+.top-studio-bar {
+  background: rgba(247, 245, 239, 0.86);
+  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  box-shadow: 0 1px 0 rgba(20, 24, 34, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+.composer-dock {
+  background: rgba(250, 248, 243, 0.88);
+  backdrop-filter: blur(20px) saturate(165%);
+  -webkit-backdrop-filter: blur(20px) saturate(165%);
+  box-shadow: 0 -8px 24px -10px rgba(20, 24, 34, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.92);
+}
+
+.msg-card.assistant {
+  background: linear-gradient(180deg, #FDFCFA 0%, #F8F6F0 100%);
+  border: 1px solid rgba(20, 24, 34, 0.09);
+  box-shadow:
+    0 0 0 4px #EAE6DC,
+    0 2px 6px rgba(20, 24, 34, 0.04),
+    0 12px 24px -8px rgba(20, 24, 34, 0.08),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.98),
+    inset 0 -1px 0 rgba(20, 24, 34, 0.05);
+}
+
+.coss-widget-card {
+  background: linear-gradient(180deg, #FDFCFA 0%, #F7F5EE 100%);
+  box-shadow:
+    0 1px 2px rgba(20, 24, 34, 0.04),
+    0 10px 22px -8px rgba(20, 24, 34, 0.08),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.96),
+    inset 0 -1px 0 rgba(20, 24, 34, 0.05);
+}
+
+.w-kpi-tile,
+.w-question,
+.composer-input,
+.w-input {
+  box-shadow: inset 0 1.5px 3px rgba(20, 24, 34, 0.075), 0 1px 0 rgba(255, 255, 255, 0.88);
+}
+
+.w-btn-ink {
+  box-shadow: 0 6px 14px -5px rgba(20, 24, 34, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  transition: transform 120ms ease, box-shadow 120ms ease;
+}
+
+.w-btn-ghost,
+.w-choice-btn,
+.kpi-act-btn {
+  box-shadow: 0 2px 5px rgba(20, 24, 34, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  transition: transform 120ms ease, box-shadow 120ms ease;
+}
+
+.w-btn-ink:active,
+.w-btn-ghost:active,
+.w-choice-btn:active,
+.kpi-act-btn:active {
+  transform: translateY(1px) scale(0.975);
+}
+
+.sheet-backdrop {
+  background: rgba(20, 24, 34, 0.30);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+.sheet-panel {
+  background: linear-gradient(180deg, #FDFCFA 0%, #F6F4EE 100%);
+  box-shadow: 0 -12px 36px rgba(20, 24, 34, 0.18), inset 0 1.5px 0 rgba(255, 255, 255, 0.98);
+}

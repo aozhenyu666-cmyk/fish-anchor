@@ -367,6 +367,41 @@
     var nc = state.nightCurfew || {};
     var evo = state.evolutionSnapshot || {};
     var chief = state.chiefOfStaff || {};
+    var kpiCard = document.getElementById('dailyKpiBentoCard');
+    var kpiData = state.dailyKpi || {};
+    if (kpiCard) {
+      var isPage0 = (activeSanctuaryPage === 0) && !isHardCurfew;
+      kpiCard.classList.toggle('hidden', !isPage0);
+      if (isPage0) {
+        var rSent = kpiData.resumesSent || 0;
+        var rTgt = kpiData.resumesTarget || 5;
+        var sMin = kpiData.studyMin || 0;
+        var sTgt = kpiData.studyTargetMin || 120;
+        var qCnt = kpiData.questionsSolved || 0;
+        var qTgt = kpiData.questionsTarget || 30;
+        var lMin = kpiData.liveMin || 0;
+        var lTgt = kpiData.liveTargetMin || 60;
+        var pctEl = document.getElementById('kpiOverallPctPill');
+        if (pctEl) pctEl.textContent = (kpiData.scorePct || 0) + '% 达成';
+        var rVal = document.getElementById('kpiResumesVal');
+        if (rVal) rVal.innerHTML = rSent + ' <small>/' + rTgt + '份</small>';
+        var sVal = document.getElementById('kpiStudyVal');
+        if (sVal) sVal.innerHTML = sMin + ' <small>/' + sTgt + 'm</small>';
+        var qVal = document.getElementById('kpiQuestionsVal');
+        if (qVal) qVal.innerHTML = qCnt + ' <small>/' + qTgt + '题</small>';
+        var lVal = document.getElementById('kpiLiveVal');
+        if (lVal) lVal.innerHTML = lMin + ' <small>/' + lTgt + 'm</small>';
+        var setW = function (id, val, tgt) {
+          var bar = document.getElementById(id);
+          if (bar) bar.style.width = Math.max(0, Math.min(100, Math.round(((val || 0) / Math.max(1, tgt || 1)) * 100))) + '%';
+        };
+        setW('kpiResumesBar', rSent, rTgt);
+        setW('kpiStudyBar', sMin, sTgt);
+        setW('kpiQuestionsBar', qCnt, qTgt);
+        setW('kpiLiveBar', lMin, lTgt);
+      }
+    }
+
     var t2 = state.tier2Budget || {};
 
     banner.className = 'priority-banner';
@@ -434,6 +469,37 @@
       titleEl.textContent = '夜间禁止连续刷题续命与暂停拦截，准备收尾明日第 1 步';
       guideEl.textContent = '晚间收网生效中（' + (nc.windDownTime || '22:30') + ' 起停刷题续命，' + (nc.hardLockTime || '23:30') + ' 进入护眠硬锁）· 今日刚需配额已用 ' + (t2.usedToday || 0) + '/' + (t2.maxPerDay || 4);
       actEl.innerHTML = '<button type="button" class="mini-pill-btn primary" onclick="onPickDrawerCard(\'day_journal_result\')">写明早 10s 第 1 步</button>';
+      return;
+    }
+
+    // 5.5 Anti-bypass shield stale-off & half-armed Shizuku proactive reminder
+    var ssBanner = state.systemSafety || {};
+    if (ssBanner.antiBypassAllArmed === false) {
+      banner.classList.remove('hidden');
+      banner.classList.add('warn');
+      tag.textContent = ssBanner.halfArmedShizukuOffline ? 'Shizuku 离线半武装' : '防绕过防线未全开';
+      if (subBadge) subBadge.textContent = (ssBanner.antiBypassOffMin > 0 ? ('已缺 ' + ssBanner.antiBypassOffMin + 'm') : '点击补齐');
+      titleEl.textContent = ssBanner.halfArmedShizukuOffline
+        ? 'Shizuku 服务已掉线，娱乐黑名单当前未实际冻结'
+        : ('当前缺少：' + (ssBanner.antiBypassMissing || '防卸载 / Shizuku 冻结'));
+      guideEl.textContent = ssBanner.shizukuOnline === false
+        ? '先点一键开启防绕过双锁，或直接打开 Shizuku 激活一次服务即可恢复硬冻结。'
+        : '点一下立刻同时开启「防卸载保护 + Shizuku 娱乐硬冻结」，堵住绕过漏洞。';
+      actEl.innerHTML =
+        '<button type="button" class="mini-pill-btn primary" onclick="onArmAllAntiBypassShieldsNow()">🛡️ 一键开启防绕过双锁</button>' +
+        (ssBanner.shizukuOnline === false ? '<button type="button" class="mini-pill-btn" onclick="onOpenShizukuAppNow()">打开 Shizuku 激活</button>' : '<button type="button" class="mini-pill-btn" onclick="onRefreshDailyAutostartNow()">刷新自启动</button>');
+      return;
+    }
+
+    // 5.8 Morning Metacognition & Handwriting Ritual prompt (06:30~10:30)
+    if (ssBanner.morningRitualDueNow === true && !ssBanner.morningRitualDoneToday) {
+      banner.classList.remove('hidden');
+      banner.classList.add('info');
+      tag.textContent = ssBanner.morningRitualOverdue ? '晨间元认知已过截点' : ('晨间定锚 · ' + (ssBanner.morningRitualDeadline || '08:30') + ' 前');
+      if (subBadge) subBadge.textContent = '+5m 存款';
+      titleEl.textContent = ssBanner.morningRitualHeadline || '先做 3 轮呼吸收拢，再用纸笔或端内写定今日第 1 步';
+      guideEl.textContent = '不跟文字模型长聊耗电，花 3 分钟用呼吸和纸笔手写直拍把自己拉回桌前实干。';
+      actEl.innerHTML = '<button type="button" class="mini-pill-btn primary" onclick="onOpenMorningRitual()">开始 3 分钟晨间元认知</button>';
       return;
     }
 
@@ -981,6 +1047,94 @@
         ? '防卸载保护开关：已开启（点此关闭）'
         : '防卸载保护开关：已关闭（可随时自由卸载）';
     }
+    var armBtn = document.getElementById('armAllAntiBypassBtn');
+    if (armBtn) {
+      armBtn.textContent = ss.antiBypassAllArmed
+        ? '🛡️ 防绕过双锁：已全副武装（防卸载 + Shizuku冻结）'
+        : ('🛡️ 一键开启防绕过双锁（缺：' + (ss.antiBypassMissing || '防卸载/冻结') + '）');
+    }
+    var abPill = document.getElementById('antiBypassStatusPill');
+    if (abPill) {
+      if (ss.antiBypassAllArmed) {
+        abPill.className = 'sheet-status-pill';
+        abPill.textContent = '已全副武装';
+      } else if (ss.halfArmedShizukuOffline) {
+        abPill.className = 'sheet-status-pill warn';
+        abPill.textContent = 'Shizuku 离线';
+      } else {
+        abPill.className = 'sheet-status-pill danger';
+        abPill.textContent = '待武装';
+      }
+    }
+    var shzBtn = document.getElementById('shizukuFreezeToggleBtn');
+    if (shzBtn) {
+      shzBtn.classList.toggle('active', !!ss.shizukuFreezeEnabled);
+      shzBtn.textContent = ss.shizukuFreezeEnabled
+        ? (ss.shizukuOnline === false ? 'Shizuku冻结:待唤醒' : 'Shizuku冻结:运行中')
+        : 'Shizuku冻结:已关闭';
+    }
+    var camBtn = document.getElementById('strictVisionCameraBtn');
+    if (camBtn) {
+      camBtn.classList.toggle('primary-tint', !!ss.strictVisionCameraEnabled);
+      camBtn.textContent = ss.strictVisionCameraEnabled
+        ? ('📷 严格视觉 Live（摄像头必开）：开启中' + (state.liveConnected && ss.cameraOrScreenActive === false ? ' · 画面未开!' : ''))
+        : '📷 严格视觉 Live（摄像头必开）：已关闭（点击开启）';
+    }
+    var relaxBtn = document.getElementById('emergencyRelaxBtn');
+    if (relaxBtn) {
+      var rMax = ss.emergencyRelaxMax || 2;
+      var rRem = Math.max(0, rMax - (ss.emergencyRelaxUsedToday || 0));
+      relaxBtn.textContent = '应急 1 分钟放松（仅静默弹窗 · 不解冻黑名单 · 今日余 ' + rRem + '/' + rMax + '）';
+    }
+    var phBtn = document.getElementById('openPlanningHubBtn');
+    if (phBtn) {
+      var hCnt = ss.unreadHighIntelCount || 0;
+      phBtn.textContent = '📋 打开《统筹与情报清爽台》' + (hCnt > 0 ? ('（' + hCnt + ' 条高优消息待处理）') : '（微信聚合 + 10m呼叫攒 +1m）');
+    }
+    var mpBtn = document.getElementById('microPingToggleBtn');
+    if (mpBtn) {
+      var mpOn = ss.microPing10mEnabled !== false;
+      var mpHr = ss.microPingHourlyCount || 0;
+      mpBtn.textContent = mpOn
+        ? ('💬 每 10m 主动呼叫攒时长：开启中（本小时 ' + mpHr + '/6m · 专注/Live静音）')
+        : '💬 每 10m 主动呼叫攒时长：已关闭（点此开启）';
+    }
+    var mrSum = document.getElementById('morningRitualSummary');
+    if (mrSum) {
+      mrSum.textContent = 'MORNING RITUAL · 晨间元认知（' + (ss.morningRitualDeadline || '08:30') + ' 前 · ' + (ss.morningRitualDoneToday ? '今日已核销' : '待完成') + '）';
+    }
+    var mrBtn = document.getElementById('openMorningRitualBtn');
+    if (mrBtn) {
+      mrBtn.textContent = ss.morningRitualDoneToday
+        ? '今日晨间元认知已完成（可重入复盘 / 改第 1 步）'
+        : '打开晨间呼吸 + 纸笔手写计划验收 (+5m)';
+    }
+    [480, 510, 540].forEach(function (mVal) {
+      var pill = document.getElementById('mrDeadline_' + mVal);
+      if (pill) pill.classList.toggle('active', (ss.morningRitualDeadlineMin || 510) === mVal);
+    });
+    var scSum = document.getElementById('sleepCurfewSummary');
+    if (scSum) {
+      var hlTxt = nc.hardLockTime || '23:30';
+      var wkTxt = nc.exemptFriSatNights !== false ? '周五/六晚豁免 · 周日晚起照常锁' : '每晚全部执行';
+      scSum.textContent = 'SLEEP CURFEW · ' + hlTxt + ' 硬睡（' + wkTxt + (nc.isWeekendNightExemptNow ? ' · 今晚豁免中' : '') + '）';
+    }
+    var c2330 = document.getElementById('curfew_2330');
+    var c2355 = document.getElementById('curfew_2355');
+    var cWk = document.getElementById('curfew_friSat');
+    if (c2330) c2330.classList.toggle('active', (nc.hardLockMinuteOfDay || 1410) <= 1415);
+    if (c2355) c2355.classList.toggle('active', (nc.hardLockMinuteOfDay || 1410) > 1415);
+    if (cWk) {
+      var wkOn = nc.exemptFriSatNights !== false;
+      cWk.classList.toggle('active', wkOn);
+      cWk.textContent = wkOn ? '周五六晚豁免:开' : '周五六晚豁免:关';
+    }
+    var dAutoBtn = document.getElementById('dailyAutostartRefreshBtn');
+    if (dAutoBtn) {
+      dAutoBtn.textContent = ss.dailyAutostartRefreshedToday
+        ? ('今日自启动与守护已刷新 · 点此再次强制重刷')
+        : '立即刷新每日自启动与后台保活（今日未刷）';
+    }
 
     renderPriorityBanner();
 
@@ -1118,6 +1272,41 @@
       bankStat.textContent = (evo.floorKept ? '地板已亮' : '地板待亮') + ' · 连' + (evo.streakDays || 0) + '天 · ' + (state.todayCompletedSlices || 0) + '/' + (state.dailyTargetSlots || 20) + ' 槽';
     }
 
+    var kpiCard = document.getElementById('dailyKpiBentoCard');
+    var kpiData = state.dailyKpi || {};
+    if (kpiCard) {
+      var isPage0 = (activeSanctuaryPage === 0) && !isHardCurfew;
+      kpiCard.classList.toggle('hidden', !isPage0);
+      if (isPage0) {
+        var rSent = kpiData.resumesSent || 0;
+        var rTgt = kpiData.resumesTarget || 5;
+        var sMin = kpiData.studyMin || 0;
+        var sTgt = kpiData.studyTargetMin || 120;
+        var qCnt = kpiData.questionsSolved || 0;
+        var qTgt = kpiData.questionsTarget || 30;
+        var lMin = kpiData.liveMin || 0;
+        var lTgt = kpiData.liveTargetMin || 60;
+        var pctEl = document.getElementById('kpiOverallPctPill');
+        if (pctEl) pctEl.textContent = (kpiData.scorePct || 0) + '% 达成';
+        var rVal = document.getElementById('kpiResumesVal');
+        if (rVal) rVal.innerHTML = rSent + ' <small>/' + rTgt + '份</small>';
+        var sVal = document.getElementById('kpiStudyVal');
+        if (sVal) sVal.innerHTML = sMin + ' <small>/' + sTgt + 'm</small>';
+        var qVal = document.getElementById('kpiQuestionsVal');
+        if (qVal) qVal.innerHTML = qCnt + ' <small>/' + qTgt + '题</small>';
+        var lVal = document.getElementById('kpiLiveVal');
+        if (lVal) lVal.innerHTML = lMin + ' <small>/' + lTgt + 'm</small>';
+        var setW = function (id, val, tgt) {
+          var bar = document.getElementById(id);
+          if (bar) bar.style.width = Math.max(0, Math.min(100, Math.round(((val || 0) / Math.max(1, tgt || 1)) * 100))) + '%';
+        };
+        setW('kpiResumesBar', rSent, rTgt);
+        setW('kpiStudyBar', sMin, sTgt);
+        setW('kpiQuestionsBar', qCnt, qTgt);
+        setW('kpiLiveBar', lMin, lTgt);
+      }
+    }
+
     var t2 = state.tier2Budget || {};
     var quietFooter = document.getElementById('quietFooterLine');
     if (quietFooter) {
@@ -1156,6 +1345,40 @@
   };
   window.onBackdropCloseMore = function (ev) {
     if (ev && ev.target && ev.target.id === 'moreSheetModal') window.closeMoreSheet();
+  };
+
+  window.onLogDailyKpi = function (kind, delta) {
+    if (bridge() && bridge().logDailyKpiFromSanctuary) {
+      bridge().logDailyKpiFromSanctuary(kind, delta || 1);
+    }
+  };
+
+  window.onOpenCommandOrb = function () {
+    var modal = document.getElementById('commandOrbModal');
+    if (modal) modal.classList.remove('hidden');
+  };
+  window.closeCommandOrb = function () {
+    var modal = document.getElementById('commandOrbModal');
+    if (modal) modal.classList.add('hidden');
+  };
+  window.onBackdropCloseCommandOrb = function (ev) {
+    if (ev && ev.target && ev.target.id === 'commandOrbModal') window.closeCommandOrb();
+  };
+  window.onLaunchAiCoachFromOrb = function (proactive, promptText) {
+    if (bridge() && bridge().openAiCoachStudio) {
+      bridge().openAiCoachStudio(!!proactive, promptText || '');
+    }
+  };
+  window.onSendQuickToCoachFromOrb = function () {
+    var inp = document.getElementById('orbQuickPromptIn');
+    var txt = inp ? String(inp.value || '').trim() : '';
+    if (!txt) {
+      showToast('写 1 句想问参谋或当前卡住的事');
+      return;
+    }
+    if (inp) inp.value = '';
+    window.closeCommandOrb();
+    window.onLaunchAiCoachFromOrb(false, txt);
   };
 
   window.onSaveTomorrowFromCurfew = function () {
@@ -1256,6 +1479,12 @@
     if (bridge() && bridge().openStepPlanBuilder) bridge().openStepPlanBuilder();
     else window.onPickDrawerCard('horizon_edit');
   };
+  window.onOpenPlanningHub = function () {
+    if (bridge() && bridge().openPlanningIntelHub) bridge().openPlanningIntelHub();
+  };
+  window.onToggleMicroPing10m = function () {
+    if (bridge() && bridge().toggleMicroPing10m) bridge().toggleMicroPing10m();
+  };
   window.onPauseAllGuard30m = function () {
     if (bridge() && bridge().pauseAllGuardFor30m) bridge().pauseAllGuardFor30m();
   };
@@ -1284,6 +1513,41 @@
   };
   window.onToggleAntiUninstallGuard = function () {
     if (bridge() && bridge().toggleAntiUninstallGuard) bridge().toggleAntiUninstallGuard();
+  };
+  window.onArmAllAntiBypassShieldsNow = function () {
+    if (bridge() && bridge().armAllAntiBypassShieldsNow) bridge().armAllAntiBypassShieldsNow();
+  };
+  window.onToggleShizukuFreezeGuard = function () {
+    if (bridge() && bridge().toggleShizukuFreezeGuard) bridge().toggleShizukuFreezeGuard();
+  };
+  window.onOpenMorningRitual = function () {
+    if (bridge() && bridge().openMorningMetacognitionRitual) bridge().openMorningMetacognitionRitual();
+  };
+  window.onSetMorningDeadline = function (minOfDay) {
+    if (bridge() && bridge().setMorningRitualDeadline) bridge().setMorningRitualDeadline(minOfDay);
+  };
+  window.onSetSleepCurfew = function (hardLockMin, exemptOpt) {
+    var nc = state.nightCurfew || {};
+    var ex = exemptOpt === null || exemptOpt === undefined ? (nc.exemptFriSatNights !== false) : !!exemptOpt;
+    if (bridge() && bridge().setSleepCurfewPreset) bridge().setSleepCurfewPreset(hardLockMin, ex);
+  };
+  window.onToggleWeekendExempt = function () {
+    var nc = state.nightCurfew || {};
+    var hl = nc.hardLockMinuteOfDay || 1410;
+    var nextEx = !(nc.exemptFriSatNights !== false);
+    if (bridge() && bridge().setSleepCurfewPreset) bridge().setSleepCurfewPreset(hl, nextEx);
+  };
+  window.onRefreshDailyAutostartNow = function () {
+    if (bridge() && bridge().refreshDailyAutostartNow) bridge().refreshDailyAutostartNow();
+  };
+  window.onOpenOemAutostartSettings = function () {
+    if (bridge() && bridge().openOemAutostartSettings) bridge().openOemAutostartSettings();
+  };
+  window.onToggleStrictVisionCamera = function () {
+    if (bridge() && bridge().toggleStrictVisionCameraMode) bridge().toggleStrictVisionCameraMode();
+  };
+  window.onOpenShizukuAppNow = function () {
+    if (bridge() && bridge().openShizukuAppNow) bridge().openShizukuAppNow();
   };
   window.onQuickPlanCobuildFromTakeover = function () {
     if (bridge() && bridge().executeSpotlightAction) {

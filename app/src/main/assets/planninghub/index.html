@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>统筹与情报清爽台</title>
+  <link rel="stylesheet" href="planninghub.css" />
+</head>
+<body>
+  <div class="ph-shell">
+    <header class="ph-top">
+      <button type="button" class="ph-icon-btn" onclick="onCloseHub()" aria-label="返回">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+      </button>
+      <div class="ph-head-title">
+        <div class="ph-kicker">PLANNING &amp; INTEL HUB</div>
+        <div class="ph-main-name">统筹与情报清爽台</div>
+      </div>
+      <span id="phBankPill" class="ph-bank-pill">余额 0m</span>
+    </header>
+
+    <!-- Section 0: V5 Coss 2x2 Daily KPI Bento -->
+    <div class="ph-coss-frame">
+      <section class="ph-card ph-coss-inner">
+        <div class="ph-card-head">
+          <div>
+            <div class="ph-kicker">00 · DAILY KPI · 今日硬指标跟踪</div>
+            <h2 class="ph-h2">实干出数，不靠空规划凑时长</h2>
+          </div>
+          <span id="phKpiPct" class="ph-bank-pill">0%</span>
+        </div>
+        <div class="ph-kpi-grid">
+          <div class="ph-kpi-tile">
+            <div class="ph-kpi-top"><span class="ph-kpi-name">投递简历</span><button type="button" class="ph-kpi-plus" onclick="onHubLogKpi('resumes', 1)">+1</button></div>
+            <div id="phKpiResumes" class="ph-kpi-val">0 / 5份</div>
+            <div class="ph-kpi-bar"><div id="phKpiResumesBar" class="ph-kpi-fill vermilion" style="width:0%"></div></div>
+          </div>
+          <div class="ph-kpi-tile">
+            <div class="ph-kpi-top"><span class="ph-kpi-name">学习时长</span><button type="button" class="ph-kpi-plus" onclick="onHubLogKpi('study_min', 15)">+15m</button></div>
+            <div id="phKpiStudy" class="ph-kpi-val">0 / 120m</div>
+            <div class="ph-kpi-bar"><div id="phKpiStudyBar" class="ph-kpi-fill" style="width:0%"></div></div>
+          </div>
+          <div class="ph-kpi-tile">
+            <div class="ph-kpi-top"><span class="ph-kpi-name">刷题数</span><button type="button" class="ph-kpi-plus" onclick="onHubLogKpi('questions', 5)">+5题</button></div>
+            <div id="phKpiQuestions" class="ph-kpi-val">0 / 30题</div>
+            <div class="ph-kpi-bar"><div id="phKpiQuestionsBar" class="ph-kpi-fill" style="width:0%"></div></div>
+          </div>
+          <div class="ph-kpi-tile">
+            <div class="ph-kpi-top"><span class="ph-kpi-name">Live 伴航</span><button type="button" class="ph-kpi-plus" onclick="onLaunchGeminiLiveBrief()">Live</button></div>
+            <div id="phKpiLive" class="ph-kpi-val">0 / 60m</div>
+            <div class="ph-kpi-bar"><div id="phKpiLiveBar" class="ph-kpi-fill sage" style="width:0%"></div></div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Section 1: 10-Min Micro-Ping Check-In -->
+    <section class="ph-card">
+      <div class="ph-card-head">
+        <div>
+          <div class="ph-kicker">01 · 10M 微步呼叫签收</div>
+          <h1 class="ph-h1">回 1 句真实进展，秒攒 +1m 放风时长</h1>
+        </div>
+        <div class="ph-hour-wrap">
+          <div id="phHourDots" class="ph-dots"></div>
+          <div id="phHourMeta" class="ph-meta">本小时 0/6m</div>
+        </div>
+      </div>
+      <p class="ph-sub">专注计时与 Gemini Live 在线时自动静音不打扰；攒满 3m 即可支取无罪放风。</p>
+
+      <div class="ph-chip-scroll">
+        <button type="button" class="ph-chip" onclick="onPickPingPrefix('刚做完 P')">做完某页几题</button>
+        <button type="button" class="ph-chip" onclick="onPickPingPrefix('刚在 BOSS 投递并回复了 ')">BOSS 投递/回复</button>
+        <button type="button" class="ph-chip" onclick="onPickPingPrefix('刚处理完微信消息：')">处理微信消息</button>
+        <button type="button" class="ph-chip" onclick="onPickPingPrefix('刚改完简历第 ')">改简历/写草稿</button>
+      </div>
+
+      <div class="ph-input-wrap">
+        <textarea id="phPingInput" class="ph-textarea" rows="2" maxlength="100" placeholder="写清对象 + 动作（例：刚做完资料分析 P14 前 3 题 / 回复了 HR 约明天面试）"></textarea>
+        <button type="button" class="ph-voice-btn" onclick="onVoicePing()">语音说</button>
+      </div>
+
+      <div id="phPingFeedback" class="ph-feedback hidden"></div>
+
+      <div class="ph-row-actions">
+        <button type="button" class="ph-btn-primary" onclick="onSubmitMicroPing()">提交验收 · 领 +1m</button>
+        <button id="phPingToggleBtn" type="button" class="ph-btn-ghost" onclick="onTogglePing10m()">10m呼叫:开</button>
+      </div>
+    </section>
+
+    <!-- Section 2: Information Collector (WeChat / BOSS Aggregation & Filtering) -->
+    <section class="ph-card">
+      <div class="ph-card-head">
+        <div>
+          <div class="ph-kicker">02 · 信息收集部 · 微信与求职聚合</div>
+          <h2 class="ph-h2">重要消息先露出，群聊订阅自动降噪</h2>
+        </div>
+        <button type="button" class="ph-mini-link" onclick="onClearHandledIntel()">清已处理</button>
+      </div>
+
+      <div id="phNotifPermBanner" class="ph-perm-box hidden">
+        <div>尚未开启「通知使用权」，暂时无法自动抓取微信与 BOSS 通知。</div>
+        <button type="button" class="ph-btn-dark" style="min-height:44px;" onclick="onOpenNotifSettings()">一键去开启通知读取</button>
+      </div>
+
+      <div class="ph-tabs">
+        <button id="phTab_high" type="button" class="ph-tab active" onclick="onSwitchIntelTab('high')">高优直达 (0)</button>
+        <button id="phTab_normal" type="button" class="ph-tab" onclick="onSwitchIntelTab('normal')">普通私聊 (0)</button>
+        <button id="phTab_noise" type="button" class="ph-tab" onclick="onSwitchIntelTab('noise')">已降噪 (0)</button>
+      </div>
+
+      <div id="phIntelList" class="ph-intel-list"></div>
+
+      <div class="ph-capture-box">
+        <div class="ph-meta" style="margin-bottom:6px;">手动捕获 1 条急事 / 72h 死线（进现实任务台）</div>
+        <div class="ph-input-wrap">
+          <input id="phFragmentInput" class="ph-input" maxlength="80" placeholder="例：明天下午3点前交社保材料 / 周五上午面试" />
+          <button type="button" class="ph-voice-btn" onclick="onSaveFragment()">写入</button>
+        </div>
+      </div>
+
+      <details class="ph-details">
+        <summary>星标联系人 / 必抓关键词配置（家人、HR 名等）</summary>
+        <div class="ph-input-wrap" style="margin-top:8px;">
+          <input id="phVipInput" class="ph-input" maxlength="160" placeholder="逗号分隔（如：张HR, 妈妈, 复诊）" />
+          <button type="button" class="ph-voice-btn" onclick="onSaveVip()">保存</button>
+        </div>
+      </details>
+    </section>
+
+    <!-- Section 3: Chief Planning Department (3-Slot Blocks + Gemini Live) -->
+    <section class="ph-card">
+      <div class="ph-card-head">
+        <div>
+          <div class="ph-kicker">03 · 统筹规划部 · 极简前 3 槽</div>
+          <h2 class="ph-h2">不铺长表格，盯紧眼下能动手的前 3 块</h2>
+        </div>
+      </div>
+
+      <div id="phSliceList" class="ph-slice-list"></div>
+
+      <div id="phAiReplanBanner" class="ph-replan-banner hidden"></div>
+      <div class="ph-row-actions">
+        <button id="phAiReplanBtn" type="button" class="ph-btn-ink" onclick="onRequestAiSmartReplan()">AI 结合知识库与指标重排前 3 槽</button>
+      </div>
+
+      <div class="ph-input-wrap">
+        <input id="phNewSliceInput" class="ph-input" maxlength="60" placeholder="快加 1 块 10m 实干（例：修改简历第 1 段并投 2 家）" />
+        <button type="button" class="ph-voice-btn" onclick="onAddQuickSlice()">+ 加入队列</button>
+      </div>
+
+      <button type="button" class="ph-btn-dark" onclick="onLaunchGeminiLiveBrief()">带着当前高优情报 + 首槽唤起 Gemini Live（开启后 10m 呼叫自动静音）</button>
+    </section>
+  </div>
+
+  <div id="phToast" class="ph-toast hidden"></div>
+
+  <!-- V5 Detached Bottom-Right Command Orb ("调控球") -->
+  <button type="button" class="ph-command-orb" aria-label="打开参谋与调控" onclick="onOpenHubOrbSheet()">
+    <span class="ph-orb-glyph">⌘</span>
+    <span class="ph-orb-lbl">调控</span>
+  </button>
+
+  <div id="phOrbModal" class="ph-sheet-bd hidden" onclick="onBackdropCloseHubOrb(event)">
+    <div class="ph-sheet-panel">
+      <div class="ph-sheet-head">
+        <span class="ph-kicker">COMMAND ORB · 统筹 × 知识库参谋</span>
+        <button type="button" class="ph-mini-link" onclick="closeHubOrb()">关闭</button>
+      </div>
+      <button type="button" class="ph-btn-ink" onclick="closeHubOrb(); onOpenAiCoachFromHub(false, '');">打开 AI 强力参谋对话（交互方框）</button>
+      <button type="button" class="ph-btn-primary" onclick="closeHubOrb(); onOpenAiCoachFromHub(true, '');">主动质询我（翻知识库旧账 + 指标短板）</button>
+      <button type="button" class="ph-btn-ghost" onclick="closeHubOrb(); onRequestAiSmartReplan();">AI 智能重排今日前 3 槽</button>
+    </div>
+  </div>
+  <script src="planninghub.js"></script>
+</body>
+</html>

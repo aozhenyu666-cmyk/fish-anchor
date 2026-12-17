@@ -36,7 +36,41 @@ class AnchorLiveNotifListener : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
+        captureMonitoredIntelNotification(sbn)
         refreshFromActive()
+    }
+
+    private fun captureMonitoredIntelNotification(sbn: StatusBarNotification?) {
+        if (sbn == null) return
+        val pkg = sbn.packageName?.trim().orEmpty()
+        if (pkg !in io.github.ccch1mneyyy.dsh_app.fish.anchor.core.WechatNotifAggregatorEngine.MONITORED_PACKAGES) {
+            return
+        }
+        val n = sbn.notification ?: return
+        if (sbn.isOngoing || (n.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
+        val extras = n.extras ?: return
+        val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
+        val body = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
+            ?: extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
+        val app = applicationContext ?: this
+        val vips = io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs.intelVipKeywords(app)
+        val item = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.WechatNotifAggregatorEngine.classifyNotification(
+            pkg = pkg,
+            rawTitle = title,
+            rawText = body,
+            nowWallMs = System.currentTimeMillis(),
+            customVipKeywords = vips,
+        ) ?: return
+        synchronized(inboxLock) {
+            val cur = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.WechatNotifAggregatorEngine.decodeList(
+                io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs.aggregatedNotifInboxJson(app),
+            )
+            val merged = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.WechatNotifAggregatorEngine.mergeIncoming(cur, item)
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs.setAggregatedNotifInboxJson(
+                app,
+                io.github.ccch1mneyyy.dsh_app.fish.anchor.core.WechatNotifAggregatorEngine.encodeList(merged),
+            )
+        }
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
@@ -166,6 +200,7 @@ class AnchorLiveNotifListener : NotificationListenerService() {
     }
 
     companion object {
+        private val inboxLock = Any()
         @Volatile var connected: Boolean = false
             private set
         @Volatile var liveNotificationActive: Boolean = false

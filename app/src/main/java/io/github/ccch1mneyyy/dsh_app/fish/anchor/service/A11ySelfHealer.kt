@@ -41,6 +41,8 @@ object A11ySelfHealer {
         append("cmd appops set $pkgName WAKE_LOCK allow >/dev/null 2>&1 || true; ")
         append("cmd appops set $pkgName SYSTEM_ALERT_WINDOW allow >/dev/null 2>&1 || true; ")
         append("cmd appops set $pkgName SCHEDULE_EXACT_ALARM allow >/dev/null 2>&1 || true; ")
+        append("cmd appops set $pkgName BOOT_COMPLETED allow >/dev/null 2>&1 || true; ")
+        append("cmd appops set $pkgName AUTO_START allow >/dev/null 2>&1 || true; ")
         append("dumpsys deviceidle whitelist +$pkgName >/dev/null 2>&1 || true; ")
         append("am set-standby-bucket $pkgName active >/dev/null 2>&1 || true; ")
         append("echo SELF_HEAL_GRANT_OK")

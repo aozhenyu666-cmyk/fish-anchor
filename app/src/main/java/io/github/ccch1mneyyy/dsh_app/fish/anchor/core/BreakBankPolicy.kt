@@ -35,6 +35,7 @@ object BreakBankPolicy {
     const val REWARD_SESSION_45_MIN = 15
     const val REWARD_POPUP_THINK_MIN = 3
     const val MIN_WITHDRAW_MIN = 5
+    const val MICRO_WITHDRAW_MIN = 3
     const val HOP_PENALTY_MIN = 5
 
     private val STRIP_RE = Regex("[\\s\\p{Punct}，。！？、；：“”‘’（）【】]+")

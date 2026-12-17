@@ -44,12 +44,18 @@ class YumaoKeepAliveJobService : JobService() {
                     cal.get(Calendar.HOUR_OF_DAY),
                     cal.get(Calendar.MINUTE),
                     YumaoPrefs.nightCurfewPolicy(app),
+                    dayOfWeek = cal.get(Calendar.DAY_OF_WEEK),
                 )
                 if (stage == NightCurfewStage.NIGHT_HARD_CURFEW) {
                     EntertainmentFreezeController.freezeBlacklist(app, "job_night_curfew")
                 }
+                val logicalDay = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayLifecycleEngine.logicalDayKey(now)
+                if (cal.get(Calendar.HOUR_OF_DAY) >= 6 && YumaoPrefs.lastDailyAutostartRefreshDay(app) != logicalDay) {
+                    RefreezeAlarmReceiver.performDailyAutostartRefresh(app, "job_daily_refresh", force = false)
+                }
                 TailscaleBridgeClient.ensureSseStreamRunning(app)
                 RefreezeAlarmReceiver.scheduleNightCurfewAlarms(app, now)
+                RefreezeAlarmReceiver.scheduleMorningRitualAlarms(app, now)
                 TelemetryBlackbox.recordEvent(app, "job_watchdog_tick")
             } finally {
                 jobFinished(params, false)
@@ -74,11 +80,18 @@ class YumaoKeepAliveJobService : JobService() {
         }.getOrDefault(false)
 
         fun schedulePersistedWatchdog(context: Context) {
+            reschedulePersistedWatchdog(context, forceRefresh = false)
+        }
+
+        fun reschedulePersistedWatchdog(context: Context, forceRefresh: Boolean = false) {
             val app = context.applicationContext ?: context
             runCatching {
                 val js = app.getSystemService(Context.JOB_SCHEDULER_SERVICE) as? JobScheduler ?: return
                 val existing = js.allPendingJobs.any { it.id == JOB_ID }
-                if (existing) return
+                if (existing && !forceRefresh) return
+                if (existing) {
+                    js.cancel(JOB_ID)
+                }
                 val job = JobInfo.Builder(JOB_ID, ComponentName(app, YumaoKeepAliveJobService::class.java))
                     .setPersisted(true)
                     .setPeriodic(15 * 60_000L)

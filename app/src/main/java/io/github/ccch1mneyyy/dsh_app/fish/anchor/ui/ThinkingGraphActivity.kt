@@ -77,8 +77,12 @@ class ThinkingGraphActivity : Activity() {
 
     private fun beatLimit(app: Context, pace: ThinkingPractice): Int {
         val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai"))
-        val stage = NightCurfewAndBudgetEngine.resolveStage(cal.get(Calendar.HOUR_OF_DAY),
-            cal.get(Calendar.MINUTE), YumaoPrefs.nightCurfewPolicy(app).normalized())
+        val stage = NightCurfewAndBudgetEngine.resolveStage(
+            cal.get(Calendar.HOUR_OF_DAY),
+            cal.get(Calendar.MINUTE),
+            YumaoPrefs.nightCurfewPolicy(app).normalized(),
+            dayOfWeek = cal.get(Calendar.DAY_OF_WEEK),
+        )
         return pace.limit(
             lowEnergy = EnergyBand.fromCode(YumaoPrefs.energyBandCode(app)) == EnergyBand.LOW_1_3,
             recovery = YumaoPrefs.l0RecoveryUntilWallMs(app) > cal.timeInMillis,
@@ -718,6 +722,7 @@ class ThinkingGraphActivity : Activity() {
                     hourOfDay = cal.get(Calendar.HOUR_OF_DAY),
                     minuteOfHour = cal.get(Calendar.MINUTE),
                     policy = YumaoPrefs.nightCurfewPolicy(app).normalized(),
+                    dayOfWeek = cal.get(Calendar.DAY_OF_WEEK),
                 )
                 val lastVerWall = db.lastVerificationWallMs()
                 val cooldownOk = lastVerWall <= 0L || (now - lastVerWall) >= 9 * 60_000L

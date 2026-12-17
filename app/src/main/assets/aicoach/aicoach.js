@@ -15,10 +15,14 @@
     skills: [],
     messages: [],
     freshImageAvailable: false,
+    dailyKpi: { resumesSent: 0, resumesTarget: 5, studyMin: 0, studyTargetMin: 120, questionsSolved: 0, questionsTarget: 30, liveMin: 0, liveTargetMin: 60 },
+    vaultSyncedCount: 0,
+    unreadHighIntelCount: 0,
   };
 
   var personas = [
     { code: 'pingpong', label: '六牌单发乒乓教练', prefix: '[角色:六牌单发乒乓教练-仅围绕1精简/2预判/3联想/4提问/5体系/6回想每次只出1张牌，先戳1个漏洞再抛下一球，不超60字] ' },
+    { code: 'vault_interrogator', label: '知识库质询主脑', prefix: '[角色:一对一知识库质询主脑-先查我的今日指标与Obsidian旧账，抽1个尖锐问题逼我实答并配interactive widgets] ' },
     { code: 'verifier', label: '冷峻验收裁判', prefix: '[角色:严苛验收裁判] ' },
     { code: 'planner', label: '计划破冰参谋', prefix: '[角色:低阻破冰参谋] ' },
     { code: 'scout', label: '72h排雷侦察员', prefix: '[角色:现实排雷侦察] ' },
@@ -117,6 +121,8 @@
     var tray = document.getElementById('composerTray');
     if (tray) tray.classList.toggle('hidden', !trayOpen);
 
+    renderKpiHeader();
+
     var stream = document.getElementById('chatStream');
     if (!stream) return;
     var msgs = Array.isArray(state.messages) ? state.messages : [];
@@ -124,7 +130,14 @@
       stream.innerHTML =
         '<div class="msg-card assistant">' +
         '<div class="msg-meta"><span>语锚内置 AI 参谋工作室</span><span>就绪</span></div>' +
-        '<div class="msg-body"><strong class="serif-head" style="display:block;font-size:16px;margin-bottom:6px;">慢思考与六牌单发交接台</strong>支持点击顶部切换「六牌单发乒乓教练 / 冷峻验收裁判」，可一键挂载 24h 用时、书桌照片，或直接切入 10m 切片与 BOSS/粉笔定向专道。</div>' +
+        '<div class="msg-body"><strong class="serif-head" style="display:block;font-size:16px;margin-bottom:6px;">知识库质询 × 交互方框调度台</strong>点击顶部「主动质询」或下方卡片，参谋会自动翻出你的 Obsidian 旧账、未读微信/BOSS 急事和今日投递/学习短板，用可点击方框一对一逼你推进。</div>' +
+        '<div class="coss-widget-stack"><div class="coss-widget-frame"><div class="coss-widget-card vault">' +
+        '<div class="w-head"><span class="w-title">先做第 1 次真实校准</span><span class="w-badge vermilion">1对1开场</span></div>' +
+        '<div class="w-sub">不想写长文？直接点下方按钮让参谋发起知识库质询或打开统筹台。</div>' +
+        '<div class="w-actions-row">' +
+        '<button type="button" class="w-btn-ink" onclick="onTriggerProactiveInterrogate()">发起知识库质询</button>' +
+        '<button type="button" class="w-btn-ghost" onclick="openPlanningHubFromCoach()">打开统筹情报台</button>' +
+        '</div></div></div></div>' +
         '</div>';
       return;
     }
@@ -138,6 +151,9 @@
       parts.push('<div class="msg-card ' + (isUser ? 'user' : 'assistant') + '">');
       parts.push('<div class="msg-meta"><span>' + esc(isUser ? '我' : (m.moodTag || '语锚主脑')) + '</span><span>' + esc(m.timeText || '') + '</span></div>');
       parts.push('<div class="msg-body">' + (isUser ? esc(userDisplay).replace(/\n/g, '<br/>') : renderRichMarkdown(rawContent)) + '</div>');
+      if (!isUser && Array.isArray(m.widgets) && m.widgets.length > 0) {
+        parts.push(renderMessageWidgets(m.widgets, idx));
+      }
       if (isAuth401) {
         parts.push('<div class="auth-fix-box">');
         parts.push('<div><strong>401 鉴权排查：</strong>当前走电脑 Agent2API 中枢时，电脑尚未填网关 Key；或者当前第三方 API Key 无效。点下面任一按钮立刻修通：</div>');
@@ -163,6 +179,156 @@
     stream.innerHTML = parts.join('');
     stream.scrollTop = stream.scrollHeight;
   }
+
+  function renderKpiHeader() {
+    var box = document.getElementById('coachKpiStrip');
+    if (!box) return;
+    var k = state.dailyKpi || {};
+    var rSent = k.resumesSent || 0;
+    var rTgt = k.resumesTarget || 5;
+    var sMin = k.studyMin || 0;
+    var sTgt = k.studyTargetMin || 120;
+    var qCnt = k.questionsSolved || 0;
+    var qTgt = k.questionsTarget || 30;
+    var lMin = k.liveMin || 0;
+    box.innerHTML =
+      '<span class="kpi-mini-pill' + (rSent === 0 ? ' warn' : '') + '">投递 <strong>' + rSent + '/' + rTgt + '</strong></span>' +
+      '<span class="kpi-mini-pill">学习 <strong>' + sMin + '/' + sTgt + 'm</strong></span>' +
+      '<span class="kpi-mini-pill">刷题 <strong>' + qCnt + '/' + qTgt + '</strong></span>' +
+      '<span class="kpi-mini-pill">Live <strong>' + lMin + 'm</strong></span>' +
+      (state.unreadHighIntelCount > 0 ? '<span class="kpi-mini-pill warn">高优 <strong>' + state.unreadHighIntelCount + '条</strong></span>' : '');
+  }
+
+  function pct(val, target) {
+    if (!target || target <= 0) return 0;
+    return Math.max(0, Math.min(100, Math.round((val / target) * 100)));
+  }
+
+  function renderMessageWidgets(widgets, msgIdx) {
+    var html = '<div class="coss-widget-stack">';
+    widgets.forEach(function (w, wIdx) {
+      var kind = String(w.kind || '');
+      if (kind === 'kpi_tracker') {
+        var kj = (w.kpiJson && Object.keys(w.kpiJson).length > 0) ? w.kpiJson : (state.dailyKpi || {});
+        var rSent = kj.resumesSent != null ? kj.resumesSent : (state.dailyKpi.resumesSent || 0);
+        var rTgt = kj.resumesTarget || 5;
+        var sMin = kj.studyMin != null ? kj.studyMin : (state.dailyKpi.studyMin || 0);
+        var sTgt = kj.studyTargetMin || 120;
+        var qCnt = kj.questionsSolved != null ? kj.questionsSolved : (state.dailyKpi.questionsSolved || 0);
+        var qTgt = kj.questionsTarget || 30;
+        var lMin = kj.liveMin != null ? kj.liveMin : (state.dailyKpi.liveMin || 0);
+        var lTgt = kj.liveTargetMin || 60;
+        html += '<div class="coss-widget-frame"><div class="coss-widget-card">' +
+          '<div class="w-head"><span class="w-title">' + esc(w.title || '今日硬指标方框') + '</span><span class="w-badge">' + esc(w.badge || '实时记账') + '</span></div>' +
+          (w.subtitle ? '<div class="w-sub">' + esc(w.subtitle) + '</div>' : '') +
+          '<div class="w-kpi-grid">' +
+          '<div class="w-kpi-tile"><span class="w-kpi-label">今日投递简历</span><span class="w-kpi-val">' + rSent + ' / ' + rTgt + '</span><div class="w-kpi-bar"><div class="w-kpi-fill ' + (rSent === 0 ? 'vermilion' : 'sage') + '" style="width:' + pct(rSent, rTgt) + '%"></div></div></div>' +
+          '<div class="w-kpi-tile"><span class="w-kpi-label">今日学习时长</span><span class="w-kpi-val">' + sMin + ' / ' + sTgt + 'm</span><div class="w-kpi-bar"><div class="w-kpi-fill" style="width:' + pct(sMin, sTgt) + '%"></div></div></div>' +
+          '<div class="w-kpi-tile"><span class="w-kpi-label">今日刷题数</span><span class="w-kpi-val">' + qCnt + ' / ' + qTgt + '</span><div class="w-kpi-bar"><div class="w-kpi-fill" style="width:' + pct(qCnt, qTgt) + '%"></div></div></div>' +
+          '<div class="w-kpi-tile"><span class="w-kpi-label">Live 伴航时长</span><span class="w-kpi-val">' + lMin + ' / ' + lTgt + 'm</span><div class="w-kpi-bar"><div class="w-kpi-fill sage" style="width:' + pct(lMin, lTgt) + '%"></div></div></div>' +
+          '</div>' +
+          '<div class="w-actions-row">' +
+          '<button type="button" class="w-btn-ink" onclick="logKpiQuick(\'resumes\', 1, \'方框+1投递\')">+1 投递</button>' +
+          '<button type="button" class="w-btn-ghost" onclick="logKpiQuick(\'study_min\', 15, \'纸面学习+15m\')">+15m 学习</button>' +
+          '<button type="button" class="w-btn-ghost" onclick="logKpiQuick(\'questions\', 5, \'刷题+5题\')">+5 题</button>' +
+          '</div></div></div>';
+      } else if (kind === 'vault_interrogation') {
+        var inpId = 'vwIn_' + msgIdx + '_' + wIdx;
+        var optsHtml = '';
+        if (Array.isArray(w.options) && w.options.length > 0) {
+          optsHtml = '<div class="w-actions-row">' + w.options.map(function (opt) {
+            return '<button type="button" class="w-btn-ghost" onclick="sendQuick(' + JSON.stringify(String(opt)) + ')">' + esc(opt) + '</button>';
+          }).join('') + '</div>';
+        }
+        html += '<div class="coss-widget-frame"><div class="coss-widget-card vault">' +
+          '<div class="w-head"><span class="w-title">' + esc(w.title || '知识库质询') + '</span><span class="w-badge vermilion">' + esc(w.badge || '必答方框') + '</span></div>' +
+          (w.source ? '<div class="w-source">依据：' + esc(w.source) + '</div>' : '') +
+          (w.subtitle ? '<div class="w-sub">' + esc(w.subtitle) + '</div>' : '') +
+          '<div class="w-question">' + esc(w.prompt || '') + '</div>' +
+          '<div class="w-answer-row">' +
+          '<input id="' + inpId + '" class="w-input" maxlength="100" placeholder="写明页码 / 公司名 / 下一步时间点…" />' +
+          '<button type="button" class="w-btn-ink" onclick="submitVaultWidget(' + JSON.stringify(String(w.id || '')) + ',' + JSON.stringify(String(w.source || '')) + ',' + JSON.stringify(String(w.prompt || '')) + ',\'' + inpId + '\')">提交 (+1m)</button>' +
+          '</div>' + optsHtml +
+          '</div></div>';
+      } else if (kind === 'action_slice') {
+        html += '<div class="coss-widget-frame"><div class="coss-widget-card slice">' +
+          '<div class="w-head"><span class="w-title">' + esc(w.title || '10m 执行切片') + '</span><span class="w-badge sage">' + esc(w.badge || ((w.durationMin || 10) + 'm')) + '</span></div>' +
+          '<div class="w-sub">' + esc(w.sliceTitle || w.subtitle || '') + '</div>' +
+          '<div class="w-actions-row">' +
+          '<button type="button" class="w-btn-ink" onclick="execWidgetSlice(' + JSON.stringify(String(w.sliceTitle || w.title || '')) + ',' + (w.durationMin || 10) + ',' + JSON.stringify(String(w.channelCode || 'open_study')) + ',true)">立即锁机开跑 ' + (w.durationMin || 10) + 'm</button>' +
+          '<button type="button" class="w-btn-ghost" onclick="execWidgetSlice(' + JSON.stringify(String(w.sliceTitle || w.title || '')) + ',' + (w.durationMin || 10) + ',' + JSON.stringify(String(w.channelCode || 'open_study')) + ',false)">锁定到第 1 槽</button>' +
+          '</div></div></div>';
+      } else if (kind === 'choice_gate') {
+        html += '<div class="coss-widget-frame"><div class="coss-widget-card">' +
+          '<div class="w-head"><span class="w-title">' + esc(w.title || '快速拍板') + '</span><span class="w-badge">' + esc(w.badge || '点选即发') + '</span></div>' +
+          (w.prompt || w.subtitle ? '<div class="w-sub">' + esc(w.prompt || w.subtitle) + '</div>' : '') +
+          '<div class="w-choice-col">' + (w.options || []).map(function (opt) {
+            return '<button type="button" class="w-choice-btn" onclick="sendQuick(' + JSON.stringify(String(opt)) + ')">' + esc(opt) + '</button>';
+          }).join('') + '</div></div></div>';
+      } else if (kind === 'intel_triage') {
+        html += '<div class="coss-widget-frame"><div class="coss-widget-card intel">' +
+          '<div class="w-head"><span class="w-title">' + esc(w.title || '高优微信/BOSS情报') + '</span><span class="w-badge vermilion">' + esc(w.badge || '高优直达') + '</span></div>' +
+          '<div class="w-sub">' + esc(w.subtitle || '') + '</div>' +
+          '<div class="w-actions-row">' +
+          '<button type="button" class="w-btn-ink" onclick="handleWidgetIntel(' + JSON.stringify(String(w.itemId || '')) + ',\'to_slice\')">转 10m 切片</button>' +
+          '<button type="button" class="w-btn-ghost" onclick="handleWidgetIntel(' + JSON.stringify(String(w.itemId || '')) + ',\'mark_done\')">已回复标已办</button>' +
+          '</div></div></div>';
+      } else if (kind === 'live_handoff') {
+        html += '<div class="coss-widget-frame"><div class="coss-widget-card">' +
+          '<div class="w-head"><span class="w-title">' + esc(w.title || '转 Gemini Live 语音共驾') + '</span><span class="w-badge sage">' + esc(w.badge || '防文字内耗') + '</span></div>' +
+          (w.subtitle ? '<div class="w-sub">' + esc(w.subtitle) + '</div>' : '') +
+          '<div class="w-actions-row">' +
+          '<button type="button" class="w-btn-ink" onclick="onJumpExternalGemini()">带着上下文转入 Gemini Live</button>' +
+          '</div></div></div>';
+      }
+    });
+    html += '</div>';
+    return html;
+  }
+
+  window.onTriggerProactiveInterrogate = function () {
+    if (bridge() && bridge().triggerProactiveInterrogation) {
+      showToast('正在翻查知识库与今日指标…');
+      bridge().triggerProactiveInterrogation('');
+    }
+  };
+
+  window.logKpiQuick = function (kind, delta, note) {
+    if (bridge() && bridge().logDailyKpiFromCoach) {
+      bridge().logDailyKpiFromCoach(kind, delta, note || '');
+    }
+  };
+
+  window.submitVaultWidget = function (cardId, source, question, inputId) {
+    var inp = document.getElementById(inputId);
+    var ans = inp ? String(inp.value || '').trim() : '';
+    if (!ans) {
+      showToast('请先写出带数字/页码/公司名的实答');
+      return;
+    }
+    if (bridge() && bridge().submitVaultAnswerFromWidget) {
+      bridge().submitVaultAnswerFromWidget(cardId, source, question, ans);
+    }
+  };
+
+  window.execWidgetSlice = function (title, dur, chCode, startNow) {
+    if (bridge() && bridge().executeWidgetSliceAction) {
+      bridge().executeWidgetSliceAction(title, dur, chCode, !!startNow);
+    }
+  };
+
+  window.handleWidgetIntel = function (itemId, action) {
+    if (bridge() && bridge().handleIntelFromWidget) {
+      bridge().handleIntelFromWidget(itemId, action);
+    }
+  };
+
+  window.openPlanningHubFromCoach = function () {
+    trayOpen = false;
+    if (bridge() && bridge().openPlanningHubFromCoach) {
+      bridge().openPlanningHubFromCoach();
+    }
+  };
 
   window.onBack = function () {
     if (bridge() && bridge().goBack) bridge().goBack();

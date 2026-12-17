@@ -15,7 +15,12 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AgentToolType
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorJson
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ApiProviderPresets
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.BreakBankPolicy
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.CoachWidgetCard
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.CoachWidgetEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.CoachWidgetKind
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.CompiledHarvestBundle
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DailyKpiAndVaultEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DailyKpiSnapshot
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayJournalNote
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DeepSeekBudgetGuard
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DeepSeekCounselEngine
@@ -29,6 +34,8 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.OfflineSeedBank
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryNegotiationOutcome
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SpacedRecallQueueEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.VaultInterrogationCard
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.WechatNotifAggregatorEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.WeekPlanRecord
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AdversarialProbe
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.FsrsCognitiveAsset
@@ -157,9 +164,23 @@ object YumaoApiAgent {
 
         val apiKey = YumaoPrefs.apiKey(app)
         if (apiKey.isBlank()) {
-            val msg = "当前未配置模型 API，已将消息记入本地记录；你可以点顶部「⚙️ 配置与测活 API」填入 DeepSeek / 硅基流动 / Gemini Key 后直接在此原生对话调度，也可点底部「进 Gemini」。"
-            db.appendChatMessage(role = "assistant", content = msg, moodTag = "离线模式")
-            onComplete(false, msg)
+            val kpi = collectLiveKpiSnapshot(app)
+            val card = selectCurrentVaultCard(app, kpi)
+            val topIntel = loadTopUnreadHighIntel(app)
+            val topSlice = db.listTodaySlices(YumaoDb.todayKey()).firstOrNull { it.status != "done" }?.title.orEmpty()
+            val calHour = Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai")).get(Calendar.HOUR_OF_DAY)
+            val (smartText, widgets) = CoachWidgetEngine.buildOfflineSmartReply(
+                userText = trimmed,
+                kpi = kpi,
+                vaultCard = card,
+                topIntel = topIntel,
+                topSliceTitle = topSlice,
+                apiErrorHint = "当前未填模型 Key：你仍可直接点上方方框互动；点顶部「模型配置」可接通直连 API 或电脑 :3065",
+                hourOfDay = calHour,
+            )
+            val msgId = db.appendChatMessage(role = "assistant", content = smartText, moodTag = "本地智能方框")
+            YumaoPrefs.saveCoachWidgetsForMessage(app, msgId, widgets)
+            onComplete(true, smartText)
             return
         }
 
@@ -207,18 +228,35 @@ object YumaoApiAgent {
                     }
                 }
                 if (!ok1) {
-                    db.appendChatMessage(
-                        role = "assistant",
-                        content = "API 请求失败：$err1\n（本地统计、催命哨与外接 Gemini 口令导入仍可正常使用）",
-                        moodTag = "连接异常",
+                    val kpi = collectLiveKpiSnapshot(app)
+                    val card = selectCurrentVaultCard(app, kpi)
+                    val topIntel = loadTopUnreadHighIntel(app)
+                    val topSlice = db.listTodaySlices(YumaoDb.todayKey()).firstOrNull { it.status != "done" }?.title.orEmpty()
+                    val calHour = Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai")).get(Calendar.HOUR_OF_DAY)
+                    val (smartText, widgets) = CoachWidgetEngine.buildOfflineSmartReply(
+                        userText = trimmed,
+                        kpi = kpi,
+                        vaultCard = card,
+                        topIntel = topIntel,
+                        topSliceTitle = topSlice,
+                        apiErrorHint = "云端 API 暂不可用：$err1（下方本地交互方框仍可正常点选执行）",
+                        hourOfDay = calHour,
                     )
+                    val msgId = db.appendChatMessage(
+                        role = "assistant",
+                        content = smartText,
+                        moodTag = "离线容灾方框",
+                    )
+                    YumaoPrefs.saveCoachWidgetsForMessage(app, msgId, widgets)
                     onComplete(false, err1)
                     return@runCatching
                 }
 
                 val dec1 = AgentProtocol.parseAgentDecision(raw1)
                 if (dec1 == null) {
-                    db.appendChatMessage(role = "assistant", content = raw1.take(1800), moodTag = "纯文本回复")
+                    val fallbackWidgets = inferFallbackWidgetsForReply(app, raw1, emptyList())
+                    val msgId = db.appendChatMessage(role = "assistant", content = raw1.take(1800), moodTag = "纯文本回复")
+                    YumaoPrefs.saveCoachWidgetsForMessage(app, msgId, fallbackWidgets)
                     onComplete(true, "已收到回复")
                     return@runCatching
                 }
@@ -254,12 +292,18 @@ object YumaoApiAgent {
 
                 val writeBadges = executeWriteTools(app, finalDec.toolCalls)
                 val allBadges = (extraReadBadges + writeBadges).distinct()
-                db.appendChatMessage(
+                val effectiveWidgets = if (finalDec.widgets.isNotEmpty()) {
+                    finalDec.widgets
+                } else {
+                    inferFallbackWidgetsForReply(app, finalDec.reply, finalDec.toolCalls)
+                }
+                val msgId = db.appendChatMessage(
                     role = "assistant",
                     content = finalDec.reply,
                     toolBadges = allBadges,
                     moodTag = finalDec.moodTag,
                 )
+                YumaoPrefs.saveCoachWidgetsForMessage(app, msgId, effectiveWidgets)
                 onComplete(true, finalDec.reply)
             }.onFailure { t ->
                 val err = t.message ?: t.javaClass.simpleName
@@ -301,13 +345,116 @@ object YumaoApiAgent {
             append(memLines)
         }
 
+        val kpi = collectLiveKpiSnapshot(app)
+        val syncedCards = DailyKpiAndVaultEngine.decodeVaultCards(YumaoPrefs.cachedVaultCardsJson(app))
+        val vaultBrief = YumaoPrefs.lastPcVaultBrief(app)
+        val mistakes = runCatching { db.listQuizQuestionsPaged(mistakesOnly = true, limit = 3).first }.getOrDefault(emptyList())
+        val vaultText = buildString {
+            if (vaultBrief.isNotBlank()) append("• Obsidian 同步摘要：").append(vaultBrief).append("\n")
+            val pool = (syncedCards + DailyKpiAndVaultEngine.DEFAULT_VAULT_CARDS).distinctBy { it.title }.take(4)
+            pool.forEach { card ->
+                append("• [").append(card.source.take(28)).append("] ").append(card.title).append("：").append(card.question).append("\n")
+            }
+            if (mistakes.isNotEmpty()) {
+                append("• 近错题库抽查：").append(mistakes.joinToString("；") { "${it.topic}:${it.stem.take(36)}" })
+            }
+        }.trim()
+        val intelList = WechatNotifAggregatorEngine.summarize(
+            WechatNotifAggregatorEngine.decodeList(YumaoPrefs.aggregatedNotifInboxJson(app)),
+        ).highItems.filter { !it.handled }.take(4)
+        val intelText = if (intelList.isEmpty()) {
+            ""
+        } else {
+            intelList.joinToString("\n") { "• [${it.appLabel}/${it.matchReason}] ${it.sender}：${it.body.take(70)}" }
+        }
+
         return AgentProtocol.buildAgentSystemPrompt(
             campaignSummary = campaignSummary,
             energyMode = c.energyMode,
             usageReport = usageReport,
             rulesListText = rulesText,
             recentMemoriesText = memoriesText,
+            kpiBrief = kpi.toAgentBrief(),
+            vaultContext = vaultText,
+            intelSummary = intelText,
         )
+    }
+
+    fun collectLiveKpiSnapshot(app: Context): DailyKpiSnapshot {
+        val db = YumaoDb.get(app)
+        val today = YumaoDb.todayKey()
+        val todaySum = UsageStatsCollector.collectRecentDaysSync(app, daysBack = 0)
+            ?: db.summarizeDays(1).firstOrNull { it.day == today }
+        val autoStudy = todaySum?.studyMin ?: 0
+        val liveMin = YumaoPrefs.todayLiveOnlineSec(app) / 60
+        return YumaoPrefs.buildDailyKpiSnapshot(app, autoStudyMin = autoStudy, liveMin = liveMin, dayKey = today)
+    }
+
+    private fun loadTopUnreadHighIntel(app: Context): io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AggregatedNotifItem? {
+        val list = WechatNotifAggregatorEngine.decodeList(YumaoPrefs.aggregatedNotifInboxJson(app))
+        return WechatNotifAggregatorEngine.summarize(list).highItems.firstOrNull { !it.handled }
+    }
+
+    private fun selectCurrentVaultCard(app: Context, kpi: DailyKpiSnapshot): VaultInterrogationCard {
+        val db = YumaoDb.get(app)
+        val synced = DailyKpiAndVaultEngine.decodeVaultCards(YumaoPrefs.cachedVaultCardsJson(app))
+        val openReal = db.listOpenRealTasks(1).firstOrNull()?.title.orEmpty()
+        val topIntel = loadTopUnreadHighIntel(app)
+        val intelLine = topIntel?.let { "${it.appLabel}(${it.sender})：${it.body.take(40)}" }.orEmpty()
+        val mistakeStem = runCatching { db.listQuizQuestionsPaged(mistakesOnly = true, limit = 1).first.firstOrNull()?.stem }.getOrNull().orEmpty()
+        val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai"))
+        val hour = cal.get(Calendar.HOUR_OF_DAY)
+        val seed = cal.timeInMillis / 60_000L
+        return DailyKpiAndVaultEngine.pickInterrogationCard(
+            syncedCards = synced,
+            kpi = kpi,
+            openRealTaskTitle = openReal,
+            unreadHighIntelSummary = intelLine,
+            recentMistakeStem = mistakeStem,
+            hourOfDay = hour,
+            seed = seed,
+        )
+    }
+
+    private fun inferFallbackWidgetsForReply(
+        app: Context,
+        replyText: String,
+        toolCalls: List<AgentToolCall>,
+    ): List<CoachWidgetCard> {
+        val calHour = Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai")).get(Calendar.HOUR_OF_DAY)
+        val kpi = collectLiveKpiSnapshot(app)
+        val widgets = ArrayList<CoachWidgetCard>()
+        val microCall = toolCalls.firstOrNull { it.tool == AgentToolType.START_MICRO_BLOCK }
+        if (microCall != null) {
+            widgets.add(
+                CoachWidgetCard(
+                    kind = CoachWidgetKind.ACTION_SLICE,
+                    id = "w_slice_${System.currentTimeMillis()}",
+                    title = "已就绪切片",
+                    subtitle = microCall.reason.ifBlank { "10m 物理起手动作" },
+                    badge = "${microCall.minutes.coerceIn(5, 45)}m",
+                    sliceTitle = microCall.reason.ifBlank { "专注推进 10m" },
+                    durationMin = microCall.minutes.coerceIn(5, 45),
+                ),
+            )
+        }
+        val kpiLogged = toolCalls.any { it.tool == AgentToolType.LOG_DAILY_KPI }
+        if (kpiLogged || replyText.contains("投递") || replyText.contains("刷题")) {
+            widgets.add(CoachWidgetEngine.kpiWidget(kpi, calHour))
+        }
+        if (replyText.contains("?") || replyText.contains("？")) {
+            widgets.add(
+                CoachWidgetCard(
+                    kind = CoachWidgetKind.CHOICE_GATE,
+                    id = "w_q_${System.currentTimeMillis()}",
+                    title = "快捷回应 / 下一步",
+                    prompt = "别光想不答，点选或直接输入具体事实：",
+                    badge = "1对1追问",
+                    options = listOf("马上切 10m 开始做", "这是我的具体原因/页码：", "转 Gemini Live 语音聊"),
+                ),
+            )
+        }
+        return widgets.take(CoachWidgetEngine.MAX_WIDGETS_PER_MSG)
     }
 
     private fun executeReadTools(
@@ -508,6 +655,28 @@ object YumaoApiAgent {
                         db.completeRealWorldTask(matched.id, call.reason.ifBlank { "Agent核销" })
                         badges.add("✅ 销账现实事：${matched.title.take(12)}")
                     }
+                }
+                AgentToolType.LOG_DAILY_KPI -> {
+                    val delta = call.kpiDelta.coerceIn(1, 180)
+                    when (call.kpiKind.lowercase()) {
+                        "resumes", "resume", "投递" -> {
+                            val nowCnt = YumaoPrefs.addDailyResumesSent(app, delta)
+                            badges.add("📈 今日投递 +$delta（共 $nowCnt 份）")
+                        }
+                        "questions", "quiz", "刷题" -> {
+                            val nowCnt = YumaoPrefs.addDailyQuestionsSolved(app, delta)
+                            badges.add("📈 今日刷题 +$delta（共 $nowCnt 题）")
+                        }
+                        else -> {
+                            val nowMin = YumaoPrefs.addDailyManualStudyMin(app, delta)
+                            badges.add("📈 今日学习 +${delta}m（手工计 $nowMin m）")
+                        }
+                    }
+                    YumaoPrefs.setLastProductiveProgressWallMs(app, System.currentTimeMillis())
+                    if (call.kpiNote.isNotBlank()) {
+                        db.saveMemory("daily_kpi", "KPI:${call.kpiKind}+${delta}", call.kpiNote.take(160), deltaUnits = delta)
+                    }
+                    LifeLedgerExporter.autoExportTodayAsync(app)
                 }
                 else -> Unit
             }
@@ -1750,6 +1919,152 @@ object YumaoApiAgent {
             db.upsertQuizQuestions(bankName.ifBlank { "拍照秒扫错题本" }, listOf(bundle.seedQuestion))
             db.upsertFsrsAsset(bundle.fsrsAsset)
             onResult(true, "已入库「${bundle.fsrsAsset.topic}」+ 变式追问 + FSRS 2h回马枪", bundle.fsrsAsset)
+        }
+    }
+
+    /**
+     * Proactive 1-on-1 Knowledge-Base Interrogation turn ("主动质询"):
+     * Grounds an opening message + interactive Generative UI widgets in live KPIs, Obsidian Vault cards,
+     * unread HIGH WeChat/BOSS items, or pending 72h deadlines.
+     */
+    fun triggerProactiveInterrogationAsync(
+        context: Context,
+        focusTopic: String = "",
+        onComplete: (ok: Boolean, note: String) -> Unit,
+    ) {
+        val app = context.applicationContext ?: context
+        exec.execute {
+            runCatching {
+                val db = YumaoDb.get(app)
+                val kpi = collectLiveKpiSnapshot(app)
+                val card = selectCurrentVaultCard(app, kpi)
+                val topIntel = loadTopUnreadHighIntel(app)
+                val topSlice = db.listTodaySlices(YumaoDb.todayKey()).firstOrNull { it.status != "done" }?.title.orEmpty()
+                val calHour = Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai")).get(Calendar.HOUR_OF_DAY)
+
+                val apiKey = YumaoPrefs.apiKey(app).trim()
+                if (apiKey.isNotEmpty()) {
+                    val sysPrompt = buildSystemPrompt(app)
+                    val userAsk = buildString {
+                        append("【系统触发主动质询】现在是 ").append(calHour).append(" 点，请不要等用户敷衍。")
+                        if (focusTopic.isNotBlank()) append("用户指定关注：").append(focusTopic).append("。")
+                        append("请基于【今日硬指标仪表】和【知识库/Obsidian 质询素材（重点：").append(card.title).append("）】，")
+                        append("直接发起 1 条尖锐短促的一对一质询追问（120字内），并务必在 `widgets` 中附带 1 张 `vault_interrogation` 和 1 张 `kpi_tracker` 或 `action_slice`。")
+                    }
+                    val (ok, raw, _) = callChatCompletions(
+                        baseUrl = YumaoPrefs.apiBaseUrl(app),
+                        apiKey = apiKey,
+                        model = YumaoPrefs.apiModel(app),
+                        messages = listOf(
+                            mapOf("role" to "system", "content" to sysPrompt),
+                            mapOf("role" to "user", "content" to userAsk),
+                        ),
+                        temperature = YumaoPrefs.apiTemperature(app).toDouble(),
+                    )
+                    if (ok) {
+                        val dec = AgentProtocol.parseAgentDecision(raw)
+                        if (dec != null) {
+                            val widgets = if (dec.widgets.isNotEmpty()) {
+                                dec.widgets
+                            } else {
+                                listOf(
+                                    CoachWidgetEngine.vaultCardToWidget(card),
+                                    CoachWidgetEngine.kpiWidget(kpi, calHour),
+                                )
+                            }
+                            val msgId = db.appendChatMessage(
+                                role = "assistant",
+                                content = dec.reply,
+                                moodTag = "知识库主动质询",
+                            )
+                            YumaoPrefs.saveCoachWidgetsForMessage(app, msgId, widgets)
+                            onComplete(true, dec.reply)
+                            return@runCatching
+                        }
+                    }
+                }
+
+                val (openingText, offlineWidgets) = CoachWidgetEngine.buildProactiveOpeningTurn(
+                    kpi = kpi,
+                    vaultCard = card,
+                    topIntel = topIntel,
+                    topSliceTitle = topSlice,
+                    hourOfDay = calHour,
+                )
+                val msgId = db.appendChatMessage(
+                    role = "assistant",
+                    content = openingText,
+                    moodTag = "知识库主动质询",
+                )
+                YumaoPrefs.saveCoachWidgetsForMessage(app, msgId, offlineWidgets)
+                onComplete(true, openingText)
+            }.onFailure { t ->
+                onComplete(false, t.message ?: "主动质询生成失败")
+            }
+        }
+    }
+
+    /**
+     * AI + Knowledge-Base Top-3 Replanner for PlanningIntelHubActivity.
+     * Falls back cleanly to deterministic rule-based replanning when offline or 401.
+     */
+    fun replanTopSlicesWithAiAsync(
+        context: Context,
+        onComplete: (ok: Boolean, diagnosis: String, slices: List<Pair<String, Int>>) -> Unit,
+    ) {
+        val app = context.applicationContext ?: context
+        fastExec.execute {
+            val db = YumaoDb.get(app)
+            val today = YumaoDb.todayKey()
+            val kpi = collectLiveKpiSnapshot(app)
+            val inbox = WechatNotifAggregatorEngine.summarize(
+                WechatNotifAggregatorEngine.decodeList(YumaoPrefs.aggregatedNotifInboxJson(app)),
+            )
+            val realTasks = db.listOpenRealTasks(4).map { "[${it.dueLabel}] ${it.title}" }
+            val existingOpen = db.listTodaySlices(today).filter { it.status != "done" }.map { it.title }
+            val calHour = Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai")).get(Calendar.HOUR_OF_DAY)
+
+            val apiKey = YumaoPrefs.apiKey(app).trim()
+            if (apiKey.isNotEmpty()) {
+                val prompt = buildString {
+                    append("现在 ").append(calHour).append(":00，KPI：").append(kpi.toAgentBrief()).append("\n")
+                    append("高优未读消息：").append(inbox.highItems.filter { !it.handled }.take(3).joinToString("；") { "${it.appLabel}-${it.sender}:${it.body.take(28)}" }.ifBlank { "无" }).append("\n")
+                    append("72h 现实死线：").append(realTasks.joinToString("；").ifBlank { "无" }).append("\n")
+                    append("Obsidian 同步摘要：").append(YumaoPrefs.lastPcVaultBrief(app).take(140).ifBlank { "本地知识库铁律" }).append("\n")
+                    append("现存队列：").append(existingOpen.take(4).joinToString("；").ifBlank { "空" })
+                }
+                val (ok, raw, _) = callDeepSeekJson(
+                    app = app,
+                    systemStaticPrompt = "你是精简重排参谋（防50%衰减）。根据KPI短板+高优消息+72h死线，只输出严格 JSON：{\"diagnosis\":\"35字内一句话诊断\",\"slices\":[{\"title\":\"18字内可执行切片\",\"minutes\":10}]}（恰好3条，minutes取10或15）。",
+                    userText = prompt,
+                    maxTokens = 360,
+                    readTimeoutMs = 9_000,
+                )
+                if (ok) {
+                    val obj = runCatching { AnchorJson.parse(AgentProtocol.extractJsonObject(raw)) as? Map<*, *> }.getOrNull()
+                    val diag = (obj?.get("diagnosis") as? String)?.trim().orEmpty()
+                    val parsedSlices = (obj?.get("slices") as? List<*>)?.mapNotNull { row ->
+                        val rm = row as? Map<*, *> ?: return@mapNotNull null
+                        val t = (rm["title"] as? String)?.trim().orEmpty()
+                        val m = ((rm["minutes"] as? Number)?.toInt() ?: 10).coerceIn(10, 20)
+                        if (t.isNotBlank()) t to m else null
+                    }.orEmpty().take(3)
+                    if (parsedSlices.isNotEmpty()) {
+                        onComplete(true, diag.ifBlank { "已按当前 KPI 短板重排前 3 槽" }, parsedSlices)
+                        return@execute
+                    }
+                }
+            }
+
+            val detSlices = CoachWidgetEngine.buildDeterministicSmartSlices(
+                kpi = kpi,
+                highIntel = inbox.highItems,
+                openRealTasks = realTasks,
+                existingOpenTitles = existingOpen,
+                hourOfDay = calHour,
+            )
+            val fallbackDiag = "按指标短板「${kpi.weakestGapLabel(calHour)}」生成前 3 槽（本地排班）"
+            onComplete(true, fallbackDiag, detSlices)
         }
     }
 }

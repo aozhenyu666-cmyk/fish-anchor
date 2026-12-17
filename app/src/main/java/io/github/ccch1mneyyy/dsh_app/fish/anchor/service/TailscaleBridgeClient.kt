@@ -321,6 +321,9 @@ object TailscaleBridgeClient {
                     if (inbound.vaultBriefLine.isNotBlank()) {
                         YumaoPrefs.setLastPcVaultBrief(app, inbound.vaultBriefLine)
                     }
+                    if (inbound.vaultInterrogationCardsJson.isNotBlank()) {
+                        YumaoPrefs.setCachedVaultCardsJson(app, inbound.vaultInterrogationCardsJson)
+                    }
 
                     var sliceAdded = 0
                     if (inbound.planSlices.isNotEmpty()) {

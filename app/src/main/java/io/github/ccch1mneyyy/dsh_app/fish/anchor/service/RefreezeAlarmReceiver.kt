@@ -58,6 +58,8 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                 Handler(Looper.getMainLooper()).postDelayed({ finishOnce() }, 8_000L)
                 val audit = UsageStatsCollector.auditActiveBreakHoppingSync(app)
                 val breakLabel = YumaoPrefs.activeBreakLabel(app).ifBlank { "放风黑名单" }
+                val prevPassType = YumaoPrefs.activePassType(app)
+                val prevScoutingKeyword = YumaoPrefs.activeScoutingKeyword(app)
                 var penaltyNote = ""
                 if (audit != null && audit.violated && !YumaoPrefs.activeBreakPenaltyApplied(app)) {
                     YumaoPrefs.markActiveBreakPenaltyApplied(app)
@@ -89,6 +91,13 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                 val pendingReceipt = YumaoPrefs.emergencyPendingReceiptLabel(app)
                 if (pendingReceipt.isNotBlank()) {
                     WindowOverlayGuard.showEmergencyReceiptOverlay(app, pendingReceipt)
+                } else if (prevPassType == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ScoutingPulseEngine.PASS_TYPE_SCOUTING) {
+                    EntertainmentFreezeController.handleScoutingPulseExpiry(
+                        app,
+                        breakLabel,
+                        prevScoutingKeyword,
+                        System.currentTimeMillis(),
+                    )
                 } else if (YumaoPrefs.sanctuaryMode(app) != io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryEnforcementMode.OFF) {
                     io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.launchWithCard(
                         context = app,
@@ -316,7 +325,16 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                     }
                 }
                 if (phase == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayPhase.BEDTIME_SHIELD) {
-                    EntertainmentFreezeController.freezeBlacklist(app, "bedtime_shield_23h")
+                    val calPhase = Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai")).apply { timeInMillis = now }
+                    val exemptWeekend = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewAndBudgetEngine.isWeekendNightExempt(
+                        dayOfWeek = calPhase.get(Calendar.DAY_OF_WEEK),
+                        hourOfDay = calPhase.get(Calendar.HOUR_OF_DAY),
+                        minuteOfHour = calPhase.get(Calendar.MINUTE),
+                        policy = YumaoPrefs.nightCurfewPolicy(app),
+                    )
+                    if (!exemptWeekend) {
+                        EntertainmentFreezeController.freezeBlacklist(app, "bedtime_shield_23h")
+                    }
                 }
                 scheduleNextDayPhaseAlarm(app, now)
             }
@@ -339,6 +357,7 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                         )
                     }
                 }
+                evaluateAndRemindAntiBypassIfNeeded(app, now)
                 TailscaleBridgeClient.ensureSseStreamRunning(app)
                 scheduleNextDayWatchdogTick(app, now)
             }
@@ -417,35 +436,145 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
             }
             ACTION_NIGHT_CURFEW_WARN -> {
                 val now = System.currentTimeMillis()
-                EntertainmentFreezeController.freezeBlacklist(app, "night_curfew_warn")
-                val pm = app.getSystemService(Context.POWER_SERVICE) as? PowerManager
-                val interactive = pm?.isInteractive ?: true
-                if (interactive && !AnchorA11yService.ownUiResumed && !io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.isShowing) {
-                    io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.launchWithCard(
-                        context = app,
-                        cardCode = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryCardKind.DAY_JOURNAL_RESULT.code,
-                        reason = "晚间收敛期已开启：已关闭刷题续命通道，请做完收尾并定好明早第 1 步",
-                    )
+                val calWarn = Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai")).apply { timeInMillis = now }
+                val exemptWarn = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewAndBudgetEngine.isWeekendNightExempt(
+                    dayOfWeek = calWarn.get(Calendar.DAY_OF_WEEK),
+                    hourOfDay = calWarn.get(Calendar.HOUR_OF_DAY),
+                    minuteOfHour = calWarn.get(Calendar.MINUTE),
+                    policy = YumaoPrefs.nightCurfewPolicy(app),
+                )
+                if (!exemptWarn) {
+                    EntertainmentFreezeController.freezeBlacklist(app, "night_curfew_warn")
+                    val pm = app.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                    val interactive = pm?.isInteractive ?: true
+                    if (interactive && !AnchorA11yService.ownUiResumed && !io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.isShowing) {
+                        io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.launchWithCard(
+                            context = app,
+                            cardCode = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryCardKind.DAY_JOURNAL_RESULT.code,
+                            reason = "晚间收敛期已开启：已关闭刷题续命通道，请做完收尾并定好明早第 1 步",
+                        )
+                    }
                 }
                 scheduleNightCurfewAlarms(app, now)
             }
             ACTION_NIGHT_CURFEW_LOCK -> {
                 val now = System.currentTimeMillis()
-                YumaoPrefs.setTempUnfreezeUntilWallMs(app, 0L)
-                YumaoPrefs.clearActiveBreakDeclaration(app)
-                cancelRefreezeAlarm(app)
-                EntertainmentFreezeController.freezeBlacklist(app, "night_hard_curfew")
-                triggerGentleChimeAndVibrate(app)
-                val pm = app.getSystemService(Context.POWER_SERVICE) as? PowerManager
-                if (pm?.isInteractive != false && !AnchorA11yService.ownUiResumed) {
-                    io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.launchWithCard(
-                        context = app,
-                        cardCode = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryCardKind.BEDTIME_CURFEW.code,
-                        reason = "深夜护眠铁律已激活：切断浏览器与临时放行，锁定明日第 1 步后休息",
-                    )
+                val calLock = Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai")).apply { timeInMillis = now }
+                val exemptLock = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewAndBudgetEngine.isWeekendNightExempt(
+                    dayOfWeek = calLock.get(Calendar.DAY_OF_WEEK),
+                    hourOfDay = calLock.get(Calendar.HOUR_OF_DAY),
+                    minuteOfHour = calLock.get(Calendar.MINUTE),
+                    policy = YumaoPrefs.nightCurfewPolicy(app),
+                )
+                if (!exemptLock) {
+                    YumaoPrefs.setTempUnfreezeUntilWallMs(app, 0L)
+                    YumaoPrefs.clearActiveBreakDeclaration(app)
+                    cancelRefreezeAlarm(app)
+                    EntertainmentFreezeController.freezeBlacklist(app, "night_hard_curfew")
+                    triggerGentleChimeAndVibrate(app)
+                    val pm = app.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                    if (pm?.isInteractive != false && !AnchorA11yService.ownUiResumed) {
+                        io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.launchWithCard(
+                            context = app,
+                            cardCode = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryCardKind.BEDTIME_CURFEW.code,
+                            reason = "深夜护眠铁律已激活：切断浏览器与临时放行，锁定明日第 1 步后休息",
+                        )
+                    }
+                    postNotification(app, 7211, "🌙 语锚 · 深夜护眠铁律已锁定", "已自动收敛浏览器与非生存应用，明早 06:30 解锁。")
                 }
-                postNotification(app, 7211, "🌙 语锚 · 深夜护眠铁律已锁定", "已自动收敛浏览器与非生存应用，明早 06:30 解锁。")
                 scheduleNightCurfewAlarms(app, now)
+            }
+            ACTION_MORNING_RITUAL_ALARM -> {
+                val now = System.currentTimeMillis()
+                val cfg = YumaoPrefs.morningRitualConfig(app).normalized()
+                val logicalDay = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayLifecycleEngine.logicalDayKey(now)
+                val doneToday = YumaoPrefs.morningRitualDoneLogicalDay(app) == logicalDay
+                val calM = Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai")).apply { timeInMillis = now }
+                val dec = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MorningMetacognitionEngine.evaluateDue(
+                    hourOfDay = calM.get(Calendar.HOUR_OF_DAY),
+                    minuteOfHour = calM.get(Calendar.MINUTE),
+                    doneToday = doneToday,
+                    lastPromptWallMs = 0L,
+                    nowWallMs = now,
+                    config = cfg,
+                )
+                if (dec.dueNow && !AnchorA11yService.verificationOrQuizShowing && YumaoPrefs.microBlockEndWallMs(app) <= now) {
+                    YumaoPrefs.setLastMorningRitualPromptWallMs(app, now)
+                    val ritualIntent = Intent(app, io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.MorningRitualActivity::class.java).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    }
+                    postPopupNotification(app, dec.headline, dec.subtitle, ritualIntent)
+                    val pm = app.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                    if ((pm?.isInteractive != false) && !AnchorA11yService.ownUiResumed) {
+                        runCatching { app.startActivity(ritualIntent) }
+                    }
+                }
+                scheduleMorningRitualAlarms(app, now)
+            }
+            ACTION_DAILY_AUTOSTART_REFRESH -> {
+                val pending = goAsync()
+                val finished = AtomicBoolean(false)
+                fun finishOnce() {
+                    if (finished.compareAndSet(false, true)) {
+                        runCatching { pending.finish() }
+                    }
+                }
+                Handler(Looper.getMainLooper()).postDelayed({ finishOnce() }, 8_000L)
+                Thread({
+                    try {
+                        val now = System.currentTimeMillis()
+                        performDailyAutostartRefresh(app, "daily_alarm_0640", force = true)
+                        evaluateAndRemindAntiBypassIfNeeded(app, now)
+                    } finally {
+                        finishOnce()
+                    }
+                }, "YumaoDailyAutostart").start()
+            }
+            ACTION_MICRO_PING_10M -> {
+                val now = System.currentTimeMillis()
+                val pm = app.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                val interactive = pm?.isInteractive ?: true
+                val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai")).apply { timeInMillis = now }
+                val curfewStage = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewAndBudgetEngine.resolveStage(
+                    hourOfDay = cal.get(Calendar.HOUR_OF_DAY),
+                    minuteOfHour = cal.get(Calendar.MINUTE),
+                    policy = YumaoPrefs.nightCurfewPolicy(app),
+                    dayOfWeek = cal.get(Calendar.DAY_OF_WEEK),
+                )
+                val dec = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MicroPingCheckinEngine.evaluateSchedule(
+                    io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MicroPingScheduleInput(
+                        enabled = YumaoPrefs.microPing10mEnabled(app),
+                        curfewStage = curfewStage,
+                        activeFocusRunning = YumaoPrefs.microBlockEndWallMs(app) > now,
+                        geminiLiveOnline = AnchorA11yService.latestLiveOnline,
+                        activeBreakRunning = YumaoPrefs.tempUnfreezeUntilWallMs(app) > now,
+                        ownUiActive = AnchorA11yService.ownUiResumed ||
+                            AnchorA11yService.verificationOrQuizShowing ||
+                            io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.isShowing,
+                        screenInteractive = interactive,
+                    ),
+                )
+                if (dec.shouldTriggerNow) {
+                    val inbox = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.WechatNotifAggregatorEngine.decodeList(
+                        YumaoPrefs.aggregatedNotifInboxJson(app),
+                    )
+                    val summary = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.WechatNotifAggregatorEngine.summarize(inbox)
+                    val bucket = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MicroPingCheckinEngine.hourBucketKey(now)
+                    val hourCnt = YumaoPrefs.microPingHourlyEarnedCount(app, bucket)
+                    val highTag = if (summary.unreadHighCount > 0) " · ${summary.unreadHighCount} 条高优消息待处理" else ""
+                    val title = "💬 10m 微步呼叫 (+1m)$highTag"
+                    val sub = "回 1 句真实进展秒攒 +1m 娱乐时长（本小时 $hourCnt/${io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MicroPingCheckinEngine.MAX_EARNED_MIN_PER_HOUR}m）。"
+                    val hubIntent = Intent(app, io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.PlanningIntelHubActivity::class.java).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                        putExtra(io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.PlanningIntelHubActivity.EXTRA_FROM_PING_ALARM, true)
+                    }
+                    postNotificationWithIntent(app, NOTIF_MICRO_PING_ID, title, sub, hubIntent)
+                    TelemetryBlackbox.recordEvent(app, "micro_ping_10m_fired")
+                    runCatching { app.startActivity(hubIntent) }
+                } else {
+                    TelemetryBlackbox.recordEvent(app, "micro_ping_10m_skip_${dec.reasonCode}")
+                }
+                scheduleNextMicroPing10m(app, now)
             }
             ACTION_GUARDIAN_REVIVE -> {
                 val now = System.currentTimeMillis()
@@ -476,6 +605,9 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                 A11ySelfHealer.attemptAutoHealIfCooledDown(app, now)
                 YumaoKeepAliveJobService.schedulePersistedWatchdog(app)
                 scheduleNightCurfewAlarms(app, now)
+                scheduleMorningRitualAlarms(app, now)
+                scheduleDailyAutostartRefreshAlarm(app, now)
+                scheduleNextMicroPing10m(app, now)
                 TailscaleBridgeClient.ensureSseStreamRunning(app)
                 TailscaleBridgeClient.autoSyncIfEnabled(app)
             }
@@ -495,6 +627,9 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
         const val ACTION_GUARDIAN_REVIVE = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_GUARDIAN_REVIVE"
         const val ACTION_NIGHT_CURFEW_WARN = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_NIGHT_CURFEW_WARN"
         const val ACTION_NIGHT_CURFEW_LOCK = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_NIGHT_CURFEW_LOCK"
+        const val ACTION_MORNING_RITUAL_ALARM = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_MORNING_RITUAL_ALARM"
+        const val ACTION_DAILY_AUTOSTART_REFRESH = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_DAILY_AUTOSTART_REFRESH"
+        const val ACTION_MICRO_PING_10M = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_MICRO_PING_10M"
         const val ACTION_QUICKBOOT_POWERON = "android.intent.action.QUICKBOOT_POWERON"
 
         private const val CHANNEL_ID = "yumao_v7_alerts"
@@ -510,6 +645,9 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
         private const val REQ_GUARDIAN_REVIVE = 7110
         private const val REQ_NIGHT_CURFEW_WARN = 7111
         private const val REQ_NIGHT_CURFEW_LOCK = 7112
+        private const val REQ_MORNING_RITUAL = 7113
+        private const val REQ_DAILY_AUTOSTART = 7114
+        private const val REQ_MICRO_PING_10M = 7115
 
         fun isDeviceUserUnlocked(context: Context): Boolean {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return true
@@ -520,6 +658,9 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
         private const val NOTIF_NIGHT_ID = 7202
         private const val NOTIF_MICRO_DONE_ID = 7203
         private const val NOTIF_PROACTIVE_ID = 7204
+        private const val NOTIF_ANTI_BYPASS_ID = 7214
+        private const val NOTIF_DAILY_AUTOSTART_ID = 7215
+        private const val NOTIF_MICRO_PING_ID = 7216
 
         fun performLogicalRolloverIfNeeded(context: Context, nowMs: Long = System.currentTimeMillis()) {
             val app = context.applicationContext ?: context
@@ -547,6 +688,8 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                 YumaoPrefs.setPendingDelayedUnlockWallMs(app, 0L)
                 YumaoPrefs.setMaintenanceWindowUntilWallMs(app, nowMs + 10 * 60_000L)
             }
+            scheduleMorningRitualAlarms(app, nowMs)
+            scheduleDailyAutostartRefreshAlarm(app, nowMs)
         }
 
         fun scheduleNextDayPhaseAlarm(context: Context, nowMs: Long = System.currentTimeMillis()) {
@@ -904,6 +1047,270 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
             }
         }
 
+        fun scheduleMorningRitualAlarms(context: Context, nowMs: Long = System.currentTimeMillis()) {
+            val app = context.applicationContext ?: context
+            val cfg = YumaoPrefs.morningRitualConfig(app).normalized()
+            val am = app.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+            val pi = pendingIntentFor(app, ACTION_MORNING_RITUAL_ALARM, REQ_MORNING_RITUAL)
+            if (!cfg.enabled) {
+                runCatching { am.cancel(pi) }
+                return
+            }
+            val tz = TimeZone.getTimeZone("Asia/Shanghai")
+            val slots = listOf(7 * 60 + 45, cfg.deadlineMinuteOfDay).distinct().sorted()
+            var nextWall = Long.MAX_VALUE
+            for (dayOffset in 0..1) {
+                for (minOfDay in slots) {
+                    val c = Calendar.getInstance(tz).apply {
+                        timeInMillis = nowMs
+                        add(Calendar.DAY_OF_MONTH, dayOffset)
+                        set(Calendar.HOUR_OF_DAY, minOfDay / 60)
+                        set(Calendar.MINUTE, minOfDay % 60)
+                        set(Calendar.SECOND, 0)
+                        set(Calendar.MILLISECOND, 0)
+                    }
+                    if (c.timeInMillis > nowMs + 10_000L && c.timeInMillis < nextWall) {
+                        nextWall = c.timeInMillis
+                    }
+                }
+            }
+            if (nextWall == Long.MAX_VALUE) return
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && canScheduleExactAlarms(app)) {
+                    am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, nextWall, pi)
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, nextWall, pi)
+                } else {
+                    am.set(AlarmManager.RTC_WAKEUP, nextWall, pi)
+                }
+            }
+        }
+
+        fun scheduleDailyAutostartRefreshAlarm(context: Context, nowMs: Long = System.currentTimeMillis()) {
+            val app = context.applicationContext ?: context
+            val am = app.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+            val pi = pendingIntentFor(app, ACTION_DAILY_AUTOSTART_REFRESH, REQ_DAILY_AUTOSTART)
+            val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai")).apply {
+                timeInMillis = nowMs
+                set(Calendar.HOUR_OF_DAY, 6)
+                set(Calendar.MINUTE, 40)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+                if (timeInMillis <= nowMs + 10_000L) add(Calendar.DAY_OF_MONTH, 1)
+            }
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && canScheduleExactAlarms(app)) {
+                    am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, cal.timeInMillis, pi)
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, cal.timeInMillis, pi)
+                } else {
+                    am.set(AlarmManager.RTC_WAKEUP, cal.timeInMillis, pi)
+                }
+            }
+        }
+
+        fun scheduleNextMicroPing10m(context: Context, nowMs: Long = System.currentTimeMillis()) {
+            val app = context.applicationContext ?: context
+            val am = app.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+            val pi = pendingIntentFor(app, ACTION_MICRO_PING_10M, REQ_MICRO_PING_10M)
+            if (!YumaoPrefs.microPing10mEnabled(app)) {
+                runCatching { am.cancel(pi) }
+                return
+            }
+            val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai")).apply { timeInMillis = nowMs }
+            val stage = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewAndBudgetEngine.resolveStage(
+                hourOfDay = cal.get(Calendar.HOUR_OF_DAY),
+                minuteOfHour = cal.get(Calendar.MINUTE),
+                policy = YumaoPrefs.nightCurfewPolicy(app),
+                dayOfWeek = cal.get(Calendar.DAY_OF_WEEK),
+            )
+            val triggerWall = if (stage == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewStage.NIGHT_HARD_CURFEW) {
+                Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai")).apply {
+                    timeInMillis = nowMs
+                    set(Calendar.HOUR_OF_DAY, 7)
+                    set(Calendar.MINUTE, 30)
+                    set(Calendar.SECOND, 0)
+                    set(Calendar.MILLISECOND, 0)
+                    if (timeInMillis <= nowMs + 10_000L) add(Calendar.DAY_OF_MONTH, 1)
+                }.timeInMillis
+            } else {
+                nowMs + io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MicroPingCheckinEngine.PING_INTERVAL_MIN * 60_000L
+            }
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && canScheduleExactAlarms(app)) {
+                    am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerWall, pi)
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerWall, pi)
+                } else {
+                    am.set(AlarmManager.RTC_WAKEUP, triggerWall, pi)
+                }
+            }
+        }
+
+        fun performDailyAutostartRefresh(
+            context: Context,
+            sourceTag: String,
+            force: Boolean = false,
+        ): String {
+            val app = context.applicationContext ?: context
+            val now = System.currentTimeMillis()
+            val logicalDay = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayLifecycleEngine.logicalDayKey(now)
+            if (!force && YumaoPrefs.lastDailyAutostartRefreshDay(app) == logicalDay) {
+                return YumaoPrefs.lastDailyAutostartRefreshSummary(app).ifBlank { "今日自启动与守护已刷新" }
+            }
+            val items = ArrayList<String>()
+            runCatching {
+                val pm = app.packageManager
+                pm.setComponentEnabledSetting(
+                    android.content.ComponentName(app, RefreezeAlarmReceiver::class.java),
+                    android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                    android.content.pm.PackageManager.DONT_KILL_APP,
+                )
+                items.add("广播接收器")
+            }
+            runCatching {
+                YumaoKeepAliveJobService.reschedulePersistedWatchdog(app, forceRefresh = true)
+                items.add("保活Job")
+            }
+            runCatching {
+                AnchorGuardianService.startIfEnabled(app)
+                items.add("守护服务")
+            }
+            runCatching {
+                scheduleNextProactivePopup(app)
+                scheduleNextDayPhaseAlarm(app, now)
+                scheduleNextDayWatchdogTick(app, now)
+                scheduleNightCurfewAlarms(app, now)
+                scheduleMorningRitualAlarms(app, now)
+                scheduleNextNightReminder(app)
+                scheduleDailyAutostartRefreshAlarm(app, now)
+                scheduleNextMicroPing10m(app, now)
+                items.add("昼夜+晨间闹钟")
+            }
+            runCatching {
+                A11ySelfHealer.attemptAutoHealIfCooledDown(app, now)
+                ShizukuProbeClient.applyLiveKeepalivePolicyIfStale(app, minIntervalMs = 20 * 3_600_000L)
+                items.add("无障碍与Shizuku保活")
+            }
+            val summary = "每日自启动刷新(${items.size}/5 · $sourceTag)：${items.joinToString("/")}"
+            YumaoPrefs.recordDailyAutostartRefresh(app, logicalDay, now, summary)
+            TelemetryBlackbox.recordEvent(app, "daily_autostart_refresh")
+
+            val pmSys = app.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            val batteryOk = Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
+                (pmSys?.isIgnoringBatteryOptimizations(app.packageName) ?: true)
+            val alarmOk = canScheduleExactAlarms(app)
+            val a11yOk = AnchorA11yService.instance != null
+            if (!batteryOk || !alarmOk || !a11yOk) {
+                val gaps = mutableListOf<String>()
+                if (!batteryOk) gaps.add("电池白名单")
+                if (!alarmOk) gaps.add("精确闹钟")
+                if (!a11yOk) gaps.add("无障碍内核")
+                postNotification(
+                    app,
+                    NOTIF_DAILY_AUTOSTART_ID,
+                    "⚠️ 语锚自启动体检发现缺项（${gaps.joinToString("/")}）",
+                    "点此打开语锚主台或系统自启动管理补齐，以免被 OriginOS 夜间杀后台。",
+                )
+            }
+            postShizukuOfflineBootAlertIfNeeded(app, now)
+            return summary
+        }
+
+        fun postShizukuOfflineBootAlertIfNeeded(
+            context: Context,
+            nowWall: Long = System.currentTimeMillis(),
+        ) {
+            val app = context.applicationContext ?: context
+            if (!YumaoPrefs.shizukuFreezeEnabled(app)) return
+            if (ShizukuProbeClient.checkStatus().first) return
+            val lastAlert = YumaoPrefs.lastShizukuOfflineBootAlertWallMs(app)
+            if (lastAlert > 0L && (nowWall - lastAlert) < 90 * 60_000L) return
+            YumaoPrefs.setLastShizukuOfflineBootAlertWallMs(app, nowWall)
+            TelemetryBlackbox.recordEvent(app, "shizuku_half_armed_offline_alert")
+            val targetIntent = runCatching {
+                app.packageManager.getLaunchIntentForPackage(
+                    io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy.SHIZUKU_PACKAGE,
+                )
+            }.getOrNull() ?: Intent(app, io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity::class.java)
+            targetIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            postNotificationWithIntent(
+                app,
+                NOTIF_ANTI_BYPASS_ID,
+                "⚡ Shizuku 已掉线 · 娱乐冻结处于半武装态",
+                "重启或后台回收后 Shizuku 服务未运行，点此直接打开 Shizuku 激活一次即可恢复硬冻结。",
+                targetIntent,
+            )
+        }
+
+        fun evaluateAndRemindAntiBypassIfNeeded(
+            context: Context,
+            nowWall: Long = System.currentTimeMillis(),
+        ) {
+            val app = context.applicationContext ?: context
+            val antiUninstallOn = YumaoPrefs.antiUninstallEnabled(app)
+            val freezeOn = YumaoPrefs.shizukuFreezeEnabled(app)
+            val shizukuOnline = ShizukuProbeClient.checkStatus().first
+            val a11yAlive = AnchorA11yService.instance != null
+            val sanctuaryOff = YumaoPrefs.sanctuaryMode(app) == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryEnforcementMode.OFF
+            val allBasicArmed = antiUninstallOn && freezeOn && shizukuOnline && a11yAlive && !sanctuaryOff
+            if (allBasicArmed) {
+                if (YumaoPrefs.antiBypassDisabledSinceWallMs(app) > 0L) {
+                    YumaoPrefs.setAntiBypassDisabledSinceWallMs(app, 0L)
+                }
+                return
+            }
+            var sinceMs = YumaoPrefs.antiBypassDisabledSinceWallMs(app)
+            if (sinceMs <= 0L) {
+                sinceMs = nowWall
+                YumaoPrefs.setAntiBypassDisabledSinceWallMs(app, sinceMs)
+                return
+            }
+            val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai")).apply { timeInMillis = nowWall }
+            val stage = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewAndBudgetEngine.resolveStage(
+                hourOfDay = cal.get(Calendar.HOUR_OF_DAY),
+                minuteOfHour = cal.get(Calendar.MINUTE),
+                policy = YumaoPrefs.nightCurfewPolicy(app),
+                dayOfWeek = cal.get(Calendar.DAY_OF_WEEK),
+            )
+            val verdict = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AntiBypassHealthEngine.evaluate(
+                io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AntiBypassCheckInput(
+                    antiUninstallEnabled = antiUninstallOn,
+                    shizukuFreezeEnabled = freezeOn,
+                    shizukuOnline = shizukuOnline,
+                    a11yAlive = a11yAlive,
+                    sanctuaryOff = sanctuaryOff,
+                    disabledSinceWallMs = sinceMs,
+                    lastReminderWallMs = YumaoPrefs.lastAntiBypassReminderWallMs(app),
+                    nowWallMs = nowWall,
+                    curfewStage = stage,
+                    activeFocusRunning = YumaoPrefs.microBlockEndWallMs(app) > nowWall,
+                    activeBreakRunning = YumaoPrefs.tempUnfreezeUntilWallMs(app) > nowWall,
+                ),
+            )
+            if (!verdict.shouldRemind) return
+            YumaoPrefs.setLastAntiBypassReminderWallMs(app, nowWall)
+            TelemetryBlackbox.recordEvent(app, "anti_bypass_stale_off_remind")
+            val tapIntent = if (verdict.halfArmedShizukuOffline && verdict.missingLabels.size == 1) {
+                runCatching {
+                    app.packageManager.getLaunchIntentForPackage(
+                        io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy.SHIZUKU_PACKAGE,
+                    )
+                }.getOrNull() ?: Intent(app, io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity::class.java)
+            } else {
+                Intent(app, io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity::class.java)
+            }.apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            }
+            postNotificationWithIntent(app, NOTIF_ANTI_BYPASS_ID, verdict.headline, verdict.detail, tapIntent)
+            val pm = app.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            if ((pm?.isInteractive != false) && !AnchorA11yService.ownUiResumed) {
+                Handler(Looper.getMainLooper()).post {
+                    android.widget.Toast.makeText(app, verdict.headline, android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+
         private fun scheduleAlarmClockInternal(context: Context, triggerAtWallMs: Long, pi: PendingIntent) {
             val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
             val showPi = PendingIntent.getActivity(
@@ -971,14 +1378,26 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
 
         @Suppress("DEPRECATION")
         fun postNotification(context: Context, id: Int, title: String, text: String) {
+            postNotificationWithIntent(context, id, title, text, null)
+        }
+
+        @Suppress("DEPRECATION")
+        fun postNotificationWithIntent(
+            context: Context,
+            id: Int,
+            title: String,
+            text: String,
+            targetIntent: Intent?,
+        ) {
             ensureChannel(context)
             val nm = context.getSystemService(NotificationManager::class.java) ?: return
+            val resolved = (targetIntent ?: Intent(context, MainActivity::class.java)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            }
             val openPi = PendingIntent.getActivity(
                 context,
                 id,
-                Intent(context, MainActivity::class.java).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                },
+                resolved,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
             val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

@@ -350,7 +350,12 @@ class VerificationSubmitActivity : Activity() {
         val time = Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai")).apply { timeInMillis = now }
         val hour = time.get(Calendar.HOUR_OF_DAY)
         val minute = time.get(Calendar.MINUTE)
-        val stage = NightCurfewAndBudgetEngine.resolveStage(hour, minute, YumaoPrefs.nightCurfewPolicy(this))
+        val stage = NightCurfewAndBudgetEngine.resolveStage(
+            hour,
+            minute,
+            YumaoPrefs.nightCurfewPolicy(this),
+            dayOfWeek = time.get(Calendar.DAY_OF_WEEK),
+        )
         return DualJudgeRouletteEngine.recommend(
             DualJudgeRouletteEngine.Context(
                 completedToday = totals,
@@ -1145,6 +1150,7 @@ class VerificationSubmitActivity : Activity() {
                         calDone.get(Calendar.HOUR_OF_DAY),
                         calDone.get(Calendar.MINUTE),
                         YumaoPrefs.nightCurfewPolicy(this@VerificationSubmitActivity),
+                        dayOfWeek = calDone.get(Calendar.DAY_OF_WEEK),
                     )
                     val bonusMin = if (curfewStage == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewStage.DAYTIME) 2 else 0
                     commitVerifiedUnit(

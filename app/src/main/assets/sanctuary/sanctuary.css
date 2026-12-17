@@ -1209,12 +1209,21 @@ body.curfew-dark {
 .sheet-card {
   width: 100%;
   max-width: 520px;
-  max-height: 78vh;
+  max-height: 82vh;
   overflow-y: auto;
-  background: var(--card);
-  border-radius: 20px 20px 0 0;
-  padding: 16px 16px calc(env(safe-area-inset-bottom, 12px) + 18px);
+  background: var(--bg);
+  border-radius: 24px 24px 0 0;
+  padding: 10px 16px calc(env(safe-area-inset-bottom, 12px) + 22px);
   border-top: 1px solid var(--line);
+  box-shadow: 0 -10px 30px rgba(28, 25, 23, 0.14);
+}
+
+.sheet-grabber {
+  width: 38px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--line-deep);
+  margin: 0 auto 10px;
 }
 
 .sheet-head {
@@ -1222,24 +1231,85 @@ body.curfew-dark {
   align-items: center;
   justify-content: space-between;
   margin-bottom: 12px;
+  padding: 0 2px;
 }
 
 .sheet-actions-col {
   display: flex;
   flex-direction: column;
+  gap: 12px;
+}
+
+.sheet-group {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
   gap: 8px;
+}
+
+.sheet-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sheet-group-title {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+
+.sheet-status-pill {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(31, 94, 75, 0.10);
+  color: #1F5E4B;
+  border: 1px solid rgba(31, 94, 75, 0.22);
+}
+
+.sheet-status-pill.warn {
+  background: rgba(180, 83, 9, 0.10);
+  color: var(--amber);
+  border-color: rgba(180, 83, 9, 0.25);
+}
+
+.sheet-status-pill.danger {
+  background: rgba(185, 28, 28, 0.10);
+  color: var(--vermilion);
+  border-color: rgba(185, 28, 28, 0.25);
 }
 
 .sheet-row-btn {
   width: 100%;
+  min-height: 44px;
   text-align: left;
   border: 1px solid var(--line);
+  border-bottom: 2px solid var(--line-deep);
   background: var(--card-soft);
   color: var(--ink);
   border-radius: 12px;
-  padding: 12px 14px;
+  padding: 11px 13px;
   font-size: 13px;
   font-weight: 700;
+  line-height: 1.4;
+  transition: transform 90ms ease, background 120ms ease;
+}
+
+.sheet-row-btn:active {
+  transform: translateY(1px);
+}
+
+.sheet-row-btn.primary-tint {
+  background: #FBF1EC;
+  border-color: rgba(201, 100, 66, 0.38);
+  color: #A94F31;
 }
 
 .sheet-row-btn.warn {
@@ -1250,29 +1320,43 @@ body.curfew-dark {
   border: 1px solid var(--line);
   background: var(--card-soft);
   border-radius: 12px;
-  padding: 10px 12px;
+  padding: 10px 11px;
 }
 
 .sheet-tunnel-row {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 6px;
+}
+
+.sheet-tunnel-row.cols-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.sheet-tunnel-row.cols-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .sheet-tunnel-pill {
   min-height: 44px;
   border: 1px solid var(--line);
+  border-bottom: 2px solid var(--line-deep);
   background: var(--card);
   color: var(--ink);
   border-radius: 10px;
   font-size: 12px;
   font-weight: 700;
-  padding: 6px 4px;
+  padding: 6px 6px;
+  transition: transform 90ms ease, background 120ms ease;
+}
+
+.sheet-tunnel-pill:active {
+  transform: translateY(1px);
 }
 
 .sheet-tunnel-pill.active {
   background: #C96442;
-  border-color: #C96442;
+  border-color: #A94F31;
   color: #FFFFFF;
 }
 
@@ -1546,4 +1630,211 @@ body.curfew-dark {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+/* ==================== V26.10.10 V5 Coss KPI Bento + Command Orb ==================== */
+.sanctuary-shell {
+  padding-bottom: calc(env(safe-area-inset-bottom, 16px) + 90px);
+}
+
+.coss-kpi-shell {
+  padding: 4px;
+  border-radius: 24px;
+  background: #E7E2D6;
+  border: 1px solid rgba(28, 25, 23, 0.08);
+  box-shadow: inset 0 1px 2px rgba(28, 25, 23, 0.05);
+}
+
+.coss-kpi-inner {
+  border-radius: 20px;
+}
+
+.kpi-bento-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.kpi-bento-tile {
+  background: #F4F1EA;
+  border: 1px solid rgba(28, 25, 23, 0.09);
+  border-radius: 14px;
+  padding: 10px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.kpi-bento-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.kpi-bento-name {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.kpi-plus-btn {
+  min-height: 26px;
+  border: 1px solid rgba(28, 25, 23, 0.14);
+  background: #FFFFFF;
+  color: #181A20;
+  border-radius: 8px;
+  padding: 2px 7px;
+  font-size: 10.5px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.kpi-bento-val {
+  font-size: 20px;
+  font-weight: 900;
+  color: #181A20;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+}
+.kpi-bento-val small {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.kpi-bento-bar {
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(28, 25, 23, 0.10);
+  overflow: hidden;
+}
+.kpi-bento-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: #181A20;
+  transition: width 220ms ease;
+}
+.kpi-bento-fill.vermilion { background: #D15334; }
+.kpi-bento-fill.sage { background: #277453; }
+
+.command-orb-btn {
+  position: fixed;
+  right: 16px;
+  bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+  z-index: 80;
+  width: 58px;
+  height: 58px;
+  border-radius: 999px;
+  border: 1px solid rgba(20, 24, 34, 0.18);
+  background: radial-gradient(circle at 30% 25%, #FCFDFE, #F3F0E9 68%, #E4E0D7);
+  color: #181A20;
+  box-shadow:
+    0 14px 30px -8px rgba(20, 24, 34, 0.24),
+    0 4px 10px -2px rgba(20, 24, 34, 0.10),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.96);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.command-orb-btn .orb-glyph {
+  font-size: 17px;
+  font-weight: 900;
+  line-height: 1;
+}
+.command-orb-btn .orb-lbl {
+  font-size: 10px;
+  font-weight: 800;
+  color: #525866;
+  margin-top: 2px;
+}
+
+.orb-sheet-card {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.orb-hero-col {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.orb-ink-cta {
+  background: linear-gradient(180deg, #2B2F3A 0%, #171920 100%) !important;
+  color: #F6F7FA !important;
+}
+
+.orb-vermilion-cta {
+  border-color: rgba(209, 83, 52, 0.35) !important;
+  color: #B93B1D !important;
+  background: rgba(209, 83, 52, 0.09) !important;
+}
+
+.orb-quick-ask {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.orb-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+}
+
+/* ==================== Museum Porcelain High-Craft Polish ==================== */
+body {
+  background: linear-gradient(180deg, #ECE8DF 0%, #F4F1EA 45%, #F6F4EE 100%);
+}
+
+.porcelain-card {
+  background: linear-gradient(180deg, #FDFCFA 0%, #F8F6F1 100%);
+  border: 1px solid rgba(20, 24, 34, 0.085);
+  box-shadow:
+    0 1px 2px rgba(20, 24, 34, 0.04),
+    0 10px 24px -8px rgba(20, 24, 34, 0.075),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.96),
+    inset 0 -1px 0 rgba(20, 24, 34, 0.05);
+}
+
+.kpi-bento-tile,
+.sheet-group,
+.sanctuary-pager-bar {
+  box-shadow: inset 0 1.5px 3px rgba(20, 24, 34, 0.065), 0 1px 0 rgba(255, 255, 255, 0.88);
+}
+
+.card-title,
+.curfew-headline,
+.focus-anchor {
+  font-family: "Noto Serif CJK SC", "Songti SC", Georgia, serif;
+  letter-spacing: -0.015em;
+}
+
+.command-orb-btn {
+  backdrop-filter: blur(22px) saturate(180%);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  transition: transform 130ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 130ms ease;
+}
+
+.command-orb-btn:active {
+  transform: scale(0.92);
+}
+
+.kpi-plus-btn {
+  box-shadow: 0 2px 4px rgba(20, 24, 34, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  transition: transform 110ms ease;
+}
+.kpi-plus-btn:active {
+  transform: scale(0.94);
+}
+
+.sheet-backdrop,
+.friction-backdrop {
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
 }

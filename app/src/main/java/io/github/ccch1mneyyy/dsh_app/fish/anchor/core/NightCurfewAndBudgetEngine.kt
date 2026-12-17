@@ -30,6 +30,7 @@ data class NightCurfewPolicy(
     val lockBrowsersInHardCurfew: Boolean = true,
     val geminiWindDownBudgetMin: Int = 15,
     val geminiHardCurfewGraceMin: Int = 5,
+    val exemptFriSatNights: Boolean = true,
 ) {
     fun normalized(): NightCurfewPolicy {
         val wd = windDownStartMinuteOfDay.coerceIn(20 * 60, 23 * 60 + 45)
@@ -68,6 +69,7 @@ data class NightCurfewPolicy(
                     "lockBrowsersInHardCurfew" to p.lockBrowsersInHardCurfew,
                     "geminiWindDownBudgetMin" to p.geminiWindDownBudgetMin,
                     "geminiHardCurfewGraceMin" to p.geminiHardCurfewGraceMin,
+                    "exemptFriSatNights" to p.exemptFriSatNights,
                 ),
             )
         }
@@ -84,6 +86,7 @@ data class NightCurfewPolicy(
                 lockBrowsersInHardCurfew = (m["lockBrowsersInHardCurfew"] as? Boolean) ?: true,
                 geminiWindDownBudgetMin = (m["geminiWindDownBudgetMin"] as? Number)?.toInt() ?: 15,
                 geminiHardCurfewGraceMin = (m["geminiHardCurfewGraceMin"] as? Number)?.toInt() ?: 5,
+                exemptFriSatNights = (m["exemptFriSatNights"] as? Boolean) ?: true,
             ).normalized()
         }
     }
@@ -114,11 +117,19 @@ data class GeminiGovernanceVerdict(
     val reason: String,
 )
 
+data class EmergencyRelaxVerdict(
+    val allowed: Boolean,
+    val remainingAfter: Int,
+    val reason: String,
+)
+
 object NightCurfewAndBudgetEngine {
     const val MAX_TRIAL_PAUSES_PER_DAY = 2
     const val TRIAL_PAUSE_COOLDOWN_MS = 60 * 60_000L
     const val TRIAL_PAUSE_DURATION_MIN = 10
     const val TRIAL_PAUSE_QUIZ_COUNT = 2
+    const val MAX_EMERGENCY_RELAX_PER_DAY = 2
+    const val EMERGENCY_RELAX_COOLDOWN_MS = 45 * 60_000L
 
     const val MAX_TIER2_FREE_PASSES_PER_DAY = 4
     const val TIER2_SAME_APP_COOLDOWN_MS = 15 * 60_000L
@@ -180,13 +191,40 @@ object NightCurfewAndBudgetEngine {
         "com.vivo.permissionmanager",
     )
 
+    /**
+     * Only Friday night (Fri windDown .. Sat wakeEnd) and Saturday night (Sat windDown .. Sun wakeEnd)
+     * are exempt when `exemptFriSatNights` is true.
+     * Sunday night (`SUNDAY >= windDown` .. `MONDAY < wakeEnd`) is strictly enforced.
+     */
+    fun isWeekendNightExempt(
+        dayOfWeek: Int,
+        hourOfDay: Int,
+        minuteOfHour: Int = 0,
+        policy: NightCurfewPolicy = NightCurfewPolicy(),
+    ): Boolean {
+        val p = policy.normalized()
+        if (!p.enabled || !p.exemptFriSatNights) return false
+        val totalMin = hourOfDay.coerceIn(0, 23) * 60 + minuteOfHour.coerceIn(0, 59)
+        return when {
+            totalMin >= p.windDownStartMinuteOfDay ->
+                dayOfWeek == java.util.Calendar.FRIDAY || dayOfWeek == java.util.Calendar.SATURDAY
+            totalMin < p.wakeEndMinuteOfDay ->
+                dayOfWeek == java.util.Calendar.SATURDAY || dayOfWeek == java.util.Calendar.SUNDAY
+            else -> false
+        }
+    }
+
     fun resolveStage(
         hourOfDay: Int,
         minuteOfHour: Int = 0,
         policy: NightCurfewPolicy = NightCurfewPolicy(),
+        dayOfWeek: Int? = null,
     ): NightCurfewStage {
         val p = policy.normalized()
         if (!p.enabled) return NightCurfewStage.DAYTIME
+        if (dayOfWeek != null && isWeekendNightExempt(dayOfWeek, hourOfDay, minuteOfHour, p)) {
+            return NightCurfewStage.DAYTIME
+        }
         val totalMin = hourOfDay.coerceIn(0, 23) * 60 + minuteOfHour.coerceIn(0, 59)
         return when {
             totalMin >= p.hardLockStartMinuteOfDay || totalMin < p.wakeEndMinuteOfDay ->
@@ -465,5 +503,42 @@ object NightCurfewAndBudgetEngine {
                 )
             }
         }
+    }
+
+    fun evaluateEmergencyRelaxRequest(
+        curfewStage: NightCurfewStage,
+        usedToday: Int,
+        lastUsedWallMs: Long,
+        nowMs: Long,
+    ): EmergencyRelaxVerdict {
+        val used = usedToday.coerceAtLeast(0)
+        if (curfewStage == NightCurfewStage.NIGHT_HARD_CURFEW) {
+            return EmergencyRelaxVerdict(
+                allowed = false,
+                remainingAfter = 0,
+                reason = "深夜护眠铁律期禁止开启应急放松，请锁好明早第 1 步后直接休息。",
+            )
+        }
+        if (used >= MAX_EMERGENCY_RELAX_PER_DAY) {
+            return EmergencyRelaxVerdict(
+                allowed = false,
+                remainingAfter = 0,
+                reason = "今日应急 1 分钟放松次数（$MAX_EMERGENCY_RELAX_PER_DAY/$MAX_EMERGENCY_RELAX_PER_DAY）已用尽。",
+            )
+        }
+        if (lastUsedWallMs > 0L && nowMs > lastUsedWallMs && (nowMs - lastUsedWallMs) < EMERGENCY_RELAX_COOLDOWN_MS) {
+            val remMin = (((EMERGENCY_RELAX_COOLDOWN_MS - (nowMs - lastUsedWallMs)) + 59_999L) / 60_000L).toInt().coerceAtLeast(1)
+            return EmergencyRelaxVerdict(
+                allowed = false,
+                remainingAfter = (MAX_EMERGENCY_RELAX_PER_DAY - used).coerceAtLeast(0),
+                reason = "应急放松冷却中（还差 ${remMin}m）：仅缓和弹窗、不可频繁连用。",
+            )
+        }
+        val remAfter = (MAX_EMERGENCY_RELAX_PER_DAY - used - 1).coerceAtLeast(0)
+        return EmergencyRelaxVerdict(
+            allowed = true,
+            remainingAfter = remAfter,
+            reason = "已批准 1 分钟应急弹窗静默（核心黑名单仍保持冻结，今日余 $remAfter/$MAX_EMERGENCY_RELAX_PER_DAY 次）。",
+        )
     }
 }

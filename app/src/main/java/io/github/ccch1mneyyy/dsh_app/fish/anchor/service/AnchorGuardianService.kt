@@ -168,8 +168,16 @@ class AnchorGuardianService : Service() {
         val (hw, eval) = GeminiLiveProbe.resolveLiveEvaluationSync(this, AnchorA11yService.latestFrontPackage, now)
         val liveOn = hw.effectiveMicOrVoice || hw.effectiveScreenShare || hw.effectiveCamera ||
             AnchorA11yService.latestGuidedVisionOverlay || AnchorA11yService.latestGeminiFullscreenLiveUi
+        val visionActiveNow = hw.effectiveCamera || hw.effectiveScreenShare || AnchorA11yService.latestGuidedVisionOverlay
         val inGeminiText = eval.state == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LiveFrameworkState.TEXT_BRAIN_ACTIVE
         AnchorA11yService.latestLiveOnline = liveOn
+        AnchorA11yService.latestCameraOrScreenActive = visionActiveNow
+        if (liveOn && !visionActiveNow) {
+            AnchorA11yService.strictVisionCameraOfflineSec =
+                (AnchorA11yService.strictVisionCameraOfflineSec + 15).coerceAtMost(3_600)
+        } else {
+            AnchorA11yService.strictVisionCameraOfflineSec = 0
+        }
         AnchorA11yService.latestLiveFrameworkState = eval.state
         AnchorA11yService.latestLiveYieldReason = eval.yieldReason
         if (eval.state.isSatisfiedForArbiter()) {
@@ -246,6 +254,37 @@ class AnchorGuardianService : Service() {
                         }
                     }
                     LiveKeepaliveAction.NONE -> {}
+                }
+            }
+            val strictVisionVerdict = LiveCompanionEngine.evaluateStrictVisionCamera(
+                strictCameraEnabled = YumaoPrefs.strictVisionCameraEnabled(this),
+                liveOnline = true,
+                cameraOrScreenActive = visionActiveNow,
+                cameraYieldActive = now < YumaoPrefs.connectingProtectUntilWallMs(this) ||
+                    AnchorA11yService.verificationOrQuizShowing ||
+                    io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy.isCameraQrOrPermissionPackage(
+                        AnchorA11yService.latestFrontPackage,
+                    ),
+                cameraOfflineSec = AnchorA11yService.strictVisionCameraOfflineSec,
+                lastAlertWallMs = YumaoPrefs.lastStrictVisionAlertWallMs(this),
+                nowWallMs = now,
+            )
+            if (strictVisionVerdict.shouldAlert) {
+                YumaoPrefs.setLastStrictVisionAlertWallMs(this, now)
+                TelemetryBlackbox.recordTrace(this, "live", "strict_vision_camera_drop", "${strictVisionVerdict.cameraOfflineSec}s")
+                if (isHeadsetConnected()) {
+                    YumaoVoiceSpeaker.speakPrivateHeadsetCoach(this, strictVisionVerdict.alertPrompt, forceSpeakerIfStrict = false)
+                } else {
+                    val pmScreen = getSystemService(Context.POWER_SERVICE) as? PowerManager
+                    if (pmScreen?.isInteractive != false) {
+                        main.post {
+                            android.widget.Toast.makeText(
+                                this@AnchorGuardianService,
+                                "📷 ${strictVisionVerdict.alertPrompt}",
+                                android.widget.Toast.LENGTH_LONG,
+                            ).show()
+                        }
+                    }
                 }
             }
         } else {
@@ -336,6 +375,7 @@ class AnchorGuardianService : Service() {
             cal.get(Calendar.HOUR_OF_DAY),
             cal.get(Calendar.MINUTE),
             YumaoPrefs.nightCurfewPolicy(this),
+            dayOfWeek = cal.get(Calendar.DAY_OF_WEEK),
         )
         val inL0 = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EnergyAndBreakpointEngine
             .evaluateRecoveryWindow(YumaoPrefs.l0RecoveryUntilWallMs(this), nowWall).active
@@ -439,6 +479,7 @@ class AnchorGuardianService : Service() {
                 UsageStatsCollector.refreshAsyncIfStale(this@AnchorGuardianService, maxAgeMs = 120_000L)
                 val tickNow = System.currentTimeMillis()
                 runProactiveDepartmentCheck(tickNow)
+                RefreezeAlarmReceiver.evaluateAndRemindAntiBypassIfNeeded(this@AnchorGuardianService, tickNow)
                 TailscaleBridgeClient.ensureSseStreamRunning(this@AnchorGuardianService)
                 val tsCfg = YumaoPrefs.tailscaleBridgeConfig(this@AnchorGuardianService)
                 if (tsCfg.autoSyncEnabled &&
@@ -551,6 +592,9 @@ class AnchorGuardianService : Service() {
         RefreezeAlarmReceiver.performLogicalRolloverIfNeeded(this, now)
         EntertainmentFreezeController.enforceDefensiveLockIfNeeded(this, "unlock")
         if (!YumaoPrefs.guardianEnabled(this)) return
+        bgExec.execute {
+            RefreezeAlarmReceiver.postShizukuOfflineBootAlertIfNeeded(this, now)
+        }
 
         // Mandatory Emergency Receipt gate takes top priority after emergency pass expiry
         val pendingReceipt = YumaoPrefs.emergencyPendingReceiptLabel(this)
@@ -585,7 +629,12 @@ class AnchorGuardianService : Service() {
         ) {
             when (unlockTrigger) {
                 io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UnlockTriggerKind.MORNING_IGNITION -> {
-                    WindowOverlayGuard.showMorningIgnitionOverlay(this)
+                    val mCfg = YumaoPrefs.morningRitualConfig(this).normalized()
+                    if (mCfg.enabled && YumaoPrefs.morningRitualDoneLogicalDay(this) != logicalDay) {
+                        io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.MorningRitualActivity.launch(this)
+                    } else {
+                        WindowOverlayGuard.showMorningIgnitionOverlay(this)
+                    }
                     return
                 }
                 io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UnlockTriggerKind.MIDDAY_RECALIBRATE -> {
@@ -771,6 +820,7 @@ class AnchorGuardianService : Service() {
             hour,
             minute,
             YumaoPrefs.nightCurfewPolicy(this),
+            dayOfWeek = cal.get(Calendar.DAY_OF_WEEK),
         )
         val today = YumaoDb.todayKey(now)
         val db = YumaoDb.get(this)

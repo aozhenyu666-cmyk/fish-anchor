@@ -10,7 +10,7 @@ object StudySettlement {
         current != null && code.isNotBlank() && code == current.code &&
             (current.sliceId == focusId.ifBlank { "manual" } || (focusId.isBlank() && current.sliceId.startsWith("lock_"))) && current.status == ChallengeCodeStatus.CLEAN
 
-    fun award(requested: Int, hour: Int, minute: Int, policy: NightCurfewPolicy): Int =
-        if (NightCurfewAndBudgetEngine.resolveStage(hour, minute, policy) == NightCurfewStage.DAYTIME)
+    fun award(requested: Int, hour: Int, minute: Int, policy: NightCurfewPolicy, dayOfWeek: Int? = null): Int =
+        if (NightCurfewAndBudgetEngine.resolveStage(hour, minute, policy, dayOfWeek = dayOfWeek) == NightCurfewStage.DAYTIME)
             requested.coerceAtLeast(0) else 0
 }

@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>晨间元认知与手写定锚</title>
+  <link rel="stylesheet" href="morningritual.css" />
+</head>
+<body>
+  <div class="mr-shell">
+    <header class="mr-top">
+      <button type="button" class="mr-icon-btn" onclick="onCloseRitual()" aria-label="返回">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+      </button>
+      <div class="mr-prog-wrap">
+        <div class="mr-prog-head">
+          <div id="mrStepDots" class="mr-step-dots">
+            <span class="mr-step-dot active"></span>
+            <span class="mr-step-dot"></span>
+            <span class="mr-step-dot"></span>
+            <span class="mr-step-dot"></span>
+          </div>
+          <div id="mrStepLabel" class="mr-step-meta">第 1 / 4 步 · 呼吸收拢注意力</div>
+        </div>
+        <div class="mr-prog-track"><div id="mrProgressFill" class="mr-prog-fill" style="width:25%"></div></div>
+      </div>
+      <span id="mrDeadlineTag" class="mr-tag">08:30 前</span>
+    </header>
+
+    <main id="mrStage" class="mr-card"></main>
+  </div>
+
+  <div id="mrToast" class="mr-toast hidden"></div>
+  <script src="morningritual.js"></script>
+</body>
+</html>

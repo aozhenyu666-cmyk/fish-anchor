@@ -146,13 +146,45 @@
 
       <button id="primaryActionBtn" class="primary-cta" type="button" onclick="onPrimaryCardAction()">转动开跑 10m</button>
 
-      <details class="v24-negotiate-details">
+        <details class="v24-negotiate-details">
         <summary>大脑发木？向 DeepSeek 参谋申请 1 句降阶（可选）</summary>
         <div class="negotiate-bar">
           <input id="negotiateInput" class="negotiate-input" type="text" maxlength="60" placeholder="说 1 句此刻哪里卡住（如：太累看不进大题）" />
           <button id="negotiateBtn" class="negotiate-btn" type="button" onclick="onNegotiateIcebreaker()">参谋降阶</button>
         </div>
       </details>
+    </section>
+
+    <!-- 5.5 V5 Coss 2x2 Daily Execution KPI Bento Card -->
+    <section id="dailyKpiBentoCard" class="coss-kpi-shell">
+      <div class="coss-kpi-inner porcelain-card">
+        <div class="dock-head">
+          <span class="eyebrow">DAILY KPI · 今日硬指标方框</span>
+          <span id="kpiOverallPctPill" class="bank-stat">0% 达成</span>
+        </div>
+        <div class="kpi-bento-grid">
+          <div class="kpi-bento-tile">
+            <div class="kpi-bento-top"><span class="kpi-bento-name">今日投递简历</span><button type="button" class="kpi-plus-btn" onclick="onLogDailyKpi('resumes', 1)">+1</button></div>
+            <div id="kpiResumesVal" class="kpi-bento-val">0 <small>/ 5份</small></div>
+            <div class="kpi-bento-bar"><div id="kpiResumesBar" class="kpi-bento-fill vermilion" style="width:0%"></div></div>
+          </div>
+          <div class="kpi-bento-tile">
+            <div class="kpi-bento-top"><span class="kpi-bento-name">今日学习时长</span><button type="button" class="kpi-plus-btn" onclick="onLogDailyKpi('study_min', 15)">+15m</button></div>
+            <div id="kpiStudyVal" class="kpi-bento-val">0 <small>/ 120m</small></div>
+            <div class="kpi-bento-bar"><div id="kpiStudyBar" class="kpi-bento-fill" style="width:0%"></div></div>
+          </div>
+          <div class="kpi-bento-tile">
+            <div class="kpi-bento-top"><span class="kpi-bento-name">今日刷题数</span><button type="button" class="kpi-plus-btn" onclick="onLogDailyKpi('questions', 5)">+5题</button></div>
+            <div id="kpiQuestionsVal" class="kpi-bento-val">0 <small>/ 30题</small></div>
+            <div class="kpi-bento-bar"><div id="kpiQuestionsBar" class="kpi-bento-fill" style="width:0%"></div></div>
+          </div>
+          <div class="kpi-bento-tile">
+            <div class="kpi-bento-top"><span class="kpi-bento-name">Live 伴航时长</span><button type="button" class="kpi-plus-btn" onclick="onTapLivePill()">伴航</button></div>
+            <div id="kpiLiveVal" class="kpi-bento-val">0 <small>/ 60m</small></div>
+            <div class="kpi-bento-bar"><div id="kpiLiveBar" class="kpi-bento-fill sage" style="width:0%"></div></div>
+          </div>
+        </div>
+      </div>
     </section>
 
     <!-- 6. Clean Whitelist App Dock & 1-Line Telemetry Footer -->
@@ -169,34 +201,90 @@
   <!-- Slide-Up Utility Sheet ("更多 ⋯") -->
   <div id="moreSheetModal" class="sheet-backdrop hidden" onclick="onBackdropCloseMore(event)">
     <div class="sheet-card">
+      <div class="sheet-grabber"></div>
       <div class="sheet-head">
-        <span class="eyebrow">SANCTUARY UTILITIES · 辅助与应急工具</span>
+        <span class="eyebrow">SANCTUARY UTILITIES · 节律 · 防护 · 自启动</span>
         <button type="button" class="inline-link-btn" onclick="closeMoreSheet()">关闭</button>
       </div>
       <div class="sheet-actions-col">
-        <div id="verifAbilityMiniLine" class="card-subtitle" style="margin:0;padding:8px 10px;border-radius:10px;background:#EFECE4;font-size:12px;">30 天验收统计加载中…</div>
-        <div class="sheet-tunnel-box">
-          <div id="missionTunnelSummary" class="eyebrow" style="margin-bottom:6px;">MISSION TUNNEL · 任务定向专道（当前：全学习白名单）</div>
-          <div class="sheet-tunnel-row">
-            <button id="tunnel_open_study" type="button" class="sheet-tunnel-pill active" onclick="onSetMissionTunnel('open_study', 25)">全学习</button>
-            <button id="tunnel_job_hunt" type="button" class="sheet-tunnel-pill" onclick="onSetMissionTunnel('job_hunt', 25)">BOSS求职</button>
-            <button id="tunnel_exam_drill" type="button" class="sheet-tunnel-pill" onclick="onSetMissionTunnel('exam_drill', 25)">粉笔刷题</button>
-            <button id="tunnel_deep_review" type="button" class="sheet-tunnel-pill" onclick="onSetMissionTunnel('deep_review', 25)">复盘沉淀</button>
+        <!-- Group 1: Daily Rhythm & Sleep Curfew -->
+        <section class="sheet-group">
+          <div class="sheet-group-head">
+            <span class="sheet-group-title">GROUP 01 · 统筹情报台 · 晨间 · 宵禁</span>
           </div>
-        </div>
-        <button type="button" class="sheet-row-btn" onclick="closeMoreSheet(); onOpenStepPlanBuilder();">一页一步互动建计划（4 步定死今日交付物）</button>
-        <button type="button" class="sheet-row-btn" onclick="closeMoreSheet(); onOpenQuizSprintVerify(6);">极简连刷 6 题秒过硬验收（进度自动保存 · 可跳过重练）</button>
-        <button id="persistentProactiveBtn" type="button" class="sheet-row-btn" onclick="onTogglePersistentProactive()">非休息时段永不冷却（持续主动）：开启中</button>
-        <button type="button" class="sheet-row-btn" onclick="onReviveBackgroundMonitorsNow()">一键复活全部后台守护与定时闹钟（后台断掉点此）</button>
-        <button type="button" class="sheet-row-btn" onclick="onResetProactiveStreakNow()">重置未配合连击并立刻激活主动调度</button>
-        <button type="button" class="sheet-row-btn warn" onclick="closeMoreSheet(); onPauseAllGuard30m();">应急 1 分钟放松（仅放行 1 分钟 · 到点自动收回）</button>
-        <button id="deactivateAdminBtn" type="button" class="sheet-row-btn warn" onclick="onDeactivateDeviceAdminNow()">一键解除防卸载（停用设备管理器 · 可随时卸载）</button>
-        <button type="button" class="sheet-row-btn" onclick="onEmergencyUnfreezeAllNow()">一键恢复全部冻结应用（相机/扫码/输入法应急解锁）</button>
-        <button id="systemToolsExemptBtn" type="button" class="sheet-row-btn" onclick="onToggleSystemToolsExempt()">系统工具全免检模式：开启中</button>
-        <button id="antiUninstallToggleBtn" type="button" class="sheet-row-btn" onclick="onToggleAntiUninstallGuard()">防卸载保护开关：已关闭（推荐）</button>
-        <button id="headsetBriefBtn" type="button" class="sheet-row-btn" onclick="onToggleHeadsetBriefing()">耳机复盘简报（自动播报今日错题与行动规则）</button>
-        <button id="pcSyncTopBtn" type="button" class="sheet-row-btn" onclick="onSyncPcHubNow(); closeMoreSheet();">立刻同步电脑中枢 (BrainOS / DeepTutor)</button>
-        <button id="trialPauseBtn" type="button" class="sheet-row-btn warn" onclick="closeMoreSheet(); onTapTrialPause();">应急暂停生活工具拦截 (1m · 日限2次且需连续答对2题)</button>
+          <button id="openPlanningHubBtn" type="button" class="sheet-row-btn primary-tint" onclick="closeMoreSheet(); onOpenPlanningHub();">📋 打开《统筹与情报清爽台》（微信聚合 + 10m 呼叫攒 +1m）</button>
+          <button id="microPingToggleBtn" type="button" class="sheet-row-btn" onclick="onToggleMicroPing10m()">💬 每 10m 主动呼叫攒时长：开启中（专注/Live静音）</button>
+          <div class="sheet-tunnel-box">
+            <div id="morningRitualSummary" class="eyebrow" style="margin-bottom:6px;">MORNING RITUAL · 晨间元认知与手写定锚</div>
+            <button id="openMorningRitualBtn" type="button" class="sheet-row-btn primary-tint" style="margin-bottom:6px;" onclick="closeMoreSheet(); onOpenMorningRitual();">打开晨间呼吸 + 纸笔手写计划验收 (+5m)</button>
+            <div class="sheet-tunnel-row cols-3">
+              <button id="mrDeadline_480" type="button" class="sheet-tunnel-pill" onclick="onSetMorningDeadline(480)">08:00 前</button>
+              <button id="mrDeadline_510" type="button" class="sheet-tunnel-pill active" onclick="onSetMorningDeadline(510)">08:30 前</button>
+              <button id="mrDeadline_540" type="button" class="sheet-tunnel-pill" onclick="onSetMorningDeadline(540)">09:00 前</button>
+            </div>
+          </div>
+          <div class="sheet-tunnel-box">
+            <div id="sleepCurfewSummary" class="eyebrow" style="margin-bottom:6px;">SLEEP CURFEW · 睡前硬锁（周日~周四必执行）</div>
+            <div class="sheet-tunnel-row cols-3">
+              <button id="curfew_2330" type="button" class="sheet-tunnel-pill active" onclick="onSetSleepCurfew(1410, null)">23:30 硬睡</button>
+              <button id="curfew_2355" type="button" class="sheet-tunnel-pill" onclick="onSetSleepCurfew(1435, null)">23:55 硬睡</button>
+              <button id="curfew_friSat" type="button" class="sheet-tunnel-pill active" onclick="onToggleWeekendExempt()">周五六晚豁免:开</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Group 2: Anti-Bypass & Camera Live Companion -->
+        <section class="sheet-group">
+          <div class="sheet-group-head">
+            <span class="sheet-group-title">GROUP 02 · 防绕过双锁与视觉伴航</span>
+            <span id="antiBypassStatusPill" class="sheet-status-pill warn">检查中</span>
+          </div>
+          <button id="armAllAntiBypassBtn" type="button" class="sheet-row-btn primary-tint" onclick="onArmAllAntiBypassShieldsNow()">🛡️ 一键开启防绕过双锁（防卸载 + Shizuku冻结）</button>
+          <div class="sheet-tunnel-row cols-2">
+            <button id="shizukuFreezeToggleBtn" type="button" class="sheet-tunnel-pill" onclick="onToggleShizukuFreezeGuard()">Shizuku 冻结：待开启</button>
+            <button type="button" class="sheet-tunnel-pill" onclick="onOpenShizukuAppNow()">打开 Shizuku 激活</button>
+          </div>
+          <button id="strictVisionCameraBtn" type="button" class="sheet-row-btn" onclick="onToggleStrictVisionCamera()">📷 严格视觉 Live（摄像头必开）：已关闭</button>
+          <button id="antiUninstallToggleBtn" type="button" class="sheet-row-btn" onclick="onToggleAntiUninstallGuard()">防卸载保护开关：已关闭（推荐）</button>
+          <button id="systemToolsExemptBtn" type="button" class="sheet-row-btn" onclick="onToggleSystemToolsExempt()">系统工具全免检模式：开启中</button>
+        </section>
+
+        <!-- Group 3: Mission Tunnel, Plan Builder & Verification -->
+        <section class="sheet-group">
+          <div class="sheet-group-head">
+            <span class="sheet-group-title">GROUP 03 · 专道 · 计划 · 硬验收</span>
+          </div>
+          <div id="verifAbilityMiniLine" class="card-subtitle" style="margin:0;padding:8px 10px;border-radius:10px;background:#EFECE4;font-size:12px;">30 天验收统计加载中…</div>
+          <div class="sheet-tunnel-box">
+            <div id="missionTunnelSummary" class="eyebrow" style="margin-bottom:6px;">MISSION TUNNEL · 任务定向专道（当前：全学习白名单）</div>
+            <div class="sheet-tunnel-row">
+              <button id="tunnel_open_study" type="button" class="sheet-tunnel-pill active" onclick="onSetMissionTunnel('open_study', 25)">全学习</button>
+              <button id="tunnel_job_hunt" type="button" class="sheet-tunnel-pill" onclick="onSetMissionTunnel('job_hunt', 25)">BOSS求职</button>
+              <button id="tunnel_exam_drill" type="button" class="sheet-tunnel-pill" onclick="onSetMissionTunnel('exam_drill', 25)">粉笔刷题</button>
+              <button id="tunnel_deep_review" type="button" class="sheet-tunnel-pill" onclick="onSetMissionTunnel('deep_review', 25)">复盘沉淀</button>
+            </div>
+          </div>
+          <button type="button" class="sheet-row-btn" onclick="closeMoreSheet(); onOpenStepPlanBuilder();">一页一步互动建计划（4 步定死今日交付物）</button>
+          <button type="button" class="sheet-row-btn" onclick="closeMoreSheet(); onOpenQuizSprintVerify(6);">极简连刷 6 题秒过硬验收（进度自动保存 · 可跳过重练）</button>
+          <button id="headsetBriefBtn" type="button" class="sheet-row-btn" onclick="onToggleHeadsetBriefing()">耳机复盘简报（自动播报今日错题与行动规则）</button>
+          <button id="pcSyncTopBtn" type="button" class="sheet-row-btn" onclick="onSyncPcHubNow(); closeMoreSheet();">立刻同步电脑中枢 (BrainOS / DeepTutor)</button>
+        </section>
+
+        <!-- Group 4: Autostart, Revival & Safe Escape -->
+        <section class="sheet-group">
+          <div class="sheet-group-head">
+            <span class="sheet-group-title">GROUP 04 · 自启动保活与应急出口</span>
+          </div>
+          <button id="persistentProactiveBtn" type="button" class="sheet-row-btn" onclick="onTogglePersistentProactive()">非休息时段永不冷却（持续主动）：开启中</button>
+          <button id="dailyAutostartRefreshBtn" type="button" class="sheet-row-btn" onclick="onRefreshDailyAutostartNow()">立即刷新每日自启动与后台保活</button>
+          <button type="button" class="sheet-row-btn" onclick="onOpenOemAutostartSettings()">打开系统自启动与后台权限设置（OriginOS）</button>
+          <button type="button" class="sheet-row-btn" onclick="onReviveBackgroundMonitorsNow()">一键复活全部后台守护与定时闹钟（后台断掉点此）</button>
+          <button type="button" class="sheet-row-btn" onclick="onResetProactiveStreakNow()">重置未配合连击并立刻激活主动调度</button>
+          <button id="emergencyRelaxBtn" type="button" class="sheet-row-btn warn" onclick="closeMoreSheet(); onPauseAllGuard30m();">应急 1 分钟放松（仅静默弹窗 1m · 不解冻黑名单）</button>
+          <button id="trialPauseBtn" type="button" class="sheet-row-btn warn" onclick="closeMoreSheet(); onTapTrialPause();">应急暂停生活工具拦截 (1m · 日限2次且需连续答对2题)</button>
+          <button type="button" class="sheet-row-btn" onclick="onEmergencyUnfreezeAllNow()">一键恢复全部冻结应用（相机/扫码/输入法应急解锁）</button>
+          <button id="deactivateAdminBtn" type="button" class="sheet-row-btn warn" onclick="onDeactivateDeviceAdminNow()">一键解除防卸载（停用设备管理器 · 可随时卸载）</button>
+        </section>
       </div>
     </div>
   </div>
@@ -226,6 +314,39 @@
   </div>
 
   <div id="toastBar" class="toast-bar hidden"></div>
+
+  <!-- V5 Detached Bottom-Right Command Orb ("调控球") -->
+  <button id="commandOrbBtn" type="button" class="command-orb-btn" aria-label="打开强力调控台与AI参谋" onclick="onOpenCommandOrb()">
+    <span class="orb-glyph">⌘</span>
+    <span class="orb-lbl">调控</span>
+  </button>
+
+  <!-- Slide-Up Command Hub Sheet -->
+  <div id="commandOrbModal" class="sheet-backdrop hidden" onclick="onBackdropCloseCommandOrb(event)">
+    <div class="sheet-card orb-sheet-card">
+      <div class="sheet-grabber"></div>
+      <div class="sheet-head">
+        <span class="eyebrow">COMMAND ORB · V5 强力调控与知识库参谋</span>
+        <button type="button" class="inline-link-btn" onclick="closeCommandOrb()">关闭</button>
+      </div>
+      <div class="orb-hero-col">
+        <button type="button" class="primary-cta orb-ink-cta" onclick="closeCommandOrb(); onLaunchAiCoachFromOrb(false, '');">打开 AI 强力参谋对话（带交互方框 · 1对1 推进）</button>
+        <button type="button" class="secondary-cta orb-vermilion-cta" onclick="closeCommandOrb(); onLaunchAiCoachFromOrb(true, '');">主动质询我（翻知识库旧账 + 盯今日短板）</button>
+      </div>
+      <div class="orb-quick-ask">
+        <input id="orbQuickPromptIn" class="thought-input" type="text" maxlength="100" placeholder="直接甩 1 句卡点/问题，带入参谋对话框…" />
+        <button type="button" class="mini-pill-btn primary" onclick="onSendQuickToCoachFromOrb()">直达提问</button>
+      </div>
+      <div class="orb-grid">
+        <button type="button" class="sheet-tunnel-pill" onclick="closeCommandOrb(); onOpenPlanningHub();">统筹情报台</button>
+        <button type="button" class="sheet-tunnel-pill" onclick="closeCommandOrb(); onOpenMorningRitual();">晨间手写定锚</button>
+        <button type="button" class="sheet-tunnel-pill" onclick="closeCommandOrb(); onOpenQuizSprintVerify(6);">四轨快通验收</button>
+        <button type="button" class="sheet-tunnel-pill" onclick="onLogDailyKpi('resumes', 1)">+1 投递简历</button>
+        <button type="button" class="sheet-tunnel-pill" onclick="onLogDailyKpi('study_min', 15)">+15m 纸面学习</button>
+        <button type="button" class="sheet-tunnel-pill" onclick="closeCommandOrb(); onTapLivePill();">唤起 Gemini Live</button>
+      </div>
+    </div>
+  </div>
   <script src="sanctuary.js"></script>
 </body>
 </html>

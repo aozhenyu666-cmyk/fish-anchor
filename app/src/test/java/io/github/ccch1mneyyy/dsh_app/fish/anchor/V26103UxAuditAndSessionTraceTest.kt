@@ -62,7 +62,7 @@ class V26103UxAuditAndSessionTraceTest {
         val pauseBlock = sanctuaryKt.substringAfter("fun pauseAllGuardFor30m()")
             .substringBefore("fun fireGeminiAudit()")
         assertFalse("pauseAllGuardFor30m must NOT call unfreezeAllForRecovery (wipes 1m alarm)", pauseBlock.contains("unfreezeAllForRecovery"))
-        assertTrue(pauseBlock.contains("tempUnfreezeForMinutes(app, 1"))
+        assertTrue(pauseBlock.contains("evaluateEmergencyRelaxRequest"))
         assertTrue(sanctuaryKt.contains("armTextBriefGraceWindow(app, 60)"))
         assertTrue(sanctuaryKt.contains("markScreenEnter(this, \"sanctuary\""))
 

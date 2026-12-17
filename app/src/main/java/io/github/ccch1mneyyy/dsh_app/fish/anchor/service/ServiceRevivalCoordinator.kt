@@ -43,6 +43,9 @@ object ServiceRevivalCoordinator {
             runCatching {
                 RefreezeAlarmReceiver.scheduleNextDayWatchdogTick(app, now)
                 RefreezeAlarmReceiver.scheduleNightCurfewAlarms(app, now)
+                RefreezeAlarmReceiver.scheduleMorningRitualAlarms(app, now)
+                RefreezeAlarmReceiver.scheduleDailyAutostartRefreshAlarm(app, now)
+                RefreezeAlarmReceiver.scheduleNextMicroPing10m(app, now)
                 okItems.add("昼夜守门")
             }
             runCatching {

@@ -1,0 +1,528 @@
+package io.github.ccch1mneyyy.dsh_app.fish.anchor.ui
+
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.graphics.Color
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import android.speech.RecognizerIntent
+import android.webkit.JavascriptInterface
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.Toast
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AggregatedNotifItem
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorJson
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchOutcome
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MicroPingCheckinEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MicroPingVerifyInput
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PlanSliceRow
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.WechatNotifAggregatorEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.WorkProfile
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.overlay.WindowOverlayGuard
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorA11yService
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorLiveNotifListener
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.LifeLedgerExporter
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.MicroBlockService
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.RefreezeAlarmReceiver
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.ScreenshotHandoffHelper
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.ServiceRevivalCoordinator
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.TelemetryBlackbox
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoApiAgent
+import java.util.concurrent.Executors
+
+/**
+ * Unified Clean Planning & Information Hub (`PlanningIntelHubActivity`):
+ * 1) 10-Min Micro-Ping Check-In (+1m Break Bank per valid reply, capped at 6m/hour, silent during Focus & Gemini Live)
+ * 2) Information Collector (WeChat / BOSS Zhipin notification aggregation & group/marketing noise filtering)
+ * 3) Chief Planning Department (Clean Top-3 slices + one-tap Gemini Live handoff)
+ */
+class PlanningIntelHubActivity : Activity() {
+    private lateinit var webView: WebView
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val bgExec = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "YumaoPlanningHubBg").apply { isDaemon = true }
+    }
+    @Volatile private var webReady = false
+    @Volatile private var pendingVoiceField = "ping"
+
+    @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        ClaudeTheme.applyEdgeBars(window, dark = false)
+        @Suppress("DEPRECATION")
+        window.statusBarColor = Color.parseColor("#F6F4EE")
+
+        webView = WebView(this).apply {
+            ClaudeTheme.configurePorcelainWebView(this, dark = false, allowFileAccess = false, wideViewport = true)
+            addJavascriptInterface(PlanningHubBridge(), "PlanningHubBridge")
+            webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: WebView?, request: android.webkit.WebResourceRequest?): Boolean {
+                    val u = request?.url?.toString().orEmpty()
+                    return !u.startsWith("file:///android_asset/")
+                }
+
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    webReady = true
+                }
+            }
+        }
+        setContentView(webView)
+        webView.loadUrl("file:///android_asset/planninghub/index.html")
+    }
+
+    override fun onResume() {
+        super.onResume()
+        AnchorA11yService.ownUiResumed = true
+        AnchorA11yService.verificationOrQuizShowing = true
+        TelemetryBlackbox.markScreenEnter(this, "planning_hub")
+        ServiceRevivalCoordinator.reviveAllBackgroundMonitors(this, "planning_hub")
+        WindowOverlayGuard.dismissCapsule()
+        if (webReady) {
+            val stateJson = buildHubStateJson()
+            mainHandler.post {
+                webView.evaluateJavascript("window.onHubStateLoaded($stateJson)", null)
+            }
+        }
+    }
+
+    override fun onPause() {
+        AnchorA11yService.verificationOrQuizShowing = false
+        AnchorA11yService.ownUiResumed = false
+        TelemetryBlackbox.recordScreenExit(this, "planning_hub", "paused")
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        AnchorA11yService.verificationOrQuizShowing = false
+        mainHandler.removeCallbacksAndMessages(null)
+        bgExec.shutdownNow()
+        runCatching { webView.destroy() }
+        super.onDestroy()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_VOICE_HUB && resultCode == RESULT_OK) {
+            val spoken = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty().trim()
+            if (spoken.isNotEmpty() && webReady) {
+                val fJson = AnchorJson.encode(pendingVoiceField)
+                val tJson = AnchorJson.encode(spoken)
+                mainHandler.post {
+                    webView.evaluateJavascript("window.onHubVoiceResult($fJson, $tJson)", null)
+                }
+            }
+        }
+    }
+
+    private fun serializeItems(items: List<AggregatedNotifItem>): List<Map<String, Any?>> =
+        items.map {
+            mapOf(
+                "id" to it.id,
+                "pkg" to it.pkg,
+                "appLabel" to it.appLabel,
+                "sender" to it.sender,
+                "body" to it.body,
+                "priority" to it.priority.code,
+                "matchReason" to it.matchReason,
+                "count" to it.count,
+                "handled" to it.handled,
+            )
+        }
+
+    private fun buildHubStateJson(): String {
+        val app = applicationContext ?: this
+        val now = System.currentTimeMillis()
+        val today = YumaoDb.todayKey(now)
+        val bucket = MicroPingCheckinEngine.hourBucketKey(now)
+        val inbox = WechatNotifAggregatorEngine.decodeList(YumaoPrefs.aggregatedNotifInboxJson(app))
+        val summary = WechatNotifAggregatorEngine.summarize(inbox)
+        val slices = runCatching {
+            YumaoDb.get(app).listTodaySlices(today).filter { it.status != "done" }.take(5)
+        }.getOrDefault(emptyList())
+
+        return AnchorJson.encode(
+            linkedMapOf<String, Any?>(
+                "bankMin" to YumaoPrefs.breakBankBalanceMin(app),
+                "hourlyEarned" to YumaoPrefs.microPingHourlyEarnedCount(app, bucket),
+                "hourlyCap" to MicroPingCheckinEngine.MAX_EARNED_MIN_PER_HOUR,
+                "pingEnabled" to YumaoPrefs.microPing10mEnabled(app),
+                "notifListenerConnected" to AnchorLiveNotifListener.isPermissionGranted(app),
+                "highItems" to serializeItems(summary.highItems),
+                "normalItems" to serializeItems(summary.normalItems),
+                "noiseItems" to serializeItems(summary.noiseItems),
+                "unreadHighCount" to summary.unreadHighCount,
+                "unreadNormalCount" to summary.unreadNormalCount,
+                "noiseCount" to summary.noiseCount,
+                "vipKeywords" to YumaoPrefs.intelVipKeywords(app).joinToString(", "),
+                "dailyKpi" to YumaoApiAgent.collectLiveKpiSnapshot(app).toMap(),
+                "slices" to slices.map { s ->
+                    mapOf("id" to s.id, "title" to s.title, "durationMin" to s.durationMin)
+                },
+            ),
+        )
+    }
+
+    inner class PlanningHubBridge {
+        @JavascriptInterface
+        fun loadHubState(): String = buildHubStateJson()
+
+        @JavascriptInterface
+        fun submitMicroPing(replyText: String, fromIntelHandled: Boolean): String {
+            val app = applicationContext ?: this@PlanningIntelHubActivity
+            val now = System.currentTimeMillis()
+            val bucket = MicroPingCheckinEngine.hourBucketKey(now)
+            val curHourCount = YumaoPrefs.microPingHourlyEarnedCount(app, bucket)
+            val verdict = MicroPingCheckinEngine.verifyAndCredit(
+                MicroPingVerifyInput(
+                    rawReply = replyText,
+                    recentReplies = YumaoPrefs.recentMicroPingReplies(app),
+                    hourlyEarnedCount = curHourCount,
+                    lastEarnedWallMs = YumaoPrefs.lastMicroPingEarnedWallMs(app),
+                    nowWallMs = now,
+                    fromIntelHandled = fromIntelHandled,
+                ),
+            )
+            if (verdict.passed) {
+                YumaoPrefs.pushRecentMicroPingReply(app, verdict.normalizedReply)
+                YumaoPrefs.setLastProductiveProgressWallMs(app, now)
+                if (verdict.earnedMin > 0) {
+                    YumaoPrefs.recordMicroPingEarned(app, bucket, verdict.hourlyEarnedAfter, now)
+                    YumaoPrefs.addBreakBankMinutes(app, verdict.earnedMin)
+                }
+                bgExec.execute {
+                    val db = YumaoDb.get(app)
+                    db.saveMemory(
+                        kind = "micro_ping",
+                        title = "10m微步签收 (+${verdict.earnedMin}m)",
+                        content = replyText.trim().take(240),
+                    )
+                    db.logDispatchEvent(
+                        channel = "micro_ping_10m",
+                        target = replyText.trim().take(40),
+                        outcome = DispatchOutcome.COMPLETED,
+                        bankDeltaMin = verdict.earnedMin,
+                        verdictText = verdict.reason,
+                        nowWallMs = now,
+                    )
+                    LifeLedgerExporter.autoExportTodayAsync(app)
+                }
+                TelemetryBlackbox.recordTrace(app, "planning_hub", "micro_ping_pass", "+${verdict.earnedMin}m")
+            }
+            return AnchorJson.encode(
+                linkedMapOf<String, Any?>(
+                    "passed" to verdict.passed,
+                    "earnedMin" to verdict.earnedMin,
+                    "reason" to verdict.reason,
+                ),
+            )
+        }
+
+        @JavascriptInterface
+        fun toggleMicroPing10m(): String {
+            val app = applicationContext ?: this@PlanningIntelHubActivity
+            val next = !YumaoPrefs.microPing10mEnabled(app)
+            YumaoPrefs.setMicroPing10mEnabled(app, next)
+            RefreezeAlarmReceiver.scheduleNextMicroPing10m(app)
+            return buildHubStateJson()
+        }
+
+        @JavascriptInterface
+        fun handleIntelItem(itemId: String, action: String): String {
+            val app = applicationContext ?: this@PlanningIntelHubActivity
+            val inbox = WechatNotifAggregatorEngine.decodeList(YumaoPrefs.aggregatedNotifInboxJson(app)).toMutableList()
+            val idx = inbox.indexOfFirst { it.id == itemId }
+            if (idx < 0) {
+                return AnchorJson.encode(mapOf("ok" to false, "message" to "消息不存在或已清理"))
+            }
+            val item = inbox[idx]
+            val now = System.currentTimeMillis()
+            val today = YumaoDb.todayKey(now)
+
+            when (action) {
+                "to_slice" -> {
+                    inbox[idx] = item.copy(handled = true)
+                    YumaoPrefs.setAggregatedNotifInboxJson(app, WechatNotifAggregatorEngine.encodeList(inbox))
+                    val sliceTitle = "处理${item.appLabel}(${item.sender.take(8)})：${item.body.take(18)}"
+                    val newRow = PlanSliceRow(
+                        id = "intel_${now}",
+                        day = today,
+                        title = sliceTitle,
+                        durationMin = 10,
+                        workProfileCode = WorkProfile.GENERAL_STUDY.code,
+                        status = "open",
+                        orderIndex = 0,
+                        createdAt = now,
+                    )
+                    val db = YumaoDb.get(app)
+                    val open = db.listTodaySlices(today).filter { it.status != "done" }
+                    val done = db.listTodaySlices(today).filter { it.status == "done" }
+                    val combined = (listOf(newRow) + open + done).mapIndexed { i, r -> r.copy(orderIndex = i) }
+                    db.replaceTodaySlices(combined, today)
+                    YumaoPrefs.setPinnedFocusAnchor12(app, sliceTitle.take(12))
+                    return AnchorJson.encode(mapOf("ok" to true, "message" to "已转为今日首位 10m 切片"))
+                }
+                "mark_done" -> {
+                    inbox[idx] = item.copy(handled = true)
+                    YumaoPrefs.setAggregatedNotifInboxJson(app, WechatNotifAggregatorEngine.encodeList(inbox))
+                    val prefill = "已处理 ${item.sender} 消息：${item.body.take(24)}"
+                    return AnchorJson.encode(mapOf("ok" to true, "prefillPing" to prefill))
+                }
+                "open_app" -> {
+                    inbox[idx] = item.copy(handled = true)
+                    YumaoPrefs.setAggregatedNotifInboxJson(app, WechatNotifAggregatorEngine.encodeList(inbox))
+                    val launch = runCatching { app.packageManager.getLaunchIntentForPackage(item.pkg) }.getOrNull()
+                    if (launch != null) {
+                        AnchorA11yService.armOwnTransitionGrace(3_500L)
+                        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        runCatching { startActivity(launch) }
+                    }
+                    return AnchorJson.encode(mapOf("ok" to true, "message" to "正在打开 ${item.appLabel}"))
+                }
+                else -> return AnchorJson.encode(mapOf("ok" to false, "message" to "未知操作"))
+            }
+        }
+
+        @JavascriptInterface
+        fun clearHandledIntel(): String {
+            val app = applicationContext ?: this@PlanningIntelHubActivity
+            val filtered = WechatNotifAggregatorEngine.decodeList(YumaoPrefs.aggregatedNotifInboxJson(app))
+                .filterNot { it.handled }
+            YumaoPrefs.setAggregatedNotifInboxJson(app, WechatNotifAggregatorEngine.encodeList(filtered))
+            return buildHubStateJson()
+        }
+
+        @JavascriptInterface
+        fun addQuickFragment(rawText: String): String {
+            val app = applicationContext ?: this@PlanningIntelHubActivity
+            val clean = rawText.trim()
+            if (clean.length >= 3) {
+                val db = YumaoDb.get(app)
+                db.addRealWorldTask(clean)
+                db.saveMemory(kind = "fragment", title = "情报快记", content = clean)
+                LifeLedgerExporter.autoExportTodayAsync(app)
+            }
+            return buildHubStateJson()
+        }
+
+        @JavascriptInterface
+        fun saveVipKeywords(csv: String): String {
+            val app = applicationContext ?: this@PlanningIntelHubActivity
+            YumaoPrefs.setIntelVipKeywords(app, csv)
+            return buildHubStateJson()
+        }
+
+        @JavascriptInterface
+        fun addQuickSlice(title: String, minutes: Int): String {
+            val app = applicationContext ?: this@PlanningIntelHubActivity
+            val now = System.currentTimeMillis()
+            val today = YumaoDb.todayKey(now)
+            val clean = title.trim()
+            if (clean.length >= 3) {
+                val db = YumaoDb.get(app)
+                val open = db.listTodaySlices(today).filter { it.status != "done" }
+                val done = db.listTodaySlices(today).filter { it.status == "done" }
+                val row = PlanSliceRow(
+                    id = "hub_${now}",
+                    day = today,
+                    title = clean.take(40),
+                    durationMin = minutes.coerceIn(10, 25),
+                    status = "open",
+                    orderIndex = 0,
+                    createdAt = now,
+                )
+                val combined = (listOf(row) + open + done).mapIndexed { i, r -> r.copy(orderIndex = i) }
+                db.replaceTodaySlices(combined, today)
+                YumaoPrefs.setPinnedFocusAnchor12(app, clean.take(12))
+                LifeLedgerExporter.autoExportTodayAsync(app)
+            }
+            return buildHubStateJson()
+        }
+
+        @JavascriptInterface
+        fun promoteSliceTop(sliceId: String): String {
+            val app = applicationContext ?: this@PlanningIntelHubActivity
+            val today = YumaoDb.todayKey()
+            val db = YumaoDb.get(app)
+            val open = db.listTodaySlices(today).filter { it.status != "done" }
+            val target = open.firstOrNull { it.id == sliceId } ?: return buildHubStateJson()
+            val rest = open.filterNot { it.id == sliceId }
+            val done = db.listTodaySlices(today).filter { it.status == "done" }
+            val combined = (listOf(target) + rest + done).mapIndexed { i, r -> r.copy(orderIndex = i) }
+            db.replaceTodaySlices(combined, today)
+            YumaoPrefs.setPinnedFocusAnchor12(app, target.title.take(12))
+            return buildHubStateJson()
+        }
+
+        @JavascriptInterface
+        fun shrinkSlice10m(sliceId: String): String {
+            val app = applicationContext ?: this@PlanningIntelHubActivity
+            val today = YumaoDb.todayKey()
+            val db = YumaoDb.get(app)
+            val all = db.listTodaySlices(today).map { s ->
+                if (s.id == sliceId) s.copy(durationMin = 10) else s
+            }
+            db.replaceTodaySlices(all, today)
+            return buildHubStateJson()
+        }
+
+        @JavascriptInterface
+        fun startSlice10m(sliceId: String, title: String) {
+            val app = applicationContext ?: this@PlanningIntelHubActivity
+            mainHandler.post {
+                val clean = title.trim().ifBlank { "统筹首槽 10m" }
+                YumaoPrefs.setPinnedFocusAnchor12(app, clean.take(12))
+                MicroBlockService.startOrResume(this@PlanningIntelHubActivity, 10, clean.take(36))
+                Toast.makeText(this@PlanningIntelHubActivity, "已开启 10m 专注（10m 呼叫期间自动静音）", Toast.LENGTH_LONG).show()
+                finish()
+            }
+        }
+
+        @JavascriptInterface
+        fun openNotifListenerSettings() {
+            mainHandler.post {
+                runCatching {
+                    startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }.onFailure {
+                    RefreezeAlarmReceiver.openAppDetailsSettings(this@PlanningIntelHubActivity)
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun launchGeminiLiveWithHubBrief() {
+            val app = applicationContext ?: this@PlanningIntelHubActivity
+            val inbox = WechatNotifAggregatorEngine.decodeList(YumaoPrefs.aggregatedNotifInboxJson(app))
+            val highLines = inbox.filter { it.priority == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.IntelPriority.HIGH && !it.handled }
+                .take(3)
+                .joinToString("；") { "${it.appLabel}-${it.sender}:${it.body.take(20)}" }
+            val topSlice = YumaoDb.get(app).listTodaySlices().firstOrNull { it.status != "done" }?.title.orEmpty()
+            val brief = buildString {
+                append("【统筹与情报台 -> Gemini Live 接管】")
+                if (topSlice.isNotBlank()) append("当前首槽：$topSlice。")
+                if (highLines.isNotBlank()) append("高优消息：$highLines。")
+                append("我即将点开 Live 实时处理或直接推进第 1 步，请直接推我开头。")
+            }
+            mainHandler.post {
+                YumaoPrefs.armTextBriefGraceWindow(app, 60)
+                YumaoPrefs.armConnectingProtectWindow(app, 30)
+                val (_, msg) = ScreenshotHandoffHelper.sendToGeminiMultimodal(app, brief, null)
+                Toast.makeText(this@PlanningIntelHubActivity, "$msg（Live 启动后自动静音 10m 呼叫）", Toast.LENGTH_LONG).show()
+                finish()
+            }
+        }
+
+        @JavascriptInterface
+        fun startVoiceInput(field: String) {
+            pendingVoiceField = field
+            mainHandler.post {
+                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, "zh-CN")
+                    putExtra(RecognizerIntent.EXTRA_PROMPT, "说出刚才完成的 1 件事或处理了哪条消息")
+                }
+                runCatching {
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(intent, REQ_VOICE_HUB)
+                }.onFailure {
+                    Toast.makeText(this@PlanningIntelHubActivity, "请使用输入法语音输入", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun closeHub() {
+            mainHandler.post { finish() }
+        }
+
+        @JavascriptInterface
+        fun logDailyKpi(kind: String, delta: Int): String {
+            val app = applicationContext ?: this@PlanningIntelHubActivity
+            val safeDelta = delta.coerceIn(1, 180)
+            val msg = when (kind.trim().lowercase()) {
+                "resumes", "resume" -> {
+                    val v = YumaoPrefs.addDailyResumesSent(app, safeDelta)
+                    "✓ 今日投递简历 +$safeDelta（共 $v 份）"
+                }
+                "questions", "quiz" -> {
+                    val v = YumaoPrefs.addDailyQuestionsSolved(app, safeDelta)
+                    "✓ 今日刷题 +$safeDelta（共 $v 题）"
+                }
+                else -> {
+                    val v = YumaoPrefs.addDailyManualStudyMin(app, safeDelta)
+                    "✓ 今日学习 +${safeDelta}m（手工计 ${v}m）"
+                }
+            }
+            YumaoPrefs.setLastProductiveProgressWallMs(app, System.currentTimeMillis())
+            bgExec.execute { LifeLedgerExporter.autoExportTodayAsync(app) }
+            mainHandler.post { Toast.makeText(this@PlanningIntelHubActivity, msg, Toast.LENGTH_SHORT).show() }
+            return buildHubStateJson()
+        }
+
+        @JavascriptInterface
+        fun requestAiSmartReplan() {
+            val app = applicationContext ?: this@PlanningIntelHubActivity
+            YumaoApiAgent.replanTopSlicesWithAiAsync(app) { _, diagnosis, pairs ->
+                val now = System.currentTimeMillis()
+                val today = YumaoDb.todayKey(now)
+                val db = YumaoDb.get(app)
+                val done = db.listTodaySlices(today).filter { it.status == "done" }
+                val newOpen = pairs.mapIndexed { idx, (title, mins) ->
+                    PlanSliceRow(
+                        id = "sl_ai_${now.toString(36)}_$idx",
+                        day = today,
+                        title = title.take(48),
+                        durationMin = mins.coerceIn(10, 20),
+                        workProfileCode = WorkProfile.GENERAL_STUDY.code,
+                        status = "open",
+                        orderIndex = idx,
+                        createdAt = now + idx,
+                    )
+                }
+                db.replaceTodaySlices(newOpen + done.mapIndexed { i, r -> r.copy(orderIndex = newOpen.size + i) }, today)
+                pairs.firstOrNull()?.first?.take(12)?.let { YumaoPrefs.setPinnedFocusAnchor12(app, it) }
+                val nextStateJson = buildHubStateJson()
+                val diagJson = AnchorJson.encode(diagnosis)
+                mainHandler.post {
+                    if (webReady && !isDestroyed) {
+                        webView.evaluateJavascript("window.onHubAiReplanResult($nextStateJson, $diagJson)", null)
+                    }
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun openAiCoachFromHub(proactiveInterrogate: Boolean, initialPrompt: String) {
+            AnchorA11yService.armOwnTransitionGrace(2_500L)
+            mainHandler.post {
+                startActivity(
+                    Intent(this@PlanningIntelHubActivity, ApiCoachActivity::class.java).apply {
+                        if (proactiveInterrogate) putExtra(ApiCoachActivity.EXTRA_PROACTIVE_INTERROGATE, true)
+                        if (initialPrompt.isNotBlank()) putExtra(ApiCoachActivity.EXTRA_INITIAL_PROMPT, initialPrompt.trim().take(240))
+                    },
+                )
+            }
+        }
+    }
+
+    companion object {
+        const val EXTRA_FROM_PING_ALARM = "extra_from_ping_alarm"
+        private const val REQ_VOICE_HUB = 8921
+
+        fun launch(context: Context) {
+            AnchorA11yService.armOwnTransitionGrace(2_500L)
+            context.startActivity(
+                Intent(context, PlanningIntelHubActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                },
+            )
+        }
+    }
+}

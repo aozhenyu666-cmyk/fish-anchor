@@ -6,10 +6,15 @@ import android.content.SharedPreferences
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorJson
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AppTierGuardEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.BreakBankPolicy
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.CoachWidgetCard
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.CoachWidgetEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.CompanionMode
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DailyKpiAndVaultEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DailyKpiSnapshot
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DefensiveLockPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EyeThemeMode
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiBridgeParser
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MicroPingCheckinEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.QueuedAiPush
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SchedulePolicy
@@ -242,7 +247,12 @@ object YumaoPrefs {
         val last = p.getLong("study_credit_wall", 0L)
         val clock = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Shanghai")).apply { timeInMillis = now }
         val allowed = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.StudySettlement.award(
-            requested, clock.get(java.util.Calendar.HOUR_OF_DAY), clock.get(java.util.Calendar.MINUTE), nightCurfewPolicy(context))
+            requested,
+            clock.get(java.util.Calendar.HOUR_OF_DAY),
+            clock.get(java.util.Calendar.MINUTE),
+            nightCurfewPolicy(context),
+            dayOfWeek = clock.get(java.util.Calendar.DAY_OF_WEEK),
+        )
         if (allowed <= 0 || (last > 0 && now - last < 540000L)) return before to 0
         val after = addBreakBankMinutes(context, allowed)
         if (after > before) p.edit().putLong("study_credit_wall", now).apply()
@@ -2728,5 +2738,344 @@ object YumaoPrefs {
             .putString(KEY_MISSION_CUSTOM_PKGS, "")
             .putLong(KEY_MISSION_UNTIL_MS, 0L)
             .apply()
+    }
+
+    fun scoutingPulsesUsedToday(context: Context, dayKey: String = YumaoDb.todayKey()): Int {
+        val p = prefs(context)
+        return if (p.getString("v26106_scouting_day", "") == dayKey) {
+            p.getInt("v26106_scouting_used", 0).coerceAtLeast(0)
+        } else 0
+    }
+
+    fun incrementScoutingPulsesUsedToday(
+        context: Context,
+        delta: Int = 1,
+        dayKey: String = YumaoDb.todayKey(),
+    ): Int {
+        val safeDelta = delta.coerceAtLeast(1)
+        val next = (scoutingPulsesUsedToday(context, dayKey) + safeDelta).coerceAtMost(50)
+        prefs(context).edit()
+            .putString("v26106_scouting_day", dayKey)
+            .putInt("v26106_scouting_used", next)
+            .apply()
+        return next
+    }
+
+    fun scoutingNextAllowedWallMs(context: Context): Long =
+        prefs(context).getLong("v26106_scouting_next_wall_ms", 0L)
+
+    fun setScoutingNextAllowedWallMs(context: Context, wallMs: Long) {
+        prefs(context).edit().putLong("v26106_scouting_next_wall_ms", wallMs.coerceAtLeast(0L)).apply()
+    }
+
+    fun activeScoutingKeyword(context: Context): String =
+        prefs(context).getString("v26106_scouting_kw", "").orEmpty()
+
+    fun setActiveScoutingKeyword(context: Context, keyword: String) {
+        prefs(context).edit().putString("v26106_scouting_kw", keyword.trim().take(60)).apply()
+    }
+
+    // ==================== V26.10.7 Morning Metacognition, Anti-Bypass Health & Daily Autostart ====================
+
+    fun morningRitualConfig(
+        context: Context,
+    ): io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MorningRitualConfig =
+        io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MorningRitualConfig.decode(
+            prefs(context).getString("v26107_morning_ritual_cfg_json", null),
+        )
+
+    fun saveMorningRitualConfig(
+        context: Context,
+        config: io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MorningRitualConfig,
+    ) {
+        prefs(context).edit().putString(
+            "v26107_morning_ritual_cfg_json",
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MorningRitualConfig.encode(config),
+        ).apply()
+    }
+
+    fun morningRitualDoneLogicalDay(context: Context): String =
+        prefs(context).getString("v26107_morning_ritual_done_day", "").orEmpty()
+
+    fun markMorningRitualDoneToday(context: Context, logicalDay: String) {
+        prefs(context).edit().putString("v26107_morning_ritual_done_day", logicalDay).apply()
+    }
+
+    fun lastMorningRitualPromptWallMs(context: Context): Long =
+        prefs(context).getLong("v26107_morning_ritual_prompt_ms", 0L)
+
+    fun setLastMorningRitualPromptWallMs(context: Context, wallMs: Long) {
+        prefs(context).edit().putLong("v26107_morning_ritual_prompt_ms", wallMs.coerceAtLeast(0L)).apply()
+    }
+
+    fun lastMorningPhotoSha256(context: Context): String =
+        prefs(context).getString("v26107_morning_photo_sha256", "").orEmpty()
+
+    fun setLastMorningPhotoSha256(context: Context, sha: String) {
+        prefs(context).edit().putString("v26107_morning_photo_sha256", sha.trim().take(128)).apply()
+    }
+
+    fun antiBypassDisabledSinceWallMs(context: Context): Long =
+        prefs(context).getLong("v26107_antibypass_off_since_ms", 0L)
+
+    fun setAntiBypassDisabledSinceWallMs(context: Context, wallMs: Long) {
+        prefs(context).edit().putLong("v26107_antibypass_off_since_ms", wallMs.coerceAtLeast(0L)).apply()
+    }
+
+    fun lastAntiBypassReminderWallMs(context: Context): Long =
+        prefs(context).getLong("v26107_antibypass_last_remind_ms", 0L)
+
+    fun setLastAntiBypassReminderWallMs(context: Context, wallMs: Long) {
+        prefs(context).edit().putLong("v26107_antibypass_last_remind_ms", wallMs.coerceAtLeast(0L)).apply()
+    }
+
+    fun lastDailyAutostartRefreshDay(context: Context): String =
+        prefs(context).getString("v26107_daily_autostart_day", "").orEmpty()
+
+    fun lastDailyAutostartRefreshWallMs(context: Context): Long =
+        prefs(context).getLong("v26107_daily_autostart_ms", 0L)
+
+    fun lastDailyAutostartRefreshSummary(context: Context): String =
+        prefs(context).getString("v26107_daily_autostart_summary", "").orEmpty()
+
+    fun recordDailyAutostartRefresh(
+        context: Context,
+        logicalDay: String,
+        wallMs: Long,
+        summary: String,
+    ) {
+        prefs(context).edit()
+            .putString("v26107_daily_autostart_day", logicalDay)
+            .putLong("v26107_daily_autostart_ms", wallMs.coerceAtLeast(0L))
+            .putString("v26107_daily_autostart_summary", summary.take(240))
+            .apply()
+    }
+
+    // ==================== V26.10.8 Logic Chains & Strict Vision Camera ====================
+
+    fun todayEmergencyRelaxCount(context: Context, dayKey: String = YumaoDb.todayKey()): Int {
+        val p = prefs(context)
+        return if (p.getString("v26108_relax_day", "") == dayKey) {
+            p.getInt("v26108_relax_count", 0).coerceAtLeast(0)
+        } else 0
+    }
+
+    fun lastEmergencyRelaxWallMs(context: Context): Long =
+        prefs(context).getLong("v26108_relax_last_ms", 0L)
+
+    fun recordEmergencyRelaxUsed(
+        context: Context,
+        dayKey: String = YumaoDb.todayKey(),
+        nowWallMs: Long = System.currentTimeMillis(),
+    ) {
+        val next = todayEmergencyRelaxCount(context, dayKey) + 1
+        prefs(context).edit()
+            .putString("v26108_relax_day", dayKey)
+            .putInt("v26108_relax_count", next)
+            .putLong("v26108_relax_last_ms", nowWallMs.coerceAtLeast(0L))
+            .apply()
+    }
+
+    fun strictVisionCameraEnabled(context: Context): Boolean =
+        prefs(context).getBoolean("v26108_strict_vision_cam", false)
+
+    fun setStrictVisionCameraEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean("v26108_strict_vision_cam", enabled).apply()
+    }
+
+    fun lastStrictVisionAlertWallMs(context: Context): Long =
+        prefs(context).getLong("v26108_strict_vision_alert_ms", 0L)
+
+    fun setLastStrictVisionAlertWallMs(context: Context, wallMs: Long) {
+        prefs(context).edit().putLong("v26108_strict_vision_alert_ms", wallMs.coerceAtLeast(0L)).apply()
+    }
+
+    fun lastShizukuOfflineBootAlertWallMs(context: Context): Long =
+        prefs(context).getLong("v26108_shizuku_offline_alert_ms", 0L)
+
+    fun setLastShizukuOfflineBootAlertWallMs(context: Context, wallMs: Long) {
+        prefs(context).edit().putLong("v26108_shizuku_offline_alert_ms", wallMs.coerceAtLeast(0L)).apply()
+    }
+
+    // ==================== V26.10.9 Micro-Ping 10m Bank & WeChat/BOSS Intel Aggregator ====================
+
+    fun microPing10mEnabled(context: Context): Boolean =
+        prefs(context).getBoolean("v26109_micro_ping_10m_on", true)
+
+    fun setMicroPing10mEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean("v26109_micro_ping_10m_on", enabled).apply()
+    }
+
+    fun microPingHourlyEarnedCount(context: Context, hourBucket: String): Int {
+        val p = prefs(context)
+        return if (p.getString("v26109_mp_hour_bucket", "") == hourBucket) {
+            p.getInt("v26109_mp_hour_count", 0).coerceAtLeast(0)
+        } else 0
+    }
+
+    fun recordMicroPingEarned(
+        context: Context,
+        hourBucket: String,
+        newCount: Int,
+        nowWallMs: Long,
+    ) {
+        prefs(context).edit()
+            .putString("v26109_mp_hour_bucket", hourBucket)
+            .putInt("v26109_mp_hour_count", newCount.coerceAtLeast(0))
+            .putLong("v26109_mp_last_earned_ms", nowWallMs.coerceAtLeast(0L))
+            .apply()
+    }
+
+    fun lastMicroPingEarnedWallMs(context: Context): Long =
+        prefs(context).getLong("v26109_mp_last_earned_ms", 0L)
+
+    fun recentMicroPingReplies(context: Context): List<String> {
+        val raw = prefs(context).getString("v26109_mp_recent_replies_json", null) ?: return emptyList()
+        val parsed = runCatching { AnchorJson.parse(raw) as? List<*> }.getOrNull() ?: return emptyList()
+        return parsed.mapNotNull { it as? String }.filter { it.isNotBlank() }
+    }
+
+    fun pushRecentMicroPingReply(context: Context, reply: String) {
+        val clean = reply.trim()
+        if (clean.isEmpty()) return
+        val next = (recentMicroPingReplies(context) + clean).takeLast(6)
+        prefs(context).edit().putString("v26109_mp_recent_replies_json", AnchorJson.encode(next)).apply()
+    }
+
+    fun aggregatedNotifInboxJson(context: Context): String =
+        prefs(context).getString("v26109_notif_inbox_json", "").orEmpty()
+
+    fun setAggregatedNotifInboxJson(context: Context, json: String) {
+        prefs(context).edit().putString("v26109_notif_inbox_json", json).apply()
+    }
+
+    fun intelVipKeywords(context: Context): List<String> =
+        prefs(context).getString("v26109_intel_vip_csv", "").orEmpty()
+            .split(',', '，', ';', '；', '\n')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+
+    fun setIntelVipKeywords(context: Context, rawCsv: String) {
+        prefs(context).edit().putString("v26109_intel_vip_csv", rawCsv.trim().take(240)).apply()
+    }
+
+    // ==================== V26.10.10 Daily KPIs, Synced Vault Cards & Coach Widgets ====================
+
+    fun dailyResumesSent(context: Context, dayKey: String = YumaoDb.todayKey()): Int {
+        val p = prefs(context)
+        return if (p.getString("v261010_kpi_day", "") == dayKey) {
+            p.getInt("v261010_kpi_resumes", 0).coerceAtLeast(0)
+        } else 0
+    }
+
+    fun addDailyResumesSent(context: Context, delta: Int, dayKey: String = YumaoDb.todayKey()): Int {
+        val next = (dailyResumesSent(context, dayKey) + delta).coerceIn(0, 99)
+        prefs(context).edit()
+            .putString("v261010_kpi_day", dayKey)
+            .putInt("v261010_kpi_resumes", next)
+            .apply()
+        return next
+    }
+
+    fun dailyResumesTarget(context: Context): Int =
+        prefs(context).getInt("v261010_kpi_resumes_target", DailyKpiAndVaultEngine.DEFAULT_RESUMES_TARGET).coerceIn(1, 50)
+
+    fun setDailyResumesTarget(context: Context, target: Int) {
+        prefs(context).edit().putInt("v261010_kpi_resumes_target", target.coerceIn(1, 50)).apply()
+    }
+
+    fun dailyManualStudyMin(context: Context, dayKey: String = YumaoDb.todayKey()): Int {
+        val p = prefs(context)
+        return if (p.getString("v261010_kpi_day", "") == dayKey) {
+            p.getInt("v261010_kpi_study_manual_min", 0).coerceAtLeast(0)
+        } else 0
+    }
+
+    fun addDailyManualStudyMin(context: Context, deltaMin: Int, dayKey: String = YumaoDb.todayKey()): Int {
+        val next = (dailyManualStudyMin(context, dayKey) + deltaMin).coerceIn(0, 600)
+        prefs(context).edit()
+            .putString("v261010_kpi_day", dayKey)
+            .putInt("v261010_kpi_study_manual_min", next)
+            .apply()
+        return next
+    }
+
+    fun dailyStudyTargetMin(context: Context): Int =
+        prefs(context).getInt("v261010_kpi_study_target_min", DailyKpiAndVaultEngine.DEFAULT_STUDY_TARGET_MIN).coerceIn(30, 480)
+
+    fun dailyQuestionsSolved(context: Context, dayKey: String = YumaoDb.todayKey()): Int {
+        val p = prefs(context)
+        return if (p.getString("v261010_kpi_day", "") == dayKey) {
+            p.getInt("v261010_kpi_questions", 0).coerceAtLeast(0)
+        } else 0
+    }
+
+    fun addDailyQuestionsSolved(context: Context, delta: Int, dayKey: String = YumaoDb.todayKey()): Int {
+        val next = (dailyQuestionsSolved(context, dayKey) + delta).coerceIn(0, 500)
+        prefs(context).edit()
+            .putString("v261010_kpi_day", dayKey)
+            .putInt("v261010_kpi_questions", next)
+            .apply()
+        return next
+    }
+
+    fun dailyQuestionsTarget(context: Context): Int =
+        prefs(context).getInt("v261010_kpi_questions_target", DailyKpiAndVaultEngine.DEFAULT_QUESTIONS_TARGET).coerceIn(5, 200)
+
+    fun buildDailyKpiSnapshot(
+        context: Context,
+        autoStudyMin: Int,
+        liveMin: Int,
+        dayKey: String = YumaoDb.todayKey(),
+    ): DailyKpiSnapshot {
+        val manualMin = dailyManualStudyMin(context, dayKey)
+        val todayPings = microPingHourlyEarnedCount(context, MicroPingCheckinEngine.hourBucketKey())
+        return DailyKpiSnapshot(
+            day = dayKey,
+            resumesSent = dailyResumesSent(context, dayKey),
+            resumesTarget = dailyResumesTarget(context),
+            studyMin = (autoStudyMin.coerceAtLeast(0) + manualMin).coerceAtLeast(0),
+            studyTargetMin = dailyStudyTargetMin(context),
+            questionsSolved = dailyQuestionsSolved(context, dayKey),
+            questionsTarget = dailyQuestionsTarget(context),
+            liveMin = liveMin.coerceAtLeast(0),
+            liveTargetMin = DailyKpiAndVaultEngine.DEFAULT_LIVE_TARGET_MIN,
+            microPingsDone = todayPings,
+        )
+    }
+
+    fun cachedVaultCardsJson(context: Context): String =
+        prefs(context).getString("v261010_vault_cards_json", "").orEmpty()
+
+    fun setCachedVaultCardsJson(context: Context, json: String) {
+        prefs(context).edit().putString("v261010_vault_cards_json", json.take(12_000)).apply()
+    }
+
+    fun coachWidgetsMap(context: Context): Map<Long, List<CoachWidgetCard>> {
+        val raw = prefs(context).getString("v261010_coach_widgets_map", "").orEmpty()
+        if (raw.isBlank()) return emptyMap()
+        val parsed = runCatching { AnchorJson.parse(raw) as? Map<*, *> }.getOrNull() ?: return emptyMap()
+        val out = LinkedHashMap<Long, List<CoachWidgetCard>>()
+        for ((k, v) in parsed) {
+            val id = k?.toString()?.toLongOrNull() ?: continue
+            val list = (v as? List<*>)?.let { CoachWidgetEngine.parseWidgetsFromMapList(it) }.orEmpty()
+            if (list.isNotEmpty()) out[id] = list
+        }
+        return out
+    }
+
+    fun coachWidgetsForMessage(context: Context, msgId: Long): List<CoachWidgetCard> =
+        coachWidgetsMap(context)[msgId].orEmpty()
+
+    fun saveCoachWidgetsForMessage(context: Context, msgId: Long, widgets: List<CoachWidgetCard>) {
+        if (msgId <= 0L || widgets.isEmpty()) return
+        val cur = coachWidgetsMap(context).toMutableMap()
+        cur[msgId] = widgets.take(CoachWidgetEngine.MAX_WIDGETS_PER_MSG)
+        val trimmed = cur.entries
+            .sortedBy { it.key }
+            .takeLast(40)
+            .associate { it.key.toString() to CoachWidgetEngine.toMaps(it.value) }
+        prefs(context).edit().putString("v261010_coach_widgets_map", AnchorJson.encode(trimmed)).apply()
     }
 }

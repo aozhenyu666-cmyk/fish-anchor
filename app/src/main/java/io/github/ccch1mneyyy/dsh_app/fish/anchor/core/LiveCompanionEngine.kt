@@ -50,6 +50,14 @@ data class DraftBatonDecision(
     val actionHint: String,
 )
 
+data class StrictVisionLiveVerdict(
+    val cameraMissing: Boolean,
+    val shouldAlert: Boolean,
+    val cameraOfflineSec: Int,
+    val capsuleTag: String,
+    val alertPrompt: String,
+)
+
 /**
  * Pure JVM-testable Gemini Live companion & keepalive engine:
  * - Multi-signal fusion for determining true Live presence.
@@ -295,6 +303,40 @@ object LiveCompanionEngine {
             shouldForceLiveHandoff = false,
             headline = "文字备稿窗（余 ${(rem + 59) / 60}m）",
             actionHint = "先用文字模型梳理思路与命令，到点再转 Live 实操。",
+        )
+    }
+
+    const val STRICT_VISION_DROP_GRACE_SEC = 25
+    const val STRICT_VISION_ALERT_COOLDOWN_MS = 90_000L
+
+    fun evaluateStrictVisionCamera(
+        strictCameraEnabled: Boolean,
+        liveOnline: Boolean,
+        cameraOrScreenActive: Boolean,
+        cameraYieldActive: Boolean,
+        cameraOfflineSec: Int,
+        lastAlertWallMs: Long,
+        nowWallMs: Long,
+    ): StrictVisionLiveVerdict {
+        if (!strictCameraEnabled || !liveOnline || cameraOrScreenActive || cameraYieldActive) {
+            return StrictVisionLiveVerdict(
+                cameraMissing = false,
+                shouldAlert = false,
+                cameraOfflineSec = 0,
+                capsuleTag = "",
+                alertPrompt = "",
+            )
+        }
+        val offSec = cameraOfflineSec.coerceAtLeast(0)
+        val cooledDown = lastAlertWallMs <= 0L || (nowWallMs - lastAlertWallMs) >= STRICT_VISION_ALERT_COOLDOWN_MS
+        val shouldAlert = offSec >= STRICT_VISION_DROP_GRACE_SEC && cooledDown
+        val tag = if (offSec >= 8) "📷画面断${offSec}s" else ""
+        return StrictVisionLiveVerdict(
+            cameraMissing = true,
+            shouldAlert = shouldAlert,
+            cameraOfflineSec = offSec,
+            capsuleTag = tag,
+            alertPrompt = "Gemini Live 摄像头画面已断开 ${offSec} 秒，请顺手点亮摄像头保持视觉伴航。",
         )
     }
 }

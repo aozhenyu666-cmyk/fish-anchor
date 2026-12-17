@@ -63,6 +63,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RelayQueueAndNegotiator
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RewardModalKind
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RewardWheelAndSlices
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RewardWheelContext
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ScoutingPulseEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.WorkProfile
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
@@ -73,6 +74,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.GeminiLiveProbe
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.LifeLedgerExporter
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.MicroBlockService
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.RefreezeAlarmReceiver
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.TelemetryBlackbox
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoApiAgent
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.ClaudeTheme
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusLockActivity
@@ -406,8 +408,13 @@ object WindowOverlayGuard {
         }
         val textCountdownUrgent = effectiveTextRemSec in 0..30
 
+        val strictVisionMissing = AnchorA11yService.latestLiveOnline &&
+            YumaoPrefs.strictVisionCameraEnabled(app) &&
+            !AnchorA11yService.latestCameraOrScreenActive &&
+            AnchorA11yService.strictVisionCameraOfflineSec >= 8
         val dotHex = when {
             textCountdownUrgent -> PorcelainTokens.SIGNAL_VERMILION
+            strictVisionMissing -> "#C87A14"
             liveState == LiveFrameworkState.LIVE_ONLINE -> PorcelainTokens.SIGNAL_SAGE
             liveState == LiveFrameworkState.MEDIA_MUTUAL_YIELD || liveState == LiveFrameworkState.YIELD_COOLDOWN -> "#0D7D8C"
             liveState == LiveFrameworkState.TEXT_BRAIN_ACTIVE -> PorcelainTokens.ACCENT_SAPPHIRE
@@ -417,7 +424,14 @@ object WindowOverlayGuard {
         (dotView.background as? GradientDrawable)?.setColor(Color.parseColor(dotHex))
 
         val extraTimer = when {
-            passUntil > now -> " 放${((passUntil - now) / 1000L)}s"
+            passUntil > now -> {
+                val remSec = ((passUntil - now) / 1000L).toInt().coerceAtLeast(1)
+                if (YumaoPrefs.activePassType(app) == ScoutingPulseEngine.PASS_TYPE_SCOUTING) {
+                    " 🔍${remSec}s"
+                } else {
+                    " 放${remSec}s"
+                }
+            }
             microEnd > now -> " 专${((microEnd - now) / 60_000L + 1)}m"
             inGeminiTextOnly && effectiveTextRemSec >= 0 -> {
                 val mm = effectiveTextRemSec / 60
@@ -433,7 +447,8 @@ object WindowOverlayGuard {
                 val hb = YumaoPrefs.lastLiveHeartbeatWallMs(app)
                 val rem90 = if (hb > 0L) (90 - ((now - hb) / 1000L).toInt()).coerceIn(0, 90) else 90
                 val muteSuffix = if (io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorLiveNotifListener.liveMuted) " 🔇静音" else ""
-                " L${rem90}s$muteSuffix"
+                val camSuffix = if (strictVisionMissing) " 📷断${AnchorA11yService.strictVisionCameraOfflineSec}s" else ""
+                " L${rem90}s$muteSuffix$camSuffix"
             }
             io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorLiveNotifListener.pausedResumeAvailable -> " ⏸点续"
             else -> ""
@@ -1166,6 +1181,7 @@ object WindowOverlayGuard {
                 calFric.get(java.util.Calendar.HOUR_OF_DAY),
                 calFric.get(java.util.Calendar.MINUTE),
                 YumaoPrefs.nightCurfewPolicy(app),
+                dayOfWeek = calFric.get(java.util.Calendar.DAY_OF_WEEK),
             )
             val quizBudget = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewAndBudgetEngine.evaluateTier2PassRequest(
                 curfewStage = curfewStageFric,
@@ -1727,6 +1743,113 @@ object WindowOverlayGuard {
         }
     }
 
+    fun showScoutingReceiptOverlay(
+        context: Context,
+        appLabel: String,
+        keyword: String,
+    ) {
+        val app = context.applicationContext ?: context
+        presentGuardLock(
+            app,
+            tag = "scouting_receipt:${System.currentTimeMillis() / 1000L}",
+            stickyNoAutoDismiss = true,
+            consumeBackKey = true,
+            focusableInput = true,
+        ) { ctx, card ->
+            card.addView(
+                makeHeaderBlock(
+                    ctx,
+                    R.drawable.ic_v10_lock,
+                    PorcelainTokens.ACCENT_SAPPHIRE,
+                    "侦察脉冲到点收回 · 12m 禁连续冷却已启动",
+                    "「$appLabel」3m 情报侦察结束",
+                ),
+            )
+            val kwLine = if (keyword.isNotBlank()) "本轮关键词：$keyword\n" else ""
+            card.addView(TextView(ctx).apply {
+                text = "${kwLine}选 1 项回执即刻回到正轨（防算法接管成连续娱乐）："
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                setTextColor(Color.parseColor(PorcelainTokens.INK_SECONDARY))
+                setPadding(0, dp(ctx, 8), 0, dp(ctx, 8))
+            })
+
+            val noteInput = EditText(ctx).apply {
+                hint = "可选：记 1 句刚看到的关键收获/职人账号（自动进库）"
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                setTextColor(Color.parseColor(PorcelainTokens.INK_PRIMARY))
+                setHintTextColor(Color.parseColor(PorcelainTokens.INK_MUTED))
+                setPadding(dp(ctx, 12), dp(ctx, 10), dp(ctx, 12), dp(ctx, 10))
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(ctx, 12).toFloat()
+                    setColor(Color.parseColor("#F5F6F9"))
+                    setStroke(dp(ctx, 1), Color.parseColor("#E2E6EE"))
+                }
+            }
+            card.addView(
+                noteInput,
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(ctx, 10)
+                },
+            )
+
+            card.addView(
+                buildPorcelainBtn(ctx, "✓ 收到干货 / 已收藏（12m 后可再开）", PorcelainTokens.SIGNAL_SAGE, "#FFFFFF") {
+                    val note = noteInput.text?.toString()?.trim().orEmpty()
+                    if (note.isNotBlank()) {
+                        val kwPrefix = if (keyword.isNotBlank()) "[$keyword] " else ""
+                        YumaoDb.get(app).saveMemory(
+                            kind = "fragment",
+                            title = "侦察情报($appLabel)",
+                            content = "$kwPrefix$note",
+                        )
+                        LifeLedgerExporter.autoExportTodayAsync(app)
+                    }
+                    TelemetryBlackbox.recordTrace(app, "scouting", "receipt_useful", appLabel)
+                    dismissGuardLockInternal()
+                    if (YumaoPrefs.companionEnforced(app)) {
+                        AnchorA11yService.triggerGuidedVisionShortcut(app)
+                    } else {
+                        goHome(app)
+                    }
+                },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(ctx, 7)
+                },
+            )
+
+            card.addView(
+                buildPorcelainBtn(ctx, "没搜到有用的（回正轨 · 12m 冷却）", "#F4F5F8", PorcelainTokens.INK_SECONDARY) {
+                    TelemetryBlackbox.recordTrace(app, "scouting", "receipt_empty", appLabel)
+                    dismissGuardLockInternal()
+                    if (YumaoPrefs.companionEnforced(app)) {
+                        AnchorA11yService.triggerGuidedVisionShortcut(app)
+                    } else {
+                        goHome(app)
+                    }
+                },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(ctx, 7)
+                },
+            )
+
+            card.addView(
+                buildPorcelainBtn(ctx, "⚠ 承认刚滑去玩了（拉长冷却 25m + 扣 1 次）", "#FDF1EC", PorcelainTokens.SIGNAL_VERMILION) {
+                    val nowTap = System.currentTimeMillis()
+                    YumaoPrefs.setScoutingNextAllowedWallMs(
+                        app,
+                        ScoutingPulseEngine.computeNextCooldownWallMs(nowTap, driftedIntoPlay = true),
+                    )
+                    YumaoPrefs.incrementScoutingPulsesUsedToday(app, 1)
+                    TelemetryBlackbox.recordTrace(app, "scouting", "receipt_drifted", appLabel)
+                    dismissGuardLockInternal()
+                    Toast.makeText(app, "已诚实登记：冷却延长至 25 分钟并扣 1 次脉冲", Toast.LENGTH_LONG).show()
+                    goHome(app)
+                },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT),
+            )
+        }
+    }
+
     fun forceTakeoverOnExpiry(context: Context, appLabel: String) {
         val app = context.applicationContext ?: context
         showHardBlockInternal(
@@ -1840,6 +1963,139 @@ object WindowOverlayGuard {
                 activeGuardTicker = ticker
                 main.post(ticker)
             } else {
+                val nowCurfewChk = System.currentTimeMillis()
+                val calCurfewChk = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Shanghai")).apply {
+                    timeInMillis = nowCurfewChk
+                }
+                val pulseCurfewStage = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewAndBudgetEngine.resolveStage(
+                    calCurfewChk.get(java.util.Calendar.HOUR_OF_DAY),
+                    calCurfewChk.get(java.util.Calendar.MINUTE),
+                    YumaoPrefs.nightCurfewPolicy(app),
+                    dayOfWeek = calCurfewChk.get(java.util.Calendar.DAY_OF_WEEK),
+                )
+                if (ScoutingPulseEngine.isScoutingEligiblePackage(pkgToPlay) &&
+                    pulseCurfewStage != io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewStage.NIGHT_HARD_CURFEW
+                ) {
+                    val nowPulse = System.currentTimeMillis()
+                    val calPulse = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Shanghai")).apply {
+                        timeInMillis = nowPulse
+                    }
+                    val dec = ScoutingPulseEngine.evaluatePulseRequest(
+                        pkg = pkgToPlay,
+                        hourOfDay = calPulse.get(java.util.Calendar.HOUR_OF_DAY),
+                        minuteOfHour = calPulse.get(java.util.Calendar.MINUTE),
+                        nowMs = nowPulse,
+                        usedToday = YumaoPrefs.scoutingPulsesUsedToday(app),
+                        nextAllowedWallMs = YumaoPrefs.scoutingNextAllowedWallMs(app),
+                        focusSliceRunning = YumaoPrefs.microBlockEndWallMs(app) > nowPulse,
+                    )
+                    val scoutBox = LinearLayout(ctx).apply {
+                        orientation = LinearLayout.VERTICAL
+                        setPadding(dp(ctx, 12), dp(ctx, 10), dp(ctx, 12), dp(ctx, 10))
+                        background = GradientDrawable().apply {
+                            cornerRadius = dp(ctx, 14).toFloat()
+                            setColor(Color.parseColor("#EEF4FF"))
+                            setStroke(dp(ctx, 1), Color.parseColor("#C9DCFA"))
+                        }
+                    }
+                    scoutBox.addView(TextView(ctx).apply {
+                        text = dec.badgeText
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                        typeface = Typeface.DEFAULT_BOLD
+                        setTextColor(Color.parseColor(PorcelainTokens.ACCENT_SAPPHIRE))
+                    })
+                    scoutBox.addView(TextView(ctx).apply {
+                        text = dec.reason
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                        setTextColor(Color.parseColor(PorcelainTokens.INK_SECONDARY))
+                        setPadding(0, dp(ctx, 2), 0, dp(ctx, 8))
+                    })
+                    if (dec.allowed) {
+                        var chosenKw = ScoutingPulseEngine.PRESET_KEYWORDS.first()
+                        val kwBtns = ArrayList<TextView>()
+                        val kwRow = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+                        fun refreshKwStyles() {
+                            kwBtns.forEachIndexed { idx, tv ->
+                                val selected = ScoutingPulseEngine.PRESET_KEYWORDS[idx] == chosenKw
+                                tv.setTextColor(Color.parseColor(if (selected) "#FFFFFF" else PorcelainTokens.INK_PRIMARY))
+                                (tv.background as? GradientDrawable)?.setColor(
+                                    Color.parseColor(if (selected) PorcelainTokens.ACCENT_SAPPHIRE else "#FFFFFF"),
+                                )
+                            }
+                        }
+                        ScoutingPulseEngine.PRESET_KEYWORDS.forEach { kw ->
+                            val chip = TextView(ctx).apply {
+                                text = "🔎 $kw"
+                                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                                setPadding(dp(ctx, 10), dp(ctx, 6), dp(ctx, 10), dp(ctx, 6))
+                                background = GradientDrawable().apply {
+                                    cornerRadius = dp(ctx, 10).toFloat()
+                                    setColor(Color.WHITE)
+                                }
+                                setOnClickListener {
+                                    chosenKw = kw
+                                    refreshKwStyles()
+                                }
+                            }
+                            kwBtns.add(chip)
+                            kwRow.addView(
+                                chip,
+                                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                                    bottomMargin = dp(ctx, 4)
+                                },
+                            )
+                        }
+                        refreshKwStyles()
+                        scoutBox.addView(kwRow)
+                        scoutBox.addView(
+                            buildPorcelainBtn(ctx, "开启 ${dec.pulseMinutes}m 脉冲（复制词条绕开首页）", PorcelainTokens.ACCENT_SAPPHIRE, "#FFFFFF") {
+                                runCatching {
+                                    (app.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
+                                        ?.setPrimaryClip(ClipData.newPlainText("职人侦察词条", chosenKw))
+                                }
+                                YumaoPrefs.setActiveScoutingKeyword(app, chosenKw)
+                                YumaoPrefs.incrementScoutingPulsesUsedToday(app, 1)
+                                TelemetryBlackbox.recordTrace(app, "scouting", "pulse_start", "$appLabel|$chosenKw")
+                                EntertainmentFreezeController.grantTimedPassForApp(
+                                    context = app,
+                                    targetPkg = pkgToPlay,
+                                    targetLabel = appLabel,
+                                    minutes = dec.pulseMinutes,
+                                    passType = ScoutingPulseEngine.PASS_TYPE_SCOUTING,
+                                    purpose = "侦察脉冲:$chosenKw",
+                                ) { ok, msg ->
+                                    main.post {
+                                        if (ok) {
+                                            YumaoPrefs.resetConsecutiveLockHits(app)
+                                            dismissGuardLockInternal()
+                                            showOrUpdateCapsule(app)
+                                            Toast.makeText(app, "已复制「$chosenKw」，进App直接点搜索粘贴（${dec.pulseMinutes}m 后收回）", Toast.LENGTH_LONG).show()
+                                            val launchIntent = runCatching {
+                                                app.packageManager.getLaunchIntentForPackage(pkgToPlay)
+                                            }.getOrNull()
+                                            if (launchIntent != null) {
+                                                launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+                                                runCatching { app.startActivity(launchIntent) }
+                                            }
+                                        } else {
+                                            Toast.makeText(app, msg, Toast.LENGTH_LONG).show()
+                                        }
+                                    }
+                                }
+                            },
+                            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                                topMargin = dp(ctx, 4)
+                            },
+                        )
+                    }
+                    card.addView(
+                        scoutBox,
+                        LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                            bottomMargin = dp(ctx, 8)
+                        },
+                    )
+                }
+
                 // Exit 1: Ask Gemini to dynamically issue a decision
                 card.addView(
                     buildPorcelainBtn(ctx, "1 · 找 Gemini 裁决（申请放行或定下一棒）", PorcelainTokens.INK_PRIMARY, "#FFFFFF") {
@@ -1890,8 +2146,8 @@ object WindowOverlayGuard {
                 card.addView(rowQ, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 7) })
 
                 val bankBal = YumaoPrefs.breakBankBalanceMin(app)
-                if (pkgToPlay.isNotBlank() && bankBal >= BreakBankPolicy.MIN_WITHDRAW_MIN) {
-                    val spend = minOf(10, bankBal)
+                if (pkgToPlay.isNotBlank() && bankBal >= BreakBankPolicy.MICRO_WITHDRAW_MIN) {
+                    val spend = if (bankBal >= BreakBankPolicy.MIN_WITHDRAW_MIN) minOf(10, bankBal) else bankBal
                     card.addView(
                         buildPorcelainBtn(ctx, "支取 ${spend}m 存款单用「$appLabel」(余 ${bankBal}m)", "#FFFFFF", PorcelainTokens.INK_PRIMARY) {
                             EntertainmentFreezeController.grantTimedPassForApp(app, pkgToPlay, appLabel, spend, "entertainment", "存款放风") { ok, msg ->
@@ -1918,6 +2174,14 @@ object WindowOverlayGuard {
                         LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 7) },
                     )
                 }
+                card.addView(
+                    buildPorcelainBtn(ctx, "💬 去统筹情报台回 1 句攒 +1m（余 ${bankBal}m）", "#FBF1EC", "#A94F31") {
+                        AnchorA11yService.armOwnTransitionGrace(2_500L)
+                        dismissGuardLockInternal()
+                        io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.PlanningIntelHubActivity.launch(app)
+                    },
+                    LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 7) },
+                )
             }
 
             if (silentFlipSec <= 0) {

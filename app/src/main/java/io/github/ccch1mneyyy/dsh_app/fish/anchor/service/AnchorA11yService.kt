@@ -153,6 +153,7 @@ class AnchorA11yService : AccessibilityService() {
                     hourOfDay = tickCal.get(java.util.Calendar.HOUR_OF_DAY),
                     minuteOfHour = tickCal.get(java.util.Calendar.MINUTE),
                     policy = curfewPolicyTick,
+                    dayOfWeek = tickCal.get(java.util.Calendar.DAY_OF_WEEK),
                 )
                 if (latestLiveOnline) {
                     val prevCont = continuousLiveOnlineSec
@@ -594,8 +595,16 @@ class AnchorA11yService : AccessibilityService() {
         val calNow = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Shanghai")).apply { timeInMillis = nowWall }
         val hourNow = calNow.get(java.util.Calendar.HOUR_OF_DAY)
         val minNow = calNow.get(java.util.Calendar.MINUTE)
+        val dayOfWeekNow = calNow.get(java.util.Calendar.DAY_OF_WEEK)
         val curfewPolicy = YumaoPrefs.nightCurfewPolicy(app)
         val curfewStage = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewAndBudgetEngine.resolveStage(
+            hourOfDay = hourNow,
+            minuteOfHour = minNow,
+            policy = curfewPolicy,
+            dayOfWeek = dayOfWeekNow,
+        )
+        val weekendNightExemptNow = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewAndBudgetEngine.isWeekendNightExempt(
+            dayOfWeek = dayOfWeekNow,
             hourOfDay = hourNow,
             minuteOfHour = minNow,
             policy = curfewPolicy,
@@ -669,7 +678,10 @@ class AnchorA11yService : AccessibilityService() {
         } else {
             "Gemini 文字配额已用 ${textQuota.todayGeminiTextUsedSec / 60}m / 限额 ${textQuota.earnedTextSec / 60}m（Live ${quotaRatio}:1）"
         }
+        val logicalDayNow = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayLifecycleEngine.logicalDayKey(nowWall)
+        val morningRitualDoneNow = YumaoPrefs.morningRitualDoneLogicalDay(app) == logicalDayNow
         val morningGateDue = YumaoPrefs.morningThinkingGateEnabled(app) &&
+            !morningRitualDoneNow &&
             hourNow in 6..21 &&
             curfewStage == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewStage.DAYTIME &&
             YumaoPrefs.todayThinkingGymDoneCount(app, todayKey) == 0 &&
@@ -712,7 +724,7 @@ class AnchorA11yService : AccessibilityService() {
                 desktopDwellMs = desktopDwellMs,
                 mandatoryTakeoverPending = mandatoryPending,
                 escalationStage = escStage,
-                defensiveLockActive = defensiveLockNow || dayPhase == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayPhase.BEDTIME_SHIELD,
+                defensiveLockActive = defensiveLockNow || (dayPhase == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayPhase.BEDTIME_SHIELD && !weekendNightExemptNow),
                 focusSliceRunning = focusRunning,
                 wartimeActive = wartime,
                 liveRequiredMissing = !rawLiveOn && YumaoPrefs.companionEnforced(app),
@@ -792,14 +804,31 @@ class AnchorA11yService : AccessibilityService() {
             io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UnifiedPolicyAction.SANCTUARY_MORNING_THINKING_GATE -> {
                 if (nowWall - lastGateLaunchWallMs >= 2_500L && !io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.isShowing) {
                     lastGateLaunchWallMs = nowWall
-                    TelemetryBlackbox.recordEvent(app, "morning_thinking_gate_triggered")
-                    runOnMain {
-                        WindowOverlayGuard.dismissGuardLockOverlays()
-                        io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.launchWithCard(
-                            context = app,
-                            cardCode = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryCardKind.COGNITIVE_WARMUP.code,
-                            reason = unified.reason,
-                        )
+                    val morningCfg = YumaoPrefs.morningRitualConfig(app).normalized()
+                    val morningDue = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MorningMetacognitionEngine.evaluateDue(
+                        hourOfDay = hourNow,
+                        minuteOfHour = minNow,
+                        doneToday = morningRitualDoneNow,
+                        lastPromptWallMs = 0L,
+                        nowWallMs = nowWall,
+                        config = morningCfg,
+                    )
+                    if (morningDue.dueNow) {
+                        TelemetryBlackbox.recordEvent(app, "morning_ritual_gate_redirect")
+                        runOnMain {
+                            WindowOverlayGuard.dismissGuardLockOverlays()
+                            io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.MorningRitualActivity.launch(app)
+                        }
+                    } else {
+                        TelemetryBlackbox.recordEvent(app, "morning_thinking_gate_triggered")
+                        runOnMain {
+                            WindowOverlayGuard.dismissGuardLockOverlays()
+                            io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.launchWithCard(
+                                context = app,
+                                cardCode = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryCardKind.COGNITIVE_WARMUP.code,
+                                reason = unified.reason,
+                            )
+                        }
                     }
                 }
                 return
@@ -1915,6 +1944,8 @@ class AnchorA11yService : AccessibilityService() {
         @Volatile var latestGeminiFullscreenLiveUi: Boolean = false
         @Volatile var latestGeminiInTextOnlyMode: Boolean = false
         @Volatile var latestLiveOnline: Boolean = false
+        @Volatile var latestCameraOrScreenActive: Boolean = false
+        @Volatile var strictVisionCameraOfflineSec: Int = 0
         @Volatile var latestLiveFrameworkState: LiveFrameworkState = LiveFrameworkState.LIVE_PULLBACK_REQUIRED
         @Volatile var latestLiveYieldReason: String = ""
         @Volatile var guidedVisionButtonState: GuidedVisionButtonState = GuidedVisionButtonState.ABSENT

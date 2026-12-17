@@ -785,9 +785,18 @@ class FocusSanctuaryActivity : Activity() {
                     )
                     payload["personalState8"] = psSnapshot.toMap()
                     val curfewPolicy = YumaoPrefs.nightCurfewPolicy(app).normalized()
+                    val minuteNow = shanghaiCal.get(java.util.Calendar.MINUTE)
+                    val dayOfWeekNow = shanghaiCal.get(java.util.Calendar.DAY_OF_WEEK)
                     val curfewStage = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewAndBudgetEngine.resolveStage(
                         hourOfDay = hourOfDay,
-                        minuteOfHour = shanghaiCal.get(java.util.Calendar.MINUTE),
+                        minuteOfHour = minuteNow,
+                        policy = curfewPolicy,
+                        dayOfWeek = dayOfWeekNow,
+                    )
+                    val weekendNightExemptNow = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewAndBudgetEngine.isWeekendNightExempt(
+                        dayOfWeek = dayOfWeekNow,
+                        hourOfDay = hourOfDay,
+                        minuteOfHour = minuteNow,
                         policy = curfewPolicy,
                     )
                     val pauseVerdict = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewAndBudgetEngine.evaluateTrialPauseRequest(
@@ -804,7 +813,10 @@ class FocusSanctuaryActivity : Activity() {
                         "isNightHardCurfew" to (curfewStage == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewStage.NIGHT_HARD_CURFEW),
                         "windDownTime" to curfewPolicy.formatMinuteOfDay(curfewPolicy.windDownStartMinuteOfDay),
                         "hardLockTime" to curfewPolicy.formatMinuteOfDay(curfewPolicy.hardLockStartMinuteOfDay),
+                        "hardLockMinuteOfDay" to curfewPolicy.hardLockStartMinuteOfDay,
                         "wakeTime" to curfewPolicy.formatMinuteOfDay(curfewPolicy.wakeEndMinuteOfDay),
+                        "exemptFriSatNights" to curfewPolicy.exemptFriSatNights,
+                        "isWeekendNightExemptNow" to weekendNightExemptNow,
                     )
                     payload["trialPauseStatus"] = mapOf(
                         "allowed" to pauseVerdict.allowed,
@@ -827,9 +839,66 @@ class FocusSanctuaryActivity : Activity() {
                         ((missionUntilNow - now + 59_999L) / 60_000L).toInt().coerceAtLeast(1)
                     } else 0
                     val verifReport = db.summarizeVerificationAbility(now)
+                    val logicalDayNow = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayLifecycleEngine.logicalDayKey(now)
+                    val antiUninstallOn = YumaoPrefs.antiUninstallEnabled(app)
+                    val shizukuFreezeOn = YumaoPrefs.shizukuFreezeEnabled(app)
+                    val shizukuOnlineNow = io.github.ccch1mneyyy.dsh_app.fish.anchor.service.ShizukuProbeClient.checkStatus().first
+                    val a11yAliveNow = AnchorA11yService.instance != null
+                    val sanctuaryOffNow = YumaoPrefs.sanctuaryMode(app) == SanctuaryEnforcementMode.OFF
+                    val antiBypassVerdict = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AntiBypassHealthEngine.evaluate(
+                        io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AntiBypassCheckInput(
+                            antiUninstallEnabled = antiUninstallOn,
+                            shizukuFreezeEnabled = shizukuFreezeOn,
+                            shizukuOnline = shizukuOnlineNow,
+                            a11yAlive = a11yAliveNow,
+                            sanctuaryOff = sanctuaryOffNow,
+                            disabledSinceWallMs = YumaoPrefs.antiBypassDisabledSinceWallMs(app),
+                            lastReminderWallMs = YumaoPrefs.lastAntiBypassReminderWallMs(app),
+                            nowWallMs = now,
+                            curfewStage = curfewStage,
+                            activeFocusRunning = microEnd > now,
+                            activeBreakRunning = YumaoPrefs.tempUnfreezeUntilWallMs(app) > now,
+                        ),
+                    )
+                    val morningCfg = YumaoPrefs.morningRitualConfig(app).normalized()
+                    val morningDone = YumaoPrefs.morningRitualDoneLogicalDay(app) == logicalDayNow
+                    val morningDec = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MorningMetacognitionEngine.evaluateDue(
+                        hourOfDay = hourOfDay,
+                        minuteOfHour = minuteNow,
+                        doneToday = morningDone,
+                        lastPromptWallMs = 0L,
+                        nowWallMs = now,
+                        config = morningCfg,
+                    )
+                    val inboxAll = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.WechatNotifAggregatorEngine.decodeList(
+                        YumaoPrefs.aggregatedNotifInboxJson(app),
+                    )
+                    val inboxSummary = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.WechatNotifAggregatorEngine.summarize(inboxAll)
+                    val hourBucketNow = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MicroPingCheckinEngine.hourBucketKey(now)
                     payload["systemSafety"] = mapOf(
                         "deviceAdminActive" to io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoDeviceAdminReceiver.isAdminActive(app),
-                        "antiUninstallEnabled" to YumaoPrefs.antiUninstallEnabled(app),
+                        "antiUninstallEnabled" to antiUninstallOn,
+                        "shizukuFreezeEnabled" to shizukuFreezeOn,
+                        "shizukuOnline" to shizukuOnlineNow,
+                        "antiBypassAllArmed" to antiBypassVerdict.allArmed,
+                        "antiBypassMissing" to antiBypassVerdict.missingLabels.joinToString(" / "),
+                        "antiBypassOffMin" to antiBypassVerdict.offMinutes,
+                        "halfArmedShizukuOffline" to antiBypassVerdict.halfArmedShizukuOffline,
+                        "strictVisionCameraEnabled" to YumaoPrefs.strictVisionCameraEnabled(app),
+                        "cameraOrScreenActive" to AnchorA11yService.latestCameraOrScreenActive,
+                        "emergencyRelaxUsedToday" to YumaoPrefs.todayEmergencyRelaxCount(app, todayKey),
+                        "emergencyRelaxMax" to io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewAndBudgetEngine.MAX_EMERGENCY_RELAX_PER_DAY,
+                        "microPing10mEnabled" to YumaoPrefs.microPing10mEnabled(app),
+                        "microPingHourlyCount" to YumaoPrefs.microPingHourlyEarnedCount(app, hourBucketNow),
+                        "unreadHighIntelCount" to inboxSummary.unreadHighCount,
+                        "morningRitualDoneToday" to morningDone,
+                        "morningRitualDeadline" to morningCfg.formatDeadline(),
+                        "morningRitualDeadlineMin" to morningCfg.deadlineMinuteOfDay,
+                        "morningRitualDueNow" to morningDec.dueNow,
+                        "morningRitualOverdue" to morningDec.overdue,
+                        "morningRitualHeadline" to morningDec.headline,
+                        "dailyAutostartRefreshedToday" to (YumaoPrefs.lastDailyAutostartRefreshDay(app) == logicalDayNow),
+                        "dailyAutostartSummary" to YumaoPrefs.lastDailyAutostartRefreshSummary(app),
                         "systemToolsExempt" to YumaoPrefs.systemToolsAlwaysExempt(app),
                         "persistentProactiveEnabled" to YumaoPrefs.persistentProactiveEnabled(app),
                         "proactiveTodayCount" to YumaoPrefs.todayGlobalProactiveCount(app, todayKey),
@@ -850,6 +919,7 @@ class FocusSanctuaryActivity : Activity() {
                             "levelLabel" to sk.levelLabel,
                         )
                     }
+                    payload["dailyKpi"] = YumaoApiAgent.collectLiveKpiSnapshot(app).toMap()
                     payload["thinkingGym"] = mapOf(
                         "tierCode" to activeDrill.tier.code,
                         "tierLabel" to activeDrill.tier.label,
@@ -1742,7 +1812,10 @@ class FocusSanctuaryActivity : Activity() {
             val next = !YumaoPrefs.antiUninstallEnabled(app)
             YumaoPrefs.setAntiUninstallEnabled(app, next)
             if (!next) {
+                YumaoPrefs.setAntiBypassDisabledSinceWallMs(app, System.currentTimeMillis())
                 io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoDeviceAdminReceiver.deactivateNow(app)
+            } else if (YumaoPrefs.shizukuFreezeEnabled(app)) {
+                YumaoPrefs.setAntiBypassDisabledSinceWallMs(app, 0L)
             }
             mainHandler.post {
                 Toast.makeText(this@FocusSanctuaryActivity, if (next) "已开启防卸载保护" else "已关闭防卸载保护，可随时卸载", Toast.LENGTH_SHORT).show()
@@ -1752,30 +1825,282 @@ class FocusSanctuaryActivity : Activity() {
         }
 
         @JavascriptInterface
+        fun armAllAntiBypassShieldsNow() {
+            val app = applicationContext ?: this@FocusSanctuaryActivity
+            YumaoPrefs.setAntiUninstallEnabled(app, true)
+            YumaoPrefs.setShizukuFreezeEnabled(app, true)
+            YumaoPrefs.setA11yGuardEnabled(app, true)
+            YumaoPrefs.setAntiBypassDisabledSinceWallMs(app, 0L)
+            if (YumaoPrefs.sanctuaryMode(app) == SanctuaryEnforcementMode.OFF) {
+                YumaoPrefs.setSanctuaryMode(app, SanctuaryEnforcementMode.TRIAL_SOFT)
+            }
+            EntertainmentFreezeController.freezeBlacklist(app, "sanctuary_arm_all") { freezeOk, freezeMsg ->
+                mainHandler.post {
+                    val tail = if (freezeOk) "黑名单已冻结" else "（$freezeMsg）"
+                    Toast.makeText(this@FocusSanctuaryActivity, "已开启防绕过双锁：防卸载 + Shizuku硬冻结 $tail", Toast.LENGTH_LONG).show()
+                    lastPushedHash = 0
+                    pushStateAsync(shuffle = false)
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun toggleShizukuFreezeGuard() {
+            val app = applicationContext ?: this@FocusSanctuaryActivity
+            val next = !YumaoPrefs.shizukuFreezeEnabled(app)
+            YumaoPrefs.setShizukuFreezeEnabled(app, next)
+            if (next) {
+                if (YumaoPrefs.antiUninstallEnabled(app)) {
+                    YumaoPrefs.setAntiBypassDisabledSinceWallMs(app, 0L)
+                }
+                EntertainmentFreezeController.freezeBlacklist(app, "sanctuary_switch_on") { _, msg ->
+                    mainHandler.post {
+                        Toast.makeText(this@FocusSanctuaryActivity, msg, Toast.LENGTH_SHORT).show()
+                        lastPushedHash = 0
+                        pushStateAsync(shuffle = false)
+                    }
+                }
+            } else {
+                YumaoPrefs.setAntiBypassDisabledSinceWallMs(app, System.currentTimeMillis())
+                EntertainmentFreezeController.unfreezeAllForRecovery(app, "sanctuary_switch_off") { _, msg ->
+                    mainHandler.post {
+                        Toast.makeText(this@FocusSanctuaryActivity, "已关闭娱乐硬冻结：$msg", Toast.LENGTH_SHORT).show()
+                        lastPushedHash = 0
+                        pushStateAsync(shuffle = false)
+                    }
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun setSleepCurfewPreset(hardLockMinOfDay: Int, exemptFriSat: Boolean) {
+            val app = applicationContext ?: this@FocusSanctuaryActivity
+            val cur = YumaoPrefs.nightCurfewPolicy(app).normalized()
+            val hl = hardLockMinOfDay.coerceIn(22 * 60 + 30, 23 * 60 + 59)
+            val wd = (hl - 60).coerceIn(21 * 60, hl - 15)
+            val next = cur.copy(
+                enabled = true,
+                windDownStartMinuteOfDay = wd,
+                hardLockStartMinuteOfDay = hl,
+                exemptFriSatNights = exemptFriSat,
+            ).normalized()
+            YumaoPrefs.saveNightCurfewPolicy(app, next)
+            RefreezeAlarmReceiver.scheduleNightCurfewAlarms(app)
+            mainHandler.post {
+                val wk = if (next.exemptFriSatNights) "周五/六晚豁免 · 周日晚起照常锁" else "每晚全部执行"
+                Toast.makeText(
+                    this@FocusSanctuaryActivity,
+                    "已锁定硬睡线 ${next.formatMinuteOfDay(next.hardLockStartMinuteOfDay)}（$wk）",
+                    Toast.LENGTH_LONG,
+                ).show()
+                lastPushedHash = 0
+                pushStateAsync(shuffle = false)
+            }
+        }
+
+        @JavascriptInterface
+        fun openMorningMetacognitionRitual() {
+            notifyUserInteraction()
+            mainHandler.post { MorningRitualActivity.launch(this@FocusSanctuaryActivity) }
+        }
+
+        @JavascriptInterface
+        fun setMorningRitualDeadline(minOfDay: Int) {
+            val app = applicationContext ?: this@FocusSanctuaryActivity
+            val cur = YumaoPrefs.morningRitualConfig(app)
+            val next = cur.copy(enabled = true, deadlineMinuteOfDay = minOfDay).normalized()
+            YumaoPrefs.saveMorningRitualConfig(app, next)
+            RefreezeAlarmReceiver.scheduleMorningRitualAlarms(app)
+            mainHandler.post {
+                Toast.makeText(this@FocusSanctuaryActivity, "晨间元认知截点已设为每日 ${next.formatDeadline()} 前", Toast.LENGTH_SHORT).show()
+                lastPushedHash = 0
+                pushStateAsync(shuffle = false)
+            }
+        }
+
+        @JavascriptInterface
+        fun openOemAutostartSettings() {
+            val candidates = listOf(
+                android.content.ComponentName("com.iqoo.powersaving", "com.iqoo.powersaving.PowerSavingManagerActivity"),
+                android.content.ComponentName("com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.BgStartUpManagerActivity"),
+                android.content.ComponentName("com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.PurviewTabActivity"),
+                android.content.ComponentName("com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.BgStartUpManager"),
+            )
+            var launched = false
+            for (cn in candidates) {
+                if (runCatching {
+                        startActivity(Intent().setComponent(cn).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }.isSuccess
+                ) {
+                    launched = true
+                    break
+                }
+            }
+            if (!launched) {
+                RefreezeAlarmReceiver.openAppDetailsSettings(this@FocusSanctuaryActivity)
+                mainHandler.post {
+                    Toast.makeText(this@FocusSanctuaryActivity, "请在应用详情 -> 耗电/权限中开启「自启动 + 允许后台高耗电」", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun openPlanningIntelHub() {
+            notifyUserInteraction()
+            mainHandler.post { PlanningIntelHubActivity.launch(this@FocusSanctuaryActivity) }
+        }
+
+        @JavascriptInterface
+        fun openAiCoachStudio(proactiveInterrogate: Boolean, initialPrompt: String) {
+            notifyUserInteraction()
+            AnchorA11yService.armOwnTransitionGrace(2_500L)
+            mainHandler.post {
+                startActivity(
+                    Intent(this@FocusSanctuaryActivity, ApiCoachActivity::class.java).apply {
+                        if (proactiveInterrogate) putExtra(ApiCoachActivity.EXTRA_PROACTIVE_INTERROGATE, true)
+                        if (initialPrompt.isNotBlank()) putExtra(ApiCoachActivity.EXTRA_INITIAL_PROMPT, initialPrompt.trim().take(240))
+                    },
+                )
+            }
+        }
+
+        @JavascriptInterface
+        fun logDailyKpiFromSanctuary(kind: String, delta: Int) {
+            notifyUserInteraction()
+            val app = applicationContext ?: this@FocusSanctuaryActivity
+            val safeDelta = delta.coerceIn(1, 180)
+            val msg = when (kind.trim().lowercase()) {
+                "resumes", "resume" -> {
+                    val v = YumaoPrefs.addDailyResumesSent(app, safeDelta)
+                    "✓ 今日投递简历 +$safeDelta（共 $v 份）"
+                }
+                "questions", "quiz" -> {
+                    val v = YumaoPrefs.addDailyQuestionsSolved(app, safeDelta)
+                    "✓ 今日刷题 +$safeDelta（共 $v 题）"
+                }
+                else -> {
+                    val v = YumaoPrefs.addDailyManualStudyMin(app, safeDelta)
+                    "✓ 今日学习 +${safeDelta}m（手工计 ${v}m）"
+                }
+            }
+            YumaoPrefs.setLastProductiveProgressWallMs(app, System.currentTimeMillis())
+            bgExec.execute {
+                io.github.ccch1mneyyy.dsh_app.fish.anchor.service.LifeLedgerExporter.autoExportTodayAsync(app)
+            }
+            mainHandler.post {
+                Toast.makeText(this@FocusSanctuaryActivity, msg, Toast.LENGTH_SHORT).show()
+                lastPushedHash = 0
+                pushStateAsync(shuffle = false)
+            }
+        }
+
+        @JavascriptInterface
+        fun toggleMicroPing10m() {
+            val app = applicationContext ?: this@FocusSanctuaryActivity
+            val next = !YumaoPrefs.microPing10mEnabled(app)
+            YumaoPrefs.setMicroPing10mEnabled(app, next)
+            RefreezeAlarmReceiver.scheduleNextMicroPing10m(app)
+            mainHandler.post {
+                Toast.makeText(
+                    this@FocusSanctuaryActivity,
+                    if (next) "已开启 10m 微步呼叫（回 1 句攒 +1m，专注与 Live 期自动静音）" else "已关闭每 10m 微步呼叫",
+                    Toast.LENGTH_LONG,
+                ).show()
+                lastPushedHash = 0
+                pushStateAsync(shuffle = false)
+            }
+        }
+
+        @JavascriptInterface
+        fun refreshDailyAutostartNow() {
+            val app = applicationContext ?: this@FocusSanctuaryActivity
+            bgExec.execute {
+                val summary = RefreezeAlarmReceiver.performDailyAutostartRefresh(app, "manual_sanctuary", force = true)
+                mainHandler.post {
+                    Toast.makeText(this@FocusSanctuaryActivity, summary, Toast.LENGTH_LONG).show()
+                    lastPushedHash = 0
+                    pushStateAsync(shuffle = false)
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun toggleStrictVisionCameraMode() {
+            val app = applicationContext ?: this@FocusSanctuaryActivity
+            val next = !YumaoPrefs.strictVisionCameraEnabled(app)
+            YumaoPrefs.setStrictVisionCameraEnabled(app, next)
+            if (!next) {
+                AnchorA11yService.strictVisionCameraOfflineSec = 0
+            }
+            mainHandler.post {
+                Toast.makeText(
+                    this@FocusSanctuaryActivity,
+                    if (next) "已开启严格视觉 Live：摄像头/屏幕共享断开 25s 将提醒" else "已切回普通 Live 伴航（允许纯语音）",
+                    Toast.LENGTH_LONG,
+                ).show()
+                lastPushedHash = 0
+                pushStateAsync(shuffle = false)
+            }
+        }
+
+        @JavascriptInterface
+        fun openShizukuAppNow() {
+            val app = applicationContext ?: this@FocusSanctuaryActivity
+            val launch = runCatching {
+                app.packageManager.getLaunchIntentForPackage(
+                    io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy.SHIZUKU_PACKAGE,
+                )
+            }.getOrNull()
+            mainHandler.post {
+                if (launch != null) {
+                    launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    AnchorA11yService.armOwnTransitionGrace(3_500L)
+                    runCatching { startActivity(launch) }
+                    Toast.makeText(this@FocusSanctuaryActivity, "正在打开 Shizuku，启动服务后切回即可生效硬冻结", Toast.LENGTH_LONG).show()
+                } else {
+                    Toast.makeText(this@FocusSanctuaryActivity, "未检测到已安装的 Shizuku App", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
+        @JavascriptInterface
         fun pauseAllGuardFor30m() {
             val app = applicationContext ?: this@FocusSanctuaryActivity
             val now = System.currentTimeMillis()
+            val cal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Shanghai")).apply { timeInMillis = now }
+            val today = YumaoDb.todayKey(now)
+            val curfewStage = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewAndBudgetEngine.resolveStage(
+                cal.get(java.util.Calendar.HOUR_OF_DAY),
+                cal.get(java.util.Calendar.MINUTE),
+                YumaoPrefs.nightCurfewPolicy(app),
+                dayOfWeek = cal.get(java.util.Calendar.DAY_OF_WEEK),
+            )
+            val relaxVerdict = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewAndBudgetEngine.evaluateEmergencyRelaxRequest(
+                curfewStage = curfewStage,
+                usedToday = YumaoPrefs.todayEmergencyRelaxCount(app, today),
+                lastUsedWallMs = YumaoPrefs.lastEmergencyRelaxWallMs(app),
+                nowMs = now,
+            )
+            if (!relaxVerdict.allowed) {
+                mainHandler.post {
+                    Toast.makeText(this@FocusSanctuaryActivity, relaxVerdict.reason, Toast.LENGTH_LONG).show()
+                    lastPushedHash = 0
+                    pushStateAsync(shuffle = false)
+                }
+                return
+            }
+            YumaoPrefs.recordEmergencyRelaxUsed(app, today, now)
             val until = now + 1 * 60_000L
             io.github.ccch1mneyyy.dsh_app.fish.anchor.service.TelemetryBlackbox.recordTrace(
                 app,
                 "sanctuary",
                 "emergency_1m_relax",
-                if (YumaoPrefs.shizukuFreezeEnabled(app)) "freeze_on" else "companion",
+                if (YumaoPrefs.shizukuFreezeEnabled(app)) "freeze_on_kept" else "companion",
             )
             YumaoPrefs.setGlobalSchedulerMutedUntilWallMs(app, until)
             YumaoPrefs.setSanctuaryTrialPausedForMinutes(app, 1, now)
-            YumaoPrefs.setMandatoryTakeoverPending(app, false)
-            YumaoPrefs.clearEscalationState(app, now)
-            YumaoPrefs.setActiveBreakDeclaration(app, "*", "应急 1m 放松", "1 分钟应急免打扰", now)
-            YumaoPrefs.setTempUnfreezeUntilWallMs(app, until)
-            RefreezeAlarmReceiver.scheduleRefreezeAlarm(app, until)
-            if (YumaoPrefs.shizukuFreezeEnabled(app)) {
-                EntertainmentFreezeController.tempUnfreezeForMinutes(app, 1, "emergency_1m_relax") { _, _ -> }
-            } else {
-                EntertainmentFreezeController.healSuspendedAppsWhenFreezeOffAsync(app)
-            }
             mainHandler.post {
-                Toast.makeText(this@FocusSanctuaryActivity, "已开启 1 分钟应急放松，到点自动收回", Toast.LENGTH_LONG).show()
+                Toast.makeText(this@FocusSanctuaryActivity, relaxVerdict.reason, Toast.LENGTH_LONG).show()
                 finish()
             }
         }
@@ -2033,6 +2358,7 @@ class FocusSanctuaryActivity : Activity() {
                     cal.get(java.util.Calendar.HOUR_OF_DAY),
                     cal.get(java.util.Calendar.MINUTE),
                     YumaoPrefs.nightCurfewPolicy(this@FocusSanctuaryActivity),
+                    dayOfWeek = cal.get(java.util.Calendar.DAY_OF_WEEK),
                 )
                 val today = YumaoDb.todayKey(now)
                 val verdict = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewAndBudgetEngine.evaluateTrialPauseRequest(

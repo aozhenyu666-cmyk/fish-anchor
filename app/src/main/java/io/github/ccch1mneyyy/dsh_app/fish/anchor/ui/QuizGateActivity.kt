@@ -260,6 +260,7 @@ class QuizGateActivity : Activity() {
             cal.get(Calendar.HOUR_OF_DAY),
             cal.get(Calendar.MINUTE),
             YumaoPrefs.nightCurfewPolicy(this),
+            dayOfWeek = cal.get(Calendar.DAY_OF_WEEK),
         )
     }
 
@@ -933,6 +934,7 @@ class QuizGateActivity : Activity() {
                         calPass.get(Calendar.HOUR_OF_DAY),
                         calPass.get(Calendar.MINUTE),
                         YumaoPrefs.nightCurfewPolicy(this),
+                        dayOfWeek = calPass.get(Calendar.DAY_OF_WEEK),
                     )
                     val verdict = NightCurfewAndBudgetEngine.evaluateTier2PassRequest(
                         curfewStage = curfewStagePass,

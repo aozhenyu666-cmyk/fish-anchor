@@ -99,6 +99,7 @@ data class InboundSyncPayload(
     val pcQuizMaxId: Int = 0,
     val warmupDoneToday: Boolean = false,
     val fsrsCards: List<FsrsCognitiveAsset> = emptyList(),
+    val vaultInterrogationCardsJson: String = "",
 )
 
 data class ParsedPairingConfig(
@@ -410,6 +411,8 @@ $memBlock
         val dtOnline = (root["deeptutor_online"] as? Boolean) ?: false
         val vbMap = root["vault_brief"] as? Map<*, *>
         val vaultBriefLine = (vbMap?.get("brief_line") as? String).orEmpty().trim().take(260)
+        val rawVaultCards = vbMap?.get("interrogation_cards") as? List<*>
+        val vaultInterrogationCardsJson = if (!rawVaultCards.isNullOrEmpty()) AnchorJson.encode(rawVaultCards) else ""
         val verdictAcks = ArrayList<InboundVerdictAck>()
         (root["verdict_acks"] as? List<*>)?.forEach { item ->
             val m = item as? Map<*, *> ?: return@forEach
@@ -484,6 +487,7 @@ $memBlock
             pcQuizMaxId = pcQuizMaxId,
             warmupDoneToday = warmupDoneToday,
             fsrsCards = captureCards(root["fsrs_cards"], nowWallMs),
+            vaultInterrogationCardsJson = vaultInterrogationCardsJson,
         )
     }
 

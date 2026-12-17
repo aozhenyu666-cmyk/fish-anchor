@@ -11,6 +11,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DefensiveVerificationEngin
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchOutcome
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.FocusArbiterEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ScoutingPulseEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.overlay.WindowOverlayGuard
@@ -246,6 +247,8 @@ object EntertainmentFreezeController {
         if (until > 0L && now >= until) {
             val prevPkg = YumaoPrefs.activeBreakPkg(app)
             val prevLabel = YumaoPrefs.activeBreakLabel(app).ifBlank { "限时应用" }
+            val prevPassType = YumaoPrefs.activePassType(app)
+            val prevKeyword = YumaoPrefs.activeScoutingKeyword(app)
             if (prevPkg.isNotBlank() && prevPkg != "*") {
                 YumaoPrefs.setLastTier2AppPassEndMs(app, prevPkg, now)
             }
@@ -253,10 +256,31 @@ object EntertainmentFreezeController {
             YumaoPrefs.setTempUnfreezeUntilWallMs(app, 0L)
             YumaoPrefs.clearActiveBreakDeclaration(app)
             RefreezeAlarmReceiver.cancelRefreezeAlarm(app)
-            WindowOverlayGuard.forceTakeoverOnExpiry(app, prevLabel)
+            if (prevPassType == ScoutingPulseEngine.PASS_TYPE_SCOUTING) {
+                handleScoutingPulseExpiry(app, prevLabel, prevKeyword, now)
+            } else {
+                WindowOverlayGuard.forceTakeoverOnExpiry(app, prevLabel)
+            }
             WindowOverlayGuard.showOrUpdateCapsule(app)
             freezeBlacklist(app, "overdue_refreeze_recovery")
         }
+    }
+
+    fun handleScoutingPulseExpiry(
+        context: Context,
+        prevLabel: String,
+        prevKeyword: String,
+        nowMs: Long = System.currentTimeMillis(),
+    ) {
+        val app = context.applicationContext ?: context
+        YumaoPrefs.setActivePassType(app, "entertainment")
+        YumaoPrefs.setActiveScoutingKeyword(app, "")
+        YumaoPrefs.setScoutingNextAllowedWallMs(
+            app,
+            ScoutingPulseEngine.computeNextCooldownWallMs(nowMs, driftedIntoPlay = false),
+        )
+        TelemetryBlackbox.recordTrace(app, "scouting", "pulse_expired", prevLabel)
+        WindowOverlayGuard.showScoutingReceiptOverlay(app, prevLabel, prevKeyword)
     }
 
     fun unsuspendTier2AndStudyIfNeeded(context: Context, onDone: ((Boolean, String) -> Unit)? = null) {
