@@ -51,6 +51,7 @@ data class LiveGateContext(
     val strikesIn10m: Int = 0,
     val cooldownUntilWallMs: Long = 0L,
     val nowMs: Long = System.currentTimeMillis(),
+    val cameraHardwareInUse: Boolean = false,
 )
 
 data class LiveGateDecision(
@@ -134,6 +135,9 @@ object LivePresenceEnforcerEngine {
         }
         if (ctx.ownUiResumed || ctx.gateActivityActive) {
             return LiveGateDecision(false, "语锚本界面前台操作中", ctx.offlineSec, cooldownRem, ctx.strikesIn10m)
+        }
+        if (ctx.cameraHardwareInUse) {
+            return LiveGateDecision(false, "摄像头拍照/扫码硬件使用中安全豁免", ctx.offlineSec, cooldownRem, ctx.strikesIn10m)
         }
 
         val clean = ctx.frontPackage?.trim().orEmpty()

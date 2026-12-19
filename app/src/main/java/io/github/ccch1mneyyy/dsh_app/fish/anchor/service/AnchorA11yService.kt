@@ -136,11 +136,33 @@ class AnchorA11yService : AccessibilityService() {
 
             if (!ownUiResumed && YumaoPrefs.a11yGuardEnabled(app)) {
                 val activePkg = resolveTrueForegroundPackage(app)
-                if (!activePkg.isNullOrEmpty() && activePkg != app.packageName) {
+                val prevFrontProtected = AnchorLiveSignalSensor.isCameraOrQrProtectedSession(
+                    latestFrontPackage,
+                    now,
+                    YumaoPrefs.blacklistPackages(app),
+                )
+                val activeIsHomeOrEmpty = activePkg.isNullOrEmpty() || activePkg in detectedHomes
+                if (!activePkg.isNullOrEmpty() && activePkg != app.packageName && !(prevFrontProtected && activeIsHomeOrEmpty)) {
                     latestFrontPackage = activePkg
                 }
                 val frontNow = latestFrontPackage ?: ""
+                val cameraProtectedNow = AnchorLiveSignalSensor.isCameraOrQrProtectedSession(
+                    frontNow,
+                    now,
+                    YumaoPrefs.blacklistPackages(app),
+                )
                 A11yUsageStopwatch.recordForegroundTick(app, frontNow, now)
+
+                if (cameraProtectedNow) {
+                    desktopEnteredWallMs = 0L
+                    runOnMain {
+                        WindowOverlayGuard.dismissGuardLockOverlays()
+                        WindowOverlayGuard.dismissCapsule()
+                    }
+                    AnchorLiveSignalSensor.maybeToastGeminiCameraContention(app, frontNow, now)
+                    (workerHandler ?: main).postDelayed(this, 2_000L)
+                    return
+                }
 
                 // Accumulate AI unverified streak ONLY on real interactive Gemini apps (ignore gms popups)
                 val inBreakPass = YumaoPrefs.activeBreakPkg(app).isNotBlank() && now < YumaoPrefs.tempUnfreezeUntilWallMs(app)
@@ -215,7 +237,12 @@ class AnchorA11yService : AccessibilityService() {
                 sanctuaryResumed ||
                 verificationOrQuizShowing ||
                 LiveEnforcerGateActivity.isShowing
-            if (anyOwnUiNow) {
+            val cameraProtectedAfter = AnchorLiveSignalSensor.isCameraOrQrProtectedSession(
+                latestFrontPackage,
+                now,
+                YumaoPrefs.blacklistPackages(app),
+            )
+            if (anyOwnUiNow || cameraProtectedAfter) {
                 runOnMain { WindowOverlayGuard.dismissCapsule() }
             } else if (YumaoPrefs.floatingCapsuleEnabled(app) &&
                 !ProtectedAppPolicy.isCameraQrOrPermissionPackage(latestFrontPackage)
@@ -317,6 +344,16 @@ class AnchorA11yService : AccessibilityService() {
                     WindowOverlayGuard.dismissGuardLockOverlays()
                     WindowOverlayGuard.dismissCapsule()
                 }
+                AnchorLiveSignalSensor.maybeToastGeminiCameraContention(app, pkg, nowWall)
+                return
+            }
+            if (AnchorLiveSignalSensor.isCameraOrQrProtectedSession(pkg, nowWall, YumaoPrefs.blacklistPackages(app))) {
+                desktopEnteredWallMs = 0L
+                runOnMain {
+                    WindowOverlayGuard.dismissGuardLockOverlays()
+                    WindowOverlayGuard.dismissCapsule()
+                }
+                return
             }
 
             // Entering Gemini or its launcher/voice assistant -> auto-arm 25s connecting runway (rate-limited 3m) & optional brief auto-fill
@@ -393,6 +430,19 @@ class AnchorA11yService : AccessibilityService() {
             return
         }
         val front = latestFrontPackage ?: resolveTrueForegroundPackage(app) ?: return
+        val cameraProtectedNow = AnchorLiveSignalSensor.isCameraOrQrProtectedSession(
+            front,
+            nowWall,
+            YumaoPrefs.blacklistPackages(app),
+        )
+        if (cameraProtectedNow) {
+            desktopEnteredWallMs = 0L
+            runOnMain {
+                WindowOverlayGuard.dismissGuardLockOverlays()
+                WindowOverlayGuard.dismissCapsule()
+            }
+            return
+        }
 
         if (!fromWatchdog && (nowWall - lastArbiterEvalMs) < 220L && WindowOverlayGuard.isGuardLockShowing()) {
             return
@@ -560,6 +610,7 @@ class AnchorA11yService : AccessibilityService() {
                 strikesIn10m = YumaoPrefs.liveManualCloseTimestamps(app).count { it >= nowWall - 600_000L },
                 cooldownUntilWallMs = YumaoPrefs.liveCooldownUntilWallMs(app),
                 nowMs = nowWall,
+                cameraHardwareInUse = cameraProtectedNow,
             ),
         )
 
@@ -746,6 +797,7 @@ class AnchorA11yService : AccessibilityService() {
                 geminiTextQuotaBlocked = geminiTextQuotaBlockedNow,
                 geminiLiveCurrentlyActive = rawLiveOn,
                 geminiTextQuotaSummary = quotaSummary,
+                cameraHardwareInUse = cameraProtectedNow,
             ),
         )
 
@@ -1263,6 +1315,15 @@ class AnchorA11yService : AccessibilityService() {
         } finally {
             @Suppress("DEPRECATION")
             if (Build.VERSION.SDK_INT < 33) wins.forEach { runCatching { it.recycle() } }
+        }
+        val bestLooksLikeHome = bestPkg.isNullOrEmpty() ||
+            bestPkg in detectedHomes ||
+            bestPkg.lowercase().contains("launcher")
+        if (bestLooksLikeHome) {
+            val usagePkgFast = UsageStatsCollector.queryLatestResumedPackageSync(app, 6_000L)
+            if (!usagePkgFast.isNullOrEmpty() && ProtectedAppPolicy.isCameraQrOrPermissionPackage(usagePkgFast)) {
+                return usagePkgFast
+            }
         }
         if (!bestPkg.isNullOrEmpty()) return bestPkg
 

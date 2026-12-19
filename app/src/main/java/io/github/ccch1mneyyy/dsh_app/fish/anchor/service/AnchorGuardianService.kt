@@ -422,7 +422,13 @@ class AnchorGuardianService : Service() {
 
     private fun runProactiveDepartmentCheck(nowWall: Long) {
         if (!YumaoPrefs.a11yGuardEnabled(this)) return
-        if (io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.isShowing || AnchorA11yService.ownUiResumed) return
+        if (AnchorA11yService.ownUiResumed || io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.isShowing) return
+        if (AnchorLiveSignalSensor.isCameraOrQrProtectedSession(
+                AnchorA11yService.latestFrontPackage,
+                nowWall,
+                YumaoPrefs.blacklistPackages(this),
+            )
+        ) return
         if (YumaoPrefs.sanctuaryMode(this) == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryEnforcementMode.OFF) return
         if (YumaoPrefs.isSanctuaryTrialPaused(this, nowWall)) return
         val pm = getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
@@ -595,6 +601,13 @@ class AnchorGuardianService : Service() {
         bgExec.execute {
             RefreezeAlarmReceiver.postShizukuOfflineBootAlertIfNeeded(this, now)
         }
+
+        if (AnchorLiveSignalSensor.isCameraOrQrProtectedSession(
+                AnchorA11yService.latestFrontPackage,
+                now,
+                YumaoPrefs.blacklistPackages(this),
+            )
+        ) return
 
         // Mandatory Emergency Receipt gate takes top priority after emergency pass expiry
         val pendingReceipt = YumaoPrefs.emergencyPendingReceiptLabel(this)

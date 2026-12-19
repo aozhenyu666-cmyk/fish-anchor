@@ -74,7 +74,6 @@ class YumaoShizukuUserService : Binder {
             echo "=== DISPLAY_VIRTUAL ==="
             dumpsys display 2>/dev/null | grep -i -E "VirtualDisplay|ownerPackageName|mDisplayState|DisplayDeviceInfo|MediaProjection|ScreenCapture|ScreenRecorder|virtual:com\.google|gemini|bard|quicksearchbox" | head -n 80
             echo "=== CAMERA ==="
-            dumpsys media.camera 2>/dev/null | head -n 140 | grep -i -E "Active Camera Clients|Client Package Name|Camera ID|Device .* is open|STATE_ACTIVE|bard|quicksearchbox" | head -n 40
             echo "=== AUDIO ==="
             dumpsys audio 2>/dev/null | grep -i -E "REC_ACTIVE|AudioRecording|AudioTrack|state:started|USAGE_ASSISTANT|mode=MODE_IN|googlequicksearchbox|bard" | head -n 40
             echo "=== FGS ==="

@@ -16,7 +16,7 @@ object ProtectedAppPolicy {
     private val VALID_PKG_RE = Regex("^[a-zA-Z0-9._]{3,120}$")
     private val IME_RE = Regex("(\\.ime($|_|\\.)|doubao|bytedance.*(ime|input|doubao)|larus.*(ime|nova)|inputmethod|\\.input($|_|\\.)|\\.input_|vivo\\.secime|keyboard|gboard|sogou|baidu\\.input|iflytek|wetype)")
     private val LAUNCHER_RE = Regex("(launcher|\\.home$|trebuchet)")
-    private val CAMERA_QR_AUTH_RE = Regex("(camera|scanner|qrcode|barcode|authenticator|authy|bitwarden|onepassword|twofas|ente\\.auth|freeotp|yubioath|keepass|github\\.android|vivo\\.vision|vivo\\.ai\\.vision|vivo\\.lens|smartlens|camscanner|passwordbook)")
+    private val CAMERA_QR_AUTH_RE = Regex("(camera|cameracard|cameraroll|smartshot|scanner|qrcode|qrscan|scanqr|barcode|authenticator|authy|bitwarden|onepassword|twofas|ente\\.auth|freeotp|yubioath|keepass|github\\.android|vivo\\.vision|vivo\\.ai\\.vision|vivo\\.lens|smartlens|camscanner|passwordbook)")
 
     val PERMISSION_AND_CAMERA_OVERLAY_YIELD_PACKAGES: Set<String> = setOf(
         "com.vivo.camera",
@@ -24,6 +24,9 @@ object ProtectedAppPolicy {
         "com.bbk.camera",
         "com.vivo.camerapicker",
         "com.vivo.camera.watermark",
+        "com.vivo.cameracard",
+        "com.vivo.cameraroll",
+        "com.vivo.album",
         "com.vivo.ai.vision",
         "com.vivo.vision",
         "com.vivo.scanner",
@@ -35,8 +38,13 @@ object ProtectedAppPolicy {
         "com.android.camera",
         "com.android.camera2",
         "com.huawei.camera",
+        "com.hihonor.camera",
         "com.miui.camera",
         "com.oppo.camera",
+        "com.oplus.camera",
+        "com.oneplus.camera",
+        "com.sec.android.app.camera",
+        "com.google.android.GoogleCamera",
         "com.android.permissioncontroller",
         "com.google.android.permissioncontroller",
         "com.vivo.permissionmanager",
@@ -130,6 +138,9 @@ object ProtectedAppPolicy {
         "com.bbk.camera",
         "com.vivo.camerapicker",
         "com.vivo.camera.watermark",
+        "com.vivo.cameracard",
+        "com.vivo.cameraroll",
+        "com.vivo.album",
         "com.vivo.ai.vision",
         "com.vivo.vision",
         "com.vivo.scanner",
@@ -141,8 +152,13 @@ object ProtectedAppPolicy {
         "com.android.camera",
         "com.android.camera2",
         "com.huawei.camera",
+        "com.hihonor.camera",
         "com.miui.camera",
         "com.oppo.camera",
+        "com.oplus.camera",
+        "com.oneplus.camera",
+        "com.sec.android.app.camera",
+        "com.google.android.GoogleCamera",
         "com.vivo.gallery",
         "com.vivo.share",
         "com.vivo.clipboard",

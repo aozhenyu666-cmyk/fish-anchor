@@ -49,7 +49,7 @@ android {
         minSdk = 26
         targetSdk = 34
         versionCode = buildMinuteVersionCode()
-        versionName = "26.10.8-fish-anchor"
+        versionName = "26.10.9-fish-anchor"
 
         buildConfigField("String", "PRESET_PC_PRIMARY_HOST", propOrDefault("YUMAO_PC_PRIMARY_HOST", "laptop-hanac4q6.tailc51dda.ts.net"))
         buildConfigField("String", "PRESET_PC_PRIMARY_PORT", propOrDefault("YUMAO_PC_PRIMARY_PORT", "443"))

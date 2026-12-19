@@ -3297,6 +3297,11 @@ class FocusSanctuaryActivity : Activity() {
 
         fun launchMandatoryTakeover(context: Context, stageLevel: Int, reason: String) {
             val app = context.applicationContext ?: context
+            if (io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorLiveSignalSensor.isCameraOrQrProtectedSession(
+                    AnchorA11yService.latestFrontPackage,
+                    blacklistPackages = YumaoPrefs.blacklistPackages(app),
+                )
+            ) return
             val i = Intent(app, FocusSanctuaryActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 putExtra(EXTRA_MANDATORY_TAKEOVER, true)
@@ -3309,6 +3314,11 @@ class FocusSanctuaryActivity : Activity() {
 
         fun launchPortalPullback(context: Context, blockedPkg: String, reason: String) {
             val app = context.applicationContext ?: context
+            if (io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorLiveSignalSensor.isCameraOrQrProtectedSession(
+                    AnchorA11yService.latestFrontPackage,
+                    blacklistPackages = YumaoPrefs.blacklistPackages(app),
+                )
+            ) return
             val i = Intent(app, FocusSanctuaryActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 putExtra(EXTRA_MANDATORY_TAKEOVER, false)
@@ -3321,6 +3331,11 @@ class FocusSanctuaryActivity : Activity() {
 
         fun launchDesktopReclaim(context: Context, reason: String) {
             val app = context.applicationContext ?: context
+            if (io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorLiveSignalSensor.isCameraOrQrProtectedSession(
+                    AnchorA11yService.latestFrontPackage,
+                    blacklistPackages = YumaoPrefs.blacklistPackages(app),
+                )
+            ) return
             val i = Intent(app, FocusSanctuaryActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 putExtra(EXTRA_MANDATORY_TAKEOVER, false)
@@ -3331,6 +3346,11 @@ class FocusSanctuaryActivity : Activity() {
 
         fun launchLivePullback(context: Context, reason: String, offlineSec: Int) {
             val app = context.applicationContext ?: context
+            if (io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorLiveSignalSensor.isCameraOrQrProtectedSession(
+                    AnchorA11yService.latestFrontPackage,
+                    blacklistPackages = YumaoPrefs.blacklistPackages(app),
+                )
+            ) return
             val i = Intent(app, FocusSanctuaryActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 putExtra(EXTRA_MANDATORY_TAKEOVER, false)
@@ -3342,6 +3362,11 @@ class FocusSanctuaryActivity : Activity() {
 
         fun launchWithCard(context: Context, cardCode: String, reason: String) {
             val app = context.applicationContext ?: context
+            if (io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorLiveSignalSensor.isCameraOrQrProtectedSession(
+                    AnchorA11yService.latestFrontPackage,
+                    blacklistPackages = YumaoPrefs.blacklistPackages(app),
+                )
+            ) return
             val i = Intent(app, FocusSanctuaryActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 putExtra(EXTRA_MANDATORY_TAKEOVER, false)

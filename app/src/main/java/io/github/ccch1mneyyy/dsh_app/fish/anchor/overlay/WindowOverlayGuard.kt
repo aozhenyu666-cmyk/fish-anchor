@@ -69,6 +69,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorA11yService
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorLiveNotifListener
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorLiveSignalSensor
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.EntertainmentFreezeController
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.GeminiLiveProbe
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.LifeLedgerExporter
@@ -162,7 +163,8 @@ object WindowOverlayGuard {
                 AnchorA11yService.verificationOrQuizShowing ||
                 io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.LiveEnforcerGateActivity.isShowing ||
                 inOwnTransitionGrace ||
-                ProtectedAppPolicy.isCameraQrOrPermissionPackage(frontPkg)
+                ProtectedAppPolicy.isCameraQrOrPermissionPackage(frontPkg) ||
+                AnchorLiveSignalSensor.isCameraOrQrProtectedSession(frontPkg, blacklistPackages = YumaoPrefs.blacklistPackages(app))
             ) {
                 dismissCapsuleInternal()
                 return@post
@@ -818,6 +820,14 @@ object WindowOverlayGuard {
         builder: (ctx: Context, card: LinearLayout) -> Unit,
     ) {
         main.post {
+            if (AnchorLiveSignalSensor.isCameraOrQrProtectedSession(
+                    AnchorA11yService.latestFrontPackage,
+                    blacklistPackages = YumaoPrefs.blacklistPackages(app),
+                )
+            ) {
+                dismissGuardLockInternal()
+                return@post
+            }
             if (guardLockView != null && activeGuardTag == tag) return@post
             dismissGuardLockInternal()
             val host = resolveHost(app) ?: return@post
@@ -914,6 +924,14 @@ object WindowOverlayGuard {
         builder: (ctx: Context, card: LinearLayout) -> Unit,
     ) {
         main.post {
+            if (!AnchorA11yService.ownUiResumed &&
+                AnchorLiveSignalSensor.isCameraOrQrProtectedSession(
+                    AnchorA11yService.latestFrontPackage,
+                    blacklistPackages = YumaoPrefs.blacklistPackages(app),
+                )
+            ) {
+                return@post
+            }
             if (userModalView != null && activeUserTag == tag) return@post
             dismissUserModalInternal()
             val host = resolveHost(app) ?: return@post

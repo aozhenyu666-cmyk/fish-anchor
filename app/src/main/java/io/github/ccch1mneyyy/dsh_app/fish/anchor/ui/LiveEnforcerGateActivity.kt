@@ -590,6 +590,11 @@ class LiveEnforcerGateActivity : Activity() {
             cooldownSec: Int,
         ) {
             val app = context.applicationContext ?: context
+            if (AnchorLiveSignalSensor.isCameraOrQrProtectedSession(
+                    AnchorA11yService.latestFrontPackage,
+                    blacklistPackages = YumaoPrefs.blacklistPackages(app),
+                )
+            ) return
             runCatching {
                 app.startActivity(
                     Intent(app, LiveEnforcerGateActivity::class.java).apply {
@@ -614,6 +619,11 @@ class LiveEnforcerGateActivity : Activity() {
             reason: String,
         ) {
             val app = context.applicationContext ?: context
+            if (AnchorLiveSignalSensor.isCameraOrQrProtectedSession(
+                    AnchorA11yService.latestFrontPackage,
+                    blacklistPackages = YumaoPrefs.blacklistPackages(app),
+                )
+            ) return
             runCatching {
                 app.startActivity(
                     Intent(app, LiveEnforcerGateActivity::class.java).apply {
@@ -635,6 +645,11 @@ class LiveEnforcerGateActivity : Activity() {
             blockedAppLabel: String,
         ) {
             val app = context.applicationContext ?: context
+            if (AnchorLiveSignalSensor.isCameraOrQrProtectedSession(
+                    AnchorA11yService.latestFrontPackage,
+                    blacklistPackages = YumaoPrefs.blacklistPackages(app),
+                )
+            ) return
             runCatching {
                 app.startActivity(
                     Intent(app, LiveEnforcerGateActivity::class.java).apply {
@@ -656,6 +671,11 @@ class LiveEnforcerGateActivity : Activity() {
             reason: String,
         ) {
             val app = context.applicationContext ?: context
+            if (AnchorLiveSignalSensor.isCameraOrQrProtectedSession(
+                    AnchorA11yService.latestFrontPackage,
+                    blacklistPackages = YumaoPrefs.blacklistPackages(app),
+                )
+            ) return
             runCatching {
                 app.startActivity(
                     Intent(app, LiveEnforcerGateActivity::class.java).apply {

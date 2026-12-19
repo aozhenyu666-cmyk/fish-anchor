@@ -412,7 +412,12 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                 val st = YumaoPrefs.stillWorkingCheckState(app)
                 val now = System.currentTimeMillis()
                 if (io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveEscalatorEngine.isStillWorkingCheckDue(st, now) &&
-                    !AnchorA11yService.verificationOrQuizShowing
+                    !AnchorA11yService.verificationOrQuizShowing &&
+                    !AnchorLiveSignalSensor.isCameraOrQrProtectedSession(
+                        AnchorA11yService.latestFrontPackage,
+                        now,
+                        YumaoPrefs.blacklistPackages(app),
+                    )
                 ) {
                     val task = st?.anchorTask.orEmpty().ifBlank { "既定起手动作" }
                     triggerGentleChimeAndVibrate(app)
@@ -505,7 +510,12 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                     }
                     postPopupNotification(app, dec.headline, dec.subtitle, ritualIntent)
                     val pm = app.getSystemService(Context.POWER_SERVICE) as? PowerManager
-                    if ((pm?.isInteractive != false) && !AnchorA11yService.ownUiResumed) {
+                    val cameraBusyNow = AnchorLiveSignalSensor.isCameraOrQrProtectedSession(
+                        AnchorA11yService.latestFrontPackage,
+                        now,
+                        YumaoPrefs.blacklistPackages(app),
+                    )
+                    if ((pm?.isInteractive != false) && !AnchorA11yService.ownUiResumed && !cameraBusyNow) {
                         runCatching { app.startActivity(ritualIntent) }
                     }
                 }
@@ -570,7 +580,14 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                     }
                     postNotificationWithIntent(app, NOTIF_MICRO_PING_ID, title, sub, hubIntent)
                     TelemetryBlackbox.recordEvent(app, "micro_ping_10m_fired")
-                    runCatching { app.startActivity(hubIntent) }
+                    if (!AnchorLiveSignalSensor.isCameraOrQrProtectedSession(
+                            AnchorA11yService.latestFrontPackage,
+                            now,
+                            YumaoPrefs.blacklistPackages(app),
+                        )
+                    ) {
+                        runCatching { app.startActivity(hubIntent) }
+                    }
                 } else {
                     TelemetryBlackbox.recordEvent(app, "micro_ping_10m_skip_${dec.reasonCode}")
                 }
@@ -805,6 +822,13 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                 reason,
                 popIntent,
             )
+            if (AnchorLiveSignalSensor.isCameraOrQrProtectedSession(
+                    AnchorA11yService.latestFrontPackage,
+                    blacklistPackages = YumaoPrefs.blacklistPackages(app),
+                )
+            ) {
+                return
+            }
             val (ready, _) = ShizukuProbeClient.checkStatus()
             val sanctuaryEnabled = YumaoPrefs.sanctuaryMode(app) != io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryEnforcementMode.OFF
             if (ready) {

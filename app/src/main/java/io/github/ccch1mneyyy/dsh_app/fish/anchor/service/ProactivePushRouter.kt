@@ -163,8 +163,13 @@ object ProactivePushRouter {
 
         val pm = app.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
         val interactive = pm?.isInteractive ?: true
+        val cameraProtectedNow = AnchorLiveSignalSensor.isCameraOrQrProtectedSession(
+            AnchorA11yService.latestFrontPackage,
+            now,
+            YumaoPrefs.blacklistPackages(app),
+        )
         val sanctuaryMode = YumaoPrefs.sanctuaryMode(app)
-        if (interactive && !AnchorA11yService.ownUiResumed && !AnchorA11yService.verificationOrQuizShowing) {
+        if (interactive && !AnchorA11yService.ownUiResumed && !AnchorA11yService.verificationOrQuizShowing && !cameraProtectedNow) {
             RefreezeAlarmReceiver.triggerGentleChimeAndVibrate(app)
             val cardCode = when {
                 queuedItem != null -> io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryCardKind.GEMINI_HARVEST_EXEC.code
@@ -184,7 +189,7 @@ object ProactivePushRouter {
                 cardCode = cardCode,
                 reason = queuedItem?.let { "${it.title} · ${it.body.take(40)}" } ?: reasonText,
             )
-        } else if (interactive && WindowOverlayGuard.canRenderOverlay(app) && !AnchorA11yService.ownUiResumed) {
+        } else if (interactive && WindowOverlayGuard.canRenderOverlay(app) && !AnchorA11yService.ownUiResumed && !cameraProtectedNow) {
             RefreezeAlarmReceiver.triggerGentleChimeAndVibrate(app)
             val modalKind = FocusArbiterEngine.resolveContextualRewardKind(
                 stageCode = decision.featureStage?.code,

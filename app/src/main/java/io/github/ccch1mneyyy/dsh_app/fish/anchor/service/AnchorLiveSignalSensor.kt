@@ -15,6 +15,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GuidedVisionButtonState
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LiveTruthArbiter
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ShizukuLiveDumpParser
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.overlay.WindowOverlayGuard
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -111,7 +112,46 @@ object AnchorLiveSignalSensor {
     @Volatile private var mediaPausedAtWallMs: Long = 0L
     @Volatile private var cachedSnapshot: HardwareLiveSignals? = null
     @Volatile private var cachedSnapshotWallMs: Long = 0L
+    @Volatile private var externalCameraSessionActive: Boolean = false
+    @Volatile private var lastExternalCameraClosedWallMs: Long = 0L
+    @Volatile private var lastGeminiCamConflictToastMs: Long = 0L
     private val cacheRefreshInFlight = AtomicBoolean(false)
+
+    fun isGeminiHoldingCameraNow(): Boolean = kernelCamera || AnchorLiveNotifListener.notifCameraActive
+
+    fun isCameraOrQrProtectedSession(
+        frontPkg: String? = AnchorA11yService.latestFrontPackage,
+        nowMs: Long = System.currentTimeMillis(),
+        blacklistPackages: Collection<String> = emptyList(),
+    ): Boolean {
+        if (ProtectedAppPolicy.isCameraQrOrPermissionPackage(frontPkg)) return true
+        val clean = frontPkg?.trim().orEmpty()
+        if (clean.isNotEmpty() && clean in ProtectedAppPolicy.GEMINI_PACKAGES) return false
+        if (clean.isNotEmpty() && blacklistPackages.any { it.trim() == clean }) return false
+        if (externalCameraSessionActive) return true
+        if (busyCameras.isNotEmpty() && !isGeminiHoldingCameraNow()) return true
+        if (lastExternalCameraClosedWallMs > 0L && (nowMs - lastExternalCameraClosedWallMs) in 0L..4_000L) return true
+        return false
+    }
+
+    fun maybeToastGeminiCameraContention(
+        context: Context,
+        frontPkg: String?,
+        nowMs: Long = System.currentTimeMillis(),
+    ) {
+        if (!ProtectedAppPolicy.isCameraQrOrPermissionPackage(frontPkg)) return
+        if (!isGeminiHoldingCameraNow()) return
+        if (nowMs - lastGeminiCamConflictToastMs < 15_000L) return
+        lastGeminiCamConflictToastMs = nowMs
+        val app = context.applicationContext ?: context
+        main.post {
+            android.widget.Toast.makeText(
+                app,
+                "⚠️ 检测到 Gemini Live 正在占用摄像头硬件，请先在 Live 画面关闭摄像头再拍照/扫码",
+                android.widget.Toast.LENGTH_LONG,
+            ).show()
+        }
+    }
 
     private fun isOwnTtsWindow(nowMs: Long): Boolean =
         (nowMs - YumaoVoiceSpeaker.lastOwnTtsWallMs) in 0L..4_500L
@@ -175,10 +215,20 @@ object AnchorLiveSignalSensor {
                 object : CameraManager.AvailabilityCallback() {
                     override fun onCameraUnavailable(cameraId: String) {
                         busyCameras.add(cameraId)
+                        val front = AnchorA11yService.latestFrontPackage
+                        if (front !in ProtectedAppPolicy.GEMINI_PACKAGES && !isGeminiHoldingCameraNow()) {
+                            externalCameraSessionActive = true
+                            WindowOverlayGuard.dismissCapsule()
+                            WindowOverlayGuard.dismissGuardLockOverlays()
+                        }
                     }
 
                     override fun onCameraAvailable(cameraId: String) {
                         busyCameras.remove(cameraId)
+                        if (busyCameras.isEmpty() && externalCameraSessionActive) {
+                            externalCameraSessionActive = false
+                            lastExternalCameraClosedWallMs = System.currentTimeMillis()
+                        }
                     }
                 },
                 main,
@@ -309,7 +359,10 @@ object AnchorLiveSignalSensor {
         }.getOrDefault(false)
 
         val shizukuIntervalMs = if (io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs.strictLiveGuardEnabled(app)) 4_000L else 10_000L
-        if (now - lastShizukuProbeMs >= shizukuIntervalMs && shizukuProbeInFlight.compareAndSet(false, true)) {
+        if (!isCameraOrQrProtectedSession(AnchorA11yService.latestFrontPackage, now) &&
+            now - lastShizukuProbeMs >= shizukuIntervalMs &&
+            shizukuProbeInFlight.compareAndSet(false, true)
+        ) {
             lastShizukuProbeMs = now
             shizukuExec.execute {
                 try {

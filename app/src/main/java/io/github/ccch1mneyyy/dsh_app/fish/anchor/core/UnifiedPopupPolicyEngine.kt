@@ -75,6 +75,7 @@ data class UnifiedPolicyInput(
     val geminiTextQuotaBlocked: Boolean = false,
     val geminiLiveCurrentlyActive: Boolean = false,
     val geminiTextQuotaSummary: String = "",
+    val cameraHardwareInUse: Boolean = false,
 )
 
 data class UnifiedPolicyDecision(
@@ -104,6 +105,16 @@ object UnifiedPopupPolicyEngine {
                 action = UnifiedPolicyAction.SUPPRESS_OWN_UI,
                 priority = 0,
                 reason = if (input.ownAppTransitionGrace) "语锚内部切页保护窗内防自锁放行" else "处于语锚自有驾驶舱或圣殿交互内，禁止外部浮层互踩",
+                shouldDismissGuardOverlays = true,
+            )
+        }
+
+        // U0.1: Active Camera / QR Hardware Immunity (beats curfew, takeover, morning gate, Live pullback, and strict portal)
+        if (input.cameraHardwareInUse) {
+            return UnifiedPolicyDecision(
+                action = UnifiedPolicyAction.ALLOW_CONSTITUTIONAL,
+                priority = 0,
+                reason = "摄像头拍照/扫码硬件运行中，无条件全层免疫放行",
                 shouldDismissGuardOverlays = true,
             )
         }
