@@ -32,6 +32,7 @@ object A11yUsageStopwatch {
     private val hourlyTotalSec = LongArray(24)
     private var lastTickWallMs = 0L
     private var lastFlushWallMs = 0L
+    private val recentEntTicks = ArrayDeque<Pair<Long, Int>>() // (wallMs, deltaSec) for 10m anti-hop-bypass
 
     fun recordForegroundTick(
         context: Context,
@@ -68,13 +69,53 @@ object A11yUsageStopwatch {
                     hourlyAiSec[hr] += rawDeltaSec
                 }
                 UsageBucket.L35_GREY_ZONE -> hourlyGreySec[hr] += rawDeltaSec
-                UsageBucket.L4_ENTERTAINMENT -> hourlyEntSec[hr] += rawDeltaSec
+                UsageBucket.L4_ENTERTAINMENT -> {
+                    hourlyEntSec[hr] += rawDeltaSec
+                    recentEntTicks.addLast(nowWallMs to rawDeltaSec)
+                    while (recentEntTicks.isNotEmpty() && nowWallMs - recentEntTicks.first().first > 600_000L) {
+                        recentEntTicks.removeFirst()
+                    }
+                }
                 else -> Unit
             }
             if (nowWallMs - lastFlushWallMs >= 15_000L) {
                 flushLocked(app, dayKey)
                 lastFlushWallMs = nowWallMs
             }
+        }
+    }
+
+    fun getTodaySecondsForPkg(context: Context, pkg: String, nowWallMs: Long = System.currentTimeMillis()): Int {
+        val clean = pkg.trim()
+        if (clean.isEmpty()) return 0
+        val app = context.applicationContext ?: context
+        val dayKey = YumaoDb.todayKey(nowWallMs)
+        synchronized(lock) {
+            ensureLoadedLocked(app, dayKey)
+            return (secByPkg[clean] ?: 0L).toInt().coerceAtLeast(0)
+        }
+    }
+
+    fun getTodayTotalEntertainmentSec(
+        context: Context,
+        blacklistPkgs: Set<String>,
+        nowWallMs: Long = System.currentTimeMillis(),
+    ): Int {
+        if (blacklistPkgs.isEmpty()) return 0
+        val app = context.applicationContext ?: context
+        val dayKey = YumaoDb.todayKey(nowWallMs)
+        synchronized(lock) {
+            ensureLoadedLocked(app, dayKey)
+            return blacklistPkgs.sumOf { (secByPkg[it] ?: 0L).toInt() }.coerceAtLeast(0)
+        }
+    }
+
+    fun getRolling10mEntertainmentHopSec(nowWallMs: Long = System.currentTimeMillis()): Int {
+        synchronized(lock) {
+            while (recentEntTicks.isNotEmpty() && nowWallMs - recentEntTicks.first().first > 600_000L) {
+                recentEntTicks.removeFirst()
+            }
+            return recentEntTicks.sumOf { it.second }.coerceAtLeast(0)
         }
     }
 

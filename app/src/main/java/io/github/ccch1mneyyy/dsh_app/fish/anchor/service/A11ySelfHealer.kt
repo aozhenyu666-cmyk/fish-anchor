@@ -161,6 +161,44 @@ object A11ySelfHealer {
                         outcome = if (alive) DispatchOutcome.COMPLETED else DispatchOutcome.ESCAPED,
                         verdictText = verdict,
                     )
+                    if (!alive) {
+                        SelfDiagnosticCollector.record(
+                            app,
+                            category = "a11y_drop",
+                            source = triggerReason,
+                            detail = mapOf("status" to verdict),
+                        )
+                        runCatching {
+                            val nm = app.getSystemService(android.app.NotificationManager::class.java)
+                            val chId = "yumao_health_alert"
+                            if (android.os.Build.VERSION.SDK_INT >= 26) {
+                                nm?.createNotificationChannel(
+                                    android.app.NotificationChannel(
+                                        chId,
+                                        "伴生权限掉线修复提醒",
+                                        android.app.NotificationManager.IMPORTANCE_HIGH,
+                                    ),
+                                )
+                            }
+                            val fixIntent = android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+                                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            val pi = android.app.PendingIntent.getActivity(
+                                app,
+                                26120,
+                                fixIntent,
+                                android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE,
+                            )
+                            val notif = android.app.Notification.Builder(app, chId)
+                                .setSmallIcon(android.R.drawable.ic_dialog_alert)
+                                .setContentTitle("伴生 · 无障碍守卫已掉线")
+                                .setContentText("点击直达系统无障碍开关一键恢复锁机与时长统计")
+                                .setContentIntent(pi)
+                                .setAutoCancel(true)
+                                .build()
+                            nm?.notify(26120, notif)
+                        }
+                    }
                     onDone?.invoke(alive, verdict)
                 }, 2_400L)
             } finally {

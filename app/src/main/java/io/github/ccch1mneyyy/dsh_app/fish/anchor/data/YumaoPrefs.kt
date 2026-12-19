@@ -277,15 +277,14 @@ object YumaoPrefs {
         context: Context,
         nowWallMs: Long = System.currentTimeMillis(),
     ): Boolean {
+        val dayMode = RuntimePolicyStore.currentDayMode(context, nowWallMs)
+        if (dayMode.overrideActive) return dayMode.isWeekend
         val p = prefs(context)
         val dayKey = YumaoDb.todayKey(nowWallMs)
         if (p.getString("synced_rest_day_key", "").orEmpty() == dayKey) {
-            return p.getBoolean("synced_rest_day_active", false)
+            return p.getBoolean("synced_rest_day_active", false) || dayMode.isWeekend
         }
-        val cal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Shanghai")).apply {
-            timeInMillis = nowWallMs
-        }
-        return false // No longer auto-assumes Saturday rest day before PC sync
+        return false
     }
 
     fun isSyncedRestDayPausedToday(
@@ -3091,5 +3090,20 @@ object YumaoPrefs {
             .takeLast(40)
             .associate { it.key.toString() to CoachWidgetEngine.toMaps(it.value) }
         prefs(context).edit().putString("v261010_coach_widgets_map", AnchorJson.encode(trimmed)).apply()
+    }
+
+    // V26.12.0 Global anti-stacking cooldown after any redemption pass ends
+    fun globalRedeemCooldownUntilWallMs(context: Context): Long =
+        prefs(context).getLong("v26120_global_redeem_cooldown_until_ms", 0L)
+
+    fun setGlobalRedeemCooldownUntilWallMs(context: Context, untilMs: Long) {
+        prefs(context).edit().putLong("v26120_global_redeem_cooldown_until_ms", untilMs.coerceAtLeast(0L)).apply()
+    }
+
+    fun lastObsidianIndexScanWallMs(context: Context): Long =
+        prefs(context).getLong("v26120_obsidian_scan_ms", 0L)
+
+    fun setLastObsidianIndexScanWallMs(context: Context, ms: Long) {
+        prefs(context).edit().putLong("v26120_obsidian_scan_ms", ms.coerceAtLeast(0L)).apply()
     }
 }

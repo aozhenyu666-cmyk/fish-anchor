@@ -30,7 +30,45 @@ class YumaoKeepAliveJobService : JobService() {
                 val now = System.currentTimeMillis()
                 RefreezeAlarmReceiver.performLogicalRolloverIfNeeded(app, now)
                 if (YumaoPrefs.guardianEnabled(app) && !AnchorGuardianService.isRunning()) {
-                    AnchorGuardianService.startIfEnabled(app)
+                    try {
+                        AnchorGuardianService.startIfEnabled(app)
+                    } catch (e: Throwable) {
+                        SelfDiagnosticCollector.record(
+                            app,
+                            category = "bg_killed",
+                            source = "YumaoKeepAliveJobService",
+                            detail = mapOf("error" to (e.javaClass.simpleName + ":" + e.message.orEmpty())),
+                        )
+                        runCatching {
+                            val nm = app.getSystemService(android.app.NotificationManager::class.java)
+                            val chId = "yumao_health_alert"
+                            if (android.os.Build.VERSION.SDK_INT >= 26) {
+                                nm?.createNotificationChannel(
+                                    android.app.NotificationChannel(
+                                        chId,
+                                        "伴生权限掉线修复提醒",
+                                        android.app.NotificationManager.IMPORTANCE_HIGH,
+                                    ),
+                                )
+                            }
+                            val launch = app.packageManager.getLaunchIntentForPackage(app.packageName)
+                            val pi = if (launch != null) {
+                                android.app.PendingIntent.getActivity(
+                                    app,
+                                    26121,
+                                    launch,
+                                    android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE,
+                                )
+                            } else null
+                            val nb = android.app.Notification.Builder(app, chId)
+                                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                                .setContentTitle("伴生 · 后台守护被系统休眠")
+                                .setContentText("点击打开伴生即可自动恢复三档锁机与主动节点提醒")
+                                .setAutoCancel(true)
+                            if (pi != null) nb.setContentIntent(pi)
+                            nm?.notify(26121, nb.build())
+                        }
+                    }
                 }
                 if (YumaoPrefs.a11yGuardEnabled(app) && AnchorA11yService.instance == null) {
                     if (A11ySelfHealer.attemptAutoHealIfCooledDown(app, now)) {

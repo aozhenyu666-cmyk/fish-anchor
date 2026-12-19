@@ -40,7 +40,8 @@ object ShizukuProbeClient {
         runCatching {
             Shizuku.addBinderDeadListener { clearBinding("shizuku_binder_dead") }
             Shizuku.addBinderReceivedListener {
-                if (lastStatus == "shizuku_offline") lastStatus = "shizuku_ready"
+                lastStatus = "shizuku_ready"
+                lastError = ""
             }
         }
     }
@@ -97,7 +98,7 @@ object ShizukuProbeClient {
         val latch = CountDownLatch(1)
         var boundNow: IBinder? = null
         val args = Shizuku.UserServiceArgs(ComponentName(appCtx, YumaoShizukuUserService::class.java))
-            .daemon(false)
+            .daemon(true)
             .processNameSuffix("anchor_probe")
             .debuggable(false)
             .version(packageVersionCode(appCtx))

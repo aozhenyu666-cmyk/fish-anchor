@@ -107,14 +107,45 @@ class FocusSanctuaryActivity : Activity() {
     @Volatile private var lastBackpressureDebtTicks = 0
     @Volatile private var lastSpokenBpStage = 0
     @Volatile private var currentDrill: ThinkingDrillItem? = null
+    @Volatile private var currentDrillShuffled: io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ShuffledDrillView? = null
+    @Volatile private var currentDrillSeed = 0L
     @Volatile private var currentDrillShownMs = 0L
     @Volatile private var drillScaffoldMode = false
     @Volatile private var awaitingFreshVariant = false
     @Volatile private var drillPasteSuspected = false
     @Volatile private var lastThinkingVerdictMap: Map<String, Any?>? = null
+    @Volatile private var lastCounterfactualMap: Map<String, Any?>? = null
     @Volatile private var pendingSpeechField = "warmupWhatIfIn"
     @Volatile private var lastHeadsetProactiveNudgeMs = 0L
     private val recentDrillAnswers = ArrayList<String>()
+    private val recentSeenDrillIds = ArrayDeque<String>()
+
+    private fun recordAndLoadNewDrill(db: YumaoDb, tier: ThinkingTier, now: Long): io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ShuffledDrillView {
+        val excl = recentSeenDrillIds.toSet()
+        val picked = db.pickNextThinkingDrillExcluding(tier, excl)
+        currentDrill = picked
+        currentDrillSeed = now + picked.id.hashCode()
+        val shuffled = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.CognitiveChallengeEngine.shuffleStep2Choices(picked, currentDrillSeed)
+        currentDrillShuffled = shuffled
+        currentDrillShownMs = now
+        drillScaffoldMode = false
+        drillPasteSuspected = false
+        lastThinkingVerdictMap = null
+        lastCounterfactualMap = null
+        if (recentSeenDrillIds.size >= 15) recentSeenDrillIds.removeFirst()
+        recentSeenDrillIds.addLast(picked.id)
+        db.touchThinkingDrillShown(picked.id)
+        return shuffled
+    }
+
+    private fun ensureCurrentShuffled(db: YumaoDb, tier: ThinkingTier, now: Long): io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ShuffledDrillView {
+        val existing = currentDrillShuffled
+        if (existing != null && currentDrill?.id == existing.drill.id) return existing
+        val d = currentDrill ?: return recordAndLoadNewDrill(db, tier, now)
+        val shuffled = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.CognitiveChallengeEngine.shuffleStep2Choices(d, now + d.id.hashCode())
+        currentDrillShuffled = shuffled
+        return shuffled
+    }
 
     private val tickerRunnable = object : Runnable {
         override fun run() {
@@ -423,14 +454,13 @@ class FocusSanctuaryActivity : Activity() {
                     )
                     val bpSnap = EnergyAndBreakpointEngine.decodeBreakpoint(YumaoPrefs.lastBreakpointJson(app))
                     val thinkingTier = ThinkingTier.fromCode(YumaoPrefs.currentThinkingTierCode(app))
-                    if (currentDrill == null || (shuffle && !awaitingFreshVariant)) {
-                        currentDrill = db.pickNextThinkingDrill(thinkingTier, excludeId = currentDrill?.id.orEmpty())
-                        currentDrillShownMs = now
-                        drillScaffoldMode = false
-                        drillPasteSuspected = false
-                        lastThinkingVerdictMap = null
+                    val activeShuffled = if (currentDrill == null || shuffle) {
+                        if (shuffle) awaitingFreshVariant = false
+                        recordAndLoadNewDrill(db, thinkingTier, now)
+                    } else {
+                        ensureCurrentShuffled(db, thinkingTier, now)
                     }
-                    val activeDrill = currentDrill ?: db.pickNextThinkingDrill(thinkingTier, "")
+                    val activeDrill = activeShuffled.drill
                     if (currentDrillShownMs <= 0L) currentDrillShownMs = now
 
                     val aiStreakSec = YumaoPrefs.aiUnverifiedStreakSec(app)
@@ -985,13 +1015,15 @@ class FocusSanctuaryActivity : Activity() {
                             "domain" to activeDrill.domain,
                             "shortMaterial" to activeDrill.shortMaterial,
                             "step1FactPrompt" to activeDrill.step1FactPrompt,
-                            "step2Choices" to activeDrill.step2Choices,
-                            "step2CorrectIndex" to activeDrill.step2CorrectIndex,
+                            "step2Choices" to activeShuffled.shuffledChoices,
+                            "step2CorrectIndex" to activeShuffled.correctShuffledIndex,
                             "step3WhatIfPrompt" to activeDrill.step3WhatIfPrompt,
                             "scaffoldStepAHint" to activeDrill.scaffoldStepAHint,
                             "scaffoldStepBChoices" to activeDrill.scaffoldStepBChoices,
                             "defaultIfThenRule" to activeDrill.defaultIfThenRule,
+                            "standardBreakdown" to activeDrill.standardBreakdown,
                         ),
+                        "counterfactual" to lastCounterfactualMap,
                         "lastVerdict" to lastThinkingVerdictMap,
                         "backpressure" to mapOf(
                             "stageLevel" to bpVerdict.stage.level,
@@ -2923,21 +2955,63 @@ class FocusSanctuaryActivity : Activity() {
                     val db = YumaoDb.get(app)
                     val today = YumaoDb.todayKey(now)
                     val tier = ThinkingTier.fromCode(YumaoPrefs.currentThinkingTierCode(app))
-                    val drill = currentDrill ?: db.pickNextThinkingDrill(tier, "")
+                    val shufView = ensureCurrentShuffled(db, tier, now)
+                    val rawDrill = shufView.drill
+                    // Remap shuffled index back to original index so ThinkingGymEngine checks against ground truth accurately
+                    val mappedOrigIndex = if (chosenStep2Index in shufView.permutation.indices) {
+                        shufView.permutation[chosenStep2Index]
+                    } else chosenStep2Index
+                    val drill = rawDrill
                     val shownAt = if (currentDrillShownMs > 0L) currentDrillShownMs else now - 15_000L
                     val elapsedSec = ((now - shownAt) / 1000L).toInt().coerceAtLeast(1)
                     val pasted = drillPasteSuspected || clientPasteFlag
                     val history = YumaoPrefs.recentThinkingPassHistory(app)
+                    // CRITICAL FIX: only treat as scaffold-assisted if scaffold was actually used ON THIS drill!
+                    // Previously `drillScaffoldMode || awaitingFreshVariant` permanently trapped retries in GENUINE_MISCONCEPTION.
                     val verdict = ThinkingGymEngine.evaluateDrillAttempt(
                         drill = drill,
-                        chosenStep2Index = chosenStep2Index,
+                        chosenStep2Index = mappedOrigIndex,
                         whatIfAnswer = whatIfAnswer,
                         ifThenDraft = ifThenDraft,
                         elapsedSec = elapsedSec,
-                        usedScaffold = drillScaffoldMode || awaitingFreshVariant,
+                        usedScaffold = drillScaffoldMode,
                         pastedSuspected = pasted,
                         recentSubmissions = recentDrillAnswers.takeLast(6),
                         recentIndependentResults = history,
+                    )
+                    val pickedText = shufView.shuffledChoices.getOrElse(chosenStep2Index) { "" }
+                    val cfLocal = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.CognitiveChallengeEngine.buildLocalCounterfactualFollowUp(
+                        drill = drill,
+                        userPickedText = pickedText,
+                        userReasoning = whatIfAnswer,
+                        isChoiceCorrect = mappedOrigIndex == drill.step2CorrectIndex,
+                    )
+                    lastCounterfactualMap = mapOf(
+                        "drillId" to cfLocal.drillId,
+                        "flawDiagnosis" to cfLocal.flawDiagnosis,
+                        "followUpQuestion" to cfLocal.followUpQuestion,
+                        "variableShiftTag" to cfLocal.variableShiftTag,
+                        "hintAnchor" to cfLocal.hintAnchor,
+                        "isAiGenerated" to false,
+                    )
+                    // Always persist real outcome/correction into Echo Queue for automatic next-day priming
+                    val echoDraft = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.CognitiveChallengeEngine.buildEchoDraftFromVerdict(
+                        drill = drill,
+                        userReasoning = whatIfAnswer,
+                        extractedRule = verdict.extractedIfThenRule,
+                        passedIndependently = verdict.category == GymAttemptCategory.INDEPENDENT_PASS,
+                        followUpQuestion = cfLocal.followUpQuestion,
+                    )
+                    db.upsertEchoItem(
+                        io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EchoQueueItem(
+                            id = "echo_cg_${drill.id}_${now % 100000}",
+                            originType = echoDraft.originType,
+                            topicTags = echoDraft.topicTags,
+                            correctionRule = echoDraft.correctionRule,
+                            followUpQuestion = echoDraft.followUpQuestion,
+                            priority = echoDraft.priority,
+                            createdMs = now,
+                        ),
                     )
                     drillPasteSuspected = false
                     if (whatIfAnswer.trim().length >= 6) {
@@ -3042,6 +3116,7 @@ class FocusSanctuaryActivity : Activity() {
                         "detailFeedback" to verdict.detailFeedback,
                         "extractedIfThenRule" to verdict.extractedIfThenRule,
                         "nextTierLabel" to verdict.nextTier.label,
+                        "counterfactual" to lastCounterfactualMap,
                     )
                     val vJson = AnchorJson.encode(lastThinkingVerdictMap!!)
                     mainHandler.post {
@@ -3050,6 +3125,40 @@ class FocusSanctuaryActivity : Activity() {
                         }
                         lastPushedHash = 0
                         pushStateAsync(shuffle = false)
+                    }
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun requestCounterfactualFollowUp(chosenIdx: Int, userReasoning: String) {
+            notifyUserInteraction()
+            val app = applicationContext ?: this@FocusSanctuaryActivity
+            val now = System.currentTimeMillis()
+            bgExec.execute {
+                val db = YumaoDb.get(app)
+                val tier = ThinkingTier.fromCode(YumaoPrefs.currentThinkingTierCode(app))
+                val shuf = ensureCurrentShuffled(db, tier, now)
+                val drill = shuf.drill
+                val pickedText = shuf.shuffledChoices.getOrElse(chosenIdx) { "" }
+                val localCf = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.CognitiveChallengeEngine.buildLocalCounterfactualFollowUp(
+                    drill = drill,
+                    userPickedText = pickedText,
+                    userReasoning = userReasoning,
+                    isChoiceCorrect = chosenIdx == shuf.correctShuffledIndex,
+                )
+                lastCounterfactualMap = mapOf(
+                    "drillId" to localCf.drillId,
+                    "flawDiagnosis" to localCf.flawDiagnosis,
+                    "followUpQuestion" to localCf.followUpQuestion,
+                    "variableShiftTag" to localCf.variableShiftTag,
+                    "hintAnchor" to localCf.hintAnchor,
+                    "isAiGenerated" to false,
+                )
+                val cfJson = AnchorJson.encode(lastCounterfactualMap!!)
+                mainHandler.post {
+                    if (webReady && !isDestroyed) {
+                        webView.evaluateJavascript("window.onCounterfactualReady && window.onCounterfactualReady($cfJson)", null)
                     }
                 }
             }
@@ -3091,9 +3200,7 @@ class FocusSanctuaryActivity : Activity() {
                 )
                 drillScaffoldMode = false
                 awaitingFreshVariant = true
-                currentDrill = db.pickNextThinkingDrill(drill.tier, excludeId = drill.id)
-                currentDrillShownMs = now
-                lastThinkingVerdictMap = null
+                recordAndLoadNewDrill(db, drill.tier, now)
                 mainHandler.post {
                     Toast.makeText(this@FocusSanctuaryActivity, "脚手架 2 步通关（+0m）！请再独立过 1 道新变式题", Toast.LENGTH_LONG).show()
                     lastPushedHash = 0

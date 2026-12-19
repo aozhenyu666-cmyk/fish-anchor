@@ -3415,6 +3415,543 @@ class MainActivity : Activity() {
                 }
             }
         }
+
+        // ==================== V26.12.0 Companion OS Unified Bridge ====================
+
+        @JavascriptInterface
+        fun getCompanionOsSnapshotJson(selectedDayKey: String, monthKey: String): String {
+            val app = applicationContext ?: this@MainActivity
+            val db = YumaoDb.get(app)
+            val now = System.currentTimeMillis()
+            val today = YumaoDb.todayKey(now)
+            val day = selectedDayKey.trim().ifBlank { today }
+            val ym = monthKey.trim().ifBlank { day.take(7) }
+            val policy = io.github.ccch1mneyyy.dsh_app.fish.anchor.data.RuntimePolicyStore.load(app)
+            val dayMode = io.github.ccch1mneyyy.dsh_app.fish.anchor.data.RuntimePolicyStore.currentDayMode(app, now)
+            val health = io.github.ccch1mneyyy.dsh_app.fish.anchor.service.SelfDiagnosticCollector.collectHealthMap(app)
+            val blocksDay = db.listScheduleBlocksForDay(day)
+            val recentBlocks = db.listRecentScheduleBlocks(35, now)
+            val dayCounts = recentBlocks.filter { it.dayKey.startsWith(ym) }
+                .groupingBy { it.dayKey }.eachCount()
+            val blSet = YumaoPrefs.blacklistPackages(app).toSet()
+            val todaySum = db.summarizeDays(1).firstOrNull()
+            val entTodaySec = maxOf(
+                io.github.ccch1mneyyy.dsh_app.fish.anchor.service.A11yUsageStopwatch.getTodayTotalEntertainmentSec(app, blSet, now),
+                (todaySum?.entertainmentMin ?: 0) * 60,
+            )
+            val entCapMin = if (dayMode.isWeekend) policy.threeTier.weekendEntDailyHardCapMin else policy.threeTier.workdayEntDailyHardCapMin
+            val cdUntil = YumaoPrefs.globalRedeemCooldownUntilWallMs(app)
+            val cdRemMin = if (now < cdUntil) ((cdUntil - now + 59_999L) / 60_000L).toInt().coerceAtLeast(1) else 0
+            val bankMin = YumaoPrefs.breakBankBalanceMin(app)
+            val quote5 = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RewardRedemptionEngine.quote(
+                requestedPassMin = 5,
+                currentBankMin = bankMin,
+                dayMode = dayMode,
+                policy = policy,
+                entTotalTodaySec = entTodaySec,
+                globalRedeemCooldownUntilMs = cdUntil,
+                nowMs = now,
+            )
+            val openEchoes = db.listOpenEchoItems(12)
+            val inputQ = db.listInputQueue(limit = 20)
+            val tuningLogs = db.listRecentPredictionTuningLogs(10)
+            val incidents = db.listRecentDiagnosticIncidents(20)
+            val missedCount = recentBlocks.count {
+                it.status == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ScheduleBlockStatus.MISSED ||
+                    it.status == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ScheduleBlockStatus.RESCHEDULED
+            }
+            val openTodayBlocks = db.listScheduleBlocksForDay(today).filter {
+                it.status != io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ScheduleBlockStatus.VERIFIED
+            }
+            val sceneKind = when {
+                dayMode.minuteOfDay < 11 * 60 -> "morning"
+                dayMode.minuteOfDay >= 20 * 60 + 30 -> "evening"
+                missedCount >= 2 -> "backlog"
+                else -> "drill"
+            }
+            val sceneTpl = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ScheduleStateMachineEngine.buildDynamicSceneTemplate(
+                kind = sceneKind,
+                dayKey = today,
+                dayMode = dayMode,
+                openBlocks = openTodayBlocks,
+                missedCount = missedCount,
+                openEchoes = openEchoes,
+                policy = policy,
+            )
+            val weekSums = db.summarizeDays(7)
+            val weekBars = (0..6).map { offset ->
+                val dk = YumaoDb.todayKey(now - (6 - offset) * 86_400_000L)
+                val sm = weekSums.firstOrNull { it.day == dk }?.studyMin ?: 0
+                mapOf("day" to dk, "min" to sm)
+            }
+            val blApps = blSet.take(8).map { pkg ->
+                val lbl = runCatching {
+                    packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+                }.getOrDefault(pkg.substringAfterLast('.'))
+                mapOf("pkg" to pkg, "label" to lbl)
+            }
+            val payload = linkedMapOf<String, Any?>(
+                "todayKey" to today,
+                "selectedDayKey" to day,
+                "monthKey" to ym,
+                "dayMode" to dayMode.toMap(),
+                "policy" to policy.toMap(),
+                "policyHistory" to io.github.ccch1mneyyy.dsh_app.fish.anchor.data.RuntimePolicyStore.listHistoryVersions(app),
+                "health" to health,
+                "blocks" to blocksDay.map { it.toMap() },
+                "dayCounts" to dayCounts,
+                "echoes" to openEchoes.map { it.toMap() },
+                "inputQueue" to inputQ.map { it.toMap() },
+                "tuningLogs" to tuningLogs.map { it.toMap() },
+                "incidentsCount" to incidents.size,
+                "recentIncidents" to incidents.take(6).map { it.toMap() },
+                "bankMin" to bankMin,
+                "studyTodayMin" to (todaySum?.studyMin ?: 0),
+                "entTodayMin" to (entTodaySec / 60),
+                "entCapMin" to entCapMin,
+                "globalCooldownRemMin" to cdRemMin,
+                "redeemQuote5" to mapOf(
+                    "allowed" to quote5.allowed,
+                    "grantedMin" to quote5.grantedPassMin,
+                    "costMin" to quote5.bankCostMin,
+                    "rateLabel" to quote5.rateLabel,
+                    "rejectReason" to quote5.rejectReason,
+                ),
+                "sceneTemplate" to sceneTpl.toMap(),
+                "weekBars" to weekBars,
+                "blacklistApps" to blApps,
+                "apiConfigured" to YumaoPrefs.apiKey(app).isNotBlank(),
+                "apiModel" to YumaoPrefs.apiModel(app),
+                "obsidianBound" to YumaoPrefs.obsidianSafTreeUri(app).isNotBlank(),
+                "obsidianIndexedCount" to db.listObsidianIndexRows(500).size,
+                "doneTodayCount" to db.listScheduleBlocksForDay(today).count { it.status == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ScheduleBlockStatus.VERIFIED },
+                "totalTodayCount" to db.listScheduleBlocksForDay(today).size,
+                "verifiedUnitsToday" to db.countTodayVerificationUnits(today).first,
+            )
+            return AnchorJson.encode(payload)
+        }
+
+        @JavascriptInterface
+        fun setDayModeOverrideV2612(modeCode: String): String {
+            val app = applicationContext ?: this@MainActivity
+            val mode = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayModeOverride.fromCode(modeCode)
+            val saved = io.github.ccch1mneyyy.dsh_app.fish.anchor.data.RuntimePolicyStore.setDayModeOverride(app, mode, 24)
+            runOnUiThread {
+                Toast.makeText(this@MainActivity, "已切换唯一真相源：${mode.label}（v${saved.version}）", Toast.LENGTH_SHORT).show()
+            }
+            return AnchorJson.encode(io.github.ccch1mneyyy.dsh_app.fish.anchor.data.RuntimePolicyStore.currentDayMode(app).toMap())
+        }
+
+        @JavascriptInterface
+        fun createScheduleBlockV2612(jsonPayload: String): String {
+            val app = applicationContext ?: this@MainActivity
+            val db = YumaoDb.get(app)
+            val now = System.currentTimeMillis()
+            val today = YumaoDb.todayKey(now)
+            val m = runCatching { AnchorJson.parse(jsonPayload) as? Map<*, *> }.getOrNull() ?: emptyMap<Any?, Any?>()
+            val startMin = ((m["startMin"] as? Number)?.toInt() ?: (9 * 60)).coerceIn(0, 23 * 60 + 40)
+            val dur = ((m["expectedMin"] as? Number)?.toInt() ?: 25).coerceIn(10, 90)
+            val row = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ScheduleBlockRow(
+                id = (m["id"] as? String).orEmpty().ifBlank { "blk_${now}_${(100..999).random()}" },
+                dayKey = (m["dayKey"] as? String).orEmpty().ifBlank { today },
+                startMin = startMin,
+                endMin = (startMin + dur).coerceAtMost(23 * 60 + 59),
+                title = (m["title"] as? String).orEmpty().trim(),
+                projectTag = (m["projectTag"] as? String).orEmpty().ifBlank { "主线" },
+                targetPkg = (m["targetPkg"] as? String).orEmpty().trim(),
+                expectedMin = dur,
+                expectedOutcome = (m["expectedOutcome"] as? String).orEmpty().trim(),
+                assumedRisk = (m["assumedRisk"] as? String).orEmpty().trim(),
+                acceptanceCriteria = (m["acceptanceCriteria"] as? String).orEmpty().trim(),
+                sourceQueueId = (m["sourceQueueId"] as? String).orEmpty().trim(),
+                updatedMs = now,
+            )
+            val force = (m["forceConfirm"] as? Boolean) == true
+            val existing = db.listScheduleBlocksForDay(row.dayKey)
+            val verdict = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ScheduleStateMachineEngine.interrogateScheduleDraft(row, existing)
+            if (!verdict.passed && !force) {
+                return AnchorJson.encode(mapOf("saved" to false, "verdict" to verdict.toMap()))
+            }
+            db.upsertScheduleBlock(row)
+            return AnchorJson.encode(mapOf("saved" to true, "block" to row.toMap(), "verdict" to verdict.toMap()))
+        }
+
+        @JavascriptInterface
+        fun replanTodayBlocksV2612(): String {
+            val app = applicationContext ?: this@MainActivity
+            val db = YumaoDb.get(app)
+            val now = System.currentTimeMillis()
+            val today = YumaoDb.todayKey(now)
+            val dm = io.github.ccch1mneyyy.dsh_app.fish.anchor.data.RuntimePolicyStore.currentDayMode(app, now)
+            val cur = db.listScheduleBlocksForDay(today)
+            val replanned = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ScheduleStateMachineEngine.replanRemainingBlocks(
+                cur,
+                anchorMin = dm.minuteOfDay + 5,
+                nowMs = now,
+            )
+            replanned.forEach { db.upsertScheduleBlock(it) }
+            return AnchorJson.encode(mapOf("ok" to true, "blocks" to replanned.map { it.toMap() }))
+        }
+
+        @JavascriptInterface
+        fun setScheduleBlockStatusV2612(blockId: String, statusCode: String, actualMin: Int, actualOutcome: String, missReason: String): String {
+            val app = applicationContext ?: this@MainActivity
+            val db = YumaoDb.get(app)
+            val now = System.currentTimeMillis()
+            val today = YumaoDb.todayKey(now)
+            val target = db.listRecentScheduleBlocks(30, now).firstOrNull { it.id == blockId }
+                ?: return AnchorJson.encode(mapOf("ok" to false, "msg" to "未找到时段块"))
+            val nextStatus = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ScheduleBlockStatus.fromCode(statusCode)
+            val updated = target.copy(
+                status = nextStatus,
+                actualMin = actualMin.coerceAtLeast(0),
+                actualOutcome = actualOutcome.trim(),
+                missReason = missReason.trim(),
+                updatedMs = now,
+            )
+            db.upsertScheduleBlock(updated)
+            if (nextStatus == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ScheduleBlockStatus.MISSED ||
+                nextStatus == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ScheduleBlockStatus.RESCHEDULED
+            ) {
+                db.upsertEchoItem(
+                    io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EchoQueueItem(
+                        id = "echo_blk_${blockId}_${now % 10000}",
+                        originType = "schedule",
+                        topicTags = updated.projectTag,
+                        correctionRule = "防再犯「${updated.title.take(22)}」：上次偏离原因=${missReason.ifBlank { "启动拖延" }}",
+                        followUpQuestion = "下次把这块砍到 15m 怎么开场？",
+                        priority = 4,
+                        createdMs = now,
+                    ),
+                )
+            } else if (nextStatus == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ScheduleBlockStatus.VERIFIED) {
+                YumaoPrefs.addBreakBankMinutes(app, 3)
+                YumaoDb.persistAsync {
+                    LifeLedgerExporter.distillAndIndexNoteSync(
+                        app,
+                        title = updated.title,
+                        projectTag = updated.projectTag,
+                        tags = listOf(updated.projectTag, "verified"),
+                        blocksSummary = listOf("${updated.timeRangeLabel()} ${updated.title}（预期${updated.expectedMin}m / 实际${updated.actualMin}m）"),
+                        predictionDeltaNote = "预期 ${updated.expectedMin}m vs 实际 ${updated.actualMin}m：${updated.actualOutcome.ifBlank { "按验收完成" }}",
+                        reflectionText = "",
+                    )
+                }
+            }
+            return AnchorJson.encode(mapOf("ok" to true, "day" to today))
+        }
+
+        @JavascriptInterface
+        fun launchStudyAppForBlockV2612(blockId: String) {
+            val app = applicationContext ?: this@MainActivity
+            val db = YumaoDb.get(app)
+            val target = db.listRecentScheduleBlocks(14).firstOrNull { it.id == blockId }
+            val pkg = target?.targetPkg.orEmpty().trim()
+            runOnUiThread {
+                if (pkg.isNotBlank()) {
+                    val li = packageManager.getLaunchIntentForPackage(pkg)?.apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    if (li != null) {
+                        runCatching { startActivity(li) }
+                        Toast.makeText(this@MainActivity, "已主动拉起 ${target?.title.orEmpty()}", Toast.LENGTH_SHORT).show()
+                        return@runOnUiThread
+                    }
+                }
+                startActivity(Intent(this@MainActivity, FocusSanctuaryActivity::class.java))
+            }
+        }
+
+        @JavascriptInterface
+        fun enqueueInputItemV2612(sourceType: String, rawText: String): String {
+            val clean = rawText.trim()
+            if (clean.isBlank()) return AnchorJson.encode(mapOf("ok" to false, "msg" to "内容为空"))
+            val app = applicationContext ?: this@MainActivity
+            val now = System.currentTimeMillis()
+            val row = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.InputQueueRow(
+                id = "iq_${now}_${(100..999).random()}",
+                sourceType = sourceType.ifBlank { "manual" },
+                rawContent = clean,
+                targetDayKey = YumaoDb.todayKey(now),
+                status = "pending",
+                createdMs = now,
+            )
+            YumaoDb.get(app).upsertInputQueueItem(row)
+            return AnchorJson.encode(mapOf("ok" to true, "item" to row.toMap()))
+        }
+
+        @JavascriptInterface
+        fun triageInputItemV2612(queueId: String) {
+            val app = applicationContext ?: this@MainActivity
+            val db = YumaoDb.get(app)
+            val row = db.listInputQueue(limit = 60).firstOrNull { it.id == queueId } ?: return
+            YumaoApiAgent.parseInputQueueItemWithAiAsync(app, row.rawContent) { _, card, note ->
+                val now = System.currentTimeMillis()
+                db.upsertInputQueueItem(row.copy(extractedJson = AnchorJson.encode(card.toMap()), status = "converted"))
+                val blk = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ScheduleBlockRow(
+                    id = "blk_iq_${now}_${(10..99).random()}",
+                    dayKey = card.dayKey,
+                    startMin = (io.github.ccch1mneyyy.dsh_app.fish.anchor.data.RuntimePolicyStore.currentDayMode(app, now).minuteOfDay + 10).coerceAtMost(23 * 60),
+                    endMin = (io.github.ccch1mneyyy.dsh_app.fish.anchor.data.RuntimePolicyStore.currentDayMode(app, now).minuteOfDay + 10 + card.expectedMin).coerceAtMost(23 * 60 + 55),
+                    title = card.title,
+                    projectTag = card.projectTag,
+                    targetPkg = card.targetPkg,
+                    expectedMin = card.expectedMin,
+                    assumedRisk = card.assumedRisk,
+                    acceptanceCriteria = card.acceptanceCriteria,
+                    sourceQueueId = row.id,
+                    updatedMs = now,
+                )
+                db.upsertScheduleBlock(blk)
+                runOnUiThread {
+                    Toast.makeText(this@MainActivity, "$note → 已生成时段卡「${card.title}」", Toast.LENGTH_LONG).show()
+                    webView.evaluateJavascript("window.onCompanionRefreshNeeded && window.onCompanionRefreshNeeded()", null)
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun digestEchoItemV2612(echoId: String) {
+            YumaoDb.get(applicationContext ?: this@MainActivity).markEchoDigested(echoId)
+        }
+
+        @JavascriptInterface
+        fun searchGlobalKnowledgeV2612(queryText: String): String {
+            val app = applicationContext ?: this@MainActivity
+            val db = YumaoDb.get(app)
+            val notes = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ObsidianIndexEngine.rankRelated(
+                db.listObsidianIndexRows(200),
+                queryText,
+                limit = 6,
+            ).map { it.toMap() }
+            val qLow = queryText.trim().lowercase()
+            val blocks = db.listRecentScheduleBlocks(30).filter {
+                qLow.isEmpty() || it.title.lowercase().contains(qLow) || it.projectTag.lowercase().contains(qLow)
+            }.take(6).map { it.toMap() }
+            val echoes = db.listOpenEchoItems(30).filter {
+                qLow.isEmpty() || it.correctionRule.lowercase().contains(qLow) || it.topicTags.lowercase().contains(qLow)
+            }.take(5).map { it.toMap() }
+            return AnchorJson.encode(mapOf("notes" to notes, "blocks" to blocks, "echoes" to echoes))
+        }
+
+        @JavascriptInterface
+        fun redeemRewardAppV2612(pkg: String, label: String, requestedMin: Int) {
+            val app = applicationContext ?: this@MainActivity
+            EntertainmentFreezeController.redeemAndLaunchApp(app, pkg, label, requestedMin) { ok, msg ->
+                runOnUiThread {
+                    Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+                    webView.evaluateJavascript("window.onCompanionRefreshNeeded && window.onCompanionRefreshNeeded()", null)
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun rollbackHotPolicyV2612(): String {
+            val app = applicationContext ?: this@MainActivity
+            val restored = io.github.ccch1mneyyy.dsh_app.fish.anchor.data.RuntimePolicyStore.rollbackPrevious(app)
+            val msg = if (restored != null) "已回滚并生成 v${restored.version}（${restored.changeReason}）" else "当前无更早历史版本可回滚"
+            runOnUiThread { Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show() }
+            return AnchorJson.encode(mapOf("ok" to (restored != null), "msg" to msg))
+        }
+
+        @JavascriptInterface
+        fun updateHotPolicyBlockMinV2612(newMin: Int) {
+            val app = applicationContext ?: this@MainActivity
+            val cur = io.github.ccch1mneyyy.dsh_app.fish.anchor.data.RuntimePolicyStore.load(app)
+            val saved = io.github.ccch1mneyyy.dsh_app.fish.anchor.data.RuntimePolicyStore.save(
+                app,
+                cur.copy(defaultBlockMin = newMin.coerceIn(10, 60)),
+                updatedBy = "user",
+                changeReason = "手动调整默认原子块时长 ${cur.defaultBlockMin}m → ${newMin}m",
+            )
+            runOnUiThread { Toast.makeText(this@MainActivity, "热配置已更新 v${saved.version}", Toast.LENGTH_SHORT).show() }
+        }
+
+        @JavascriptInterface
+        fun runDailyEvolutionTuningV2612(): String {
+            val app = applicationContext ?: this@MainActivity
+            val db = YumaoDb.get(app)
+            val now = System.currentTimeMillis()
+            val cur = io.github.ccch1mneyyy.dsh_app.fish.anchor.data.RuntimePolicyStore.load(app)
+            val recent = db.listRecentScheduleBlocks(7, now)
+            val bypassCnt = db.listRecentDiagnosticIncidents(60).count { it.category == "lock_bypass" }
+            val prop = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PredictionEvolutionEngine.computeDailyTuningProposal(recent, bypassCnt, cur)
+            var afterVer = cur.version
+            if (prop.shouldApply && cur.autoTuneEnabled) {
+                val applied = io.github.ccch1mneyyy.dsh_app.fish.anchor.data.RuntimePolicyStore.save(
+                    app,
+                    prop.patchedPolicy,
+                    updatedBy = "auto_tuner",
+                    changeReason = prop.changeReason,
+                )
+                afterVer = applied.version
+            }
+            val logRow = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PredictionTuningRow(
+                id = "tune_${now}",
+                dayKey = YumaoDb.todayKey(now),
+                domain = prop.domain,
+                predictionJson = AnchorJson.encode(mapOf("defaultBlockMin" to cur.defaultBlockMin, "busyCdMin" to cur.redemption.busyGlobalCooldownMin)),
+                actualJson = AnchorJson.encode(mapOf("bypassCount" to bypassCnt, "sampleBlocks" to recent.size)),
+                deltaSummary = prop.deltaSummary,
+                patchJson = prop.patchJson,
+                configVerBefore = cur.version,
+                configVerAfter = afterVer,
+                applied = prop.shouldApply && cur.autoTuneEnabled,
+                changeReason = prop.changeReason,
+                createdMs = now,
+            )
+            db.insertPredictionTuningLog(logRow)
+            return AnchorJson.encode(mapOf("ok" to true, "applied" to logRow.applied, "summary" to prop.changeReason, "ver" to afterVer))
+        }
+
+        @JavascriptInterface
+        fun distillTodayToObsidianV2612(reflectionText: String, tomorrowFirstStep: String): String {
+            val app = applicationContext ?: this@MainActivity
+            val db = YumaoDb.get(app)
+            val now = System.currentTimeMillis()
+            val today = YumaoDb.todayKey(now)
+            if (tomorrowFirstStep.trim().length >= 4) {
+                db.upsertEchoItem(
+                    io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EchoQueueItem(
+                        id = "echo_tmr_$today",
+                        originType = "reflection",
+                        topicTags = "明日首步",
+                        correctionRule = "明早第 1 块：${tomorrowFirstStep.trim()}",
+                        followUpQuestion = "醒来后前 90 秒立刻拉起哪一个学习工具？",
+                        priority = 5,
+                        createdMs = now,
+                    ),
+                )
+            }
+            val blocks = db.listScheduleBlocksForDay(today)
+            val sumLines = blocks.map { "${it.timeRangeLabel()} [${it.status.label}] ${it.title}（${it.actualMin}/${it.expectedMin}m）" }
+            val note = LifeLedgerExporter.distillAndIndexNoteSync(
+                app,
+                title = "${today}_伴生日结蒸馏",
+                projectTag = "日结复盘",
+                tags = listOf("daily", "reflection"),
+                blocksSummary = sumLines,
+                predictionDeltaNote = "今日完成 ${blocks.count { it.status == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ScheduleBlockStatus.VERIFIED }}/${blocks.size} 块",
+                reflectionText = "偏离复盘：$reflectionText\n明日首步：$tomorrowFirstStep",
+            )
+            return AnchorJson.encode(mapOf("ok" to true, "msg" to note))
+        }
+
+        @JavascriptInterface
+        fun exportOptimizationBriefV2612(): String {
+            val app = applicationContext ?: this@MainActivity
+            val (file, md) = io.github.ccch1mneyyy.dsh_app.fish.anchor.service.SelfDiagnosticCollector.exportOptimizationBrief(app)
+            runOnUiThread {
+                (getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
+                    ?.setPrimaryClip(ClipData.newPlainText("optimization_brief.md", md))
+                Toast.makeText(this@MainActivity, "已生成并复制 optimization_brief.md（${file.name}）", Toast.LENGTH_LONG).show()
+            }
+            return AnchorJson.encode(mapOf("ok" to true, "path" to file.absolutePath, "length" to md.length))
+        }
+
+        @JavascriptInterface
+        fun askSmartDispatcherV2612(userMsg: String) {
+            val app = applicationContext ?: this@MainActivity
+            YumaoApiAgent.runSmartDispatcherTurnAsync(app, userMsg) { reply, props, usedAi ->
+                val resJson = AnchorJson.encode(
+                    mapOf(
+                        "reply" to reply,
+                        "proposals" to props.map { it.toMap() },
+                        "usedAi" to usedAi,
+                    ),
+                )
+                runOnUiThread {
+                    webView.evaluateJavascript("window.onCompanionAiReply && window.onCompanionAiReply($resJson)", null)
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun executeAiProposalV2612(actionType: String, payloadJson: String) {
+            val app = applicationContext ?: this@MainActivity
+            val db = YumaoDb.get(app)
+            val now = System.currentTimeMillis()
+            val m = runCatching { AnchorJson.parse(payloadJson) as? Map<*, *> }.getOrNull() ?: emptyMap<Any?, Any?>()
+            when (actionType.uppercase()) {
+                "CREATE_BLOCK" -> {
+                    val title = (m["title"] as? String).orEmpty().ifBlank { "AI 提案原子块" }
+                    val dur = ((m["minutes"] as? Number)?.toInt() ?: 20).coerceIn(10, 60)
+                    val curMin = io.github.ccch1mneyyy.dsh_app.fish.anchor.data.RuntimePolicyStore.currentDayMode(app, now).minuteOfDay + 5
+                    db.upsertScheduleBlock(
+                        io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ScheduleBlockRow(
+                            id = "blk_ai_$now",
+                            dayKey = YumaoDb.todayKey(now),
+                            startMin = curMin.coerceAtMost(23 * 60),
+                            endMin = (curMin + dur).coerceAtMost(23 * 60 + 55),
+                            title = title,
+                            expectedMin = dur,
+                            acceptanceCriteria = "完成并提交验收记录",
+                            updatedMs = now,
+                        ),
+                    )
+                    runOnUiThread { Toast.makeText(this@MainActivity, "已创建：$title (${dur}m)", Toast.LENGTH_SHORT).show() }
+                }
+                "RESCHEDULE_TODAY" -> replanTodayBlocksV2612()
+                "LAUNCH_STUDY_APP", "START_COGNITIVE_SPAR" -> runOnUiThread {
+                    startActivity(Intent(this@MainActivity, FocusSanctuaryActivity::class.java))
+                }
+                "ADD_ECHO" -> {
+                    val rule = (m["rule"] as? String).orEmpty().ifBlank { "AI 建议待验证修正" }
+                    db.upsertEchoItem(
+                        io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EchoQueueItem(
+                            id = "echo_ai_$now",
+                            originType = "cognitive",
+                            topicTags = "参谋提案",
+                            correctionRule = rule,
+                            followUpQuestion = "下次遇同类场景先做哪 1 步？",
+                            priority = 4,
+                            createdMs = now,
+                        ),
+                    )
+                }
+                "DISTILL_OBSIDIAN" -> YumaoDb.persistAsync {
+                    LifeLedgerExporter.distillAndIndexNoteSync(app, "AI对话即时蒸馏", "参谋", listOf("ai"), emptyList(), "主动触发蒸馏", (m["rule"] as? String).orEmpty())
+                }
+                "HANDOFF_GEMINI_LIVE" -> runOnUiThread {
+                    GeminiLiveProbe.copyContextAndLaunchGemini(app, extraScenario = "六维读屏主线陪练")
+                }
+            }
+            runOnUiThread {
+                webView.evaluateJavascript("window.onCompanionRefreshNeeded && window.onCompanionRefreshNeeded()", null)
+            }
+        }
+
+        @JavascriptInterface
+        fun openHealthFixV2612(kind: String) {
+            runOnUiThread {
+                when (kind) {
+                    "a11y" -> {
+                        io.github.ccch1mneyyy.dsh_app.fish.anchor.service.A11ySelfHealer.attemptSoftRestartA11y(this@MainActivity, "hub_manual") { ok, msg ->
+                            Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+                            if (!ok) runCatching { startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                        }
+                    }
+                    "usage" -> UsageStatsCollector.openUsageAccessSettings(this@MainActivity)
+                    "overlay" -> runCatching {
+                        startActivity(Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:$packageName")))
+                    }
+                    "battery" -> runCatching {
+                        startActivity(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                    }
+                    "alarm" -> if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                        runCatching { startActivity(Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM)) }
+                    }
+                    "shizuku" -> EntertainmentFreezeController.openShizukuApp(this@MainActivity)
+                    "api" -> startActivity(Intent(this@MainActivity, ApiCoachActivity::class.java))
+                    "obsidian" -> runCatching {
+                        val i = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+                        }
+                        startActivityForResult(i, REQ_PICK_OBSIDIAN_TREE)
+                    }
+                }
+            }
+        }
     }
 
     private fun editTierWithFocusCooldown(

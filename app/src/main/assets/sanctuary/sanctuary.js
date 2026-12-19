@@ -802,6 +802,9 @@
             h.push('<div style="font-size:12px;color:var(--muted);line-height:1.5;">本拍动作：' + escapeHtml(movePrompt) + '</div>');
           }
           h.push('<div class="v263-reading-box"><strong>材料：</strong>' + escapeHtml(d.shortMaterial || '') + '<br/><strong>第 1 拍 · 判断抓手：</strong>' + escapeHtml(d.step1FactPrompt || '') + '</div>');
+          if (pingPongChoiceWrongNote) {
+            h.push('<div class="pingpong-hint-pill" style="margin-bottom:6px;border-left:3px solid #D9534F;">' + escapeHtml(pingPongChoiceWrongNote) + '</div>');
+          }
           (d.step2Choices || []).forEach(function (ch, idx) {
             var corrIdx = typeof d.step2CorrectIndex === 'number' ? d.step2CorrectIndex : -1;
             var cls = 'quiz-choice';
@@ -810,10 +813,10 @@
             }
             h.push('<button type="button" class="' + cls + '" onclick="onPickWarmupChoice(' + idx + ')">' + String.fromCharCode(65 + idx) + '. ' + escapeHtml(ch) + '</button>');
           });
-          if (pingPongChoiceWrongNote) {
-            h.push('<div class="pingpong-hint-pill">' + escapeHtml(pingPongChoiceWrongNote) + '</div>');
-          }
-          h.push('<button type="button" class="mini-pill-btn" style="align-self:flex-end;" onclick="onAdvanceBeat2()">直接进入第 2 拍 ›</button>');
+          h.push('<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:6px;">');
+          h.push('<button type="button" class="mini-pill-btn" onclick="onShuffleSpotlight()">换一道新题</button>');
+          h.push('<button type="button" class="mini-pill-btn primary" onclick="onAdvanceBeat2()">' + (warmupChosenIdx >= 0 ? '带着判断进第 2 拍挑刺 ›' : '直接进入第 2 拍 ›') + '</button>');
+          h.push('</div>');
           h.push('</div>');
         } else if (pingPongBeat === 2) {
           h.push('<div class="pingpong-beat-stage">');
@@ -821,7 +824,10 @@
             h.push('<div class="pingpong-recap-pill"><span>✓ 已看懂提示，请独立过这道同技能新题</span></div>');
           } else {
             var pickedText = (d.step2Choices && warmupChosenIdx >= 0 && d.step2Choices[warmupChosenIdx]) ? d.step2Choices[warmupChosenIdx] : '已跳过第 1 拍';
-            h.push('<div class="pingpong-recap-pill" onclick="onJumpPingPongBeat(1)"><span>✓ 第 1 拍：' + escapeHtml(pickedText.slice(0, 22)) + '</span><span>回看 ›</span></div>');
+            h.push('<div class="pingpong-recap-pill" onclick="onJumpPingPongBeat(1)"><span>第 1 拍：' + escapeHtml(pickedText.slice(0, 22)) + '</span><span>回看 ›</span></div>');
+          }
+          if (tg.counterfactual && tg.counterfactual.followUpQuestion) {
+            h.push('<div class="pingpong-hint-pill"><strong>' + escapeHtml(tg.counterfactual.variableShiftTag || '反条件挑刺') + '：</strong>' + escapeHtml(tg.counterfactual.flawDiagnosis || '') + '<br/>' + escapeHtml(tg.counterfactual.followUpQuestion) + '</div>');
           }
           if (tg.scaffoldMode && Array.isArray(d.scaffoldStepBChoices) && d.scaffoldStepBChoices.length > 0) {
             h.push('<div class="pingpong-hint-pill"><strong>思路扶梯（+0m）：</strong>' + escapeHtml(d.scaffoldStepAHint || '') + '</div>');
@@ -910,7 +916,9 @@
       activeInput.id === 'negotiateInput' ||
       activeInput.id === 'bpLocIn' ||
       activeInput.id === 'bpActIn' ||
-      activeInput.id === 'curfewTomorrowIn'
+      activeInput.id === 'curfewTomorrowIn' ||
+      activeInput.id === 'warmupWhatIfIn' ||
+      activeInput.id === 'warmupIfThenIn'
     );
 
     var nc = state.nightCurfew || {};
@@ -1266,7 +1274,10 @@
       String(!!tgSigObj.scaffoldMode) + ':' + String(!!tgSigObj.awaitingFreshVariant),
       String(bpUi.stageLevel || 0) + ':' + String(!!bpUi.collapseTypingToBinaryVoice) + ':' + String(!!bpUi.showGeminiLiveRescueBtn),
       String(forceShowThinkingTyping),
+      String(pingPongBeat),
+      pingPongChoiceWrongNote || '',
       String(warmupChosenIdx),
+      (tgSigObj.counterfactual && tgSigObj.counterfactual.followUpQuestion) || '',
       (lastThinkingVerdict && lastThinkingVerdict.headline) || '',
       String((state.aiValve && state.aiValve.due) || false) + ':' + String((state.aiValve && state.aiValve.streakMin) || 0),
     ].join('::');
@@ -2043,19 +2054,34 @@
     renderDom();
   };
 
+  window.onCounterfactualReady = function (cf) {
+    if (!cf) return;
+    if (state.thinkingGym) state.thinkingGym.counterfactual = cf;
+    lastRenderedCardSig = '';
+    renderDom();
+  };
+
   window.onPickWarmupChoice = function (idx) {
     warmupChosenIdx = idx;
     var tg = state.thinkingGym;
     var d = tg && tg.drill;
     if (d && typeof d.step2CorrectIndex === 'number' && d.step2CorrectIndex >= 0) {
+      var pickedStr = (d.step2Choices && d.step2Choices[idx]) ? d.step2Choices[idx] : '';
       if (idx === d.step2CorrectIndex) {
         pingPongChoiceWrongNote = '';
         pingPongBeat = 2;
+        if (bridge() && bridge().requestCounterfactualFollowUp) {
+          bridge().requestCounterfactualFollowUp(idx, '');
+        }
         if (state.headsetCoachEnabled && bridge() && bridge().speakHeadsetPrompt) {
-          bridge().speakHeadsetPrompt('答对了！进入第2拍：' + (d.step3WhatIfPrompt || ''));
+          bridge().speakHeadsetPrompt('抓准了！进入第2拍变条件挑刺：' + (d.step3WhatIfPrompt || ''));
         }
       } else {
-        pingPongChoiceWrongNote = '差点意思：盯住材料里的硬约束（' + (d.step1FactPrompt || '再看一眼前提') + '），再点一次或点右下直接进第 2 拍';
+        pingPongChoiceWrongNote = '挑刺：你刚选了「' + pickedStr.slice(0, 20) + '」，更像表层噪声而非题干硬约束。可再选一次或直接点「带着判断进第 2 拍挑刺」纠正。';
+        if (bridge() && bridge().requestCounterfactualFollowUp) {
+          bridge().requestCounterfactualFollowUp(idx, '');
+        }
+        if (bridge() && bridge().hapticTick) bridge().hapticTick();
       }
     }
     lastRenderedCardSig = '';

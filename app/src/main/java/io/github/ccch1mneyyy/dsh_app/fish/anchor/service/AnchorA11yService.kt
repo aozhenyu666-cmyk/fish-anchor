@@ -648,18 +648,17 @@ class AnchorA11yService : AccessibilityService() {
         val minNow = calNow.get(java.util.Calendar.MINUTE)
         val dayOfWeekNow = calNow.get(java.util.Calendar.DAY_OF_WEEK)
         val curfewPolicy = YumaoPrefs.nightCurfewPolicy(app)
-        val curfewStage = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewAndBudgetEngine.resolveStage(
-            hourOfDay = hourNow,
-            minuteOfHour = minNow,
-            policy = curfewPolicy,
-            dayOfWeek = dayOfWeekNow,
-        )
-        val weekendNightExemptNow = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewAndBudgetEngine.isWeekendNightExempt(
-            dayOfWeek = dayOfWeekNow,
-            hourOfDay = hourNow,
-            minuteOfHour = minNow,
-            policy = curfewPolicy,
-        )
+        val policyEarly = io.github.ccch1mneyyy.dsh_app.fish.anchor.data.RuntimePolicyStore.load(app)
+        val dayModeEarly = io.github.ccch1mneyyy.dsh_app.fish.anchor.data.RuntimePolicyStore.currentDayMode(app, nowWall)
+        val curfewStage = when {
+            dayModeEarly.isNightCurfewWindow -> io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewStage.NIGHT_HARD_CURFEW
+            !dayModeEarly.isCurfewExemptNight &&
+                dayModeEarly.minuteOfDay >= policyEarly.dayModeTruth.windDownStartMin &&
+                dayModeEarly.minuteOfDay < policyEarly.dayModeTruth.hardCurfewStartMin ->
+                io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewStage.EVENING_WIND_DOWN
+            else -> io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewStage.DAYTIME
+        }
+        val weekendNightExemptNow = dayModeEarly.isCurfewExemptNight
         val geminiGov = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewAndBudgetEngine.evaluateGeminiGovernance(
             curfewStage = curfewStage,
             policy = curfewPolicy,
@@ -750,6 +749,73 @@ class AnchorA11yService : AccessibilityService() {
             breakpoint = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EnergyAndBreakpointEngine.decodeBreakpoint(YumaoPrefs.lastBreakpointJson(app)),
         )
 
+        val policyV2612 = io.github.ccch1mneyyy.dsh_app.fish.anchor.data.RuntimePolicyStore.load(app)
+        val dayModeV2612 = io.github.ccch1mneyyy.dsh_app.fish.anchor.data.RuntimePolicyStore.currentDayMode(app, nowWall)
+        val blSetNow = YumaoPrefs.blacklistPackages(app).toSet()
+        val pkgUsedTodaySec = maxOf(
+            A11yUsageStopwatch.getTodaySecondsForPkg(app, front, nowWall),
+            0,
+        )
+        val entTotalTodaySec = A11yUsageStopwatch.getTodayTotalEntertainmentSec(app, blSetNow, nowWall)
+        val rolling10mEntHopSec = A11yUsageStopwatch.getRolling10mEntertainmentHopSec(nowWall)
+        val threeTierDec = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ThreeTierLockEngine.evaluate(
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ThreeTierLockInput(
+                frontPackage = front,
+                ownPackage = app.packageName,
+                ownUiResumed = anyOwnUiActive,
+                cameraHardwareInUse = cameraProtectedNow,
+                isImeOrSystemEssential = isDynamicImePackage(front) || isSystemCoreOrPhone,
+                isHomeLauncher = isHomeLauncherNow,
+                isStudyOrExtraSafe = isStudyOrExtraNow || isGeminiOrHelperNow,
+                isBufferUtility = isUtilityNow,
+                isEntertainmentBlacklist = frontInBlacklist,
+                dayMode = dayModeV2612,
+                policy = policyV2612,
+                pkgUsedTodaySec = pkgUsedTodaySec,
+                entTotalTodaySec = entTotalTodaySec,
+                rolling10mEntHopSec = rolling10mEntHopSec,
+                activePassPkg = activeBreakPkgNow,
+                activePassUntilMs = YumaoPrefs.tempUnfreezeUntilWallMs(app),
+                bufferPassesUsedToday = YumaoPrefs.todayTier2PassCount(app, YumaoDb.todayKey(nowWall)),
+                sameAppLastPassEndMs = YumaoPrefs.lastTier2AppPassEndMs(app, front),
+                globalRedeemCooldownUntilMs = YumaoPrefs.globalRedeemCooldownUntilWallMs(app),
+                nowMs = nowWall,
+            ),
+        )
+        if (threeTierDec.kind == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ThreeTierDecisionKind.HARD_BLOCK_CAP_EXCEEDED ||
+            threeTierDec.kind == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ThreeTierDecisionKind.HARD_BLOCK_HOP_BYPASS ||
+            threeTierDec.kind == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ThreeTierDecisionKind.HARD_BLOCK_COOLDOWN
+        ) {
+            if (nowWall - lastGateLaunchWallMs >= 1_000L) {
+                lastGateLaunchWallMs = nowWall
+                val blockedLabel = resolveLabel(app, front)
+                SelfDiagnosticCollector.record(
+                    app,
+                    category = "lock_bypass",
+                    source = threeTierDec.kind.name,
+                    detail = mapOf("pkg" to front, "entTodaySec" to entTotalTodaySec, "hop10mSec" to rolling10mEntHopSec),
+                )
+                runOnMain {
+                    runCatching { performGlobalAction(GLOBAL_ACTION_HOME) }
+                    if (WindowOverlayGuard.canRenderOverlay(app)) {
+                        WindowOverlayGuard.showHardInterceptOverlay(
+                            context = app,
+                            blockedPkg = front,
+                            appLabel = blockedLabel,
+                            reason = threeTierDec.reason,
+                        )
+                    } else {
+                        io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.FocusSanctuaryActivity.launchPortalPullback(
+                            context = app,
+                            blockedPkg = front,
+                            reason = threeTierDec.reason,
+                        )
+                    }
+                }
+            }
+            return
+        }
+
         val unified = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UnifiedPopupPolicyEngine.evaluate(
             io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UnifiedPolicyInput(
                 frontPackage = front,
@@ -793,7 +859,7 @@ class AnchorA11yService : AccessibilityService() {
                 isHardCurfewSurvivalEssential = isHardCurfewSurvival,
                 geminiCurfewBlocked = geminiGov.curfewBlocked,
                 tier2BudgetExhausted = tier2Verdict?.allowed == false,
-                eveningAlwaysGuardBlacklist = true,
+                eveningAlwaysGuardBlacklist = !dayModeV2612.isWeekend || threeTierDec.kind != io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ThreeTierDecisionKind.ALLOW,
                 geminiTextQuotaBlocked = geminiTextQuotaBlockedNow,
                 geminiLiveCurrentlyActive = rawLiveOn,
                 geminiTextQuotaSummary = quotaSummary,
@@ -1125,6 +1191,8 @@ class AnchorA11yService : AccessibilityService() {
                         return
                     }
                 }
+                // V26.12.0 SINGLE-ARBITER RULE: never fall through into legacy FocusArbiterEngine after UnifiedPopupPolicyEngine decides!
+                return
             }
         }
 

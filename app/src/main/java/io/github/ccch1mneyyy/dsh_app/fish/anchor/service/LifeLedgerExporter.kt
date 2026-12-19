@@ -256,4 +256,66 @@ object LifeLedgerExporter {
         }
         return DocumentsContract.createDocument(resolver, parentDocUri, mimeType, displayName)
     }
+
+    /**
+     * V26.12.0 Distills execution logs, prediction delta, reflection & Echo Queue into a standardized
+     * YAML Markdown note in SAF Obsidian folder (or local `obsidian_outbox` fallback) and updates
+     * `obsidian_local_index` for instant related-knowledge lookup.
+     */
+    fun distillAndIndexNoteSync(
+        context: Context,
+        title: String,
+        projectTag: String,
+        tags: List<String>,
+        blocksSummary: List<String>,
+        predictionDeltaNote: String,
+        reflectionText: String,
+    ): String {
+        val app = context.applicationContext ?: context
+        val db = YumaoDb.get(app)
+        val now = System.currentTimeMillis()
+        val day = YumaoDb.todayKey(now)
+        val echoes = db.listOpenEchoItems(limit = 6)
+        val md = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ObsidianIndexEngine.buildDistilledNoteMarkdown(
+            dayKey = day,
+            title = title,
+            projectTag = projectTag,
+            tags = tags,
+            blocksSummary = blocksSummary,
+            echoes = echoes,
+            predictionDeltaNote = predictionDeltaNote,
+            reflectionText = reflectionText,
+        )
+        val safeName = "${day}_${title.replace(Regex("[\\\\/:*?\"<>|\\s]+"), "_").take(32)}.md"
+        val relPath = "Companion_Distill/$safeName"
+        val safRaw = YumaoPrefs.obsidianSafTreeUri(app).trim()
+        val writeNote = if (safRaw.isNotBlank()) {
+            val res = writeMarkdownToSafPath(app, Uri.parse(safRaw), listOf("02_Staging_Review", "Companion_Distill"), safeName, md)
+            if (res.startsWith("已写入")) res else writeLocalOutboxFallback(app, safeName, md) + "（SAF回退：$res）"
+        } else {
+            writeLocalOutboxFallback(app, safeName, md)
+        }
+        val kw = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ObsidianIndexEngine.tokenize("$title $projectTag ${tags.joinToString(" ")} $predictionDeltaNote $reflectionText")
+            .joinToString(" ")
+        db.upsertObsidianIndexRow(
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ObsidianIndexRow(
+                docUri = if (safRaw.isNotBlank()) "$safRaw#$relPath" else "local://obsidian_outbox/$safeName",
+                relPath = relPath,
+                title = title,
+                tagsCsv = tags.distinct().joinToString(","),
+                projectTag = projectTag.ifBlank { "主线" },
+                keywordsText = kw,
+                summarySnippet = (predictionDeltaNote.ifBlank { reflectionText }).take(160),
+                updatedMs = now,
+            ),
+        )
+        return writeNote
+    }
+
+    private fun writeLocalOutboxFallback(app: Context, safeName: String, content: String): String {
+        val dir = java.io.File(app.filesDir, "obsidian_outbox").apply { mkdirs() }
+        val f = java.io.File(dir, safeName)
+        f.writeText(content, Charsets.UTF_8)
+        return "已落盘私有目录 obsidian_outbox/$safeName（授权 SAF 后自动同步）"
+    }
 }

@@ -4,6 +4,13 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DiagnosticIncidentRow
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EchoQueueItem
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.InputQueueRow
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ObsidianIndexRow
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PredictionTuningRow
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ScheduleBlockRow
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ScheduleBlockStatus
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorJson
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AppDailyUsage
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.CustomRecurringTask
@@ -438,6 +445,103 @@ class YumaoDb private constructor(context: Context) : SQLiteOpenHelper(context, 
                 op_kind TEXT NOT NULL,
                 target_code TEXT NOT NULL DEFAULT '',
                 created_at_ms INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS schedule_blocks (
+                id TEXT PRIMARY KEY,
+                day_key TEXT NOT NULL,
+                start_min INTEGER NOT NULL,
+                end_min INTEGER NOT NULL,
+                title TEXT NOT NULL,
+                project_tag TEXT NOT NULL DEFAULT '主线',
+                target_pkg TEXT NOT NULL DEFAULT '',
+                expected_min INTEGER NOT NULL DEFAULT 25,
+                expected_outcome TEXT NOT NULL DEFAULT '',
+                assumed_risk TEXT NOT NULL DEFAULT '',
+                acceptance_criteria TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'planned',
+                actual_min INTEGER NOT NULL DEFAULT 0,
+                actual_outcome TEXT NOT NULL DEFAULT '',
+                miss_reason TEXT NOT NULL DEFAULT '',
+                source_queue_id TEXT NOT NULL DEFAULT '',
+                updated_ms INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_schedule_blocks_day ON schedule_blocks(day_key, start_min ASC)")
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS input_queue (
+                id TEXT PRIMARY KEY,
+                source_type TEXT NOT NULL,
+                raw_content TEXT NOT NULL,
+                extracted_json TEXT NOT NULL DEFAULT '',
+                target_day_key TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'pending',
+                created_ms INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS echo_queue (
+                id TEXT PRIMARY KEY,
+                origin_type TEXT NOT NULL,
+                topic_tags TEXT NOT NULL DEFAULT '',
+                correction_rule TEXT NOT NULL,
+                follow_up_question TEXT NOT NULL DEFAULT '',
+                priority INTEGER NOT NULL DEFAULT 3,
+                digest_count INTEGER NOT NULL DEFAULT 0,
+                status TEXT NOT NULL DEFAULT 'open',
+                created_ms INTEGER NOT NULL,
+                last_injected_ms INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent(),
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS prediction_tuning_log (
+                id TEXT PRIMARY KEY,
+                day_key TEXT NOT NULL,
+                domain TEXT NOT NULL,
+                prediction_json TEXT NOT NULL,
+                actual_json TEXT NOT NULL,
+                delta_summary TEXT NOT NULL,
+                patch_json TEXT NOT NULL DEFAULT '{}',
+                config_ver_before INTEGER NOT NULL DEFAULT 1,
+                config_ver_after INTEGER NOT NULL DEFAULT 1,
+                applied INTEGER NOT NULL DEFAULT 0,
+                change_reason TEXT NOT NULL,
+                created_ms INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS obsidian_local_index (
+                doc_uri TEXT PRIMARY KEY,
+                rel_path TEXT NOT NULL,
+                title TEXT NOT NULL,
+                tags_csv TEXT NOT NULL DEFAULT '',
+                project_tag TEXT NOT NULL DEFAULT '',
+                keywords_text TEXT NOT NULL DEFAULT '',
+                summary_snippet TEXT NOT NULL DEFAULT '',
+                updated_ms INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS diagnostic_incidents (
+                id TEXT PRIMARY KEY,
+                category TEXT NOT NULL,
+                source TEXT NOT NULL,
+                detail_json TEXT NOT NULL,
+                app_version TEXT NOT NULL,
+                created_ms INTEGER NOT NULL
             )
             """.trimIndent(),
         )
@@ -2360,7 +2464,10 @@ class YumaoDb private constructor(context: Context) : SQLiteOpenHelper(context, 
         }
     }
 
-    fun pickNextThinkingDrill(tier: ThinkingTier, excludeId: String = ""): ThinkingDrillItem {
+    fun pickNextThinkingDrill(tier: ThinkingTier, excludeId: String = ""): ThinkingDrillItem =
+        pickNextThinkingDrillExcluding(tier, if (excludeId.isBlank()) emptySet() else setOf(excludeId))
+
+    fun pickNextThinkingDrillExcluding(tier: ThinkingTier, excludeIds: Set<String>): ThinkingDrillItem {
         val db = readableDatabase
         fun queryRow(sql: String, args: Array<String>): ThinkingDrillItem? {
             db.rawQuery(sql, args).use { c ->
@@ -2392,14 +2499,37 @@ class YumaoDb private constructor(context: Context) : SQLiteOpenHelper(context, 
             }
         }
         val cols = "id, tier, dimension, domain, short_material, step1_fact_prompt, step2_choices_json, step2_correct_idx, step3_whatif_prompt, expected_anchors_json, scaffold_hint, scaffold_choices_json, scaffold_correct_idx, default_ifthen, standard_breakdown, source_tag"
-        val picked = queryRow(
-            "SELECT $cols FROM thinking_drill_pool WHERE tier = ? AND id != ? ORDER BY used_count ASC, created_at_ms DESC LIMIT 1",
-            arrayOf(tier.code, excludeId),
+        val cleanEx = excludeIds.filter { it.isNotBlank() }.take(30)
+        val picked = if (cleanEx.isNotEmpty()) {
+            val ph = cleanEx.joinToString(",") { "?" }
+            queryRow(
+                "SELECT $cols FROM thinking_drill_pool WHERE tier = ? AND id NOT IN ($ph) ORDER BY used_count ASC, RANDOM() LIMIT 1",
+                arrayOf(tier.code) + cleanEx.toTypedArray(),
+            ) ?: queryRow(
+                "SELECT $cols FROM thinking_drill_pool WHERE id NOT IN ($ph) ORDER BY used_count ASC, RANDOM() LIMIT 1",
+                cleanEx.toTypedArray(),
+            )
+        } else {
+            null
+        }
+        return picked ?: queryRow(
+            "SELECT $cols FROM thinking_drill_pool WHERE tier = ? ORDER BY used_count ASC, RANDOM() LIMIT 1",
+            arrayOf(tier.code),
         ) ?: queryRow(
-            "SELECT $cols FROM thinking_drill_pool WHERE id != ? ORDER BY used_count ASC, created_at_ms DESC LIMIT 1",
-            arrayOf(excludeId),
-        )
-        return picked ?: ThinkingGymEngine.SEED_DRILLS.first { it.tier == tier }
+            "SELECT $cols FROM thinking_drill_pool ORDER BY used_count ASC, RANDOM() LIMIT 1",
+            emptyArray(),
+        ) ?: ThinkingGymEngine.SEED_DRILLS.shuffled().firstOrNull { it.tier == tier }
+            ?: ThinkingGymEngine.SEED_DRILLS.first()
+    }
+
+    fun touchThinkingDrillShown(id: String) {
+        if (id.isBlank()) return
+        runCatching {
+            writableDatabase.execSQL(
+                "UPDATE thinking_drill_pool SET used_count = used_count + 1 WHERE id = ?",
+                arrayOf(id),
+            )
+        }
     }
 
     fun listThinkingDrillsForTier(tier: ThinkingTier, limit: Int = 8): List<ThinkingDrillItem> {
@@ -2682,9 +2812,286 @@ class YumaoDb private constructor(context: Context) : SQLiteOpenHelper(context, 
         return zeros
     }
 
+    // ==================== V26.12.0 Evolution Tables CRUD ====================
+
+    fun upsertScheduleBlock(row: ScheduleBlockRow) {
+        val cv = ContentValues().apply {
+            put("id", row.id)
+            put("day_key", row.dayKey)
+            put("start_min", row.startMin)
+            put("end_min", row.endMin)
+            put("title", row.title)
+            put("project_tag", row.projectTag)
+            put("target_pkg", row.targetPkg)
+            put("expected_min", row.expectedMin)
+            put("expected_outcome", row.expectedOutcome)
+            put("assumed_risk", row.assumedRisk)
+            put("acceptance_criteria", row.acceptanceCriteria)
+            put("status", row.status.code)
+            put("actual_min", row.actualMin)
+            put("actual_outcome", row.actualOutcome)
+            put("miss_reason", row.missReason)
+            put("source_queue_id", row.sourceQueueId)
+            put("updated_ms", if (row.updatedMs > 0L) row.updatedMs else System.currentTimeMillis())
+        }
+        writableDatabase.insertWithOnConflict("schedule_blocks", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    fun listScheduleBlocksForDay(dayKey: String): List<ScheduleBlockRow> {
+        val out = ArrayList<ScheduleBlockRow>()
+        readableDatabase.rawQuery(
+            "SELECT id, day_key, start_min, end_min, title, project_tag, target_pkg, expected_min, expected_outcome, assumed_risk, acceptance_criteria, status, actual_min, actual_outcome, miss_reason, source_queue_id, updated_ms FROM schedule_blocks WHERE day_key = ? ORDER BY start_min ASC",
+            arrayOf(dayKey),
+        ).use { c ->
+            while (c.moveToNext()) {
+                out.add(readScheduleBlockRow(c))
+            }
+        }
+        return out
+    }
+
+    fun listRecentScheduleBlocks(daysBack: Int = 7, nowMs: Long = System.currentTimeMillis()): List<ScheduleBlockRow> {
+        val cutoff = todayKey(nowMs - daysBack.coerceIn(1, 60) * 86_400_000L)
+        val out = ArrayList<ScheduleBlockRow>()
+        readableDatabase.rawQuery(
+            "SELECT id, day_key, start_min, end_min, title, project_tag, target_pkg, expected_min, expected_outcome, assumed_risk, acceptance_criteria, status, actual_min, actual_outcome, miss_reason, source_queue_id, updated_ms FROM schedule_blocks WHERE day_key >= ? ORDER BY day_key DESC, start_min ASC",
+            arrayOf(cutoff),
+        ).use { c ->
+            while (c.moveToNext()) out.add(readScheduleBlockRow(c))
+        }
+        return out
+    }
+
+    private fun readScheduleBlockRow(c: android.database.Cursor): ScheduleBlockRow = ScheduleBlockRow(
+        id = c.getString(0),
+        dayKey = c.getString(1),
+        startMin = c.getInt(2),
+        endMin = c.getInt(3),
+        title = c.getString(4),
+        projectTag = c.getString(5),
+        targetPkg = c.getString(6),
+        expectedMin = c.getInt(7),
+        expectedOutcome = c.getString(8),
+        assumedRisk = c.getString(9),
+        acceptanceCriteria = c.getString(10),
+        status = ScheduleBlockStatus.fromCode(c.getString(11)),
+        actualMin = c.getInt(12),
+        actualOutcome = c.getString(13),
+        missReason = c.getString(14),
+        sourceQueueId = c.getString(15),
+        updatedMs = c.getLong(16),
+    )
+
+    fun upsertInputQueueItem(row: InputQueueRow) {
+        val cv = ContentValues().apply {
+            put("id", row.id)
+            put("source_type", row.sourceType)
+            put("raw_content", row.rawContent)
+            put("extracted_json", row.extractedJson)
+            put("target_day_key", row.targetDayKey)
+            put("status", row.status)
+            put("created_ms", if (row.createdMs > 0L) row.createdMs else System.currentTimeMillis())
+        }
+        writableDatabase.insertWithOnConflict("input_queue", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    fun listInputQueue(statusFilter: String = "", limit: Int = 40): List<InputQueueRow> {
+        val out = ArrayList<InputQueueRow>()
+        val sql = if (statusFilter.isNotBlank()) {
+            "SELECT id, source_type, raw_content, extracted_json, target_day_key, status, created_ms FROM input_queue WHERE status = ? ORDER BY created_ms DESC LIMIT ?"
+        } else {
+            "SELECT id, source_type, raw_content, extracted_json, target_day_key, status, created_ms FROM input_queue ORDER BY created_ms DESC LIMIT ?"
+        }
+        val args = if (statusFilter.isNotBlank()) arrayOf(statusFilter, limit.coerceIn(1, 100).toString())
+        else arrayOf(limit.coerceIn(1, 100).toString())
+        readableDatabase.rawQuery(sql, args).use { c ->
+            while (c.moveToNext()) {
+                out.add(
+                    InputQueueRow(
+                        id = c.getString(0),
+                        sourceType = c.getString(1),
+                        rawContent = c.getString(2),
+                        extractedJson = c.getString(3),
+                        targetDayKey = c.getString(4),
+                        status = c.getString(5),
+                        createdMs = c.getLong(6),
+                    ),
+                )
+            }
+        }
+        return out
+    }
+
+    fun upsertEchoItem(item: EchoQueueItem) {
+        val cv = ContentValues().apply {
+            put("id", item.id)
+            put("origin_type", item.originType)
+            put("topic_tags", item.topicTags)
+            put("correction_rule", item.correctionRule)
+            put("follow_up_question", item.followUpQuestion)
+            put("priority", item.priority)
+            put("digest_count", item.digestCount)
+            put("status", item.status)
+            put("created_ms", if (item.createdMs > 0L) item.createdMs else System.currentTimeMillis())
+            put("last_injected_ms", item.lastInjectedMs)
+        }
+        writableDatabase.insertWithOnConflict("echo_queue", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    fun listOpenEchoItems(limit: Int = 20): List<EchoQueueItem> {
+        val out = ArrayList<EchoQueueItem>()
+        readableDatabase.rawQuery(
+            "SELECT id, origin_type, topic_tags, correction_rule, follow_up_question, priority, digest_count, status, created_ms, last_injected_ms FROM echo_queue WHERE status != 'digested' ORDER BY priority DESC, created_ms DESC LIMIT ?",
+            arrayOf(limit.coerceIn(1, 60).toString()),
+        ).use { c ->
+            while (c.moveToNext()) {
+                out.add(
+                    EchoQueueItem(
+                        id = c.getString(0),
+                        originType = c.getString(1),
+                        topicTags = c.getString(2),
+                        correctionRule = c.getString(3),
+                        followUpQuestion = c.getString(4),
+                        priority = c.getInt(5),
+                        digestCount = c.getInt(6),
+                        status = c.getString(7),
+                        createdMs = c.getLong(8),
+                        lastInjectedMs = c.getLong(9),
+                    ),
+                )
+            }
+        }
+        return out
+    }
+
+    fun markEchoDigested(id: String) {
+        writableDatabase.execSQL(
+            "UPDATE echo_queue SET status = 'digested', digest_count = digest_count + 1 WHERE id = ?",
+            arrayOf(id),
+        )
+    }
+
+    fun insertPredictionTuningLog(row: PredictionTuningRow) {
+        val cv = ContentValues().apply {
+            put("id", row.id)
+            put("day_key", row.dayKey)
+            put("domain", row.domain)
+            put("prediction_json", row.predictionJson)
+            put("actual_json", row.actualJson)
+            put("delta_summary", row.deltaSummary)
+            put("patch_json", row.patchJson)
+            put("config_ver_before", row.configVerBefore)
+            put("config_ver_after", row.configVerAfter)
+            put("applied", if (row.applied) 1 else 0)
+            put("change_reason", row.changeReason)
+            put("created_ms", if (row.createdMs > 0L) row.createdMs else System.currentTimeMillis())
+        }
+        writableDatabase.insertWithOnConflict("prediction_tuning_log", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    fun listRecentPredictionTuningLogs(limit: Int = 20): List<PredictionTuningRow> {
+        val out = ArrayList<PredictionTuningRow>()
+        readableDatabase.rawQuery(
+            "SELECT id, day_key, domain, prediction_json, actual_json, delta_summary, patch_json, config_ver_before, config_ver_after, applied, change_reason, created_ms FROM prediction_tuning_log ORDER BY created_ms DESC LIMIT ?",
+            arrayOf(limit.coerceIn(1, 50).toString()),
+        ).use { c ->
+            while (c.moveToNext()) {
+                out.add(
+                    PredictionTuningRow(
+                        id = c.getString(0),
+                        dayKey = c.getString(1),
+                        domain = c.getString(2),
+                        predictionJson = c.getString(3),
+                        actualJson = c.getString(4),
+                        deltaSummary = c.getString(5),
+                        patchJson = c.getString(6),
+                        configVerBefore = c.getInt(7),
+                        configVerAfter = c.getInt(8),
+                        applied = c.getInt(9) != 0,
+                        changeReason = c.getString(10),
+                        createdMs = c.getLong(11),
+                    ),
+                )
+            }
+        }
+        return out
+    }
+
+    fun upsertObsidianIndexRow(row: ObsidianIndexRow) {
+        val cv = ContentValues().apply {
+            put("doc_uri", row.docUri)
+            put("rel_path", row.relPath)
+            put("title", row.title)
+            put("tags_csv", row.tagsCsv)
+            put("project_tag", row.projectTag)
+            put("keywords_text", row.keywordsText)
+            put("summary_snippet", row.summarySnippet)
+            put("updated_ms", if (row.updatedMs > 0L) row.updatedMs else System.currentTimeMillis())
+        }
+        writableDatabase.insertWithOnConflict("obsidian_local_index", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    fun listObsidianIndexRows(limit: Int = 200): List<ObsidianIndexRow> {
+        val out = ArrayList<ObsidianIndexRow>()
+        readableDatabase.rawQuery(
+            "SELECT doc_uri, rel_path, title, tags_csv, project_tag, keywords_text, summary_snippet, updated_ms FROM obsidian_local_index ORDER BY updated_ms DESC LIMIT ?",
+            arrayOf(limit.coerceIn(1, 500).toString()),
+        ).use { c ->
+            while (c.moveToNext()) {
+                out.add(
+                    ObsidianIndexRow(
+                        docUri = c.getString(0),
+                        relPath = c.getString(1),
+                        title = c.getString(2),
+                        tagsCsv = c.getString(3),
+                        projectTag = c.getString(4),
+                        keywordsText = c.getString(5),
+                        summarySnippet = c.getString(6),
+                        updatedMs = c.getLong(7),
+                    ),
+                )
+            }
+        }
+        return out
+    }
+
+    fun insertDiagnosticIncident(row: DiagnosticIncidentRow) {
+        val cv = ContentValues().apply {
+            put("id", row.id)
+            put("category", row.category)
+            put("source", row.source)
+            put("detail_json", row.detailJson)
+            put("app_version", row.appVersion)
+            put("created_ms", if (row.createdMs > 0L) row.createdMs else System.currentTimeMillis())
+        }
+        writableDatabase.insertWithOnConflict("diagnostic_incidents", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    fun listRecentDiagnosticIncidents(limit: Int = 60): List<DiagnosticIncidentRow> {
+        val out = ArrayList<DiagnosticIncidentRow>()
+        readableDatabase.rawQuery(
+            "SELECT id, category, source, detail_json, app_version, created_ms FROM diagnostic_incidents ORDER BY created_ms DESC LIMIT ?",
+            arrayOf(limit.coerceIn(1, 200).toString()),
+        ).use { c ->
+            while (c.moveToNext()) {
+                out.add(
+                    DiagnosticIncidentRow(
+                        id = c.getString(0),
+                        category = c.getString(1),
+                        source = c.getString(2),
+                        detailJson = c.getString(3),
+                        appVersion = c.getString(4),
+                        createdMs = c.getLong(5),
+                    ),
+                )
+            }
+        }
+        return out
+    }
+
     companion object {
         private const val DB_NAME = "yumao_v7.db"
-        private const val DB_VERSION = 12
+        private const val DB_VERSION = 13
 
         @Volatile private var instance: YumaoDb? = null
 

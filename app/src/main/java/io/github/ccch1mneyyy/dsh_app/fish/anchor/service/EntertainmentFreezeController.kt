@@ -240,6 +240,73 @@ object EntertainmentFreezeController {
         }
     }
 
+    /**
+     * V26.12.0 Real Dynamic Reward Redemption (Busy vs Idle ratio + global anti-stacking cooldown)
+     * Atomically verifies quota, unsuspends via Shizuku if needed (0 deduction on failure),
+     * deducts time-bank cost, arms exact refreeze alarm, dismisses overlays, AND LAUNCHES THE APP.
+     */
+    fun redeemAndLaunchApp(
+        context: Context,
+        targetPkg: String,
+        targetLabel: String,
+        requestedPassMin: Int,
+        purpose: String = "兑换放风",
+        onDone: ((Boolean, String) -> Unit)? = null,
+    ) {
+        val app = context.applicationContext ?: context
+        val now = System.currentTimeMillis()
+        val policy = io.github.ccch1mneyyy.dsh_app.fish.anchor.data.RuntimePolicyStore.load(app)
+        val dayMode = io.github.ccch1mneyyy.dsh_app.fish.anchor.data.RuntimePolicyStore.currentDayMode(app, now)
+        val blSet = YumaoPrefs.blacklistPackages(app).toSet()
+        val entTodaySec = maxOf(
+            A11yUsageStopwatch.getTodayTotalEntertainmentSec(app, blSet, now),
+            (YumaoDb.get(app).summarizeDays(1).firstOrNull()?.entertainmentMin ?: 0) * 60,
+        )
+        val quote = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RewardRedemptionEngine.quote(
+            requestedPassMin = requestedPassMin,
+            currentBankMin = YumaoPrefs.breakBankBalanceMin(app),
+            dayMode = dayMode,
+            policy = policy,
+            entTotalTodaySec = entTodaySec,
+            globalRedeemCooldownUntilMs = YumaoPrefs.globalRedeemCooldownUntilWallMs(app),
+            nowMs = now,
+        )
+        if (!quote.allowed) {
+            onDone?.invoke(false, quote.rejectReason)
+            return
+        }
+        tempUnfreezeSingleAppForMinutes(
+            context = app,
+            targetPkg = targetPkg,
+            targetLabel = targetLabel,
+            minutes = quote.grantedPassMin,
+            purpose = "$purpose · ${quote.rateLabel}",
+        ) { ok, msg ->
+            if (!ok) {
+                onDone?.invoke(false, msg)
+                return@tempUnfreezeSingleAppForMinutes
+            }
+            YumaoPrefs.addBreakBankMinutes(app, -quote.bankCostMin)
+            YumaoDb.get(app).logDispatchEvent(
+                channel = "reward_redeem",
+                target = targetLabel,
+                outcome = DispatchOutcome.COMPLETED,
+                durationSec = quote.grantedPassMin * 60,
+                bankDeltaMin = -quote.bankCostMin,
+                verdictText = "兑换成功：扣 ${quote.bankCostMin}m → 放行 ${quote.grantedPassMin}m（${quote.rateLabel}）",
+                nowWallMs = now,
+            )
+            // Dismiss guard overlays and ACTUALLY launch the target app immediately!
+            WindowOverlayGuard.dismissGuardLockOverlays()
+            val launch = app.packageManager.getLaunchIntentForPackage(targetPkg)?.apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            }
+            val launched = if (launch != null) runCatching { app.startActivity(launch); true }.getOrDefault(false) else false
+            val launchSuffix = if (launched) "，已直接打开 $targetLabel" else "，现在可自行打开 $targetLabel"
+            onDone?.invoke(true, "兑换生效：扣 ${quote.bankCostMin}m 获 ${quote.grantedPassMin}m（到点后停滞 ${quote.cooldownAfterMin}m）$launchSuffix")
+        }
+    }
+
     fun checkAndEnforceOverdueRefreeze(context: Context) {
         val app = context.applicationContext ?: context
         val now = System.currentTimeMillis()
@@ -251,6 +318,13 @@ object EntertainmentFreezeController {
             val prevKeyword = YumaoPrefs.activeScoutingKeyword(app)
             if (prevPkg.isNotBlank() && prevPkg != "*") {
                 YumaoPrefs.setLastTier2AppPassEndMs(app, prevPkg, now)
+            }
+            // V26.12.0 Enforce global anti-stacking cooldown immediately when any redeemed pass ends
+            val policy = io.github.ccch1mneyyy.dsh_app.fish.anchor.data.RuntimePolicyStore.load(app)
+            val dayMode = io.github.ccch1mneyyy.dsh_app.fish.anchor.data.RuntimePolicyStore.currentDayMode(app, now)
+            val cdMin = if (dayMode.isRedeemBusyRate) policy.redemption.busyGlobalCooldownMin else policy.redemption.idleGlobalCooldownMin
+            if (policy.redemption.antiStackingEnabled) {
+                YumaoPrefs.setGlobalRedeemCooldownUntilWallMs(app, now + cdMin * 60_000L)
             }
             YumaoPrefs.setWave2ExtensionsUsedForPass(app, 0)
             YumaoPrefs.setTempUnfreezeUntilWallMs(app, 0L)

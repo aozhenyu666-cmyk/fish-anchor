@@ -2393,4 +2393,127 @@ object YumaoApiAgent {
             onComplete(true, fallbackDiag, detSlices)
         }
     }
+
+    // ==================== V26.12.0 Smart Orchestrator & Evolution AI APIs ====================
+
+    fun buildLiveContextDossierSync(app: Context, queryHint: String = ""): String {
+        val db = YumaoDb.get(app)
+        val now = System.currentTimeMillis()
+        val dayKey = YumaoDb.todayKey(now)
+        val policy = io.github.ccch1mneyyy.dsh_app.fish.anchor.data.RuntimePolicyStore.load(app)
+        val dayMode = io.github.ccch1mneyyy.dsh_app.fish.anchor.data.RuntimePolicyStore.currentDayMode(app, now)
+        val blocks = db.listScheduleBlocksForDay(dayKey)
+        val sum = db.summarizeDays(1).firstOrNull()
+        val echoes = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.EchoQueueEngine.rankForContext(
+            db.listOpenEchoItems(20),
+            queryHint,
+            limit = 4,
+        )
+        val related = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ObsidianIndexEngine.rankRelated(
+            db.listObsidianIndexRows(120),
+            queryHint.ifBlank { blocks.firstOrNull()?.title.orEmpty() },
+            limit = 3,
+        )
+        val pendingQueue = db.listInputQueue("pending", 20).size
+        val latestTuning = db.listRecentPredictionTuningLogs(1).firstOrNull()?.changeReason.orEmpty()
+        return io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SmartOrchestratorEngine.buildLiveContextDossier(
+            dayKey = dayKey,
+            dayMode = dayMode,
+            blocks = blocks,
+            studyMinToday = sum?.studyMin ?: 0,
+            entMinToday = maxOf(
+                sum?.entertainmentMin ?: 0,
+                A11yUsageStopwatch.getTodayTotalEntertainmentSec(app, YumaoPrefs.blacklistPackages(app).toSet(), now) / 60,
+            ),
+            bankMin = YumaoPrefs.breakBankBalanceMin(app),
+            openEchoes = echoes,
+            pendingQueueCount = pendingQueue,
+            recentRelatedNotes = related,
+            recentTuningNote = latestTuning,
+            policy = policy,
+        )
+    }
+
+    fun parseInputQueueItemWithAiAsync(
+        context: Context,
+        rawText: String,
+        onResult: (ok: Boolean, card: io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ExtractedTaskCard, note: String) -> Unit,
+    ) {
+        val app = context.applicationContext ?: context
+        val today = YumaoDb.todayKey()
+        fastExec.execute {
+            val apiKey = YumaoPrefs.apiKey(app).trim()
+            if (apiKey.isNotEmpty()) {
+                val (ok, raw, _) = callDeepSeekJson(
+                    app = app,
+                    systemStaticPrompt = "把用户的碎片输入拆成可执行的单块任务卡，只输出严格 JSON：{\"title\":\"具体动作含对象/页码\",\"projectTag\":\"项目标签\",\"dayKey\":\"YYYY-MM-DD\",\"expectedMin\":25,\"acceptanceCriteria\":\"可数硬验收标准\",\"assumedRisk\":\"最大打断风险\",\"targetPkg\":\"\",\"tags\":[\"标签1\"]}",
+                    userText = "今天是 $today。原文：$rawText",
+                    maxTokens = 320,
+                    readTimeoutMs = 9_000,
+                )
+                if (ok) {
+                    val card = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SmartOrchestratorEngine.parseExtractedTaskJson(
+                        AgentProtocol.extractJsonObject(raw),
+                        rawText,
+                        today,
+                    )
+                    onResult(true, card, "AI 已结构化提取任务卡")
+                    return@execute
+                }
+            }
+            val local = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SmartOrchestratorEngine.parseExtractedTaskJson("{}", rawText, today)
+            onResult(true, local, "离线规则提取任务卡（填好 API Key 可启用深度解析）")
+        }
+    }
+
+    fun runSmartDispatcherTurnAsync(
+        context: Context,
+        userText: String,
+        onResult: (replyText: String, proposals: List<io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AiActionProposal>, usedAi: Boolean) -> Unit,
+    ) {
+        val app = context.applicationContext ?: context
+        fastExec.execute {
+            val dossier = buildLiveContextDossierSync(app, userText)
+            val policy = io.github.ccch1mneyyy.dsh_app.fish.anchor.data.RuntimePolicyStore.load(app)
+            val apiKey = YumaoPrefs.apiKey(app).trim()
+            if (apiKey.isNotEmpty()) {
+                val sysPrompt = buildString {
+                    appendLine("你是「伴生」智能总调度参谋。必须直击卡脖子变量，短促务实，严禁说教空话。")
+                    appendLine(policy.promptInterrogate)
+                    appendLine("回复末尾附一段严格 ```json 代码块，给出 1~3 个立即可点执行的动作提案数组：[{\"actionType\":\"CREATE_BLOCK|RESCHEDULE_TODAY|LAUNCH_STUDY_APP|START_COGNITIVE_SPAR|ADD_ECHO|DISTILL_OBSIDIAN|HANDOFF_GEMINI_LIVE\",\"label\":\"按钮短标题\",\"payload\":{\"title\":\"\",\"minutes\":20,\"rule\":\"\"}}]")
+                }
+                val (ok, raw, err) = callChatCompletions(
+                    baseUrl = YumaoPrefs.apiBaseUrl(app),
+                    apiKey = apiKey,
+                    model = YumaoPrefs.apiModel(app),
+                    messages = listOf(
+                        mapOf("role" to "system", "content" to sysPrompt),
+                        mapOf("role" to "user", "content" to "$dossier\n\n用户说：$userText"),
+                    ),
+                    connectTimeoutMs = 5_000,
+                    readTimeoutMs = 16_000,
+                )
+                if (ok && raw.isNotBlank()) {
+                    val props = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SmartOrchestratorEngine.parseActionProposals(raw)
+                    val cleanReply = raw.replace(Regex("```json[\\s\\S]*?```"), "").trim()
+                    onResult(cleanReply.ifBlank { raw.trim() }, props, true)
+                    return@execute
+                } else {
+                    val fallback = "云端调用失败（${err.take(60)}），已切本地智能参谋。"
+                    val detProps = listOf(
+                        io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AiActionProposal("RESCHEDULE_TODAY", "动态重排今日剩余时段"),
+                        io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AiActionProposal("START_COGNITIVE_SPAR", "进 1 局链式认知挑刺"),
+                    )
+                    onResult("$fallback\n\n$dossier", detProps, false)
+                    return@execute
+                }
+            }
+            val detProps = listOf(
+                io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AiActionProposal("CREATE_BLOCK", "建 1 个 20m 具体原子块", mapOf("title" to userText.take(24), "minutes" to 20)),
+                io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AiActionProposal("RESCHEDULE_TODAY", "重排今日剩余时段"),
+                io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AiActionProposal("START_COGNITIVE_SPAR", "开 1 局认知挑刺"),
+            )
+            onResult("（尚未检测到 API Key，已基于本地全量上下文给你动作方案）\n\n$dossier", detProps, false)
+        }
+    }
 }

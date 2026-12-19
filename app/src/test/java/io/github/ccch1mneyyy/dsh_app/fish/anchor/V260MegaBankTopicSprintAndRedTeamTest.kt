@@ -100,10 +100,10 @@ class V260MegaBankTopicSprintAndRedTeamTest {
     fun `v26 db version 12 assets wiring xss escaping and offline html checks hold`() {
         val root = findProjectRoot()
         val gradleText = File(root, "app/build.gradle.kts").readText()
-        assertTrue(gradleText.contains("\"26.11.0-fish-anchor\""))
+        assertTrue(gradleText.contains("\"26.12.0-fish-anchor\""))
 
         val dbText = File(root, "app/src/main/java/io/github/ccch1mneyyy/dsh_app/fish/anchor/data/YumaoDb.kt").readText()
-        assertTrue(dbText.contains("DB_VERSION = 12"))
+        assertTrue(dbText.contains("DB_VERSION = 13"))
         assertTrue(dbText.contains("setWriteAheadLoggingEnabled(true)"))
         assertTrue(dbText.contains("offline_bank_v26.json"))
         assertTrue(dbText.contains("persistAsync"))
