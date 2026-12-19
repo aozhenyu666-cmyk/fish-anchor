@@ -1690,6 +1690,29 @@ class FocusSanctuaryActivity : Activity() {
         @JavascriptInterface
         fun deactivateDeviceAdminNow() {
             val app = applicationContext ?: this@FocusSanctuaryActivity
+            val nowMs = System.currentTimeMillis()
+            val dec = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AntiUninstallBrakeEngine.evaluateDisarmAttempt(
+                antiUninstallEnabled = YumaoPrefs.antiUninstallEnabled(app),
+                maintenanceWindowActive = YumaoPrefs.isMaintenanceWindowActive(app, nowMs),
+                brakeReadyAtMs = YumaoPrefs.antiUninstallBrakeReadyAtWallMs(app),
+                nowMs = nowMs,
+            )
+            YumaoPrefs.setAntiUninstallBrakeReadyAtWallMs(app, dec.nextReadyAtMs)
+            if (!dec.allowDisarmNow) {
+                mainHandler.post {
+                    android.app.AlertDialog.Builder(this@FocusSanctuaryActivity)
+                        .setTitle("10 分钟防冲动冷静刹车")
+                        .setMessage(dec.message)
+                        .setPositiveButton("改领 10m 放风") { _, _ -> openQuickPlayPassSheet() }
+                        .setNeutralButton("取消停用（回专注）") { _, _ ->
+                            YumaoPrefs.setAntiUninstallBrakeReadyAtWallMs(app, 0L)
+                            Toast.makeText(this@FocusSanctuaryActivity, "✓ 已取消停用，防卸载保持开启", Toast.LENGTH_SHORT).show()
+                        }
+                        .setNegativeButton("继续等待", null)
+                        .show()
+                }
+                return
+            }
             YumaoPrefs.setAntiUninstallEnabled(app, false)
             val ok = io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoDeviceAdminReceiver.deactivateNow(app)
             mainHandler.post {
@@ -1810,7 +1833,33 @@ class FocusSanctuaryActivity : Activity() {
         fun toggleAntiUninstallGuard() {
             val app = applicationContext ?: this@FocusSanctuaryActivity
             val next = !YumaoPrefs.antiUninstallEnabled(app)
+            if (!next) {
+                val nowMs = System.currentTimeMillis()
+                val dec = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AntiUninstallBrakeEngine.evaluateDisarmAttempt(
+                    antiUninstallEnabled = true,
+                    maintenanceWindowActive = YumaoPrefs.isMaintenanceWindowActive(app, nowMs),
+                    brakeReadyAtMs = YumaoPrefs.antiUninstallBrakeReadyAtWallMs(app),
+                    nowMs = nowMs,
+                )
+                YumaoPrefs.setAntiUninstallBrakeReadyAtWallMs(app, dec.nextReadyAtMs)
+                if (!dec.allowDisarmNow) {
+                    mainHandler.post {
+                        android.app.AlertDialog.Builder(this@FocusSanctuaryActivity)
+                            .setTitle("10 分钟防冲动冷静刹车")
+                            .setMessage(dec.message)
+                            .setPositiveButton("改领 10m 放风") { _, _ -> openQuickPlayPassSheet() }
+                            .setNeutralButton("取消停用") { _, _ ->
+                                YumaoPrefs.setAntiUninstallBrakeReadyAtWallMs(app, 0L)
+                                Toast.makeText(this@FocusSanctuaryActivity, "✓ 已取消停用，防卸载保持开启", Toast.LENGTH_SHORT).show()
+                            }
+                            .setNegativeButton("继续等待", null)
+                            .show()
+                    }
+                    return
+                }
+            }
             YumaoPrefs.setAntiUninstallEnabled(app, next)
+            YumaoPrefs.setAntiUninstallBrakeReadyAtWallMs(app, 0L)
             if (!next) {
                 YumaoPrefs.setAntiBypassDisabledSinceWallMs(app, System.currentTimeMillis())
                 io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoDeviceAdminReceiver.deactivateNow(app)
@@ -1818,9 +1867,70 @@ class FocusSanctuaryActivity : Activity() {
                 YumaoPrefs.setAntiBypassDisabledSinceWallMs(app, 0L)
             }
             mainHandler.post {
-                Toast.makeText(this@FocusSanctuaryActivity, if (next) "已开启防卸载保护" else "已关闭防卸载保护，可随时卸载", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@FocusSanctuaryActivity, if (next) "已开启防卸载保护（停用需 10m 冷静刹车）" else "已关闭防卸载保护，可随时卸载", Toast.LENGTH_SHORT).show()
                 lastPushedHash = 0
                 pushStateAsync(shuffle = false)
+            }
+        }
+
+        @JavascriptInterface
+        fun openQuickPlayPassSheet() {
+            notifyUserInteraction()
+            val app = applicationContext ?: this@FocusSanctuaryActivity
+            val bal = YumaoPrefs.breakBankBalanceMin(app)
+            val options = listOf(
+                "tv.danmaku.bili" to "B站",
+                "com.baidu.tieba" to "百度贴吧",
+                "com.xingin.xhs" to "小红书",
+                "com.ss.android.ugc.aweme" to "抖音",
+            )
+            val installed = options.filter { (pkg, _) ->
+                runCatching { packageManager.getLaunchIntentForPackage(pkg) != null }.getOrDefault(false)
+            }.ifEmpty { options }
+            mainHandler.post {
+                if (bal < io.github.ccch1mneyyy.dsh_app.fish.anchor.core.BreakBankPolicy.MIN_WITHDRAW_MIN) {
+                    Toast.makeText(
+                        this@FocusSanctuaryActivity,
+                        "放风余额仅 ${bal}m（满 ${io.github.ccch1mneyyy.dsh_app.fish.anchor.core.BreakBankPolicy.MIN_WITHDRAW_MIN}m 可领），先完成 1 块 10m 微步或去统筹台回复攒 +1m",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                    return@post
+                }
+                val grantMin = minOf(10, bal)
+                var chosenIdx = 0
+                android.app.AlertDialog.Builder(this@FocusSanctuaryActivity)
+                    .setTitle("领 ${grantMin}m 正当放风短票（余额 ${bal}m）")
+                    .setSingleChoiceItems(installed.map { "${it.second}（到点自动收回 · 单应用放行）" }.toTypedArray(), 0) { _, which ->
+                        chosenIdx = which
+                    }
+                    .setPositiveButton("扣 ${grantMin}m 并打开") { _, _ ->
+                        val (pkg, label) = installed[chosenIdx]
+                        EntertainmentFreezeController.grantTimedPassForApp(
+                            context = app,
+                            targetPkg = pkg,
+                            targetLabel = label,
+                            minutes = grantMin,
+                            passType = "legit_play",
+                            purpose = "正当放风:${label}",
+                        ) { ok, msg ->
+                            mainHandler.post {
+                                if (ok) {
+                                    YumaoPrefs.addBreakBankMinutes(app, -grantMin)
+                                    YumaoPrefs.resetConsecutiveLockHits(app)
+                                    Toast.makeText(this@FocusSanctuaryActivity, "✓ 已发 $label ${grantMin}m 无罪放风票，到点自动锁回", Toast.LENGTH_LONG).show()
+                                    val li = runCatching { packageManager.getLaunchIntentForPackage(pkg) }.getOrNull()
+                                    if (li != null) {
+                                        li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+                                        runCatching { startActivity(li) }
+                                    }
+                                } else {
+                                    Toast.makeText(this@FocusSanctuaryActivity, msg, Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        }
+                    }
+                    .setNegativeButton("暂不放风", null)
+                    .show()
             }
         }
 
@@ -1948,6 +2058,137 @@ class FocusSanctuaryActivity : Activity() {
         fun openPlanningIntelHub() {
             notifyUserInteraction()
             mainHandler.post { PlanningIntelHubActivity.launch(this@FocusSanctuaryActivity) }
+        }
+
+        @JavascriptInterface
+        fun openScoutingPulseSheet() {
+            notifyUserInteraction()
+            val app = applicationContext ?: this@FocusSanctuaryActivity
+            val nowMs = System.currentTimeMillis()
+            val cal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Shanghai")).apply {
+                timeInMillis = nowMs
+            }
+            val usedToday = YumaoPrefs.scoutingPulsesUsedToday(app)
+            val nextAllowedMs = YumaoPrefs.scoutingNextAllowedWallMs(app)
+            val focusRunning = YumaoPrefs.microBlockEndWallMs(app) > nowMs
+            val candidateApps = listOf(
+                "com.xingin.xhs" to "小红书（职人/内推）",
+                "com.ss.android.ugc.aweme" to "抖音（行测/岗位速览）",
+                "tv.danmaku.bili" to "B站（资料分析/精讲）",
+            )
+            val probeDec = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ScoutingPulseEngine.evaluatePulseRequest(
+                pkg = candidateApps.first().first,
+                hourOfDay = cal.get(java.util.Calendar.HOUR_OF_DAY),
+                minuteOfHour = cal.get(java.util.Calendar.MINUTE),
+                nowMs = nowMs,
+                usedToday = usedToday,
+                nextAllowedWallMs = nextAllowedMs,
+                focusSliceRunning = focusRunning,
+            )
+            mainHandler.post {
+                if (!probeDec.allowed) {
+                    Toast.makeText(this@FocusSanctuaryActivity, probeDec.reason, Toast.LENGTH_LONG).show()
+                    return@post
+                }
+                var chosenPkgIdx = 0
+                val keywords = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ScoutingPulseEngine.PRESET_KEYWORDS
+                var chosenKwIdx = 0
+                android.app.AlertDialog.Builder(this@FocusSanctuaryActivity)
+                    .setTitle(probeDec.badgeText)
+                    .setSingleChoiceItems(candidateApps.map { it.second }.toTypedArray(), 0) { _, which ->
+                        chosenPkgIdx = which
+                    }
+                    .setPositiveButton("复制词条并开 ${probeDec.pulseMinutes}m") { _, _ ->
+                        val (pkg, rawLabel) = candidateApps[chosenPkgIdx]
+                        val appLabel = rawLabel.substringBefore("（")
+                        val kw = keywords[chosenKwIdx]
+                        runCatching {
+                            (app.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager)
+                                ?.setPrimaryClip(android.content.ClipData.newPlainText("职人侦察词条", kw))
+                        }
+                        YumaoPrefs.setActiveScoutingKeyword(app, kw)
+                        YumaoPrefs.incrementScoutingPulsesUsedToday(app, 1)
+                        io.github.ccch1mneyyy.dsh_app.fish.anchor.service.TelemetryBlackbox.recordTrace(
+                            app,
+                            "scouting",
+                            "pulse_start",
+                            "$appLabel|$kw",
+                        )
+                        EntertainmentFreezeController.grantTimedPassForApp(
+                            context = app,
+                            targetPkg = pkg,
+                            targetLabel = appLabel,
+                            minutes = probeDec.pulseMinutes,
+                            passType = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ScoutingPulseEngine.PASS_TYPE_SCOUTING,
+                            purpose = "侦察脉冲:$kw",
+                        ) { ok, msg ->
+                            mainHandler.post {
+                                if (ok) {
+                                    YumaoPrefs.resetConsecutiveLockHits(app)
+                                    Toast.makeText(
+                                        this@FocusSanctuaryActivity,
+                                        "已复制「$kw」，进 $appLabel 点搜索粘贴（${probeDec.pulseMinutes}m 后收回）",
+                                        Toast.LENGTH_LONG,
+                                    ).show()
+                                    val launchIntent = runCatching {
+                                        packageManager.getLaunchIntentForPackage(pkg)
+                                    }.getOrNull()
+                                    if (launchIntent != null) {
+                                        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+                                        runCatching { startActivity(launchIntent) }
+                                    }
+                                } else {
+                                    Toast.makeText(this@FocusSanctuaryActivity, msg, Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        }
+                    }
+                    .setNeutralButton("换搜词") { _, _ ->
+                        chosenKwIdx = (chosenKwIdx + 1) % keywords.size
+                        android.app.AlertDialog.Builder(this@FocusSanctuaryActivity)
+                            .setTitle("选择侦察搜索词（${probeDec.pulseMinutes}m 脉冲）")
+                            .setItems(keywords.toTypedArray()) { _, kwWhich ->
+                                val (pkg, rawLabel) = candidateApps[chosenPkgIdx]
+                                val appLabel = rawLabel.substringBefore("（")
+                                val kw = keywords[kwWhich]
+                                runCatching {
+                                    (app.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager)
+                                        ?.setPrimaryClip(android.content.ClipData.newPlainText("职人侦察词条", kw))
+                                }
+                                YumaoPrefs.setActiveScoutingKeyword(app, kw)
+                                YumaoPrefs.incrementScoutingPulsesUsedToday(app, 1)
+                                EntertainmentFreezeController.grantTimedPassForApp(
+                                    context = app,
+                                    targetPkg = pkg,
+                                    targetLabel = appLabel,
+                                    minutes = probeDec.pulseMinutes,
+                                    passType = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ScoutingPulseEngine.PASS_TYPE_SCOUTING,
+                                    purpose = "侦察脉冲:$kw",
+                                ) { ok, msg ->
+                                    mainHandler.post {
+                                        if (ok) {
+                                            YumaoPrefs.resetConsecutiveLockHits(app)
+                                            Toast.makeText(
+                                                this@FocusSanctuaryActivity,
+                                                "已复制「$kw」，进 $appLabel 直接粘贴搜索",
+                                                Toast.LENGTH_LONG,
+                                            ).show()
+                                            packageManager.getLaunchIntentForPackage(pkg)?.let {
+                                                it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+                                                runCatching { startActivity(it) }
+                                            }
+                                        } else {
+                                            Toast.makeText(this@FocusSanctuaryActivity, msg, Toast.LENGTH_LONG).show()
+                                        }
+                                    }
+                                }
+                            }
+                            .setNegativeButton("取消", null)
+                            .show()
+                    }
+                    .setNegativeButton("取消", null)
+                    .show()
+            }
         }
 
         @JavascriptInterface

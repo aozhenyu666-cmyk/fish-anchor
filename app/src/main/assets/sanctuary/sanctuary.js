@@ -99,6 +99,7 @@
   var pendingSwitchAction = null;
   var toastTimer = 0;
   var toolDrawerOpen = false;
+  var activeToolGroup = 'ignite';
   var flexDrawerOpen = false;
   var wheelUserExpandedOverride = false;
   var briefingPlaying = false;
@@ -286,28 +287,36 @@
       return;
     }
     panel.classList.remove('hidden');
-    var sig = activeKind + '|' + (state.moduleKinds || []).length;
+    var sig = activeKind + '|' + activeToolGroup + '|' + (state.moduleKinds || []).length;
     if (sig === lastDrawerSig && panel.innerHTML) return;
     lastDrawerSig = sig;
     var groups = [
-      { key: 'ignite', label: '起手点火 · 回到桌面前' },
-      { key: 'mind', label: '思维 Skill · S1~S6 练习' },
-      { key: 'plan', label: '规划排班 · 积木与外脑' },
-      { key: 'audit', label: '验收审计 · 账本与复盘' },
+      { key: 'ignite', shortLabel: '起手点火', label: '起手点火 · 回到桌面前' },
+      { key: 'mind', shortLabel: '思维Skill', label: '思维 Skill · S1~S6 练习' },
+      { key: 'plan', shortLabel: '规划排班', label: '规划排班 · 积木与外脑' },
+      { key: 'audit', shortLabel: '验收审计', label: '验收审计 · 账本与复盘' },
     ];
     var list = state.moduleKinds || [];
-    var parts = [];
+    var parts = ['<div class="tool-drawer-tabs">'];
     groups.forEach(function (g) {
-      var items = list.filter(function (m) { return (m.group || 'ignite') === g.key; });
-      if (!items.length) return;
-      parts.push('<div><div class="tool-group-title">' + escapeHtml(g.label) + '</div><div class="tool-tile-grid">');
-      items.forEach(function (mk) {
-        parts.push('<button type="button" class="tool-tile-btn' + (mk.code === activeKind ? ' active' : '') + '" onclick="onPickDrawerCard(\'' + escapeHtml(mk.code) + '\')">' + escapeHtml(mk.label) + '</button>');
-      });
-      parts.push('</div></div>');
+      parts.push('<button type="button" class="tool-tab-pill' + (g.key === activeToolGroup ? ' active' : '') + '" onclick="onPickToolTab(\'' + g.key + '\')">' + escapeHtml(g.shortLabel) + '</button>');
     });
+    parts.push('</div>');
+    var curGroup = groups.filter(function (g) { return g.key === activeToolGroup; })[0] || groups[0];
+    var items = list.filter(function (m) { return (m.group || 'ignite') === curGroup.key; });
+    parts.push('<div><div class="tool-group-title">' + escapeHtml(curGroup.label) + '</div><div class="tool-tile-grid">');
+    items.forEach(function (mk) {
+      parts.push('<button type="button" class="tool-tile-btn' + (mk.code === activeKind ? ' active' : '') + '" onclick="onPickDrawerCard(\'' + escapeHtml(mk.code) + '\')">' + escapeHtml(mk.label) + '</button>');
+    });
+    parts.push('</div></div>');
     panel.innerHTML = parts.join('');
   }
+
+  window.onPickToolTab = function (grp) {
+    activeToolGroup = grp || 'ignite';
+    lastDrawerSig = '';
+    renderToolDrawer((state.card && state.card.kind) || '');
+  };
 
   window.onToggleToolDrawer = function () {
     toolDrawerOpen = !toolDrawerOpen;
@@ -1353,7 +1362,175 @@
     }
   };
 
+  var orbHoldTimer = 0;
+  var orbRadialOpen = false;
+  var orbRadialPicked = '';
+  var orbStartX = 0;
+  var orbStartY = 0;
+  var orbSuppressNextClick = false;
+
+  var ORB_ARC_SATELLITES = [
+    { id: 'ai_interrogate', label: 'AI质询', deg: -175, radius: 112 },
+    { id: 'live', label: 'Live伴航', deg: -152, radius: 122 },
+    { id: 'planning_hub', label: '统筹情报', deg: -129, radius: 126 },
+    { id: 'scouting', label: '脉冲侦察', deg: -106, radius: 122 },
+    { id: 'pc_sync', label: '同步电脑', deg: -84, radius: 112 },
+  ];
+
+  function triggerOrbSatellite(satId) {
+    if (satId === 'ai_interrogate') {
+      window.onLaunchAiCoachFromOrb(true, '');
+    } else if (satId === 'live') {
+      if (typeof window.onTapLivePill === 'function') window.onTapLivePill();
+    } else if (satId === 'planning_hub') {
+      window.onOpenPlanningHub();
+    } else if (satId === 'scouting') {
+      if (bridge() && bridge().openScoutingPulseSheet) bridge().openScoutingPulseSheet();
+      else showToast('请在 Android 实机打开脉冲侦察通行证');
+    } else if (satId === 'pc_sync') {
+      if (typeof window.onSyncPcHubNow === 'function') window.onSyncPcHubNow();
+    }
+  }
+
+  window.onOpenQuickPlayPassSheet = function () {
+    if (bridge() && bridge().openQuickPlayPassSheet) bridge().openQuickPlayPassSheet();
+    else showToast('请在 Android 实机领取 10m 正当放风短票');
+  };
+
+  window.onToggleSheetGroup = function (sgId) {
+    var groups = document.querySelectorAll('.sheet-acc');
+    for (var i = 0; i < groups.length; i++) {
+      if (groups[i].getAttribute('data-sg') === sgId) {
+        groups[i].classList.toggle('expanded');
+      } else {
+        groups[i].classList.remove('expanded');
+      }
+    }
+    try { if (navigator.vibrate) navigator.vibrate(10); } catch (e) {}
+  };
+
+  function closeOrbRadialArc() {
+    var arc = document.getElementById('orbRadialArc');
+    if (arc) {
+      arc.classList.add('hidden');
+      arc.innerHTML = '';
+    }
+    orbRadialOpen = false;
+    orbRadialPicked = '';
+  }
+
+  function highlightOrbSatellite(cx, cy) {
+    var arc = document.getElementById('orbRadialArc');
+    if (!arc) return;
+    var nodes = arc.querySelectorAll('.orb-sat-node');
+    var best = null;
+    var bestDist = 66;
+    for (var i = 0; i < nodes.length; i++) {
+      var n = nodes[i];
+      n.classList.remove('magnetic');
+      var r = n.getBoundingClientRect();
+      var d = Math.hypot(cx - (r.left + r.width / 2), cy - (r.top + r.height / 2));
+      if (d < bestDist) {
+        bestDist = d;
+        best = n;
+      }
+    }
+    var hintEl = document.getElementById('orbRadialHint');
+    if (best) {
+      var nextId = best.getAttribute('data-sat') || '';
+      if (nextId && nextId !== orbRadialPicked) {
+        try { if (navigator.vibrate) navigator.vibrate(10); } catch (_) {}
+      }
+      best.classList.add('magnetic');
+      orbRadialPicked = nextId;
+      if (hintEl) hintEl.textContent = '松手直达 · ' + (best.textContent || '');
+    } else {
+      orbRadialPicked = '';
+      if (hintEl) hintEl.textContent = '滑向卫星松手直达 · 轻点空白收起';
+    }
+  }
+
+  function openOrbRadialArc() {
+    var arc = document.getElementById('orbRadialArc');
+    if (!arc) return;
+    arc.innerHTML = '';
+    var hint = document.createElement('div');
+    hint.id = 'orbRadialHint';
+    hint.className = 'orb-radial-hint';
+    hint.textContent = '滑向卫星松手直达 · 轻点空白收起';
+    arc.appendChild(hint);
+    ORB_ARC_SATELLITES.forEach(function (sat, i) {
+      var rad = (sat.deg * Math.PI) / 180;
+      var ox = Math.round(Math.cos(rad) * sat.radius);
+      var oy = Math.round(Math.sin(rad) * sat.radius);
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'orb-sat-node';
+      b.style.setProperty('--i', String(i));
+      b.style.setProperty('--ox', ox + 'px');
+      b.style.setProperty('--oy', oy + 'px');
+      b.setAttribute('data-sat', sat.id);
+      b.textContent = sat.label;
+      b.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        closeOrbRadialArc();
+        triggerOrbSatellite(sat.id);
+      });
+      arc.appendChild(b);
+    });
+    arc.classList.remove('hidden');
+    orbRadialOpen = true;
+    orbSuppressNextClick = true;
+  }
+
+  if (typeof document !== 'undefined') {
+    var orbBtnEl = document.getElementById('commandOrbBtn');
+    var orbArcEl = document.getElementById('orbRadialArc');
+    if (orbArcEl) {
+      orbArcEl.addEventListener('click', function (ev) {
+        if (ev.target === orbArcEl) closeOrbRadialArc();
+      });
+    }
+    if (orbBtnEl) {
+      orbBtnEl.addEventListener('touchstart', function (ev) {
+        if (!ev.touches || !ev.touches.length) return;
+        orbStartX = ev.touches[0].clientX;
+        orbStartY = ev.touches[0].clientY;
+        orbSuppressNextClick = false;
+        if (orbHoldTimer) clearTimeout(orbHoldTimer);
+        orbHoldTimer = setTimeout(function () {
+          openOrbRadialArc();
+        }, 220);
+      }, { passive: true });
+      orbBtnEl.addEventListener('touchmove', function (ev) {
+        if (!ev.touches || !ev.touches.length) return;
+        var tx = ev.touches[0].clientX;
+        var ty = ev.touches[0].clientY;
+        if (!orbRadialOpen && Math.hypot(tx - orbStartX, ty - orbStartY) > 14) {
+          if (orbHoldTimer) clearTimeout(orbHoldTimer);
+          openOrbRadialArc();
+        }
+        if (orbRadialOpen) {
+          ev.preventDefault();
+          highlightOrbSatellite(tx, ty);
+        }
+      }, { passive: false });
+      orbBtnEl.addEventListener('touchend', function () {
+        if (orbHoldTimer) clearTimeout(orbHoldTimer);
+        if (orbRadialOpen && orbRadialPicked) {
+          var picked = orbRadialPicked;
+          closeOrbRadialArc();
+          triggerOrbSatellite(picked);
+        }
+      });
+    }
+  }
+
   window.onOpenCommandOrb = function () {
+    if (orbSuppressNextClick) {
+      orbSuppressNextClick = false;
+      return;
+    }
     var modal = document.getElementById('commandOrbModal');
     if (modal) modal.classList.remove('hidden');
   };

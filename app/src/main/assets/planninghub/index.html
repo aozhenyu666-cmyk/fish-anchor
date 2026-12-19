@@ -19,6 +19,14 @@
       <span id="phBankPill" class="ph-bank-pill">余额 0m</span>
     </header>
 
+    <!-- 4-Lamp Readiness Strip (Exposes exact offline/unarmed causes immediately) -->
+    <div id="phReadyStrip" class="ph-ready-strip">
+      <span id="phDotPc" class="ph-rchip">PC · 检测</span>
+      <span id="phDotAi" class="ph-rchip">AI · 检测</span>
+      <span id="phDotAdmin" class="ph-rchip">防删 · 检测</span>
+      <span id="phDotLive" class="ph-rchip">Live · 检测</span>
+    </div>
+
     <!-- Section 0: V5 Coss 2x2 Daily KPI Bento -->
     <div class="ph-coss-frame">
       <section class="ph-card ph-coss-inner">
@@ -54,19 +62,44 @@
       </section>
     </div>
 
+    <!-- Pull-Free Long-Term Continuity Baton Bar (Always Visible, Zero Blank-Slate Mornings) -->
+    <section id="phBatonCard" class="ph-card ph-baton-card">
+      <div class="ph-baton-top">
+        <span class="ph-kicker">长期脉络自动接续棒</span>
+        <span id="phBatonBadge" class="ph-deck-badge">检测中</span>
+      </div>
+      <div id="phBatonHeadline" class="ph-baton-title">自动接续昨日停点与主线战役…</div>
+      <div id="phBatonReason" class="ph-meta" style="margin-top:3px;"></div>
+      <button id="phBatonBtn" type="button" class="ph-btn-ink" style="margin-top:10px;width:100%;" onclick="onStartContinuityBaton()">接棒直接开跑 10m</button>
+    </section>
+
+    <!-- Multi-Level Stacked Deck Toolbar -->
+    <div class="ph-deck-toolbar">
+      <span class="ph-meta">堆叠工作台 · 点任一卡片展开（默认只展当前焦点）</span>
+      <button id="phExpandAllBtn" type="button" class="ph-mini-link" onclick="onToggleAllHubDecks()">展开全部</button>
+    </div>
+
+    <div class="ph-stack-deck" id="phStackDeck">
     <!-- Section 1: 10-Min Micro-Ping Check-In -->
-    <section class="ph-card">
-      <div class="ph-card-head">
-        <div>
-          <div class="ph-kicker">01 · 10M 微步呼叫签收</div>
-          <h1 class="ph-h1">回 1 句真实进展，秒攒 +1m 放风时长</h1>
+    <section class="ph-card ph-deck-card" data-deck="ping">
+      <button type="button" class="ph-deck-head" onclick="onToggleHubDeck('ping')" aria-expanded="false">
+        <div class="ph-deck-title-wrap">
+          <span class="ph-kicker">01 · 10M 微步呼叫签收</span>
+          <span class="ph-deck-title">回 1 句真实进展 · +1m</span>
         </div>
+        <div class="ph-deck-right">
+          <span id="phHourMeta" class="ph-deck-badge">0/6m</span>
+          <span class="ph-deck-chev">›</span>
+        </div>
+      </button>
+      <div class="ph-deck-body"><div class="ph-deck-inner">
+      <div class="ph-card-head" style="margin-top:4px;">
+        <h1 class="ph-h1">回 1 句真实进展，秒攒 +1m 放风时长</h1>
         <div class="ph-hour-wrap">
           <div id="phHourDots" class="ph-dots"></div>
-          <div id="phHourMeta" class="ph-meta">本小时 0/6m</div>
         </div>
       </div>
-      <p class="ph-sub">专注计时与 Gemini Live 在线时自动静音不打扰；攒满 3m 即可支取无罪放风。</p>
+      <p class="ph-sub">专注计时与 Gemini Live 在线时自动静音不打扰；攒满 5m 即可支取无罪放风。</p>
 
       <div class="ph-chip-scroll">
         <button type="button" class="ph-chip" onclick="onPickPingPrefix('刚做完 P')">做完某页几题</button>
@@ -86,15 +119,24 @@
         <button type="button" class="ph-btn-primary" onclick="onSubmitMicroPing()">提交验收 · 领 +1m</button>
         <button id="phPingToggleBtn" type="button" class="ph-btn-ghost" onclick="onTogglePing10m()">10m呼叫:开</button>
       </div>
+      </div></div>
     </section>
 
     <!-- Section 2: Information Collector (WeChat / BOSS Aggregation & Filtering) -->
-    <section class="ph-card">
-      <div class="ph-card-head">
-        <div>
-          <div class="ph-kicker">02 · 信息收集部 · 微信与求职聚合</div>
-          <h2 class="ph-h2">重要消息先露出，群聊订阅自动降噪</h2>
+    <section class="ph-card ph-deck-card" data-deck="intel">
+      <button type="button" class="ph-deck-head" onclick="onToggleHubDeck('intel')" aria-expanded="false">
+        <div class="ph-deck-title-wrap">
+          <span class="ph-kicker">02 · 信息收集部 · 微信与求职聚合</span>
+          <span class="ph-deck-title">重要消息露出 · 噪音降噪</span>
         </div>
+        <div class="ph-deck-right">
+          <span id="phIntelDeckBadge" class="ph-deck-badge">高优 0</span>
+          <span class="ph-deck-chev">›</span>
+        </div>
+      </button>
+      <div class="ph-deck-body"><div class="ph-deck-inner">
+      <div class="ph-card-head" style="margin-top:4px;">
+        <h2 class="ph-h2">重要消息先露出，群聊订阅自动降噪</h2>
         <button type="button" class="ph-mini-link" onclick="onClearHandledIntel()">清已处理</button>
       </div>
 
@@ -126,18 +168,24 @@
           <button type="button" class="ph-voice-btn" onclick="onSaveVip()">保存</button>
         </div>
       </details>
+      </div></div>
     </section>
 
     <!-- Section 3: Chief Planning Department (3-Slot Blocks + Gemini Live) -->
-    <section class="ph-card">
-      <div class="ph-card-head">
-        <div>
-          <div class="ph-kicker">03 · 统筹规划部 · 极简前 3 槽</div>
-          <h2 class="ph-h2">不铺长表格，盯紧眼下能动手的前 3 块</h2>
+    <section class="ph-card ph-deck-card expanded" data-deck="slots">
+      <button type="button" class="ph-deck-head" onclick="onToggleHubDeck('slots')" aria-expanded="true">
+        <div class="ph-deck-title-wrap">
+          <span class="ph-kicker">03 · 统筹规划部 · 极简前 3 槽</span>
+          <span class="ph-deck-title">盯紧眼下能动手的前 3 块</span>
         </div>
-      </div>
+        <div class="ph-deck-right">
+          <span id="phSlotsDeckBadge" class="ph-deck-badge">0 槽</span>
+          <span class="ph-deck-chev">›</span>
+        </div>
+      </button>
+      <div class="ph-deck-body"><div class="ph-deck-inner">
 
-      <div id="phSliceList" class="ph-slice-list"></div>
+      <div id="phSliceList" class="ph-slice-list" style="margin-top:6px;"></div>
 
       <div id="phAiReplanBanner" class="ph-replan-banner hidden"></div>
       <div class="ph-row-actions">
@@ -150,7 +198,49 @@
       </div>
 
       <button type="button" class="ph-btn-dark" onclick="onLaunchGeminiLiveBrief()">带着当前高优情报 + 首槽唤起 Gemini Live（开启后 10m 呼叫自动静音）</button>
+      </div></div>
     </section>
+
+    <!-- Section 4: Offline-Capable 4-Beat Ping-Pong Scheduler for Long-Term Composite Tasks -->
+    <section class="ph-card ph-deck-card ph-pp-card" data-deck="pingpong">
+      <button type="button" class="ph-deck-head" onclick="onToggleHubDeck('pingpong')" aria-expanded="false">
+        <div class="ph-deck-title-wrap">
+          <span class="ph-kicker">04 · 长期事务乒乓推演台（离线可用）</span>
+          <span class="ph-deck-title">复杂事情一拍一问 · 4 拍落盘</span>
+        </div>
+        <div class="ph-deck-right">
+          <span id="phPpDeckBadge" class="ph-deck-badge">1/4 拍</span>
+          <span class="ph-deck-chev">›</span>
+        </div>
+      </button>
+      <div class="ph-deck-body"><div class="ph-deck-inner">
+      <div class="ph-card-head" style="margin-top:4px;">
+        <h2 class="ph-h2">复杂事情一拍一问，4 拍压成可开跑首步</h2>
+        <button type="button" class="ph-mini-link" onclick="onPingPongReset()">重置</button>
+      </div>
+
+      <div id="phPpSteps" class="ph-pp-steps"></div>
+      <div id="phPpQuestion" class="ph-pp-q"></div>
+      <div id="phPpNote" class="ph-meta" style="margin-bottom:6px;"></div>
+
+      <div id="phPpChoices" class="ph-pp-choices"></div>
+
+      <div id="phPpInputRow" class="ph-input-wrap">
+        <input id="phPpInput" class="ph-input" maxlength="100" placeholder="写一句话或直接点上方快捷选项" />
+        <button type="button" class="ph-voice-btn" onclick="onPingPongSubmit()">下一拍</button>
+      </div>
+
+      <div id="phPpSummaryBox" class="ph-pp-summary hidden"></div>
+
+      <div class="ph-pp-actions">
+        <button id="phPpBackBtn" type="button" class="ph-pill-btn" onclick="onPingPongBack()">上一拍</button>
+        <button id="phPpCommitBtn" type="button" class="ph-pill-btn accent hidden" onclick="onPingPongCommit(false)">写入今日首槽</button>
+        <button id="phPpStartBtn" type="button" class="ph-btn-ink hidden" style="min-height:40px; padding:8px 14px;" onclick="onPingPongCommit(true)">写入并立刻开跑</button>
+        <button type="button" class="ph-pill-btn" onclick="onPingPongLive()">带入 Gemini Live</button>
+      </div>
+      </div></div>
+    </section>
+    </div>
   </div>
 
   <div id="phToast" class="ph-toast hidden"></div>

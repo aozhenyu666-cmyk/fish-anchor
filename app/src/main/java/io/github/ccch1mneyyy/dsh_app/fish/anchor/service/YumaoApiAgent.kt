@@ -14,6 +14,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AgentToolCall
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AgentToolType
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorJson
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ApiProviderPresets
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AutoProvisionEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.BreakBankPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.CoachWidgetCard
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.CoachWidgetEngine
@@ -34,6 +35,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.OfflineSeedBank
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryNegotiationOutcome
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SpacedRecallQueueEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.StructuredDebateJudgeEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.VaultInterrogationCard
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.WechatNotifAggregatorEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.WeekPlanRecord
@@ -65,6 +67,8 @@ import java.util.concurrent.Executors
  * V7 + V17 DeepSeek Multimodal Dual-Lane Counsel & Constitutional Guard Executor.
  */
 object YumaoApiAgent {
+    const val DEBATE_JUDGE_CONNECT_TIMEOUT_MS = 4_000
+    const val DEBATE_JUDGE_READ_TIMEOUT_MS = 8_000
     private val exec = Executors.newSingleThreadExecutor { r ->
         Thread(r, "YumaoApiAgentWorker").apply { isDaemon = true }
     }
@@ -81,6 +85,16 @@ object YumaoApiAgent {
         private set
     @Volatile var lastApiProbeNote: String = "未实测"
         private set
+
+    private fun resolveFailoverRelayUrl(app: Context, currentBaseUrl: String, errMsg: String): String? {
+        if (!AutoProvisionEngine.isPcRelayAiUrl(currentBaseUrl)) return null
+        if (errMsg.contains("HTTP 401") || errMsg.contains("HTTP 400") || errMsg.contains("HTTP 403")) return null
+        val nextCfg = runCatching {
+            TailscaleBridgeClient.resolveReachableBridgeConfigSync(app, forceRefresh = true)
+        }.getOrNull() ?: return null
+        val nextBase = AutoProvisionEngine.rewritePcRelayAiUrl(currentBaseUrl, nextCfg)
+        return if (nextBase.isNotBlank() && nextBase != currentBaseUrl) nextBase else null
+    }
 
     fun testApiConnectionAsync(
         context: Context,
@@ -101,13 +115,28 @@ object YumaoApiAgent {
         exec.execute {
             val t0 = System.currentTimeMillis()
             var usedModel = model
-            var (ok, raw, err) = callChatCompletions(
-                baseUrl = baseUrl,
-                apiKey = key,
-                model = model,
-                messages = listOf(mapOf("role" to "user", "content" to "只回复OK")),
-            )
-            if (!ok && fallbackModel.isNotBlank() && fallbackModel != model) {
+                var (ok, raw, err) = callChatCompletions(
+                    baseUrl = baseUrl,
+                    apiKey = key,
+                    model = model,
+                    messages = listOf(mapOf("role" to "user", "content" to "只回复OK")),
+                )
+                if (!ok) {
+                    resolveFailoverRelayUrl(app, baseUrl, err)?.let { failoverBase ->
+                        val retryRes = callChatCompletions(
+                            baseUrl = failoverBase,
+                            apiKey = key,
+                            model = model,
+                            messages = listOf(mapOf("role" to "user", "content" to "只回复OK")),
+                        )
+                        if (retryRes.first) {
+                            ok = true
+                            raw = retryRes.second
+                            err = ""
+                        }
+                    }
+                }
+                if (!ok && fallbackModel.isNotBlank() && fallbackModel != model) {
                 val fb = callChatCompletions(
                     baseUrl = baseUrl,
                     apiKey = key,
@@ -210,6 +239,22 @@ object YumaoApiAgent {
                     messages = messages1,
                     temperature = temp,
                 )
+                if (!ok1) {
+                    resolveFailoverRelayUrl(app, chatBaseUrl, err1)?.let { failoverBase ->
+                        val retryRes = callChatCompletions(
+                            baseUrl = failoverBase,
+                            apiKey = apiKey,
+                            model = primaryModel,
+                            messages = messages1,
+                            temperature = temp,
+                        )
+                        if (retryRes.first) {
+                            ok1 = true
+                            raw1 = retryRes.second
+                            err1 = ""
+                        }
+                    }
+                }
                 if (!ok1 && fallbackModel.isNotBlank() && fallbackModel != primaryModel) {
                     val fbRes = callChatCompletions(
                         baseUrl = chatBaseUrl,
@@ -847,14 +892,16 @@ object YumaoApiAgent {
         model: String,
         messages: List<Map<String, String>>,
         temperature: Double = 0.35,
+        connectTimeoutMs: Int = 15_000,
+        readTimeoutMs: Int = 45_000,
     ): Triple<Boolean, String, String> {
         val endpoint = ApiProviderPresets.buildChatCompletionsEndpoint(baseUrl)
 
         return runCatching {
             val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                connectTimeout = 15_000
-                readTimeout = 45_000
+                connectTimeout = connectTimeoutMs.coerceIn(2_000, 30_000)
+                readTimeout = readTimeoutMs.coerceIn(3_000, 60_000)
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")
                 setRequestProperty("Authorization", "Bearer ${apiKey.trim()}")
@@ -963,6 +1010,179 @@ object YumaoApiAgent {
                 finalizePopupAcceptance(app, db, cardTitle, userAnswer, commitScheduleStep, "AI辩论裁判 ${score}分通过：$critique")
                 onDone(true, "✓ ${score}分过关！$critique")
             }
+        }
+    }
+
+    fun gradePopupSubmissionGuided(
+        context: Context,
+        cardTitle: String,
+        cardPrompt: String,
+        userAnswer: String,
+        minChars: Int,
+        commitScheduleStep: Boolean = false,
+        offlineStudyDeclared: Boolean = false,
+        isScheduleCard: Boolean = false,
+        attemptRound: Int = 1,
+        lockedSlotIds: Set<String> = emptySet(),
+        previousScore: Int = 0,
+        onDone: (StructuredDebateJudgeEngine.ReconciledVerdict) -> Unit,
+    ) {
+        val app = context.applicationContext ?: context
+        val db = YumaoDb.get(app)
+        val todaySum = db.summarizeDays(1).firstOrNull()
+        val recentAnswers = db.listMemories(limit = 10).map { it.content }
+        val local = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AntiFluffValidator.validate(
+            rawInput = userAnswer,
+            recentSubmissions = recentAnswers,
+            minChars = minChars,
+            todayCoreMin = todaySum?.coreInvestedMin,
+            todayDistractionMin = todaySum?.let { it.effectiveGreyZoneMin + it.entertainmentMin },
+            offlineStudyDeclared = offlineStudyDeclared,
+        )
+        if (!local.passed) {
+            onDone(
+                StructuredDebateJudgeEngine.ReconciledVerdict(
+                    passed = false,
+                    score = local.scoreHint,
+                    lockedPassedSlotIds = lockedSlotIds.toList(),
+                    missingSlotIds = listOf(StructuredDebateJudgeEngine.RubricSlotId.NOW_ACTION.name),
+                    summaryLine = local.reason,
+                    nextStepGuide = "点下方快捷引导卡片可直接补全所需条件，无需反复重打。",
+                    quickPatchChips = StructuredDebateJudgeEngine.quickDiagnosticChipsForAntiFluff(local.reason, isScheduleCard),
+                    forcedAntiDeadlockPass = false,
+                    targetSummary = userAnswer.trim().take(20),
+                ),
+            )
+            return
+        }
+
+        val prevLockedEnums = lockedSlotIds.mapNotNull { id ->
+            StructuredDebateJudgeEngine.RubricSlotId.entries.firstOrNull { it.name == id }
+        }.toSet()
+        val rubricEval = if (isScheduleCard) {
+            StructuredDebateJudgeEngine.evaluateScheduleRubric(userAnswer, prevLockedEnums)
+        } else {
+            val allSlots = listOf(
+                StructuredDebateJudgeEngine.SlotStatus(
+                    id = StructuredDebateJudgeEngine.RubricSlotId.NOW_ACTION,
+                    passed = true,
+                    locked = true,
+                    detail = "已通过反敷衍校验",
+                    patchChips = emptyList(),
+                ),
+                StructuredDebateJudgeEngine.SlotStatus(
+                    id = StructuredDebateJudgeEngine.RubricSlotId.PROOF_METHOD,
+                    passed = true,
+                    locked = true,
+                    detail = "已通过反敷衍校验",
+                    patchChips = emptyList(),
+                ),
+                StructuredDebateJudgeEngine.SlotStatus(
+                    id = StructuredDebateJudgeEngine.RubricSlotId.INTERRUPT_DEFENSE,
+                    passed = true,
+                    locked = true,
+                    detail = "已通过反敷衍校验",
+                    patchChips = emptyList(),
+                ),
+            )
+            StructuredDebateJudgeEngine.RubricEvaluation(
+                slots = allSlots,
+                passedCoreCount = 3,
+                requiredCoreCount = 3,
+                scoreFloor = maxOf(72, local.scoreHint),
+                allCorePassed = true,
+                missingSlots = emptyList(),
+                paceAudit = StructuredDebateJudgeEngine.auditUnitPace(userAnswer),
+                standardTemplate = StructuredDebateJudgeEngine.standardScheduleTemplate(),
+            )
+        }
+
+        val apiKey = YumaoPrefs.apiKey(app)
+        if (apiKey.isBlank()) {
+            val verdict = StructuredDebateJudgeEngine.reconcileVerdict(
+                attemptRound = attemptRound,
+                rawAnswer = userAnswer,
+                localEval = rubricEval,
+                aiScore = null,
+                aiPassed = null,
+                aiCritique = "离线四槽检验已确认",
+                aiCounterQ = "",
+                previousRoundScore = previousScore,
+                isScheduleCard = isScheduleCard,
+            )
+            if (verdict.passed) {
+                finalizePopupAcceptance(app, db, cardTitle, userAnswer, commitScheduleStep, verdict.summaryLine)
+            }
+            onDone(verdict)
+            return
+        }
+
+        exec.execute {
+            val todayLine = db.summarizeDays(1).firstOrNull()?.toBriefLine() ?: "暂无当日用时"
+            val prompt = AgentProtocol.buildGuidedDebateGraderPrompt(
+                cardTitle = cardTitle,
+                cardPrompt = cardPrompt,
+                userAnswer = userAnswer,
+                usageLine = todayLine,
+                attemptRound = attemptRound,
+                lockedPassedLabels = rubricEval.slots.filter { it.passed }.map { it.id.label },
+                missingLabels = rubricEval.missingSlots.map { it.label },
+                paceWarning = rubricEval.paceAudit.warning,
+            )
+            val judgeBaseUrl = YumaoPrefs.apiBaseUrl(app)
+            val judgeModel = YumaoPrefs.apiModel(app)
+            val judgeMsgs = listOf(
+                mapOf("role" to "system", "content" to "你是循序引导型认知裁判，严禁嘲讽或推翻已达标项，只输出严格 JSON。"),
+                mapOf("role" to "user", "content" to prompt),
+            )
+            var (ok, raw, err) = callChatCompletions(
+                baseUrl = judgeBaseUrl,
+                apiKey = apiKey,
+                model = judgeModel,
+                messages = judgeMsgs,
+                connectTimeoutMs = DEBATE_JUDGE_CONNECT_TIMEOUT_MS,
+                readTimeoutMs = DEBATE_JUDGE_READ_TIMEOUT_MS,
+            )
+            if (!ok) {
+                resolveFailoverRelayUrl(app, judgeBaseUrl, err)?.let { failoverBase ->
+                    val retryRes = callChatCompletions(
+                        baseUrl = failoverBase,
+                        apiKey = apiKey,
+                        model = judgeModel,
+                        messages = judgeMsgs,
+                        connectTimeoutMs = DEBATE_JUDGE_CONNECT_TIMEOUT_MS,
+                        readTimeoutMs = DEBATE_JUDGE_READ_TIMEOUT_MS,
+                    )
+                    if (retryRes.first) {
+                        ok = true
+                        raw = retryRes.second
+                    }
+                }
+            }
+            val parsed = if (ok) {
+                runCatching { AnchorJson.parse(AgentProtocol.extractJsonObject(raw)) as? Map<*, *> }.getOrNull()
+            } else {
+                null
+            }
+            val aiScore = (parsed?.get("score") as? Number)?.toInt()
+            val aiPassed = parsed?.get("passed") as? Boolean
+            val aiCritique = (parsed?.get("critique") as? String).orEmpty()
+            val aiCounterQ = (parsed?.get("counterQuestion") as? String).orEmpty()
+            val verdict = StructuredDebateJudgeEngine.reconcileVerdict(
+                attemptRound = attemptRound,
+                rawAnswer = userAnswer,
+                localEval = rubricEval,
+                aiScore = aiScore,
+                aiPassed = aiPassed,
+                aiCritique = aiCritique,
+                aiCounterQ = aiCounterQ,
+                previousRoundScore = previousScore,
+                isScheduleCard = isScheduleCard,
+            )
+            if (verdict.passed) {
+                finalizePopupAcceptance(app, db, cardTitle, userAnswer, commitScheduleStep, verdict.summaryLine)
+            }
+            onDone(verdict)
         }
     }
 

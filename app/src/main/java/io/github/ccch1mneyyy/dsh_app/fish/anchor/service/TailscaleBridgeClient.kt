@@ -5,8 +5,10 @@ import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.BuildConfig
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ActionBrickTemplate
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorJson
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AutoProvisionEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchOutcome
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LifeLedgerModels
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PlanSliceRow
@@ -48,6 +50,124 @@ object TailscaleBridgeClient {
         Thread(r, "YumaoTailscaleBridge").apply { isDaemon = true }
     }
 
+    @Volatile private var cachedReachableHostPort: String = ""
+    @Volatile private var cachedReachableWallMs: Long = 0L
+    @Volatile private var bootstrapPulledOnce: Boolean = false
+    @Volatile private var lastAutoQuizSyncWallMs: Long = 0L
+
+    private fun maybeAutoSyncQuizBankIfNeeded(app: Context) {
+        val now = System.currentTimeMillis()
+        val pcTotal = YumaoPrefs.lastKnownPcQuizTotal(app)
+        val localTotal = runCatching { YumaoDb.get(app).quizBankCount() }.getOrDefault(0)
+        val needsCatchup = pcTotal > localTotal
+        val stale = (now - lastAutoQuizSyncWallMs) >= 6L * 3600_000L
+        if (!needsCatchup && !stale) return
+        lastAutoQuizSyncWallMs = now
+        syncFullQuizBankFromPcAsync(app, resetCursor = false, onProgress = { _, _ -> }, onDone = { _, _ -> })
+    }
+
+    private fun buildFixedPresetProfile(): AutoProvisionEngine.FixedPresetProfile =
+        AutoProvisionEngine.FixedPresetProfile(
+            primaryHost = BuildConfig.PRESET_PC_PRIMARY_HOST,
+            primaryPort = BuildConfig.PRESET_PC_PRIMARY_PORT.toIntOrNull() ?: 443,
+            lanFallbackHosts = AutoProvisionEngine.parseHostPortList(BuildConfig.PRESET_PC_LAN_HOSTS),
+            pcToken = BuildConfig.PRESET_PC_TOKEN,
+            apiBaseUrl = BuildConfig.PRESET_API_BASE_URL,
+            apiKey = BuildConfig.PRESET_API_KEY,
+            apiModel = BuildConfig.PRESET_API_MODEL,
+        )
+
+    fun resolveReachableBridgeConfigSync(
+        context: Context,
+        rawCfg: TailscaleBridgeConfig = YumaoPrefs.tailscaleBridgeConfig(context),
+        forceRefresh: Boolean = false,
+    ): TailscaleBridgeConfig {
+        val app = context.applicationContext ?: context
+        val now = System.currentTimeMillis()
+        val normHost = TailscaleBridgeProtocol.normalizeHost(rawCfg.host)
+        val curHostPort = if (normHost.isNotEmpty()) "$normHost:${rawCfg.obsidianBridgePort}" else ""
+        if (!forceRefresh && curHostPort.isNotEmpty() && curHostPort == cachedReachableHostPort && (now - cachedReachableWallMs) < 45_000L) {
+            return rawCfg
+        }
+        val preset = buildFixedPresetProfile()
+        val candidates = AutoProvisionEngine.buildOrderedCandidates(rawCfg, preset)
+        for (cand in candidates) {
+            val candCfg = rawCfg.copy(
+                host = cand.host,
+                obsidianBridgePort = cand.port,
+                authToken = rawCfg.authToken.ifBlank { preset.pcToken.trim() },
+                autoSyncEnabled = rawCfg.autoSyncEnabled || preset.pcToken.isNotBlank(),
+            )
+            val healthUrl = TailscaleBridgeProtocol.obsidianHealthUrl(candCfg)
+            val (ok, _) = probeHttp(healthUrl, timeoutMs = 1_800)
+            if (ok) {
+                cachedReachableHostPort = "${cand.host}:${cand.port}"
+                cachedReachableWallMs = now
+                val hostChanged = cand.host != normHost || cand.port != rawCfg.obsidianBridgePort
+                if (hostChanged || (rawCfg.authToken.isBlank() && candCfg.authToken.isNotBlank())) {
+                    YumaoPrefs.saveTailscaleBridgeConfig(app, candCfg)
+                }
+                if (hostChanged) {
+                    val savedAiBase = YumaoPrefs.apiBaseUrl(app)
+                    if (AutoProvisionEngine.isPcRelayAiUrl(savedAiBase)) {
+                        val rewritten = AutoProvisionEngine.rewritePcRelayAiUrl(savedAiBase, candCfg)
+                        if (rewritten != savedAiBase) {
+                            YumaoPrefs.saveApiConfig(
+                                app,
+                                baseUrl = rewritten,
+                                apiKey = YumaoPrefs.apiKey(app).ifBlank { candCfg.authToken },
+                                model = YumaoPrefs.apiModel(app),
+                            )
+                        }
+                    }
+                    if (candCfg.authToken.isNotBlank()) {
+                        ensureSseStreamRunning(app)
+                    }
+                }
+                pullPcBootstrapConfigIfNeeded(app, candCfg)
+                return candCfg
+            }
+        }
+        return rawCfg
+    }
+
+    private fun pullPcBootstrapConfigIfNeeded(app: Context, cfg: TailscaleBridgeConfig) {
+        if (bootstrapPulledOnce || cfg.authToken.isBlank()) return
+        if (YumaoPrefs.apiKey(app).isNotBlank()) {
+            bootstrapPulledOnce = true
+            return
+        }
+        val urlStr = TailscaleBridgeProtocol.bridgeEndpointUrl(cfg, "/api/client/bootstrap-config", preferHttpsForTsNet = true)
+        if (urlStr.isEmpty()) return
+        runCatching {
+            val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 2_000
+                readTimeout = 2_500
+                setRequestProperty("X-Yumao-Token", cfg.authToken.trim())
+            }
+            val code = conn.responseCode
+            val raw = if (code in 200..299) {
+                conn.inputStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            } else {
+                ""
+            }
+            conn.disconnect()
+            if (raw.isNotBlank()) {
+                val obj = AnchorJson.parse(raw) as? Map<*, *> ?: return
+                val hasA2Key = obj["has_agent2api_key"] as? Boolean ?: false
+                if (hasA2Key) {
+                    val model = (obj["agent2api_model"] as? String)?.trim().orEmpty().ifBlank { "gemini-3-flash" }
+                    val relayBase = TailscaleBridgeProtocol.aiRelayBaseUrl(cfg)
+                    if (relayBase.isNotBlank()) {
+                        YumaoPrefs.saveApiConfig(app, relayBase, cfg.authToken.trim(), model)
+                    }
+                }
+                bootstrapPulledOnce = true
+            }
+        }
+    }
+
     fun hasVpnTransport(context: Context): Boolean = runCatching {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
         @Suppress("DEPRECATION")
@@ -57,7 +177,7 @@ object TailscaleBridgeClient {
     fun probeNodesAsync(context: Context, onResult: (BridgeProbeResult) -> Unit) {
         val app = context.applicationContext ?: context
         exec.execute {
-            val cfg = YumaoPrefs.tailscaleBridgeConfig(app)
+            val cfg = resolveReachableBridgeConfigSync(app)
             val vpn = hasVpnTransport(app)
             val host = TailscaleBridgeProtocol.normalizeHost(cfg.host)
             if (host.isEmpty()) {
@@ -136,7 +256,7 @@ object TailscaleBridgeClient {
     ) {
         val app = context.applicationContext ?: context
         exec.execute {
-            val cfg = YumaoPrefs.tailscaleBridgeConfig(app)
+            val cfg = resolveReachableBridgeConfigSync(app)
             val syncUrl = TailscaleBridgeProtocol.obsidianSyncUrl(cfg)
             if (syncUrl.isEmpty()) {
                 val m = "未配置有效主机地址，无法同步到电脑端"
@@ -567,15 +687,15 @@ object TailscaleBridgeClient {
         return ""
     }
 
-    private fun probeHttp(urlStr: String): Pair<Boolean, Int?> {
+    private fun probeHttp(urlStr: String, timeoutMs: Int = 3_000): Pair<Boolean, Int?> {
         if (urlStr.isEmpty()) return false to null
         val start = System.currentTimeMillis()
         return runCatching {
             val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 instanceFollowRedirects = false
-                connectTimeout = 3_000
-                readTimeout = 3_000
+                connectTimeout = timeoutMs
+                readTimeout = timeoutMs
             }
             val code = conn.responseCode
             conn.disconnect()
@@ -749,8 +869,9 @@ object TailscaleBridgeClient {
                 apiMsg = " + 自动接通 PC Agent2API (/api/ai)"
             }
 
-            // Chain 3: Background prefetch 15 thinking drills
+            // Chain 3: Background prefetch 15 thinking drills + auto-sync PC curated quiz bank (1,072+)
             YumaoApiAgent.prefetchThinkingDrillsIfNeededAsync(app)
+            maybeAutoSyncQuizBankIfNeeded(app)
 
             // Chain 4: Immediate sync
             syncToObsidianPcAsync(app) { syncOk, syncMsg ->
@@ -984,7 +1105,7 @@ object TailscaleBridgeClient {
         readTimeoutMs: Int = 7_000,
     ): Pair<Int, String> {
         val app = context.applicationContext ?: context
-        val cfg = YumaoPrefs.tailscaleBridgeConfig(app)
+        val cfg = resolveReachableBridgeConfigSync(app)
         val tok = cfg.authToken.trim()
         val endpoint = TailscaleBridgeProtocol.bridgeEndpointUrl(cfg, path, preferHttpsForTsNet = true)
         if (endpoint.isEmpty() || tok.isEmpty()) {

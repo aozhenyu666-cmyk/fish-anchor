@@ -857,4 +857,26 @@ body {
 .sheet-panel {
   background: linear-gradient(180deg, #FDFCFA 0%, #F6F4EE 100%);
   box-shadow: 0 -12px 36px rgba(20, 24, 34, 0.18), inset 0 1.5px 0 rgba(255, 255, 255, 0.98);
+  padding-bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+}
+
+.q-chip,
+.nav-pill,
+.act-mini {
+  transition: transform 110ms cubic-bezier(0.22, 1, 0.36, 1), background-color 140ms ease;
+}
+
+.q-chip:active,
+.nav-pill:active,
+.act-mini:active {
+  transform: scale(0.97);
+}
+
+.kpi-pill-val,
+.w-kpi-val {
+  font-variant-numeric: tabular-nums;
+}
+
+.composer-dock {
+  padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px));
 }

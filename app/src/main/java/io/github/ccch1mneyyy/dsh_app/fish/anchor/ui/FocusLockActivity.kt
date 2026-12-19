@@ -47,6 +47,8 @@ class FocusLockActivity : Activity() {
     private var appliedThemeSig = ""
     private var authorizedExit = false
     private var completedSettled = false
+    private var earlySubmitAttempts = 0
+    private var breakoutAttempts = 0
 
     private var lockStartWallMs = 0L
     private var lockDurMin = 15
@@ -649,8 +651,17 @@ class FocusLockActivity : Activity() {
                         val raw = et.text.toString().trim()
                         val check = AntiFluffValidator.validate(raw, minChars = 10, requireConcreteFact = false)
                         if (!check.passed) {
-                            Toast.makeText(this@FocusLockActivity, check.reason, Toast.LENGTH_LONG).show()
-                            return@setOnClickListener
+                            earlySubmitAttempts += 1
+                            val (allowPass, msg) = AntiFluffValidator.friendlyAntiDeadlockGuidance(
+                                baseReason = check.reason,
+                                attemptRound = earlySubmitAttempts,
+                                fallbackTemplate = "已写完资料分析P14第1-8题并对完错因，接下来休息5m",
+                            )
+                            if (!allowPass) {
+                                Toast.makeText(this@FocusLockActivity, msg, Toast.LENGTH_LONG).show()
+                                return@setOnClickListener
+                            }
+                            Toast.makeText(this@FocusLockActivity, msg, Toast.LENGTH_LONG).show()
                         }
                         dialog.dismiss()
                         synchronized(SETTLE_LOCK) {
@@ -719,8 +730,17 @@ class FocusLockActivity : Activity() {
                         val reason = et.text.toString().trim()
                         val check = AntiFluffValidator.validate(reason, minChars = 8, requireConcreteFact = false)
                         if (!check.passed) {
-                            Toast.makeText(this@FocusLockActivity, "原因太敷衍：${check.reason}", Toast.LENGTH_LONG).show()
-                            return@setOnClickListener
+                            breakoutAttempts += 1
+                            val (allowPass, msg) = AntiFluffValidator.friendlyAntiDeadlockGuidance(
+                                baseReason = "原因太敷衍：${check.reason}",
+                                attemptRound = breakoutAttempts,
+                                fallbackTemplate = "家人来电需下楼取快递，约10分钟后回来继续",
+                            )
+                            if (!allowPass) {
+                                Toast.makeText(this@FocusLockActivity, msg, Toast.LENGTH_LONG).show()
+                                return@setOnClickListener
+                            }
+                            Toast.makeText(this@FocusLockActivity, msg, Toast.LENGTH_LONG).show()
                         }
                         dialog.dismiss()
                         authorizedExit = true

@@ -1179,7 +1179,7 @@ class YumaoDb private constructor(context: Context) : SQLiteOpenHelper(context, 
         }
 
         if (mistakesOnly) {
-            val mistakePool = queryPool("wrong_count > 0", emptyArray(), "last_seen_at ASC", 120)
+            val mistakePool = queryPool("wrong_count > 0", emptyArray(), "last_seen_at ASC", 240)
             val unseenMistake = mistakePool.filterNot { it.id in excludeIds }
             if (unseenMistake.isNotEmpty()) return unseenMistake.random()
             if (mistakePool.isNotEmpty()) return mistakePool.random()
@@ -1190,19 +1190,27 @@ class YumaoDb private constructor(context: Context) : SQLiteOpenHelper(context, 
             "(last_seen_at = 0 OR last_seen_at < ?)",
             arrayOf(cooldown24h.toString()),
             "last_seen_at ASC",
-            240,
+            600,
         ).filterNot { it.id in excludeIds }
-        if (fresh24h.isNotEmpty()) return fresh24h.random()
+        if (fresh24h.isNotEmpty()) {
+            return if (cleanTopic.isEmpty() || cleanTopic == "全部") {
+                val byTopic = fresh24h.groupBy { it.topic.ifBlank { "综合" } }
+                val pickedTopic = byTopic.keys.random()
+                byTopic[pickedTopic].orEmpty().random()
+            } else {
+                fresh24h.random()
+            }
+        }
 
         val fresh2h = queryPool(
             "last_seen_at < ?",
             arrayOf(cooldown2h.toString()),
             "last_seen_at ASC",
-            240,
+            600,
         ).filterNot { it.id in excludeIds }
         if (fresh2h.isNotEmpty()) return fresh2h.random()
 
-        val allPool = queryPool("", emptyArray(), "last_seen_at ASC", 240)
+        val allPool = queryPool("", emptyArray(), "last_seen_at ASC", 600)
         val allUnseen = allPool.filterNot { it.id in excludeIds }
         if (allUnseen.isNotEmpty()) return allUnseen.random()
         if (allPool.isNotEmpty()) return allPool.random()

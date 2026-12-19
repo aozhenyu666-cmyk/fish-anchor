@@ -172,6 +172,19 @@ object AntiFluffValidator {
         }
     }
 
+    const val MAX_STRICT_ATTEMPTS = 2
+
+    fun friendlyAntiDeadlockGuidance(
+        baseReason: String,
+        attemptRound: Int,
+        fallbackTemplate: String = "因为刚才卡在【具体阻碍】，我已完成【第X页/第Y题/某动作】，下一步先做【10m小步】。",
+    ): Pair<Boolean, String> {
+        if (attemptRound >= MAX_STRICT_ATTEMPTS) {
+            return true to "防死锁放行（第 $attemptRound 轮）：已记录你的说明；下次可直接套用「$fallbackTemplate」一次通过。"
+        }
+        return false to "$baseReason\n💡 参考格式：$fallbackTemplate（再交 1 次仍卡壳将自动放行，不死锁）"
+    }
+
     private fun bigramJaccard(a: String, b: String): Double {
         if (a.length < 2 || b.length < 2) return if (a == b) 1.0 else 0.0
         val setA = (0 until a.length - 1).map { a.substring(it, it + 2) }.toSet()

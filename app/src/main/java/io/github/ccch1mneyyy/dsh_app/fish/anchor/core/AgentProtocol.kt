@@ -434,6 +434,40 @@ $recentMemoriesText$extraBlocks
 {"passed":true,"score":78,"critique":"30字内客观评价","counterQuestion":"若未通过给1句尖锐反问；通过可留空"}
     """.trim()
 
+    fun buildGuidedDebateGraderPrompt(
+        cardTitle: String,
+        cardPrompt: String,
+        userAnswer: String,
+        usageLine: String,
+        attemptRound: Int,
+        lockedPassedLabels: List<String>,
+        missingLabels: List<String>,
+        paceWarning: String,
+    ): String {
+        val lockedLine = if (lockedPassedLabels.isEmpty()) "无" else lockedPassedLabels.joinToString("、")
+        val missingLine = if (missingLabels.isEmpty()) "无（已齐备）" else missingLabels.joinToString("、")
+        val paceLine = if (paceWarning.isBlank()) "配速正常" else paceWarning
+        return """
+你是「循序引导型认知裁判」。目标不是折磨或羞辱用户，而是拉着他一步一步把模糊想法补全成可立即开干的具体动作。
+【弹窗题目】$cardTitle
+【题目要求】$cardPrompt
+【当前轮次】第 $attemptRound 轮（及格线：score >= 65；严禁无限连环打回）
+【前轮已锁定通过项（绝对禁止反悔或挑刺）】$lockedLine
+【当前仍缺项】$missingLine
+【配速稽核】$paceLine
+【今日客观用时参考】$usageLine
+【用户提交作答】$userAnswer
+
+判定铁律：
+1. 凡列在「已锁定通过项」里的要素，本轮必须继续认可，严禁挑刺或推翻；
+2. 严禁任何讽刺、居高临下或羞辱性反问（严禁出现“写不出来吗”“连这都”等字样）；
+3. 若仍缺项为空且配速正常（或第 2 轮起用户已针对缺项给出具体动作），必须判 passed = true（score >= 65）；
+4. 若确实缺项或配速明显注水（例如 5 题做 1 小时），在 counterQuestion 中只针对缺项给 1 句温和清晰的填空示例（如“请补一句：手机扣桌防打断”）。
+严格输出 JSON：
+{"passed":true,"score":78,"critique":"24字内肯定已达标项+指出亮点","counterQuestion":"若未通过给1句可照抄补全的示例；通过留空"}
+        """.trim()
+    }
+
     fun buildGeminiCardDirective(
         cardTitle: String,
         cardPrompt: String,

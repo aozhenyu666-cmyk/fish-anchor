@@ -58,7 +58,11 @@
     }
 
     var metaEl = document.getElementById('phHourMeta');
-    if (metaEl) metaEl.textContent = '本小时 ' + (state.hourlyEarned || 0) + '/' + (state.hourlyCap || 6) + 'm';
+    if (metaEl) metaEl.textContent = (state.hourlyEarned || 0) + '/' + (state.hourlyCap || 6) + 'm';
+    var intelBadge = document.getElementById('phIntelDeckBadge');
+    if (intelBadge) intelBadge.textContent = '高优 ' + (state.unreadHighCount || 0);
+    var slotsBadge = document.getElementById('phSlotsDeckBadge');
+    if (slotsBadge) slotsBadge.textContent = ((state.slices || []).length) + ' 槽';
 
     var toggleBtn = document.getElementById('phPingToggleBtn');
     if (toggleBtn) toggleBtn.textContent = state.pingEnabled !== false ? '10m呼叫:开' : '10m呼叫:停';
@@ -90,7 +94,42 @@
     renderIntelList();
     renderSliceList();
     renderDailyKpi();
+    renderContinuityAndReadiness();
   }
+
+  function renderContinuityAndReadiness() {
+    var rd = state.readiness || {};
+    var setLamp = function (id, ok, onLabel, offLabel) {
+      var el = document.getElementById(id);
+      if (!el) return;
+      el.textContent = ok ? onLabel : offLabel;
+      el.className = 'ph-rchip ' + (ok ? 'on' : 'off');
+    };
+    setLamp('phDotPc', !!rd.pcConfigured, 'PC · 已配', 'PC · 未连');
+    setLamp('phDotAi', !!rd.aiKeyReady, 'AI · 通电', 'AI · 离线');
+    setLamp('phDotAdmin', !!rd.antiUninstallArmed, '防删 · 武装', '防删 · 未开');
+    setLamp('phDotLive', !!rd.liveGuardEnabled, 'Live · 守门', 'Live · 暂停');
+
+    var ct = state.continuity || {};
+    var badge = document.getElementById('phBatonBadge');
+    if (badge) badge.textContent = ct.badgeText || '接续中';
+    var hl = document.getElementById('phBatonHeadline');
+    if (hl) hl.textContent = ct.headline || '自动接续昨日停点';
+    var rs = document.getElementById('phBatonReason');
+    if (rs) rs.textContent = ct.reasonLine || '';
+    var btn = document.getElementById('phBatonBtn');
+    if (btn) btn.textContent = '接棒直接开跑 ' + (ct.durationMin || 10) + 'm';
+    var card = document.getElementById('phBatonCard');
+    if (card) card.classList.toggle('stale', ct.state === 'stale');
+  }
+
+  window.onStartContinuityBaton = function () {
+    if (bridge() && bridge().startContinuityBaton) {
+      bridge().startContinuityBaton();
+    } else {
+      showToast('请在 Android 实机接棒开跑');
+    }
+  };
 
   function renderDailyKpi() {
     var k = state.dailyKpi || {};
@@ -373,6 +412,156 @@
       bridge().openAiCoachFromHub(!!proactive, promptText || '');
     }
   };
+
+  var ppState = {
+    beat: 'GOAL_ANCHOR',
+    beatIndex: 1,
+    question: '第 1/4 拍 · 这件事做到什么可见结果算完？截止哪天？',
+    placeholder: '例：本周五前定稿 1 页简历并投出 10 家目标岗位',
+    feedback: '一步一拍推进：每次只回答眼前这 1 问，也可直接点下方快捷选项。',
+    quickChoices: [],
+    readySummary: '',
+  };
+
+  function renderPingPong() {
+    var stepsEl = document.getElementById('phPpSteps');
+    var curIdx = ppState.beatIndex || 1;
+    var ppBadge = document.getElementById('phPpDeckBadge');
+    if (ppBadge) ppBadge.textContent = ppState.beat === 'READY' ? '已闭环' : (curIdx + '/4 拍');
+    if (stepsEl) {
+      var labels = ['1 定靶心', '2 揪卡点', '3 压首步', '4 防断线'];
+      stepsEl.innerHTML = labels.map(function (lb, i) {
+        var n = i + 1;
+        var cls = 'ph-pp-step' + (n < curIdx ? ' done' : (n === curIdx ? ' active' : ''));
+        return '<span class="' + cls + '">' + escapeHtml(lb) + '</span>';
+      }).join('');
+    }
+    var qEl = document.getElementById('phPpQuestion');
+    if (qEl) qEl.textContent = ppState.question || '';
+    var nEl = document.getElementById('phPpNote');
+    if (nEl) nEl.textContent = ppState.feedback || '';
+    var inp = document.getElementById('phPpInput');
+    if (inp) inp.placeholder = ppState.placeholder || '写一句话推进';
+
+    var isReady = ppState.beat === 'READY';
+    var choicesEl = document.getElementById('phPpChoices');
+    if (choicesEl) {
+      var list = ppState.quickChoices || [];
+      choicesEl.innerHTML = (!isReady && list.length)
+        ? list.map(function (ch) {
+            return '<button type="button" class="ph-pp-chip" data-choice="' + escapeHtml(ch) + '" onclick="onPingPongPick(this.getAttribute(\'data-choice\'))">' + escapeHtml(ch) + '</button>';
+          }).join('')
+        : '';
+    }
+    var inRow = document.getElementById('phPpInputRow');
+    if (inRow) inRow.classList.toggle('hidden', isReady);
+    var sumBox = document.getElementById('phPpSummaryBox');
+    if (sumBox) {
+      sumBox.classList.toggle('hidden', !isReady);
+      sumBox.textContent = isReady ? (ppState.readySummary || '') : '';
+    }
+    var cBtn = document.getElementById('phPpCommitBtn');
+    var sBtn = document.getElementById('phPpStartBtn');
+    if (cBtn) cBtn.classList.toggle('hidden', !isReady);
+    if (sBtn) sBtn.classList.toggle('hidden', !isReady);
+  }
+
+  function applyPingPongJson(raw) {
+    try {
+      var parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      if (parsed && typeof parsed === 'object') {
+        ppState = Object.assign(ppState, parsed);
+        renderPingPong();
+      }
+    } catch (e) {}
+  }
+
+  window.onPingPongPick = function (txt) {
+    if (!txt) return;
+    if (bridge() && bridge().pingPongSubmit) {
+      applyPingPongJson(bridge().pingPongSubmit(txt));
+    }
+  };
+
+  window.onPingPongSubmit = function () {
+    var inp = document.getElementById('phPpInput');
+    var txt = inp ? String(inp.value || '').trim() : '';
+    if (bridge() && bridge().pingPongSubmit) {
+      applyPingPongJson(bridge().pingPongSubmit(txt));
+      if (inp && ppState.acceptedBeat !== false) inp.value = '';
+    }
+  };
+
+  window.onPingPongBack = function () {
+    if (bridge() && bridge().pingPongStepBack) applyPingPongJson(bridge().pingPongStepBack());
+  };
+
+  window.onPingPongReset = function () {
+    if (bridge() && bridge().pingPongReset) applyPingPongJson(bridge().pingPongReset());
+  };
+
+  window.onPingPongCommit = function (startNow) {
+    if (bridge() && bridge().pingPongCommitToSlice) {
+      try {
+        var res = JSON.parse(bridge().pingPongCommitToSlice(!!startNow));
+        if (res && res.ok) {
+          if (res.hubState) window.onHubStateLoaded(res.hubState);
+          if (res.pingPong) applyPingPongJson(res.pingPong);
+          showToast(res.message || '已写入今日首槽');
+        } else {
+          showToast((res && res.message) || '请先完成 4 拍推演');
+        }
+      } catch (e) {}
+    }
+  };
+
+  window.onPingPongLive = function () {
+    if (bridge() && bridge().pingPongLaunchLive) bridge().pingPongLaunchLive();
+  };
+
+  var allDecksExpanded = false;
+
+  function syncHubDeckClasses() {
+    var cards = document.querySelectorAll('.ph-deck-card');
+    var allOpen = true;
+    for (var i = 0; i < cards.length; i++) {
+      var open = cards[i].classList.contains('expanded');
+      if (!open) allOpen = false;
+      var btn = cards[i].querySelector('.ph-deck-head');
+      if (btn) btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    }
+    allDecksExpanded = allOpen;
+    var toggleAll = document.getElementById('phExpandAllBtn');
+    if (toggleAll) toggleAll.textContent = allOpen ? '折叠堆叠' : '展开全部';
+  }
+
+  window.onToggleHubDeck = function (key) {
+    var cards = document.querySelectorAll('.ph-deck-card');
+    for (var i = 0; i < cards.length; i++) {
+      var k = cards[i].getAttribute('data-deck');
+      if (k === key) {
+        cards[i].classList.toggle('expanded');
+      } else if (!allDecksExpanded) {
+        cards[i].classList.remove('expanded');
+      }
+    }
+    syncHubDeckClasses();
+  };
+
+  window.onToggleAllHubDecks = function () {
+    var nextOpen = !allDecksExpanded;
+    var cards = document.querySelectorAll('.ph-deck-card');
+    for (var i = 0; i < cards.length; i++) {
+      cards[i].classList.toggle('expanded', nextOpen);
+    }
+    syncHubDeckClasses();
+  };
+
+  if (bridge() && bridge().pingPongGetState) {
+    applyPingPongJson(bridge().pingPongGetState());
+  } else {
+    renderPingPong();
+  }
 
   if (bridge() && bridge().loadHubState) {
     try {

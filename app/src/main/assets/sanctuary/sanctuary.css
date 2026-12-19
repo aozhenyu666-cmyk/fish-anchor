@@ -1838,3 +1838,174 @@ body {
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
 }
+
+/* ==================== V26.10.4 Command Orb Radial Arc & Tabbed Tool Deck ==================== */
+.tool-drawer-panel {
+  animation: toolPanelReveal 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes toolPanelReveal {
+  0% { opacity: 0; transform: translateY(-6px) scale(0.98); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.tool-drawer-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+  margin-bottom: 4px;
+}
+
+.tool-tab-pill {
+  border: 1px solid var(--line);
+  background: #FFFFFF;
+  color: var(--muted);
+  border-radius: 10px;
+  padding: 6px 4px;
+  font-size: 11px;
+  font-weight: 800;
+  text-align: center;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.tool-tab-pill.active {
+  background: var(--ink);
+  color: #FFFFFF;
+  border-color: var(--ink);
+}
+
+.orb-radial-arc {
+  position: fixed;
+  inset: 0;
+  z-index: 79;
+  background: rgba(20, 21, 24, 0.24);
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
+  touch-action: none;
+}
+
+@keyframes orbSatPop {
+  0% {
+    opacity: 0;
+    transform: translate(0px, 0px) scale(0.38);
+  }
+  75% {
+    opacity: 1;
+    transform: translate(var(--ox, 0px), var(--oy, 0px)) scale(1.06);
+  }
+  100% {
+    opacity: 1;
+    transform: translate(var(--ox, 0px), var(--oy, 0px)) scale(1);
+  }
+}
+
+.orb-sat-node {
+  position: fixed;
+  right: 18px;
+  bottom: calc(22px + env(safe-area-inset-bottom, 0px));
+  z-index: 82;
+  border-radius: 999px;
+  border: 1px solid rgba(20, 24, 34, 0.14);
+  background: #FCFBF8;
+  color: #181A20;
+  padding: 8px 12px;
+  font-size: 12px;
+  font-weight: 800;
+  white-space: nowrap;
+  box-shadow: 0 10px 24px -6px rgba(20, 24, 34, 0.28);
+  transform: translate(var(--ox, 0px), var(--oy, 0px)) scale(1);
+  animation: orbSatPop 220ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  animation-delay: calc(var(--i, 0) * 26ms);
+  transition: transform 110ms cubic-bezier(0.22, 1, 0.36, 1), background 110ms ease, color 110ms ease;
+}
+
+.orb-sat-node.magnetic {
+  transform: translate(var(--ox, 0px), var(--oy, 0px)) scale(1.16);
+  background: #C96442;
+  color: #FFFFFF;
+  border-color: #FFFFFF;
+  box-shadow: 0 12px 28px -4px rgba(201, 100, 66, 0.55);
+}
+
+.orb-radial-hint {
+  position: fixed;
+  right: 16px;
+  bottom: calc(176px + env(safe-area-inset-bottom, 0px));
+  z-index: 81;
+  background: rgba(24, 26, 32, 0.90);
+  color: #FCFBF8;
+  border-radius: 999px;
+  padding: 6px 12px;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.25);
+  pointer-events: none;
+}
+
+/* Collapsible Stacked Utility Sheet Accordion (Spring Grid Rows) */
+.sheet-acc {
+  padding: 0;
+  overflow: hidden;
+  border-radius: 16px;
+  transition: box-shadow 240ms ease, transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.sheet-acc.expanded {
+  box-shadow: 0 8px 20px -10px rgba(20, 24, 34, 0.16);
+}
+.sheet-acc-head {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  padding: 12px 13px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+  cursor: pointer;
+}
+.sheet-acc-head:active {
+  background: rgba(201, 100, 66, 0.05);
+}
+.sheet-acc-chev {
+  font-size: 16px;
+  line-height: 1;
+  color: #78716C;
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.sheet-acc.expanded .sheet-acc-chev {
+  transform: rotate(90deg);
+  color: #C96442;
+}
+.sheet-acc-body {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows 300ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease;
+}
+.sheet-acc.expanded .sheet-acc-body {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+.sheet-acc-inner {
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 12px;
+}
+.sheet-acc.expanded .sheet-acc-inner {
+  padding: 0 12px 12px;
+}
+.sheet-acc-head {
+  min-height: 48px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .sheet-acc,
+  .sheet-acc-body,
+  .sheet-acc-chev {
+    transition: none !important;
+  }
+}

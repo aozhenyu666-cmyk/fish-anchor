@@ -52,6 +52,7 @@ class FeaturePushActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
     private lateinit var stage: FeaturePushStage
     private var previewMode = false
+    private var rhythmAttemptRound = 0
     private var debriefMode = false
     private var depositBonusMin = 0
     private var authorizedExit = false
@@ -856,8 +857,17 @@ class FeaturePushActivity : Activity() {
                     val ans = noteEt.text.toString().trim()
                     val check = AntiFluffValidator.validate(ans, minChars = 14)
                     if (!check.passed) {
-                        showInlineError(check.reason, noteEt)
-                        return@setOnClickListener
+                        rhythmAttemptRound += 1
+                        val (allowPass, msg) = AntiFluffValidator.friendlyAntiDeadlockGuidance(
+                            baseReason = check.reason,
+                            attemptRound = rhythmAttemptRound,
+                            fallbackTemplate = "因为刚才走神刷视频，已做完第X页前3题，下一步先开10m专注",
+                        )
+                        if (!allowPass) {
+                            showInlineError(msg, noteEt)
+                            return@setOnClickListener
+                        }
+                        Toast.makeText(this@FeaturePushActivity, msg, Toast.LENGTH_LONG).show()
                     }
                     if (!previewMode) {
                         val bal = YumaoPrefs.addBreakBankMinutes(this@FeaturePushActivity, BreakBankPolicy.REWARD_POPUP_THINK_MIN)

@@ -39,6 +39,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RealWorldTaskEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RealWorldTaskRow
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchOutcome
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.StructuredDebateJudgeEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.CampaignRow
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
@@ -76,6 +77,13 @@ class ProactivePopupActivity : Activity() {
     private var todaySummaryCache: DailyUsageSummary? = null
     private var openedAtWallMs = 0L
     private var nfcAdapter: NfcAdapter? = null
+    private var debateAttemptRound = 0
+    private val lockedSlotIds = mutableSetOf<String>()
+    private var lastJudgeScore = 0
+    private var dynamicPatchChipRow: LinearLayout? = null
+    private var rubricBarRow: LinearLayout? = null
+    private var paceWarnTv: TextView? = null
+    private var rubricDarkFlag = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -557,6 +565,9 @@ class ProactivePopupActivity : Activity() {
                         val (ready, hint) = AntiFluffValidator.liveReadinessHint(txt, card.minChars)
                         readinessTv.text = if (ready) "● $hint" else "○ $hint"
                         readinessTv.setTextColor(if (ready) ClaudeTheme.okGreen() else ClaudeTheme.inkMuted(dark))
+                        if (card.kind == ProactiveCardKind.SCHEDULE_COMMIT) {
+                            refreshLiveScheduleRubric(txt, rubricDarkFlag)
+                        }
                     }
                 }
                 pendingHintRun = r
@@ -564,6 +575,95 @@ class ProactivePopupActivity : Activity() {
             }
         })
         box.addView(feedbackTv)
+        val patchRow = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(0, dp(4), 0, dp(6))
+        }
+        dynamicPatchChipRow = patchRow
+        box.addView(patchRow)
+    }
+
+    private fun appendGuidedSnippet(snippet: String, templateMode: Boolean = false) {
+        val cur = inputEt.text?.toString().orEmpty().trim()
+        val updated = when {
+            templateMode && cur.isEmpty() -> snippet
+            templateMode -> "$cur；\n$snippet"
+            cur.isEmpty() -> snippet
+            cur.contains(snippet) -> cur
+            else -> "$cur；$snippet"
+        }
+        inputEt.setText(updated)
+        inputEt.setSelection(updated.length)
+        inputEt.requestFocus()
+        if (card.kind == ProactiveCardKind.SCHEDULE_COMMIT) {
+            refreshLiveScheduleRubric(updated, rubricDarkFlag)
+        }
+    }
+
+    private fun refreshLiveScheduleRubric(rawText: String, dark: Boolean) {
+        val row = rubricBarRow ?: return
+        val lockedEnums = lockedSlotIds.mapNotNull { id ->
+            StructuredDebateJudgeEngine.RubricSlotId.entries.firstOrNull { it.name == id }
+        }.toSet()
+        val eval = StructuredDebateJudgeEngine.evaluateScheduleRubric(rawText, lockedEnums)
+        row.removeAllViews()
+        val dp = { v: Int -> TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt() }
+        eval.slots.forEachIndexed { idx, slot ->
+            val tv = TextView(this).apply {
+                text = (if (slot.passed) "✓ " else "○ ") + slot.id.shortLabel
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                typeface = ClaudeTheme.monoBoldTypeface()
+                gravity = Gravity.CENTER
+                setPadding(dp(6), dp(5), dp(6), dp(5))
+                setTextColor(if (slot.passed) ClaudeTheme.okGreen() else ClaudeTheme.inkMuted(dark))
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(8).toFloat()
+                    setColor(if (slot.passed) Color.parseColor("#E9F5EE") else Color.parseColor("#F1EEE7"))
+                    setStroke(dp(1), if (slot.passed) Color.parseColor("#9AD0B0") else Color.parseColor("#DDD7CC"))
+                }
+            }
+            row.addView(
+                tv,
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (idx < eval.slots.lastIndex) marginEnd = dp(4)
+                },
+            )
+        }
+        paceWarnTv?.let { ptv ->
+            if (eval.paceAudit.suspicious) {
+                ptv.visibility = View.VISIBLE
+                ptv.text = "⚠️ " + eval.paceAudit.warning
+            } else {
+                ptv.visibility = View.GONE
+            }
+        }
+    }
+
+    private fun renderDynamicPatchChips(chips: List<String>, dark: Boolean) {
+        val container = dynamicPatchChipRow ?: return
+        container.removeAllViews()
+        if (chips.isEmpty()) {
+            container.visibility = View.GONE
+            return
+        }
+        val dp = { v: Int -> TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt() }
+        container.visibility = View.VISIBLE
+        container.addView(
+            ClaudeTheme.makeMutedText(this, dark, "👇 点下面任一快捷补丁直接追加到输入框：", 11.5f).apply {
+                setPadding(dp(2), dp(2), dp(2), dp(4))
+            },
+        )
+        chips.forEach { chipText ->
+            container.addView(
+                ClaudeTheme.makeGhostChip(this, dark, "+ $chipText") {
+                    appendGuidedSnippet(chipText)
+                },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(5)
+                },
+            )
+        }
     }
 
     private fun handleSnoozeClick() {
@@ -1221,7 +1321,57 @@ class ProactivePopupActivity : Activity() {
 
         box.addView(ClaudeTheme.makeClaudeBody(this, card.body, 14.5f).apply { setPadding(dp(2), 0, dp(2), dp(8)) })
 
-        if (!isSchedule) {
+        if (isSchedule) {
+            rubricDarkFlag = dark
+            val bar = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+            }
+            rubricBarRow = bar
+            box.addView(bar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) })
+
+            val pWarn = TextView(this).apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                setTextColor(Color.parseColor("#B45309"))
+                setPadding(dp(4), dp(2), dp(4), dp(6))
+                visibility = View.GONE
+            }
+            paceWarnTv = pWarn
+            box.addView(pWarn)
+
+            val scafRow1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val scafA = listOf(
+                StructuredDebateJudgeEngine.standardScheduleTemplate() to "套用标准格式",
+                "验收：红笔标错因并拍照" to "+ 红笔标错因拍照",
+                "验收：拍完成页码核验" to "+ 拍完成页码",
+            )
+            scafA.forEachIndexed { idx, (snippet, lbl) ->
+                val isTpl = idx == 0
+                scafRow1.addView(
+                    ClaudeTheme.makeGhostChip(this, dark, lbl) { appendGuidedSnippet(snippet, templateMode = isTpl) },
+                    LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        if (idx < scafA.lastIndex) marginEnd = dp(5)
+                    },
+                )
+            }
+            box.addView(scafRow1, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(5) })
+
+            val scafRow2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val scafB = listOf(
+                "防打断：手机扣桌开专注锁" to "+ 防手机扣桌",
+                "防打断：若犯困起身喝水站2m" to "+ 防困倦喝水",
+                "防打断：先做完20m再领3m" to "+ 先干20m领3m",
+            )
+            scafB.forEachIndexed { idx, (snippet, lbl) ->
+                scafRow2.addView(
+                    ClaudeTheme.makeGhostChip(this, dark, lbl) { appendGuidedSnippet(snippet) },
+                    LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        if (idx < scafB.lastIndex) marginEnd = dp(5)
+                    },
+                )
+            }
+            box.addView(scafRow2, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) })
+            refreshLiveScheduleRubric("", dark)
+        } else {
             val cats = listOf("考务报名：" to "考务/准考证", "求职投递/回复：" to "求职/面试", "父母就医/缴费：" to "家人/缴费", "家务买菜/做饭：" to "买菜/家务")
             val r1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             val r2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -1309,6 +1459,7 @@ class ProactivePopupActivity : Activity() {
         }
     }
 
+    @Deprecated("Deprecated in Java")
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
         if (previewMode) {
@@ -1399,8 +1550,9 @@ class ProactivePopupActivity : Activity() {
         submitting = true
         submitBtn.isEnabled = false
         submitBtn.text = "裁判核验中…"
+        debateAttemptRound++
 
-        YumaoApiAgent.gradePopupSubmission(
+        YumaoApiAgent.gradePopupSubmissionGuided(
             context = this,
             cardTitle = card.title,
             cardPrompt = card.body + "\n（参考用时：$usageLine）",
@@ -1408,20 +1560,39 @@ class ProactivePopupActivity : Activity() {
             minChars = card.minChars,
             commitScheduleStep = (card.kind == ProactiveCardKind.SCHEDULE_COMMIT),
             offlineStudyDeclared = offlineStudyDeclared,
-        ) { passed, feedback ->
+            isScheduleCard = (card.kind == ProactiveCardKind.SCHEDULE_COMMIT),
+            attemptRound = debateAttemptRound,
+            lockedSlotIds = lockedSlotIds.toSet(),
+            previousScore = lastJudgeScore,
+        ) { verdict ->
             main.post {
                 submitting = false
                 submitBtn.isEnabled = true
                 submitBtn.text = "提交验收"
-                if (!passed) {
+                lockedSlotIds.addAll(verdict.lockedPassedSlotIds)
+                lastJudgeScore = maxOf(lastJudgeScore, verdict.score)
+                if (!verdict.passed) {
+                    val feedback = verdict.summaryLine + "\n\n👉 补全指引：" + verdict.nextStepGuide
                     showErrorFeedback(feedback)
+                    renderDynamicPatchChips(verdict.quickPatchChips, ClaudeTheme.isDark(this@ProactivePopupActivity))
+                    if (card.kind == ProactiveCardKind.SCHEDULE_COMMIT) {
+                        refreshLiveScheduleRubric(answer, rubricDarkFlag)
+                    }
                 } else {
+                    renderDynamicPatchChips(emptyList(), false)
                     if (launchMicroAfter) {
-                        MicroBlockService.startOrResume(this@ProactivePopupActivity, 20, answer.take(24))
+                        val promisedTarget = verdict.targetSummary.ifBlank { answer.take(24) }
+                        YumaoPrefs.setPinnedFocusAnchor12(this@ProactivePopupActivity, promisedTarget.take(12))
+                        MicroBlockService.startOrResume(this@ProactivePopupActivity, 20, promisedTarget)
+                        RefreezeAlarmReceiver.scheduleStillWorkingCheckAlarm(
+                            this@ProactivePopupActivity,
+                            promisedTarget.take(12),
+                            System.currentTimeMillis(),
+                        )
                     }
                     markAccountabilityFulfilled()
                     RefreezeAlarmReceiver.scheduleNextProactivePopup(this@ProactivePopupActivity)
-                    Toast.makeText(this@ProactivePopupActivity, feedback, Toast.LENGTH_LONG).show()
+                    Toast.makeText(this@ProactivePopupActivity, verdict.summaryLine, Toast.LENGTH_LONG).show()
                     authorizedExit = true
                     finish()
                 }
@@ -1459,7 +1630,7 @@ class ProactivePopupActivity : Activity() {
         MotionKit.shakeError(feedbackTv)
         if (rejectCount >= 2) {
             debateBtnRef?.let { btn ->
-                btn.text = "写不出来？进 Gemini 语音说"
+                btn.text = "卡壳了？切 Gemini 语音理清"
                 MotionKit.startPulseBreath(btn, minAlpha = 0.72f, periodMs = 1500L)
             }
         }

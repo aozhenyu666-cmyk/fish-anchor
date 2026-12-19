@@ -19,16 +19,45 @@ if (keyPropertiesFile.exists()) {
     FileInputStream(keyPropertiesFile).use { keyProperties.load(it) }
 }
 
+val localPropsFile = rootProject.file("local.properties")
+val localProps = Properties()
+if (localPropsFile.exists()) {
+    FileInputStream(localPropsFile).use { localProps.load(it) }
+}
+
+val isPublicRelease = project.findProperty("yumaoPublicRelease")
+    ?.toString()
+    ?.equals("true", ignoreCase = true) == true
+
+fun propOrDefault(key: String, fallback: String = "", isSecret: Boolean = false): String {
+    if (isSecret && isPublicRelease) return "\"\""
+    val raw = (localProps.getProperty(key) ?: fallback).trim()
+    val escaped = raw.replace("\\", "\\\\").replace("\"", "\\\"")
+    return "\"$escaped\""
+}
+
 android {
     namespace = "io.github.ccch1mneyyy.dsh_app.fish.anchor"
     compileSdk = 34
+
+    buildFeatures {
+        buildConfig = true
+    }
 
     defaultConfig {
         applicationId = "io.github.ccch1mneyyy.dsh_app.fish.anchor"
         minSdk = 26
         targetSdk = 34
         versionCode = buildMinuteVersionCode()
-        versionName = "26.10.3-fish-anchor"
+        versionName = "26.10.6-fish-anchor"
+
+        buildConfigField("String", "PRESET_PC_PRIMARY_HOST", propOrDefault("YUMAO_PC_PRIMARY_HOST", "laptop-hanac4q6.tailc51dda.ts.net"))
+        buildConfigField("String", "PRESET_PC_PRIMARY_PORT", propOrDefault("YUMAO_PC_PRIMARY_PORT", "443"))
+        buildConfigField("String", "PRESET_PC_LAN_HOSTS", propOrDefault("YUMAO_PC_LAN_HOSTS", "192.168.1.5:8765,192.168.1.127:8765"))
+        buildConfigField("String", "PRESET_PC_TOKEN", propOrDefault("YUMAO_PC_TOKEN", "", isSecret = true))
+        buildConfigField("String", "PRESET_API_BASE_URL", propOrDefault("YUMAO_API_BASE_URL", ""))
+        buildConfigField("String", "PRESET_API_KEY", propOrDefault("YUMAO_API_KEY", "", isSecret = true))
+        buildConfigField("String", "PRESET_API_MODEL", propOrDefault("YUMAO_API_MODEL", ""))
     }
 
     signingConfigs {

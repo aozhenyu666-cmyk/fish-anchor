@@ -207,11 +207,14 @@
         <button type="button" class="inline-link-btn" onclick="closeMoreSheet()">关闭</button>
       </div>
       <div class="sheet-actions-col">
+        <button type="button" class="sheet-row-btn primary-tint" onclick="closeMoreSheet(); onOpenQuickPlayPassSheet();">🎫 领 10m 正当放风短票（B站 / 贴吧 / 抖音 · 到点自动收回）</button>
         <!-- Group 1: Daily Rhythm & Sleep Curfew -->
-        <section class="sheet-group">
-          <div class="sheet-group-head">
+        <section class="sheet-group sheet-acc expanded" data-sg="g1">
+          <button type="button" class="sheet-group-head sheet-acc-head" onclick="onToggleSheetGroup('g1')">
             <span class="sheet-group-title">GROUP 01 · 统筹情报台 · 晨间 · 宵禁</span>
-          </div>
+            <span class="sheet-acc-chev">›</span>
+          </button>
+          <div class="sheet-acc-body"><div class="sheet-acc-inner">
           <button id="openPlanningHubBtn" type="button" class="sheet-row-btn primary-tint" onclick="closeMoreSheet(); onOpenPlanningHub();">📋 打开《统筹与情报清爽台》（微信聚合 + 10m 呼叫攒 +1m）</button>
           <button id="microPingToggleBtn" type="button" class="sheet-row-btn" onclick="onToggleMicroPing10m()">💬 每 10m 主动呼叫攒时长：开启中（专注/Live静音）</button>
           <div class="sheet-tunnel-box">
@@ -231,14 +234,16 @@
               <button id="curfew_friSat" type="button" class="sheet-tunnel-pill active" onclick="onToggleWeekendExempt()">周五六晚豁免:开</button>
             </div>
           </div>
+          </div></div>
         </section>
 
         <!-- Group 2: Anti-Bypass & Camera Live Companion -->
-        <section class="sheet-group">
-          <div class="sheet-group-head">
+        <section class="sheet-group sheet-acc" data-sg="g2">
+          <button type="button" class="sheet-group-head sheet-acc-head" onclick="onToggleSheetGroup('g2')">
             <span class="sheet-group-title">GROUP 02 · 防绕过双锁与视觉伴航</span>
-            <span id="antiBypassStatusPill" class="sheet-status-pill warn">检查中</span>
-          </div>
+            <span style="display:flex;align-items:center;gap:6px;"><span id="antiBypassStatusPill" class="sheet-status-pill warn">检查中</span><span class="sheet-acc-chev">›</span></span>
+          </button>
+          <div class="sheet-acc-body"><div class="sheet-acc-inner">
           <button id="armAllAntiBypassBtn" type="button" class="sheet-row-btn primary-tint" onclick="onArmAllAntiBypassShieldsNow()">🛡️ 一键开启防绕过双锁（防卸载 + Shizuku冻结）</button>
           <div class="sheet-tunnel-row cols-2">
             <button id="shizukuFreezeToggleBtn" type="button" class="sheet-tunnel-pill" onclick="onToggleShizukuFreezeGuard()">Shizuku 冻结：待开启</button>
@@ -247,13 +252,16 @@
           <button id="strictVisionCameraBtn" type="button" class="sheet-row-btn" onclick="onToggleStrictVisionCamera()">📷 严格视觉 Live（摄像头必开）：已关闭</button>
           <button id="antiUninstallToggleBtn" type="button" class="sheet-row-btn" onclick="onToggleAntiUninstallGuard()">防卸载保护开关：已关闭（推荐）</button>
           <button id="systemToolsExemptBtn" type="button" class="sheet-row-btn" onclick="onToggleSystemToolsExempt()">系统工具全免检模式：开启中</button>
+          </div></div>
         </section>
 
         <!-- Group 3: Mission Tunnel, Plan Builder & Verification -->
-        <section class="sheet-group">
-          <div class="sheet-group-head">
+        <section class="sheet-group sheet-acc" data-sg="g3">
+          <button type="button" class="sheet-group-head sheet-acc-head" onclick="onToggleSheetGroup('g3')">
             <span class="sheet-group-title">GROUP 03 · 专道 · 计划 · 硬验收</span>
-          </div>
+            <span class="sheet-acc-chev">›</span>
+          </button>
+          <div class="sheet-acc-body"><div class="sheet-acc-inner">
           <div id="verifAbilityMiniLine" class="card-subtitle" style="margin:0;padding:8px 10px;border-radius:10px;background:#EFECE4;font-size:12px;">30 天验收统计加载中…</div>
           <div class="sheet-tunnel-box">
             <div id="missionTunnelSummary" class="eyebrow" style="margin-bottom:6px;">MISSION TUNNEL · 任务定向专道（当前：全学习白名单）</div>
@@ -268,13 +276,16 @@
           <button type="button" class="sheet-row-btn" onclick="closeMoreSheet(); onOpenQuizSprintVerify(6);">极简连刷 6 题秒过硬验收（进度自动保存 · 可跳过重练）</button>
           <button id="headsetBriefBtn" type="button" class="sheet-row-btn" onclick="onToggleHeadsetBriefing()">耳机复盘简报（自动播报今日错题与行动规则）</button>
           <button id="pcSyncTopBtn" type="button" class="sheet-row-btn" onclick="onSyncPcHubNow(); closeMoreSheet();">立刻同步电脑中枢 (BrainOS / DeepTutor)</button>
+          </div></div>
         </section>
 
         <!-- Group 4: Autostart, Revival & Safe Escape -->
-        <section class="sheet-group">
-          <div class="sheet-group-head">
+        <section class="sheet-group sheet-acc" data-sg="g4">
+          <button type="button" class="sheet-group-head sheet-acc-head" onclick="onToggleSheetGroup('g4')">
             <span class="sheet-group-title">GROUP 04 · 自启动保活与应急出口</span>
-          </div>
+            <span class="sheet-acc-chev">›</span>
+          </button>
+          <div class="sheet-acc-body"><div class="sheet-acc-inner">
           <button id="persistentProactiveBtn" type="button" class="sheet-row-btn" onclick="onTogglePersistentProactive()">非休息时段永不冷却（持续主动）：开启中</button>
           <button id="dailyAutostartRefreshBtn" type="button" class="sheet-row-btn" onclick="onRefreshDailyAutostartNow()">立即刷新每日自启动与后台保活</button>
           <button type="button" class="sheet-row-btn" onclick="onOpenOemAutostartSettings()">打开系统自启动与后台权限设置（OriginOS）</button>
@@ -283,7 +294,8 @@
           <button id="emergencyRelaxBtn" type="button" class="sheet-row-btn warn" onclick="closeMoreSheet(); onPauseAllGuard30m();">应急 1 分钟放松（仅静默弹窗 1m · 不解冻黑名单）</button>
           <button id="trialPauseBtn" type="button" class="sheet-row-btn warn" onclick="closeMoreSheet(); onTapTrialPause();">应急暂停生活工具拦截 (1m · 日限2次且需连续答对2题)</button>
           <button type="button" class="sheet-row-btn" onclick="onEmergencyUnfreezeAllNow()">一键恢复全部冻结应用（相机/扫码/输入法应急解锁）</button>
-          <button id="deactivateAdminBtn" type="button" class="sheet-row-btn warn" onclick="onDeactivateDeviceAdminNow()">一键解除防卸载（停用设备管理器 · 可随时卸载）</button>
+          <button id="deactivateAdminBtn" type="button" class="sheet-row-btn warn" onclick="onDeactivateDeviceAdminNow()">解除防卸载（10m 冷静刹车 · 停用设备管理器）</button>
+          </div></div>
         </section>
       </div>
     </div>
@@ -315,7 +327,8 @@
 
   <div id="toastBar" class="toast-bar hidden"></div>
 
-  <!-- V5 Detached Bottom-Right Command Orb ("调控球") -->
+  <!-- V5 Detached Bottom-Right Command Orb ("调控球") + Quarter-Arc Radial Satellites -->
+  <div id="orbRadialArc" class="orb-radial-arc hidden" aria-hidden="true"></div>
   <button id="commandOrbBtn" type="button" class="command-orb-btn" aria-label="打开强力调控台与AI参谋" onclick="onOpenCommandOrb()">
     <span class="orb-glyph">⌘</span>
     <span class="orb-lbl">调控</span>

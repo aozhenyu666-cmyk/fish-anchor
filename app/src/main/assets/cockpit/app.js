@@ -917,6 +917,21 @@
     var anomalies = Array.isArray(s.runtimeAnomalies) ? s.runtimeAnomalies : [];
     var lqRatio = lq.ratio || 5;
     var lqGuardOn = lq.enabled !== false;
+    var dkCore = !!shieldDeckOpen.core;
+    var dkGates = !!shieldDeckOpen.gates;
+    var dkArmor = !!shieldDeckOpen.armor;
+    var dkAllOpen = dkCore && dkGates && dkArmor;
+    var atHead = s.antiTamper || {};
+    var stabHead = s.stability || {};
+    var ncHead = s.nightCurfew || {};
+
+    html.push('<div class="ym-deck-toolbar"><span class="hero-sub">防护堆叠舱 · 点任一层展开（节省 60% 滚屏）</span><button type="button" class="btn btn-porcelain btn-sm" data-act="toggleAllShieldDecks">' + (dkAllOpen ? "折叠堆叠" : "展开全部") + "</button></div>");
+    html.push('<div class="ym-stack-deck">');
+
+    // Deck 1: Core Dispatcher & Anomaly Radar
+    html.push('<div class="ym-deck-card' + (dkCore ? " expanded" : "") + '">');
+    html.push('<button type="button" class="ym-deck-head" data-act="toggleShieldDeck" data-val="core" aria-expanded="' + (dkCore ? "true" : "false") + '"><div class="ym-deck-title-wrap"><span class="ym-deck-kicker">DECK 01 · 核心总闸</span><span class="ym-deck-title">全局调度总闸 & 异常雷达</span></div><div class="ym-deck-right"><span class="pill ' + (anomalies.length > 0 ? "pill-amber" : "pill-sage") + '">' + (anomalies.length > 0 ? (anomalies.length + " 异常") : "全绿") + '</span><span class="ym-deck-chev">›</span></div></button>');
+    html.push('<div class="ym-deck-body"><div class="ym-deck-inner">');
 
     // V26.9 Top Card: Global Dispatch Governor + Gemini Live/Text Quota + Runtime Anomaly Radar
     html.push('<section class="porcelain-card">');
@@ -943,6 +958,12 @@
     html.push('<button type="button" class="btn btn-sapphire btn-sm" data-act="openSelfCheckSheet">全链路自检 v26.9</button>');
     html.push("</div>");
     html.push("</section>");
+    html.push("</div></div></div>");
+
+    // Deck 2: Gates, Friction & Night Curfew
+    html.push('<div class="ym-deck-card' + (dkGates ? " expanded" : "") + '">');
+    html.push('<button type="button" class="ym-deck-head" data-act="toggleShieldDeck" data-val="gates" aria-expanded="' + (dkGates ? "true" : "false") + '"><div class="ym-deck-title-wrap"><span class="ym-deck-kicker">DECK 02 · 弹窗与作息闸门</span><span class="ym-deck-title">桌面收拢 · 阻尼 · 夜间宵禁</span></div><div class="ym-deck-right"><span class="pill pill-sapphire">' + esc(ncHead.stageLabel || "白天自律") + '</span><span class="ym-deck-chev">›</span></div></button>');
+    html.push('<div class="ym-deck-body"><div class="ym-deck-inner">');
 
     // Card 0: V18 Unified Popup Engine + Desktop Reclaim + Progressive Multi-Tap Friction
     html.push('<section class="porcelain-card">');
@@ -996,6 +1017,12 @@
     html.push('<button type="button" class="btn btn-sm btn-porcelain" data-act="drillProactiveRhythm">实测主动递题</button>');
     html.push("</div>");
     html.push("</section>");
+    html.push("</div></div></div>");
+
+    // Deck 3: Armor, Anti-Uninstall, Telemetry, Live & Tiers
+    html.push('<div class="ym-deck-card' + (dkArmor ? " expanded" : "") + '">');
+    html.push('<button type="button" class="ym-deck-head" data-act="toggleShieldDeck" data-val="armor" aria-expanded="' + (dkArmor ? "true" : "false") + '"><div class="ym-deck-title-wrap"><span class="ym-deck-kicker">DECK 03 · 底层装甲与名单</span><span class="ym-deck-title">自启动 · 防卸载 · 伴航 · 四层名单</span></div><div class="ym-deck-right"><span class="pill ' + (atHead.deviceAdminActive ? "pill-sage" : "pill-amber") + '">' + (atHead.deviceAdminActive ? "防删武装" : "待武装") + " · " + (stabHead.readyCount || 0) + "/" + (stabHead.totalCount || 0) + '</span><span class="ym-deck-chev">›</span></div></button>');
+    html.push('<div class="ym-deck-body"><div class="ym-deck-inner">');
 
     // Card 0.2: V22.1 Dual-Device Stability & Auto-Start Shield
     var stab = s.stability || {};
@@ -1117,6 +1144,8 @@
     html.push("</div>");
     html.push("</section>");
 
+    html.push("</div></div></div>");
+    html.push("</div>");
     return html.join("");
   }
 
@@ -1509,27 +1538,263 @@
 
   // ==================== Subpage 4: Low-Frequency 4-Group Storage Drawer & @BrainOS Dispatcher ====================
   var BRAINOS_TRIGGERS = [
-    ["morning_open", "1. 晨间/换挡点火", "注入双端用时+逾期账本，让 Gemini 直接调 brain_dispatch_phone 下发前2块切片"],
-    ["remote_verify_photo", "2. 拍图免回执硬验收", "自动挂近20m书桌图+挑战码，让 Gemini 审完直调 brain_verdict_and_pass 秒过 +4m"],
-    ["thinking_wargame", "3. 深度谋划与沙盘推演", "先查旧账底数与卡脖子变量，结论调 brain_write_obsidian 写入待审区"],
-    ["mistake_drill", "4. 错题/薄弱点炼题灌库", "出3道变式题+15m切片，调 brain_push_drills 秒推手机题库"],
-    ["four_dept_inbox", "5. 四部门清淤入 Obsidian", "压碎碎念与72h急办为物理首步并写回四部门流水账"],
-    ["evening_verdict", "6. 晚间对账与放风裁决", "拉齐双端整天实测，达标直批 45m 双端无罪放风"],
-    ["chief_of_staff_replan", "7. 参谋长管帐与灵活重排", "只做梳理拆解与 A/B 拍板回写切片，严禁代思考代做题"],
-    ["weekly_flywheel_evolution", "8. 周度资产飞轮复盘迭代", "汇报思维阶梯/独立率/规避热区与 FSRS，由参谋长调整下周轨道"],
-    ["real_world_intel_scout", "9. 现实排雷一手情报侦察", "外包列出必查3硬参数 + 官方渠道 + 3句可照念核实话术"],
-    ["errand_grocery_checklist", "10. 60秒买菜/出门视觉清单", "按街区动线输出极简 3-6 样必买清单与预算，防下楼干逛"],
+    ["morning_open", "1. 晨间/换挡点火", "注入双端用时+逾期账本，让 Gemini 直接调 brain_dispatch_phone 下发前2块切片", "ignite", "晨间点火"],
+    ["remote_verify_photo", "2. 拍图免回执硬验收", "自动挂近20m书桌图+挑战码，让 Gemini 审完直调 brain_verdict_and_pass 秒过 +4m", "verify", "拍图验收"],
+    ["thinking_wargame", "3. 深度谋划与沙盘推演", "先查旧账底数与卡脖子变量，结论调 brain_write_obsidian 写入待审区", "verify", "沙盘推演"],
+    ["mistake_drill", "4. 错题/薄弱点炼题灌库", "出3道变式题+15m切片，调 brain_push_drills 秒推手机题库", "verify", "炼题灌库"],
+    ["four_dept_inbox", "5. 四部门清淤入 Obsidian", "压碎碎念与72h急办为物理首步并写回四部门流水账", "audit", "四部清淤"],
+    ["evening_verdict", "6. 晚间对账与放风裁决", "拉齐双端整天实测，达标直批 45m 双端无罪放风", "audit", "晚间裁决"],
+    ["chief_of_staff_replan", "7. 参谋长管帐与灵活重排", "只做梳理拆解与 A/B 拍板回写切片，严禁代思考代做题", "ignite", "参谋重排"],
+    ["weekly_flywheel_evolution", "8. 周度资产飞轮复盘迭代", "汇报思维阶梯/独立率/规避热区与 FSRS，由参谋长调整下周轨道", "ignite", "周度飞轮"],
+    ["real_world_intel_scout", "9. 现实排雷一手情报侦察", "外包列出必查3硬参数 + 官方渠道 + 3句可照念核实话术", "audit", "现实排雷"],
+    ["errand_grocery_checklist", "10. 60秒买菜/出门视觉清单", "按街区动线输出极简 3-6 样必买清单与预算，防下楼干逛", "audit", "买菜清单"],
   ];
+
+  var brainosDeckFamily = "all";
+  var brainosDeckCursor = -1;
+  var brainosListExpanded = false;
+  var shieldDeckOpen = { core: true, gates: false, armor: false };
+  var radialActiveCode = "";
+  var radialDragActive = false;
+  var radialSuppressNextClick = false;
+
+  function filteredBrainOsTriggers() {
+    if (brainosDeckFamily === "all") return BRAINOS_TRIGGERS;
+    var matched = BRAINOS_TRIGGERS.filter(function (it) { return it[3] === brainosDeckFamily; });
+    return matched.length ? matched : BRAINOS_TRIGGERS;
+  }
+
+  function currentDeckIndex(list) {
+    if (!list.length) return 0;
+    if (brainosDeckCursor < 0) {
+      var hr = new Date().getHours();
+      var preferred = hr < 11 ? "morning_open" : (hr < 20 ? "remote_verify_photo" : "evening_verdict");
+      var found = 0;
+      for (var i = 0; i < list.length; i++) {
+        if (list[i][0] === preferred) { found = i; break; }
+      }
+      brainosDeckCursor = found;
+    }
+    return ((brainosDeckCursor % list.length) + list.length) % list.length;
+  }
+
+  function renderBrainOsStackedDeckHtml() {
+    var list = filteredBrainOsTriggers();
+    var idx = currentDeckIndex(list);
+    var front = list[idx];
+    var html = [];
+    html.push('<div class="brainos-filter-bar">');
+    var filters = [
+      ["all", "叠牌精简"],
+      ["ignite", "点火"],
+      ["verify", "验收"],
+      ["audit", "清淤"],
+    ];
+    filters.forEach(function (f) {
+      html.push('<button type="button" class="brainos-filter-pill ' + (brainosDeckFamily === f[0] ? "active" : "") + '" data-act="brainosFilter" data-val="' + f[0] + '">' + f[1] + "</button>");
+    });
+    html.push('<button type="button" class="brainos-filter-pill" data-act="brainosToggleList">' + (brainosListExpanded ? "收起列表" : "展开列表") + "</button>");
+    html.push("</div>");
+
+    if (!brainosListExpanded) {
+      html.push('<div class="brainos-deck-stack">');
+      html.push('<div class="brainos-deck-ghost-2"></div>');
+      html.push('<div class="brainos-deck-ghost-1"></div>');
+      html.push('<div class="brainos-deck-front">');
+      html.push('<div class="row-between"><span class="pill pill-sapphire">当前推荐 · ' + (idx + 1) + "/" + list.length + '</span><div class="row-center"><button type="button" class="btn btn-porcelain btn-sm" data-act="brainosDeckPrev">◀</button><button type="button" class="btn btn-porcelain btn-sm" data-act="brainosDeckNext">换1张 ▶</button></div></div>');
+      html.push('<div class="list-item-title" style="margin-top:8px;font-size:15px;">' + esc(front[1]) + "</div>");
+      html.push('<div class="list-item-sub" style="margin-top:4px;">' + esc(front[2]) + "</div>");
+      html.push('<div class="row-between" style="margin-top:10px;"><button type="button" class="btn btn-obsidian btn-sm" data-act="fireBrainOsTrigger" data-val="' + front[0] + '">立即注入 Gemini ›</button><span class="hero-sub">共 ' + BRAINOS_TRIGGERS.length + " 项收纳于叠牌中</span></div>");
+      html.push("</div>");
+      html.push("</div>");
+      html.push('<button type="button" class="brainos-radial-handle" id="brainosRadialHandle" data-act="openBrainOsRadial"><span>◎ 按住滑选 / 点开圆环扇形展开</span><span class="pill pill-amber">10 项全弧线</span></button>');
+    } else {
+      html.push('<div class="list-col" style="margin-top:6px;">');
+      list.forEach(function (item) {
+        html.push('<div class="list-item" data-act="fireBrainOsTrigger" data-val="' + item[0] + '"><div class="list-item-main"><div class="list-item-title">' + item[1] + '</div><div class="list-item-sub">' + item[2] + '</div></div><span class="pill pill-obsidian">出发</span></div>');
+      });
+      html.push("</div>");
+    }
+    return html.join("");
+  }
+
+  function closeBrainOsRadialArc() {
+    var ov = document.getElementById("brainosRadialOverlay");
+    if (ov) {
+      ov.classList.remove("open");
+      setTimeout(function () {
+        if (ov && ov.parentNode) ov.parentNode.removeChild(ov);
+      }, 190);
+    }
+    radialActiveCode = "";
+    radialDragActive = false;
+  }
+
+  function highlightClosestRadialNode(clientX, clientY) {
+    var ov = document.getElementById("brainosRadialOverlay");
+    if (!ov) return;
+    var nodes = ov.querySelectorAll(".brainos-radial-node");
+    var bestNode = null;
+    var bestDist = 72;
+    for (var i = 0; i < nodes.length; i++) {
+      var n = nodes[i];
+      n.classList.remove("magnetic");
+      var r = n.getBoundingClientRect();
+      var cx = r.left + r.width / 2;
+      var cy = r.top + r.height / 2;
+      var d = Math.hypot(clientX - cx, clientY - cy);
+      if (d < bestDist) {
+        bestDist = d;
+        bestNode = n;
+      }
+    }
+    var hubTitle = document.getElementById("brainosRadialHubTitle");
+    var hubSub = document.getElementById("brainosRadialHubSub");
+    if (bestNode) {
+      var nextCode = bestNode.getAttribute("data-code") || "";
+      if (nextCode && nextCode !== radialActiveCode) {
+        try { if (navigator.vibrate) navigator.vibrate(10); } catch (_) {}
+      }
+      bestNode.classList.add("magnetic");
+      radialActiveCode = nextCode;
+      if (hubTitle) hubTitle.textContent = bestNode.getAttribute("data-title") || "";
+      if (hubSub) hubSub.textContent = bestNode.getAttribute("data-desc") || "";
+    } else {
+      radialActiveCode = "";
+      if (hubTitle) hubTitle.textContent = "滑向圆环节点松手直发";
+      if (hubSub) hubSub.textContent = "或直接轻点任意弧线胶囊 · 轻点暗处关闭";
+    }
+  }
+
+  function openBrainOsRadialArc() {
+    closeBrainOsRadialArc();
+    var ov = document.createElement("div");
+    ov.id = "brainosRadialOverlay";
+    ov.className = "brainos-radial-backdrop";
+
+    var stage = document.createElement("div");
+    stage.className = "brainos-radial-stage";
+
+    var count = BRAINOS_TRIGGERS.length;
+    var vw = typeof window !== "undefined" ? (window.innerWidth || 360) : 360;
+    var radiusOuter = Math.min(136, Math.round(vw * 0.36));
+    var radiusInner = Math.round(radiusOuter * 0.58);
+
+    BRAINOS_TRIGGERS.forEach(function (item, i) {
+      var isInner = i >= 6;
+      var localIdx = isInner ? (i - 6) : i;
+      var localCount = isInner ? (count - 6) : 6;
+      var startDeg = isInner ? -145 : -168;
+      var endDeg = isInner ? -35 : -12;
+      var deg = localCount <= 1 ? -90 : (startDeg + ((endDeg - startDeg) * localIdx) / (localCount - 1));
+      var rad = (deg * Math.PI) / 180;
+      var r = isInner ? radiusInner : radiusOuter;
+      var tx = Math.round(Math.cos(rad) * r);
+      var ty = Math.round(Math.sin(rad) * r);
+
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "brainos-radial-node";
+      btn.style.setProperty("--i", String(i));
+      btn.style.setProperty("--tx", tx + "px");
+      btn.style.setProperty("--ty", ty + "px");
+      btn.setAttribute("data-code", item[0]);
+      btn.setAttribute("data-title", item[1]);
+      btn.setAttribute("data-desc", item[2]);
+      btn.textContent = item[4] || item[1];
+      btn.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        closeBrainOsRadialArc();
+        closeSheet();
+        callNative("fireBrainOsTrigger", item[0]);
+      });
+      stage.appendChild(btn);
+    });
+
+    var hub = document.createElement("div");
+    hub.className = "brainos-radial-hub";
+    hub.innerHTML =
+      '<div id="brainosRadialHubTitle" class="brainos-radial-hub-title">滑向圆环节点松手直发</div>' +
+      '<div id="brainosRadialHubSub" class="brainos-radial-hub-sub">或直接轻点任意弧线胶囊 · 轻点暗处关闭</div>';
+    stage.appendChild(hub);
+    ov.appendChild(stage);
+    document.body.appendChild(ov);
+
+    ov.addEventListener("click", function (ev) {
+      if (ev.target === ov) closeBrainOsRadialArc();
+    });
+    ov.addEventListener("touchmove", function (ev) {
+      if (!ev.touches || !ev.touches.length) return;
+      radialDragActive = true;
+      ev.preventDefault();
+      highlightClosestRadialNode(ev.touches[0].clientX, ev.touches[0].clientY);
+    }, { passive: false });
+    ov.addEventListener("touchend", function () {
+      if (radialDragActive && radialActiveCode) {
+        var picked = radialActiveCode;
+        closeBrainOsRadialArc();
+        closeSheet();
+        callNative("fireBrainOsTrigger", picked);
+      }
+      radialDragActive = false;
+    });
+
+    setTimeout(function () { ov.classList.add("open"); }, 16);
+  }
+
+  if (typeof document !== "undefined" && document.addEventListener) {
+    var radialHandleTimer = 0;
+    var radialHandleStartX = 0;
+    var radialHandleStartY = 0;
+    document.addEventListener("touchstart", function (ev) {
+      var t = ev.target && ev.target.closest ? ev.target.closest("#brainosRadialHandle") : null;
+      if (!t || !ev.touches || !ev.touches.length) return;
+      radialHandleStartX = ev.touches[0].clientX;
+      radialHandleStartY = ev.touches[0].clientY;
+      if (radialHandleTimer) clearTimeout(radialHandleTimer);
+      radialHandleTimer = setTimeout(function () {
+        radialDragActive = true;
+        radialSuppressNextClick = true;
+        openBrainOsRadialArc();
+      }, 180);
+    }, { passive: true });
+    document.addEventListener("touchmove", function (ev) {
+      var ov = document.getElementById("brainosRadialOverlay");
+      if (!ov && radialHandleTimer && ev.touches && ev.touches.length) {
+        var dx = ev.touches[0].clientX - radialHandleStartX;
+        var dy = ev.touches[0].clientY - radialHandleStartY;
+        if (Math.hypot(dx, dy) > 12) {
+          clearTimeout(radialHandleTimer);
+          radialHandleTimer = 0;
+          radialDragActive = true;
+          radialSuppressNextClick = true;
+          openBrainOsRadialArc();
+        }
+      } else if (ov && radialDragActive && ev.touches && ev.touches.length) {
+        ev.preventDefault();
+        highlightClosestRadialNode(ev.touches[0].clientX, ev.touches[0].clientY);
+      }
+    }, { passive: false });
+    document.addEventListener("touchend", function () {
+      if (radialHandleTimer) {
+        clearTimeout(radialHandleTimer);
+        radialHandleTimer = 0;
+      }
+      if (radialDragActive && radialActiveCode) {
+        var picked = radialActiveCode;
+        closeBrainOsRadialArc();
+        closeSheet();
+        callNative("fireBrainOsTrigger", picked);
+      }
+      radialDragActive = false;
+    });
+  }
 
   function openBrainOsTriggersSheet() {
     var html = [];
-    html.push('<h2 class="sheet-title">@BrainOS 优质信息注入触发器</h2>');
-    html.push('<p class="sheet-sub">Gemini 的唯一短板是不能主动，但它是你最强的思维与事件总触发器。选 1 项即打包真实双端现场+MCP工具指令直投 Gemini。</p>');
-    html.push('<div class="list-col">');
-    BRAINOS_TRIGGERS.forEach(function (item) {
-      html.push('<div class="list-item" data-act="fireBrainOsTrigger" data-val="' + item[0] + '"><div class="list-item-main"><div class="list-item-title">' + item[1] + '</div><div class="list-item-sub">' + item[2] + '</div></div><span class="pill pill-sapphire">注入</span></div>');
-    });
-    html.push("</div>");
+    html.push('<h2 class="sheet-title">@BrainOS 叠牌与圆环触发器</h2>');
+    html.push('<p class="sheet-sub">已收拢为3层叠牌，点击下方圆环弧线手柄或滑动手指即可在 10 项间快速展开选取。</p>');
+    html.push(renderBrainOsStackedDeckHtml());
     html.push('<div class="chip-group" style="margin-top:12px;"><button type="button" class="btn btn-obsidian btn-sm" data-act="openSmartImport">3秒智能导入回复</button><button type="button" class="btn btn-porcelain btn-sm" data-act="goDispatcher">进低频收纳盒 ›</button></div>');
     openSheet(html.join(""));
   }
@@ -1538,16 +1803,12 @@
     var html = [];
     html.push(renderSubpageBar("低频收纳盒 & @BrainOS 调度总台", "4组分类收纳"));
 
-    // Group 1 (Default open): @BrainOS Super Triggers
+    // Group 1 (Default open): @BrainOS Super Triggers (Stacked Overlapping Deck + Radial Arc)
     html.push('<details class="fold-day" open>');
     html.push('<summary><span>1. @BrainOS 6 大超级触发器（含 V23 参谋扩展）</span><span class="pill pill-sapphire">闭环核心</span></summary>');
     html.push('<div style="margin-top:10px;">');
-    html.push('<div class="row-between"><span class="hero-sub" style="margin:0;">自带双端实测+90s免误拦；Gemini 调 MCP 工具自动回写。</span><button type="button" class="btn btn-sapphire btn-sm" data-act="openSmartImport">3秒导入</button></div>');
-    html.push('<div class="list-col" style="margin-top:10px;">');
-    BRAINOS_TRIGGERS.forEach(function (item) {
-      html.push('<div class="list-item" data-act="fireBrainOsTrigger" data-val="' + item[0] + '"><div class="list-item-main"><div class="list-item-title">' + item[1] + '</div><div class="list-item-sub">' + item[2] + '</div></div><span class="pill pill-obsidian">出发</span></div>');
-    });
-    html.push("</div>");
+    html.push('<div class="row-between" style="margin-bottom:8px;"><span class="hero-sub" style="margin:0;">自带双端实测+90s免误拦；叠牌收纳防满屏挤压。</span><button type="button" class="btn btn-sapphire btn-sm" data-act="openSmartImport">3秒导入</button></div>');
+    html.push(renderBrainOsStackedDeckHtml());
     html.push("</div>");
     html.push("</details>");
 
@@ -2854,7 +3115,64 @@
       case "openBrainOsTriggersSheet":
         openBrainOsTriggersSheet();
         return;
+      case "openBrainOsRadial":
+        if (radialSuppressNextClick) {
+          radialSuppressNextClick = false;
+          return;
+        }
+        openBrainOsRadialArc();
+        return;
+      case "brainosFilter":
+        brainosDeckFamily = val || "all";
+        brainosDeckCursor = 0;
+        if (document.getElementById("sheet-mask") && !document.getElementById("sheet-mask").classList.contains("hidden")) {
+          openBrainOsTriggersSheet();
+        } else {
+          render();
+        }
+        return;
+      case "brainosDeckPrev":
+        brainosDeckCursor = currentDeckIndex(filteredBrainOsTriggers()) - 1;
+        if (document.getElementById("sheet-mask") && !document.getElementById("sheet-mask").classList.contains("hidden")) {
+          openBrainOsTriggersSheet();
+        } else {
+          render();
+        }
+        return;
+      case "brainosDeckNext":
+        brainosDeckCursor = currentDeckIndex(filteredBrainOsTriggers()) + 1;
+        if (document.getElementById("sheet-mask") && !document.getElementById("sheet-mask").classList.contains("hidden")) {
+          openBrainOsTriggersSheet();
+        } else {
+          render();
+        }
+        return;
+      case "brainosToggleList":
+        brainosListExpanded = !brainosListExpanded;
+        if (document.getElementById("sheet-mask") && !document.getElementById("sheet-mask").classList.contains("hidden")) {
+          openBrainOsTriggersSheet();
+        } else {
+          render();
+        }
+        return;
+      case "toggleShieldDeck":
+        if (val && Object.prototype.hasOwnProperty.call(shieldDeckOpen, val)) {
+          shieldDeckOpen[val] = !shieldDeckOpen[val];
+          try { if (navigator.vibrate) navigator.vibrate(10); } catch (e) {}
+          render();
+        }
+        return;
+      case "toggleAllShieldDecks": {
+        var nextAll = !(shieldDeckOpen.core && shieldDeckOpen.gates && shieldDeckOpen.armor);
+        shieldDeckOpen.core = nextAll;
+        shieldDeckOpen.gates = nextAll;
+        shieldDeckOpen.armor = nextAll;
+        try { if (navigator.vibrate) navigator.vibrate(12); } catch (e) {}
+        render();
+        return;
+      }
       case "fireBrainOsTrigger":
+        closeBrainOsRadialArc();
         closeSheet();
         callNative("fireBrainOsTrigger", val || "morning_open");
         return;

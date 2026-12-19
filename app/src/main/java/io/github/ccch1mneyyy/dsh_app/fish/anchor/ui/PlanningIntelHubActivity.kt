@@ -17,8 +17,10 @@ import android.widget.Toast
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AggregatedNotifItem
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorJson
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchOutcome
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LongTermContinuityEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MicroPingCheckinEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MicroPingVerifyInput
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PingPongSchedulerEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PlanSliceRow
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.WechatNotifAggregatorEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.WorkProfile
@@ -50,6 +52,102 @@ class PlanningIntelHubActivity : Activity() {
     }
     @Volatile private var webReady = false
     @Volatile private var pendingVoiceField = "ping"
+    @Volatile private var pingPongState = PingPongSchedulerEngine.startFresh()
+
+    private fun persistPingPongDraft(app: Context, st: PingPongSchedulerEngine.SessionState) {
+        val raw = AnchorJson.encode(
+            linkedMapOf(
+                "beat" to st.beat.name,
+                "goalAnchor" to st.goalAnchor,
+                "bottleneck" to st.bottleneck,
+                "firstSlice" to st.firstSlice,
+                "riskFallback" to st.riskFallback,
+                "vagueNudgesInBeat" to st.vagueNudgesInBeat,
+                "lastCoachNote" to st.lastCoachNote,
+                "suggestedSliceMin" to st.suggestedSliceMin,
+            ),
+        )
+        YumaoPrefs.setPingPongDraftJson(app, raw)
+    }
+
+    private fun restorePingPongDraft(app: Context): PingPongSchedulerEngine.SessionState {
+        val raw = YumaoPrefs.pingPongDraftJson(app)
+        if (raw.isBlank()) return PingPongSchedulerEngine.startFresh()
+        val m = runCatching { AnchorJson.parse(raw) as? Map<*, *> }.getOrNull() ?: return PingPongSchedulerEngine.startFresh()
+        val beatName = (m["beat"] as? String).orEmpty()
+        val beat = PingPongSchedulerEngine.Beat.entries.firstOrNull { it.name == beatName }
+            ?: PingPongSchedulerEngine.Beat.GOAL_ANCHOR
+        return PingPongSchedulerEngine.SessionState(
+            beat = beat,
+            goalAnchor = (m["goalAnchor"] as? String).orEmpty(),
+            bottleneck = (m["bottleneck"] as? String).orEmpty(),
+            firstSlice = (m["firstSlice"] as? String).orEmpty(),
+            riskFallback = (m["riskFallback"] as? String).orEmpty(),
+            vagueNudgesInBeat = (m["vagueNudgesInBeat"] as? Number)?.toInt() ?: 0,
+            lastCoachNote = (m["lastCoachNote"] as? String).orEmpty().ifBlank { "已恢复上次未完成的推演草稿，继续当前这一拍。" },
+            suggestedSliceMin = ((m["suggestedSliceMin"] as? Number)?.toInt() ?: 15).coerceIn(10, 25),
+        )
+    }
+
+    private fun computeContinuityBaton(app: Context, nowMs: Long): LongTermContinuityEngine.BatonRecommendation {
+        val db = YumaoDb.get(app)
+        val today = YumaoDb.todayKey(nowMs)
+        val yesterday = YumaoDb.todayKey(nowMs - 86_400_000L)
+        val todayOpen = runCatching { db.listTodaySlices(today).firstOrNull { it.status != "done" }?.title.orEmpty() }.getOrDefault("")
+        val yestOpen = runCatching { db.listTodaySlices(yesterday).firstOrNull { it.status != "done" }?.title.orEmpty() }.getOrDefault("")
+        val urgent = runCatching { db.listOpenRealTasks(5).firstOrNull()?.title.orEmpty() }.getOrDefault("")
+        val campRow = runCatching { db.activeCampaign() }.getOrNull()
+        val campTitle = campRow?.name.orEmpty().ifBlank { "主线战役" }
+        val effectiveYest = yestOpen.ifBlank { campRow?.tomorrowFirstStep.orEmpty() }
+        val dayCounts = runCatching { db.countVerifiedSlotsByDay(7) }.getOrDefault(emptyMap())
+        val todayVerified = dayCounts[today] ?: 0
+        val rolling7d = dayCounts.values.sum()
+        var gapDays = 0
+        if (todayVerified == 0) {
+            gapDays = 7
+            for (d in 1..6) {
+                val dk = YumaoDb.todayKey(nowMs - d * 86_400_000L)
+                if ((dayCounts[dk] ?: 0) > 0) {
+                    gapDays = d
+                    break
+                }
+            }
+        }
+        return LongTermContinuityEngine.computeDailyBaton(
+            LongTermContinuityEngine.BatonInput(
+                activeCampaignTitle = campTitle,
+                yesterdayUnfinishedTitle = effectiveYest,
+                todayOpenTopTitle = todayOpen,
+                urgentRealTaskTitle = urgent,
+                pinnedBreakpoint12 = YumaoPrefs.pinnedFocusAnchor12(app),
+                verifiedSlotsToday = todayVerified,
+                rolling7dVerifiedSlots = rolling7d,
+                daysSinceLastVerified = gapDays,
+            ),
+        )
+    }
+
+    private fun serializePingPong(
+        st: PingPongSchedulerEngine.SessionState,
+        feedback: String = st.lastCoachNote,
+    ): Map<String, Any?> = linkedMapOf(
+        "beat" to st.beat.name,
+        "beatIndex" to st.beat.index,
+        "beatLabel" to st.beat.label,
+        "question" to st.beat.question,
+        "placeholder" to st.beat.placeholder,
+        "goalAnchor" to st.goalAnchor,
+        "bottleneck" to st.bottleneck,
+        "firstSlice" to st.firstSlice,
+        "riskFallback" to st.riskFallback,
+        "suggestedSliceMin" to st.suggestedSliceMin,
+        "vagueNudgesInBeat" to st.vagueNudgesInBeat,
+        "feedback" to feedback,
+        "quickChoices" to PingPongSchedulerEngine.quickChoicesFor(st.beat),
+        "readySummary" to if (st.beat == PingPongSchedulerEngine.Beat.READY) {
+            PingPongSchedulerEngine.buildReadySummary(st)
+        } else "",
+    )
 
     @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -73,6 +171,7 @@ class PlanningIntelHubActivity : Activity() {
             }
         }
         setContentView(webView)
+        pingPongState = restorePingPongDraft(applicationContext ?: this)
         webView.loadUrl("file:///android_asset/planninghub/index.html")
     }
 
@@ -165,6 +264,13 @@ class PlanningIntelHubActivity : Activity() {
                 "slices" to slices.map { s ->
                     mapOf("id" to s.id, "title" to s.title, "durationMin" to s.durationMin)
                 },
+                "continuity" to computeContinuityBaton(app, now).toMap(),
+                "readiness" to linkedMapOf(
+                    "pcConfigured" to YumaoPrefs.tailscaleBridgeConfig(app).host.isNotBlank(),
+                    "aiKeyReady" to YumaoPrefs.apiKey(app).isNotBlank(),
+                    "antiUninstallArmed" to YumaoPrefs.antiUninstallEnabled(app),
+                    "liveGuardEnabled" to YumaoPrefs.strictLiveGuardEnabled(app),
+                ),
             ),
         )
     }
@@ -507,6 +613,137 @@ class PlanningIntelHubActivity : Activity() {
                         if (initialPrompt.isNotBlank()) putExtra(ApiCoachActivity.EXTRA_INITIAL_PROMPT, initialPrompt.trim().take(240))
                     },
                 )
+            }
+        }
+
+        @JavascriptInterface
+        fun pingPongGetState(): String = AnchorJson.encode(serializePingPong(pingPongState))
+
+        @JavascriptInterface
+        fun pingPongSubmit(rawInput: String): String {
+            val res = PingPongSchedulerEngine.advance(pingPongState, rawInput)
+            pingPongState = res.nextState
+            persistPingPongDraft(applicationContext ?: this@PlanningIntelHubActivity, pingPongState)
+            return AnchorJson.encode(
+                serializePingPong(pingPongState, res.feedback).toMutableMap().apply {
+                    put("acceptedBeat", res.acceptedBeat)
+                },
+            )
+        }
+
+        @JavascriptInterface
+        fun pingPongStepBack(): String {
+            pingPongState = PingPongSchedulerEngine.stepBack(pingPongState)
+            persistPingPongDraft(applicationContext ?: this@PlanningIntelHubActivity, pingPongState)
+            return AnchorJson.encode(serializePingPong(pingPongState))
+        }
+
+        @JavascriptInterface
+        fun pingPongReset(): String {
+            pingPongState = PingPongSchedulerEngine.startFresh()
+            YumaoPrefs.setPingPongDraftJson(applicationContext ?: this@PlanningIntelHubActivity, "")
+            return AnchorJson.encode(serializePingPong(pingPongState))
+        }
+
+        @JavascriptInterface
+        fun startContinuityBaton(): String {
+            val app = applicationContext ?: this@PlanningIntelHubActivity
+            val now = System.currentTimeMillis()
+            val today = YumaoDb.todayKey(now)
+            val baton = computeContinuityBaton(app, now)
+            val db = YumaoDb.get(app)
+            if (baton.shouldAutoSeedTodayQueue) {
+                val existing = db.listTodaySlices(today)
+                val row = PlanSliceRow(
+                    id = "sl_baton_${now.toString(36)}",
+                    day = today,
+                    title = baton.batonTitle.take(48),
+                    durationMin = baton.durationMin.coerceIn(10, 20),
+                    workProfileCode = WorkProfile.GENERAL_STUDY.code,
+                    status = "open",
+                    orderIndex = 0,
+                    createdAt = now,
+                )
+                db.replaceTodaySlices(listOf(row) + existing.mapIndexed { i, r -> r.copy(orderIndex = i + 1) }, today)
+            }
+            YumaoPrefs.setPinnedFocusAnchor12(app, baton.batonTitle.take(12))
+            mainHandler.post {
+                MicroBlockService.startOrResume(app, baton.durationMin, baton.batonTitle)
+                Toast.makeText(this@PlanningIntelHubActivity, "已接棒开跑 ${baton.durationMin}m：${baton.batonTitle}", Toast.LENGTH_SHORT).show()
+                finish()
+            }
+            return AnchorJson.encode(mapOf("ok" to true))
+        }
+
+        @JavascriptInterface
+        fun pingPongCommitToSlice(startNow: Boolean): String {
+            val st = pingPongState
+            if (st.beat != PingPongSchedulerEngine.Beat.READY) {
+                return AnchorJson.encode(mapOf("ok" to false, "message" to "请先完成第 1–4 拍推演"))
+            }
+            val app = applicationContext ?: this@PlanningIntelHubActivity
+            val now = System.currentTimeMillis()
+            val today = YumaoDb.todayKey(now)
+            val title = st.firstSlice.trim().take(48).ifBlank { st.goalAnchor.trim().take(48) }
+            val dur = st.suggestedSliceMin.coerceIn(10, 25)
+            val db = YumaoDb.get(app)
+            val existing = db.listTodaySlices(today)
+            val row = PlanSliceRow(
+                id = "sl_pp_${now.toString(36)}",
+                day = today,
+                title = title,
+                durationMin = dur,
+                workProfileCode = WorkProfile.GENERAL_STUDY.code,
+                status = "open",
+                orderIndex = 0,
+                createdAt = now,
+            )
+            val reordered = listOf(row) + existing.mapIndexed { idx, r -> r.copy(orderIndex = idx + 1) }
+            db.replaceTodaySlices(reordered, today)
+            db.saveMemory(
+                kind = "ping_pong_plan",
+                title = "🏓 乒乓推演 · ${st.goalAnchor.take(24)}",
+                content = PingPongSchedulerEngine.buildReadySummary(st),
+            )
+            YumaoPrefs.setPinnedFocusAnchor12(app, title.take(12))
+            pingPongState = PingPongSchedulerEngine.startFresh()
+            YumaoPrefs.setPingPongDraftJson(app, "")
+            if (startNow) {
+                mainHandler.post {
+                    MicroBlockService.startOrResume(app, dur, title)
+                    Toast.makeText(this@PlanningIntelHubActivity, "已写入首槽并启动 ${dur}m 专注：$title", Toast.LENGTH_SHORT).show()
+                    finish()
+                }
+            } else {
+                mainHandler.post {
+                    Toast.makeText(this@PlanningIntelHubActivity, "已写入今日首槽（${dur}m）", Toast.LENGTH_SHORT).show()
+                }
+            }
+            return AnchorJson.encode(
+                mapOf(
+                    "ok" to true,
+                    "message" to "已落盘今日首槽（${dur}m）",
+                    "hubState" to buildHubStateJson(),
+                    "pingPong" to serializePingPong(pingPongState),
+                ),
+            )
+        }
+
+        @JavascriptInterface
+        fun pingPongLaunchLive() {
+            val st = pingPongState
+            val brief = if (st.goalAnchor.isNotBlank() || st.firstSlice.isNotBlank()) {
+                PingPongSchedulerEngine.buildLiveHandoffBrief(st)
+            } else {
+                "【长期事务乒乓推演】我现在有一件事卡住了，请一次只问我 1 个问题（定靶心→揪卡点→压 15m 首步→防断线），别写长文。"
+            }
+            val app = applicationContext ?: this@PlanningIntelHubActivity
+            mainHandler.post {
+                YumaoPrefs.armTextBriefGraceWindow(app, 60)
+                YumaoPrefs.armConnectingProtectWindow(app, 30)
+                val (_, msg) = ScreenshotHandoffHelper.sendToGeminiMultimodal(app, brief, null)
+                Toast.makeText(this@PlanningIntelHubActivity, msg, Toast.LENGTH_LONG).show()
+                finish()
             }
         }
     }

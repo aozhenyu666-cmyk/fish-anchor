@@ -1424,7 +1424,7 @@ object YumaoPrefs {
     }
 
     fun liveGateGraceSec(context: Context): Int =
-        prefs(context).getInt("v14_live_gate_grace_sec", 5).coerceIn(1, 30)
+        prefs(context).getInt("v14_live_gate_grace_sec", 12).coerceIn(1, 30)
 
     fun setLiveGateGraceSec(context: Context, sec: Int) {
         prefs(context).edit().putInt("v14_live_gate_grace_sec", sec.coerceIn(1, 30)).apply()
@@ -2662,6 +2662,20 @@ object YumaoPrefs {
 
     fun setAntiUninstallEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_ANTI_UNINSTALL_ENABLED, enabled).apply()
+    }
+
+    fun antiUninstallBrakeReadyAtWallMs(context: Context): Long =
+        prefs(context).getLong("anti_uninstall_brake_ready_at_ms", 0L)
+
+    fun setAntiUninstallBrakeReadyAtWallMs(context: Context, wallMs: Long) {
+        prefs(context).edit().putLong("anti_uninstall_brake_ready_at_ms", wallMs.coerceAtLeast(0L)).apply()
+    }
+
+    fun pingPongDraftJson(context: Context): String =
+        prefs(context).getString("v26106_ping_pong_draft_json", "").orEmpty()
+
+    fun setPingPongDraftJson(context: Context, json: String) {
+        prefs(context).edit().putString("v26106_ping_pong_draft_json", json.take(4_000)).apply()
     }
 
     fun systemToolsAlwaysExempt(context: Context): Boolean =

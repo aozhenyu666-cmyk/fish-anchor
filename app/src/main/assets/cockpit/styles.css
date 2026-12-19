@@ -1727,3 +1727,330 @@ select:focus-visible {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* ==================== V26.10.4 Stacked Overlapping Deck & Radial Arc ==================== */
+.brainos-filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.brainos-filter-pill {
+  border: 1px solid var(--hairline);
+  background: var(--surface-soft);
+  color: var(--ink-2);
+  border-radius: 999px;
+  padding: 5px 11px;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 150ms ease, color 150ms ease, transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.brainos-filter-pill.active {
+  background: var(--ink);
+  color: #FFFFFF;
+  border-color: var(--ink);
+}
+
+.brainos-deck-stack {
+  position: relative;
+  padding-bottom: 18px;
+  margin-bottom: 10px;
+}
+
+.brainos-deck-ghost-2,
+.brainos-deck-ghost-1 {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 36px;
+  border-radius: 16px;
+  border: 1px solid rgba(28, 25, 23, 0.08);
+  pointer-events: none;
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.brainos-deck-ghost-2 {
+  background: #EAE5DA;
+  transform: translateY(0) scale(0.92);
+  z-index: 1;
+}
+
+.brainos-deck-ghost-1 {
+  background: #F4F0E7;
+  transform: translateY(-7px) scale(0.96);
+  box-shadow: 0 4px 12px -4px rgba(28, 25, 23, 0.08);
+  z-index: 2;
+}
+
+.brainos-deck-front {
+  position: relative;
+  z-index: 3;
+  background: linear-gradient(180deg, #FDFCFA 0%, #F7F4EC 100%);
+  border: 1px solid rgba(28, 25, 23, 0.11);
+  border-radius: 18px;
+  padding: 13px 14px;
+  box-shadow:
+    0 12px 26px -10px rgba(28, 25, 23, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.96);
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.brainos-deck-front:active {
+  transform: scale(0.985);
+}
+
+.brainos-radial-handle {
+  width: 100%;
+  border: 1px dashed rgba(201, 100, 66, 0.45);
+  background: linear-gradient(180deg, #FFFDF9 0%, #FBF3EE 100%);
+  color: #9A3412;
+  border-radius: 16px;
+  padding: 11px 14px;
+  font-size: 12.5px;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  touch-action: none;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1), border-color 160ms ease;
+}
+
+.brainos-radial-handle:active {
+  transform: scale(0.975);
+}
+
+.brainos-radial-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 980;
+  background: rgba(20, 21, 24, 0.48);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding-bottom: calc(28px + env(safe-area-inset-bottom, 0px));
+  touch-action: none;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 180ms ease;
+}
+
+.brainos-radial-backdrop.open {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.brainos-radial-stage {
+  position: relative;
+  width: min(360px, 94vw);
+  height: 360px;
+}
+
+.brainos-radial-hub {
+  position: absolute;
+  left: 50%;
+  bottom: 20px;
+  transform: translateX(-50%);
+  width: 176px;
+  min-height: 92px;
+  border-radius: 24px;
+  background: linear-gradient(180deg, #FCFBF8 0%, #F3EFE6 100%);
+  border: 1px solid rgba(28, 25, 23, 0.14);
+  box-shadow: 0 20px 44px -10px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  padding: 11px 13px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  text-align: center;
+  z-index: 4;
+}
+
+.brainos-radial-hub-title {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--ink);
+  line-height: 1.25;
+}
+
+.brainos-radial-hub-sub {
+  font-size: 11px;
+  color: var(--ink-2);
+  margin-top: 4px;
+  line-height: 1.35;
+}
+
+@keyframes radialSpringIn {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) translate(0px, 44px) scale(0.42);
+  }
+  70% {
+    opacity: 1;
+    transform: translate(-50%, -50%) translate(var(--tx, 0px), var(--ty, 0px)) scale(1.06);
+  }
+  100% {
+    opacity: 1;
+    transform: translate(-50%, -50%) translate(var(--tx, 0px), var(--ty, 0px)) scale(1);
+  }
+}
+
+.brainos-radial-node {
+  position: absolute;
+  left: 50%;
+  bottom: 72px;
+  transform: translate(-50%, -50%) translate(var(--tx, 0px), var(--ty, 0px)) scale(1);
+  background: #FCFBF8;
+  color: var(--ink);
+  border: 1px solid rgba(28, 25, 23, 0.14);
+  border-radius: 999px;
+  padding: 7px 11px;
+  font-size: 11.5px;
+  font-weight: 800;
+  white-space: nowrap;
+  box-shadow: 0 8px 20px -6px rgba(0, 0, 0, 0.25);
+  cursor: pointer;
+  z-index: 5;
+  animation: radialSpringIn 280ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  animation-delay: calc(var(--i, 0) * 22ms);
+  transition: transform 120ms cubic-bezier(0.22, 1, 0.36, 1), background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.brainos-radial-node.magnetic {
+  transform: translate(-50%, -50%) translate(var(--tx, 0px), var(--ty, 0px)) scale(1.16);
+  background: #C96442;
+  color: #FFFFFF;
+  border-color: #FFFFFF;
+  box-shadow: 0 12px 26px -4px rgba(201, 100, 66, 0.55);
+  z-index: 10;
+}
+
+/* Multi-Level Animated Stacked Card Deck (Sonner / Vaul Spring Accordion) */
+.ym-deck-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 4px 8px;
+}
+.ym-stack-deck {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+.ym-deck-card {
+  border-radius: 20px;
+  background: linear-gradient(180deg, #FDFCFA 0%, #F5F2EB 100%);
+  border: 1px solid rgba(28, 25, 23, 0.085);
+  box-shadow: 0 4px 12px -5px rgba(20, 24, 34, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.94);
+  margin-bottom: -4px;
+  overflow: hidden;
+  transform-origin: top center;
+  transform: scale(0.985);
+  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1),
+              margin 280ms cubic-bezier(0.22, 1, 0.36, 1),
+              box-shadow 260ms ease;
+}
+.ym-deck-card.expanded {
+  margin-top: 8px;
+  margin-bottom: 12px;
+  transform: scale(1);
+  box-shadow: 0 14px 28px -12px rgba(20, 24, 34, 0.18), inset 0 1.5px 0 rgba(255, 255, 255, 0.98);
+  z-index: 4;
+}
+.ym-deck-head {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  padding: 13px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  text-align: left;
+  cursor: pointer;
+}
+.ym-deck-head:active {
+  background: rgba(201, 100, 66, 0.06);
+}
+.ym-deck-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.ym-deck-kicker {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #8A8175;
+}
+.ym-deck-title {
+  font-size: 14px;
+  font-weight: 800;
+  color: #1B1917;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ym-deck-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.ym-deck-chev {
+  font-size: 18px;
+  line-height: 1;
+  color: #78716C;
+  transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.ym-deck-card.expanded .ym-deck-chev {
+  transform: rotate(90deg);
+  color: #C96442;
+}
+.ym-deck-body {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows 320ms cubic-bezier(0.22, 1, 0.36, 1),
+              opacity 220ms ease;
+}
+.ym-deck-card.expanded .ym-deck-body {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+.ym-deck-inner {
+  overflow: hidden;
+  padding: 0 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.ym-deck-card.expanded .ym-deck-inner {
+  padding: 0 10px 12px;
+}
+.ym-deck-inner > .porcelain-card {
+  margin: 0;
+}
+.ym-deck-head {
+  min-height: 48px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ym-deck-card,
+  .ym-deck-body,
+  .ym-deck-chev,
+  .brainos-radial-node {
+    transition: none !important;
+    animation: none !important;
+  }
+}
