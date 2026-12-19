@@ -366,6 +366,14 @@
     }
   };
 
+  window.onLaunchLive6DScreenCoach = function () {
+    if (bridge() && bridge().launchLive6DScreenCoach) {
+      bridge().launchLive6DScreenCoach();
+    } else {
+      showToast('请在 Android 实机发送六维读屏教练设定');
+    }
+  };
+
   window.onCloseHub = function () {
     if (bridge() && bridge().closeHub) bridge().closeHub();
   };

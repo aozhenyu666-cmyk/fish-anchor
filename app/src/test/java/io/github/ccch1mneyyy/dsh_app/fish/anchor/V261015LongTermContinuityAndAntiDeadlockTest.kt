@@ -58,4 +58,19 @@ class V261015LongTermContinuityAndAntiDeadlockTest {
         assertTrue(r2.first)
         assertTrue(r2.second.contains("防死锁放行"))
     }
+
+    @Test
+    fun live6DScreenCoachFirmwareIncludesRhythmR1AndTwoStrikeExit() {
+        val prompt = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiSkillFirmware.buildSkillPrompt(
+            kind = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiSkillKind.LIVE_6D_SCREEN_COACH,
+            focusAnchor12 = "资料分析P14前5题",
+            studyMinToday = 15,
+            openSlicesCount = 2,
+            urgentRealTaskTitle = "",
+        )
+        assertTrue(prompt.contains("六维读屏教练已就位"))
+        assertTrue(prompt.contains("R1 防主角漂移"))
+        assertTrue(prompt.contains("领 10m 正当放风"))
+        assertTrue(prompt.contains("不靠秒表计时"))
+    }
 }

@@ -909,6 +909,51 @@ class FocusSanctuaryActivity : Activity() {
                         "missionRemainingMin" to missionRemMin,
                         "verificationStatsSummary" to verifReport.summaryLine,
                     )
+                    val yestKey = YumaoDb.todayKey(now - 86_400_000L)
+                    val todayOpenTop = runCatching { db.listTodaySlices(todayKey).firstOrNull { it.status != "done" }?.title.orEmpty() }.getOrDefault("")
+                    val yestOpenTop = runCatching { db.listTodaySlices(yestKey).firstOrNull { it.status != "done" }?.title.orEmpty() }.getOrDefault("")
+                    val urgentRealTop = runCatching { db.listOpenRealTasks(3).firstOrNull()?.title.orEmpty() }.getOrDefault("")
+                    val campNow = runCatching { db.activeCampaign() }.getOrNull()
+                    val dayCounts7 = runCatching { db.countVerifiedSlotsByDay(7) }.getOrDefault(emptyMap())
+                    val todayVerifCnt = dayCounts7[todayKey] ?: 0
+                    val rolling7dCnt = dayCounts7.values.sum()
+                    var gapDaysNow = 0
+                    if (todayVerifCnt == 0) {
+                        gapDaysNow = 7
+                        for (d in 1..6) {
+                            val dk = YumaoDb.todayKey(now - d * 86_400_000L)
+                            if ((dayCounts7[dk] ?: 0) > 0) {
+                                gapDaysNow = d
+                                break
+                            }
+                        }
+                    }
+                    val continuityBaton = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LongTermContinuityEngine.computeDailyBaton(
+                        io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LongTermContinuityEngine.BatonInput(
+                            activeCampaignTitle = campNow?.name.orEmpty().ifBlank { "主线战役" },
+                            yesterdayUnfinishedTitle = yestOpenTop.ifBlank { campNow?.tomorrowFirstStep.orEmpty() },
+                            todayOpenTopTitle = todayOpenTop,
+                            urgentRealTaskTitle = urgentRealTop,
+                            pinnedBreakpoint12 = YumaoPrefs.pinnedFocusAnchor12(app),
+                            verifiedSlotsToday = todayVerifCnt,
+                            rolling7dVerifiedSlots = rolling7dCnt,
+                            daysSinceLastVerified = gapDaysNow,
+                        ),
+                    )
+                    val adaptiveCadence = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AdaptiveNudgeCadenceEngine.evaluate(
+                        io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AdaptiveNudgeCadenceEngine.CadenceInput(
+                            unansweredStreak = YumaoPrefs.unansweredPopupStreak(app),
+                            daysSinceLastVerified = gapDaysNow,
+                            energyScore = dayJournal?.energyScore ?: 3,
+                            breakBankMin = YumaoPrefs.breakBankBalanceMin(app),
+                            hourOfDay = hourOfDay,
+                            liveOnline = liveOn,
+                            activeFocusRunning = microEnd > now,
+                            curfewHardActive = curfewStage == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.NightCurfewStage.NIGHT_HARD_CURFEW,
+                        ),
+                    )
+                    payload["continuityBaton"] = continuityBaton.toMap()
+                    payload["adaptiveCadence"] = adaptiveCadence.toMap()
                     payload["skillMastery"] = skillList.map { sk ->
                         mapOf(
                             "code" to sk.skill.code,

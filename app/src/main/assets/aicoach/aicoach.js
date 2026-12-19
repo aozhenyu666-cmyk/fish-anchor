@@ -171,6 +171,7 @@
         parts.push('<button type="button" class="act-mini" onclick="msgToMistake(' + idx + ')">+ 存错题卡</button>');
         parts.push('<button type="button" class="act-mini" onclick="msgToDeadline(' + idx + ')">+ 挂 72h 死线</button>');
         parts.push('<button type="button" class="act-mini" onclick="msgToObsidian(' + idx + ')">+ 存 Obsidian</button>');
+        parts.push('<button type="button" class="act-mini" onclick="copyMsgAsMdCard(' + idx + ')">复制 MD 卡片</button>');
         parts.push('<button type="button" class="act-mini" onclick="copyMsg(' + idx + ')">复制</button>');
         parts.push('</div>');
       }
@@ -447,6 +448,25 @@
     var m = state.messages[idx];
     if (m && bridge() && bridge().copyText) {
       bridge().copyText(m.content || '');
+    }
+  };
+
+  window.copyMsgAsMdCard = function (idx) {
+    var m = state.messages[idx];
+    if (!m) return;
+    if (bridge() && bridge().copyMarkdownCard) {
+      bridge().copyMarkdownCard(m.content || '');
+    } else if (bridge() && bridge().copyText) {
+      bridge().copyText(m.content || '');
+    }
+  };
+
+  window.onLaunchLive6DScreenCoach = function () {
+    trayOpen = false;
+    if (bridge() && bridge().launchLive6DScreenCoachFromCoach) {
+      bridge().launchLive6DScreenCoachFromCoach();
+    } else {
+      showToast('请在 Android 实机发送六维读屏教练设定');
     }
   };
 

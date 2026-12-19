@@ -285,7 +285,7 @@ object YumaoPrefs {
         val cal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Shanghai")).apply {
             timeInMillis = nowWallMs
         }
-        return cal.get(java.util.Calendar.DAY_OF_WEEK) == java.util.Calendar.SATURDAY
+        return false // No longer auto-assumes Saturday rest day before PC sync
     }
 
     fun isSyncedRestDayPausedToday(

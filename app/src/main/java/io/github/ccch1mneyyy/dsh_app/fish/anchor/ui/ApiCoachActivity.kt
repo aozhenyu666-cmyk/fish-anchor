@@ -431,6 +431,56 @@ class ApiCoachActivity : Activity() {
         }
 
         @JavascriptInterface
+        fun launchLive6DScreenCoachFromCoach() {
+            val app = applicationContext ?: this@ApiCoachActivity
+            val db = YumaoDb.get(app)
+            val topSlice = runCatching {
+                db.listTodaySlices().firstOrNull { it.status != "done" }?.title.orEmpty()
+            }.getOrDefault("")
+            val anchor = topSlice.ifBlank { YumaoPrefs.pinnedFocusAnchor12(app) }.ifBlank { "今天主线首槽" }
+            val prompt = GeminiSkillFirmware.buildSkillPrompt(
+                kind = GeminiSkillKind.LIVE_6D_SCREEN_COACH,
+                focusAnchor12 = anchor,
+                studyMinToday = runCatching { db.summarizeDays(1).firstOrNull()?.studyMin ?: 0 }.getOrDefault(0),
+                openSlicesCount = runCatching { db.listTodaySlices().count { it.status != "done" } }.getOrDefault(0),
+                urgentRealTaskTitle = runCatching { db.listOpenRealTasks(1).firstOrNull()?.title.orEmpty() }.getOrDefault(""),
+            )
+            main.post {
+                YumaoPrefs.armTextBriefGraceWindow(app, 60)
+                YumaoPrefs.armConnectingProtectWindow(app, 30)
+                val (_, msg) = ScreenshotHandoffHelper.sendToGeminiMultimodal(app, prompt, null)
+                Toast.makeText(this@ApiCoachActivity, "$msg（收到“已就位”后再开 Live 共享屏幕）", Toast.LENGTH_LONG).show()
+            }
+        }
+
+        @JavascriptInterface
+        fun copyMarkdownCard(rawText: String) {
+            val app = applicationContext ?: this@ApiCoachActivity
+            val dateStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("Asia/Shanghai")
+            }.format(Date())
+            val body = rawText.trim()
+            if (body.isEmpty()) return
+            val md = buildString {
+                appendLine("---")
+                appendLine("title: \"$dateStr · 语锚参谋沉淀卡\"")
+                appendLine("status: pending_overseer")
+                appendLine("created: \"$dateStr\"")
+                appendLine("tags: [yumao-coach, live-summary]")
+                appendLine("---")
+                appendLine()
+                appendLine(body)
+            }
+            main.post {
+                runCatching {
+                    val cm = app.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    cm?.setPrimaryClip(ClipData.newPlainText("语锚MD卡片", md))
+                }
+                Toast.makeText(this@ApiCoachActivity, "✓ 已复制 Markdown 知识卡片（可直接粘入 Obsidian 待审区）", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        @JavascriptInterface
         fun applyPcAgent2ApiRelayPreset() {
             val app = applicationContext ?: this@ApiCoachActivity
             val cfg = YumaoPrefs.tailscaleBridgeConfig(app)
@@ -443,8 +493,8 @@ class ApiCoachActivity : Activity() {
                 return
             }
             val relayBase = TailscaleBridgeProtocol.aiRelayBaseUrl(cfg)
-            YumaoPrefs.saveApiConfig(app, relayBase, tok, "gemini-3-flash")
-            YumaoPrefs.setApiFallbackModel(app, "glm-5-turbo")
+            YumaoPrefs.saveApiConfig(app, relayBase, tok, "deepseek-v4.1-flash")
+            YumaoPrefs.setApiFallbackModel(app, "glm-5.3-flash")
             pushStateAsync()
             YumaoApiAgent.fetchModelsAsync(app, relayBase, tok) { ok, list, _ ->
                 if (ok && list.isNotEmpty()) {

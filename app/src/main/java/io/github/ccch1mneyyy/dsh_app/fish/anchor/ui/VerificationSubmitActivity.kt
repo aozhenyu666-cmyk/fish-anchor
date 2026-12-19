@@ -757,7 +757,7 @@ class VerificationSubmitActivity : Activity() {
                         val err = AntiFluffValidator.detectVerificationBluff(txt)
                         val needLen = if (pickedSha256.isNotEmpty()) 8 else 10
                         if (err != null) {
-                            liveBluffTv.text = "会被拦截：$err"
+                            liveBluffTv.text = "待补齐：$err · 例：已做完资料P14第1-5题并写出1行错因"
                             liveBluffTv.setTextColor(ClaudeTheme.vermilion())
                         } else if (txt.length < needLen) {
                             liveBluffTv.text = "已含硬事实，再补到 ${txt.length}/$needLen 字即可进冷裁判"

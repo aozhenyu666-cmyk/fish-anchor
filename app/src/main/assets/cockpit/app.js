@@ -528,7 +528,15 @@
     }
     html.push("</section>");
 
-    // 2. Home 信息收集部 · 10 秒快捕箱 (moved right onto Home as requested)
+    // 2. Stacked Decks for Now Tab (Hero & urgent alerts remain pinned above)
+    var nowAllOpen = nowDeckOpen.inbox && nowDeckOpen.sync && nowDeckOpen.tools && nowDeckOpen.timeline;
+    html.push('<div class="ym-deck-toolbar"><span class="hero-sub">此刻堆叠舱 · 点任一层展开（节省首屏空间）</span><button type="button" class="btn btn-porcelain btn-sm" data-act="toggleAllNowDecks">' + (nowAllOpen ? "折叠堆叠" : "展开全部") + "</button></div>");
+    html.push('<div class="ym-stack-deck">');
+
+    // Deck: Inbox Quick Capture
+    html.push('<div class="ym-deck-card' + (nowDeckOpen.inbox ? " expanded" : "") + '">');
+    html.push('<button type="button" class="ym-deck-head" data-act="toggleNowDeck" data-val="inbox" aria-expanded="' + (nowDeckOpen.inbox ? "true" : "false") + '"><div class="ym-deck-title-wrap"><span class="ym-deck-kicker">NOW 01 · 快捕</span><span class="ym-deck-title">信息收集部 · 10 秒快捕</span></div><div class="ym-deck-right"><span class="pill pill-neutral">念头不丢失</span><span class="ym-deck-chev">›</span></div></button>');
+    html.push('<div class="ym-deck-body"><div class="ym-deck-inner">');
     var prevInboxEl = document.getElementById("homeInboxInput");
     var prevInboxDraft = prevInboxEl ? String(prevInboxEl.value || "") : "";
     html.push('<section class="porcelain-card v264-inbox-card" style="padding:12px 14px;">');
@@ -543,6 +551,7 @@
     html.push('<button type="button" class="btn btn-sage btn-sm" data-act="homeInboxCapture" data-val="obsidian">存 Obsidian 待审</button>');
     html.push("</div>");
     html.push("</section>");
+    html.push("</div></div></div>");
 
     // 3. Conditional Compilation / Harvest / Overdue Alerts (shown ONLY when active)
     if (s.compiledHarvest) {
@@ -595,7 +604,11 @@
       html.push("</section>");
     }
 
-    // 4. Unified Dual-End & Vault Status Strip (no duplicate buttons or clipped pills)
+    // 4. Unified Dual-End & Vault Status Deck + Tools + 24h Timeline Decks
+    var lqPeek = s.liveTextQuota || {};
+    html.push('<div class="ym-deck-card' + (nowDeckOpen.sync ? " expanded" : "") + '">');
+    html.push('<button type="button" class="ym-deck-head" data-act="toggleNowDeck" data-val="sync" aria-expanded="' + (nowDeckOpen.sync ? "true" : "false") + '"><div class="ym-deck-title-wrap"><span class="ym-deck-kicker">NOW 02 · 双端与金库</span><span class="ym-deck-title">双端协同 · 金库 · Live 配额</span></div><div class="ym-deck-right"><span class="pill ' + (evo.floorKept ? "pill-sage" : "pill-amber") + ' ym-tabular">余额 ' + (s.breakBankMin || 0) + 'm · Live 余 ' + (lqPeek.remainingMin != null ? lqPeek.remainingMin : 3) + 'm</span><span class="ym-deck-chev">›</span></div></button>');
+    html.push('<div class="ym-deck-body"><div class="ym-deck-inner">');
     html.push('<section class="porcelain-card" style="padding:12px 14px;">');
     html.push('<div class="row-between"><span class="tile-title" style="font-size:13.5px;">双端协同 · ' + (pb.deepTutorOnline ? "DeepTutor在线" : "PC按需直连") + '</span><span class="pill ' + (evo.floorKept ? "pill-sage" : "pill-amber") + '">' + (evo.floorKept ? "地板已亮 · 连" + (evo.streakDays || 0) + "天" : "地板待亮") + "</span></div>");
     var lq = s.liveTextQuota || {};
@@ -628,17 +641,27 @@
       html.push('<div style="margin-top:8px;"><button type="button" class="btn btn-sage btn-sm btn-full" data-act="claimEveningGuiltFreeBreak">🎉 领取今晚 ' + (eb.grantMinutes || 45) + "m 整块无罪放风（全解冻+停打断）</button></div>");
     }
     html.push("</section>");
+    html.push("</div></div></div>");
 
     if (!s.simpleFlowMode) {
       var kin = s.kinetics || {};
       var latchCount = (kin.latchTimeWallOk ? 1 : 0) + (kin.latchFreshPicOk ? 1 : 0) + (kin.latchDeepSeekReady ? 1 : 0);
+      html.push('<div class="ym-deck-card' + (nowDeckOpen.tools ? " expanded" : "") + '">');
+      html.push('<button type="button" class="ym-deck-head" data-act="toggleNowDeck" data-val="tools" aria-expanded="' + (nowDeckOpen.tools ? "true" : "false") + '"><div class="ym-deck-title-wrap"><span class="ym-deck-kicker">NOW 03 · 验收与浮层</span><span class="ym-deck-title">10m 三槽硬验收 & 4 原生浮层</span></div><div class="ym-deck-right"><span class="pill pill-amber ym-tabular">' + latchCount + '/3 槽</span><span class="ym-deck-chev">›</span></div></button>');
+      html.push('<div class="ym-deck-body"><div class="ym-deck-inner">');
       html.push('<section class="bento">');
       html.push('<article class="tile-card" data-act="openVerify"><div class="row-between"><span class="tile-title">10m 三槽硬验收</span><span class="pill pill-amber">物理锁扣</span></div><div><div class="tile-metric">' + latchCount + '<small>/3 槽就绪</small></div><div class="tile-sub">9m时间墙 · 20m图戳 · 语义审</div></div>' + renderTriLatchHtml(s) + "</article>");
       html.push('<article class="tile-card"><div class="row-between"><span class="tile-title">4 原生浮层直控</span><span class="pill pill-neutral">Native</span></div><div class="micro-grid"><button type="button" class="micro-chip" data-act="toggleCapsuleNow">随行胶囊</button><button type="button" class="micro-chip warn" data-act="drillCatchBackRing">8s抓回环</button><button type="button" class="micro-chip" data-act="drillFrictionGate">刚需连击</button><button type="button" class="micro-chip" style="color:#2F5AF6;" data-act="openSanctuaryNow">全屏圣殿</button></div></article>');
       html.push("</section>");
+      html.push("</div></div></div>");
     }
 
+    html.push('<div class="ym-deck-card' + (nowDeckOpen.timeline ? " expanded" : "") + '">');
+    html.push('<button type="button" class="ym-deck-head" data-act="toggleNowDeck" data-val="timeline" aria-expanded="' + (nowDeckOpen.timeline ? "true" : "false") + '"><div class="ym-deck-title-wrap"><span class="ym-deck-kicker">NOW 04 · 真实像素色带</span><span class="ym-deck-title">今日 24h 真实像素时间色带</span></div><div class="ym-deck-right"><span class="pill pill-sapphire ym-tabular">学 ' + (s.studyMin || 0) + 'm · 娱 ' + (s.entMin || 0) + 'm</span><span class="ym-deck-chev">›</span></div></button>');
+    html.push('<div class="ym-deck-body"><div class="ym-deck-inner">');
     html.push(renderRealHourly24hHtml(s));
+    html.push("</div></div></div>");
+    html.push("</div>");
     return html.join("");
   }
 
@@ -828,7 +851,16 @@
 
   function renderArchiveTab(s) {
     var html = [];
-    // Card 1: 4-Bucket Summary + True 24h Hourly Pixels + 1-Tap Cleanup
+    var archAllOpen = archiveDeckOpen.ledger && archiveDeckOpen.fragments && archiveDeckOpen.tracks && archiveDeckOpen.obsidian;
+    var frags = s.pureFragments || [];
+    var vt = s.verificationTracks || {};
+    html.push('<div class="ym-deck-toolbar"><span class="hero-sub">档案堆叠舱 · 默认仅展今日总账</span><button type="button" class="btn btn-porcelain btn-sm" data-act="toggleAllArchiveDecks">' + (archAllOpen ? "折叠堆叠" : "展开全部") + "</button></div>");
+    html.push('<div class="ym-stack-deck">');
+
+    // Deck 1: 4-Bucket Summary + True 24h Hourly Pixels + 1-Tap Cleanup
+    html.push('<div class="ym-deck-card' + (archiveDeckOpen.ledger ? " expanded" : "") + '">');
+    html.push('<button type="button" class="ym-deck-head" data-act="toggleArchiveDeck" data-val="ledger" aria-expanded="' + (archiveDeckOpen.ledger ? "true" : "false") + '"><div class="ym-deck-title-wrap"><span class="ym-deck-kicker">ARCHIVE 01 · 四栏总账</span><span class="ym-deck-title">今日净产出与四栏总账</span></div><div class="ym-deck-right"><span class="pill pill-sage ym-tabular">学 ' + (s.studyMin || 0) + 'm · 娱 ' + (s.entMin || 0) + 'm</span><span class="ym-deck-chev">›</span></div></button>');
+    html.push('<div class="ym-deck-body"><div class="ym-deck-inner">');
     html.push('<section class="porcelain-card">');
     html.push('<div class="row-between"><span class="tile-title" style="font-size:16px;">今日净产出与四栏总账</span><span class="pill pill-sage">4:00 日界线</span></div>');
     html.push('<div class="metric-4" style="margin-top:14px;">');
@@ -863,9 +895,12 @@
     html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="runCleanupNow">清淤旧账</button>');
     html.push("</div>");
     html.push("</section>");
+    html.push("</div></div></div>");
 
-    // Card 2: Pure User Fragments Only
-    var frags = s.pureFragments || [];
+    // Deck 2: Pure User Fragments Only
+    html.push('<div class="ym-deck-card' + (archiveDeckOpen.fragments ? " expanded" : "") + '">');
+    html.push('<button type="button" class="ym-deck-head" data-act="toggleArchiveDeck" data-val="fragments" aria-expanded="' + (archiveDeckOpen.fragments ? "true" : "false") + '"><div class="ym-deck-title-wrap"><span class="ym-deck-kicker">ARCHIVE 02 · 碎碎念</span><span class="ym-deck-title">纯净碎碎念仓</span></div><div class="ym-deck-right"><span class="pill pill-neutral ym-tabular">' + frags.length + ' 条</span><span class="ym-deck-chev">›</span></div></button>');
+    html.push('<div class="ym-deck-body"><div class="ym-deck-inner">');
     html.push('<section class="porcelain-card">');
     html.push('<div class="row-between"><span class="tile-title" style="font-size:15.5px;">纯净碎碎念仓（可+1m · 共' + frags.length + '条）</span><button type="button" class="btn btn-sapphire btn-sm" data-act="openAddFragment">+ 记 1 条</button></div>');
     html.push('<div class="list-col" style="margin-top:10px;">');
@@ -878,9 +913,12 @@
     }
     html.push("</div>");
     html.push("</section>");
+    html.push("</div></div></div>");
 
-    // Card 2.5: 4-Track Verification Ledger (Execution / Understanding / Independent / Transfer)
-    var vt = s.verificationTracks || {};
+    // Deck 3: 4-Track Verification Ledger
+    html.push('<div class="ym-deck-card' + (archiveDeckOpen.tracks ? " expanded" : "") + '">');
+    html.push('<button type="button" class="ym-deck-head" data-act="toggleArchiveDeck" data-val="tracks" aria-expanded="' + (archiveDeckOpen.tracks ? "true" : "false") + '"><div class="ym-deck-title-wrap"><span class="ym-deck-kicker">ARCHIVE 03 · 四轨验收</span><span class="ym-deck-title">四轨独立验证账本</span></div><div class="ym-deck-right"><span class="pill pill-sapphire ym-tabular">执 ' + (vt.exec || 0) + ' · 迁 ' + (vt.transfer || 0) + '</span><span class="ym-deck-chev">›</span></div></button>');
+    html.push('<div class="ym-deck-body"><div class="ym-deck-inner">');
     html.push('<section class="porcelain-card">');
     html.push('<div class="row-between"><span class="tile-title" style="font-size:15.5px;">四轨独立验证账本（防刷题伪通过）</span><span class="pill pill-sapphire">今日解耦</span></div>');
     html.push('<div class="v264-stat-strip" style="grid-template-columns:repeat(4,minmax(0,1fr));margin-top:8px;">');
@@ -890,8 +928,12 @@
     html.push('<div class="v264-stat-cell"><small>陌生迁移</small><strong>' + (vt.transfer || 0) + '</strong></div>');
     html.push("</div>");
     html.push("</section>");
+    html.push("</div></div></div>");
 
-    // Card 3: Obsidian Double-Write & Deeper Hub
+    // Deck 4: Obsidian Double-Write & Deeper Hub
+    html.push('<div class="ym-deck-card' + (archiveDeckOpen.obsidian ? " expanded" : "") + '">');
+    html.push('<button type="button" class="ym-deck-head" data-act="toggleArchiveDeck" data-val="obsidian" aria-expanded="' + (archiveDeckOpen.obsidian ? "true" : "false") + '"><div class="ym-deck-title-wrap"><span class="ym-deck-kicker">ARCHIVE 04 · 知识库双写</span><span class="ym-deck-title">Obsidian 四档双写同步</span></div><div class="ym-deck-right"><span class="pill pill-neutral">SAF 本地库</span><span class="ym-deck-chev">›</span></div></button>');
+    html.push('<div class="ym-deck-body"><div class="ym-deck-inner">');
     html.push('<section class="porcelain-card">');
     html.push('<div class="row-between"><span class="tile-title" style="font-size:15.5px;">Obsidian 四档双写同步</span><span class="pill pill-neutral">SAF 本地库</span></div>');
     html.push('<p class="hero-sub" style="margin-top:6px;">状态：' + esc(s.obsidianStatus) + "</p>");
@@ -902,6 +944,8 @@
     html.push('<button type="button" class="btn btn-porcelain btn-sm" data-act="openToolHub">更多工具</button>');
     html.push("</div>");
     html.push("</section>");
+    html.push("</div></div></div>");
+    html.push("</div>");
     return html.join("");
   }
 
@@ -1554,6 +1598,8 @@
   var brainosDeckCursor = -1;
   var brainosListExpanded = false;
   var shieldDeckOpen = { core: true, gates: false, armor: false };
+  var nowDeckOpen = { inbox: false, sync: true, tools: false, timeline: false };
+  var archiveDeckOpen = { ledger: true, fragments: false, tracks: false, obsidian: false };
   var radialActiveCode = "";
   var radialDragActive = false;
   var radialSuppressNextClick = false;
@@ -3167,6 +3213,40 @@
         shieldDeckOpen.core = nextAll;
         shieldDeckOpen.gates = nextAll;
         shieldDeckOpen.armor = nextAll;
+        try { if (navigator.vibrate) navigator.vibrate(12); } catch (e) {}
+        render();
+        return;
+      }
+      case "toggleNowDeck":
+        if (val && Object.prototype.hasOwnProperty.call(nowDeckOpen, val)) {
+          nowDeckOpen[val] = !nowDeckOpen[val];
+          try { if (navigator.vibrate) navigator.vibrate(10); } catch (e) {}
+          render();
+        }
+        return;
+      case "toggleAllNowDecks": {
+        var nextNowAll = !(nowDeckOpen.inbox && nowDeckOpen.sync && nowDeckOpen.tools && nowDeckOpen.timeline);
+        nowDeckOpen.inbox = nextNowAll;
+        nowDeckOpen.sync = nextNowAll;
+        nowDeckOpen.tools = nextNowAll;
+        nowDeckOpen.timeline = nextNowAll;
+        try { if (navigator.vibrate) navigator.vibrate(12); } catch (e) {}
+        render();
+        return;
+      }
+      case "toggleArchiveDeck":
+        if (val && Object.prototype.hasOwnProperty.call(archiveDeckOpen, val)) {
+          archiveDeckOpen[val] = !archiveDeckOpen[val];
+          try { if (navigator.vibrate) navigator.vibrate(10); } catch (e) {}
+          render();
+        }
+        return;
+      case "toggleAllArchiveDecks": {
+        var nextArchAll = !(archiveDeckOpen.ledger && archiveDeckOpen.fragments && archiveDeckOpen.tracks && archiveDeckOpen.obsidian);
+        archiveDeckOpen.ledger = nextArchAll;
+        archiveDeckOpen.fragments = nextArchAll;
+        archiveDeckOpen.tracks = nextArchAll;
+        archiveDeckOpen.obsidian = nextArchAll;
         try { if (navigator.vibrate) navigator.vibrate(12); } catch (e) {}
         render();
         return;

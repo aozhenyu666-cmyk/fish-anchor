@@ -2009,3 +2009,39 @@ body {
     transition: none !important;
   }
 }
+
+/* Continuity Pulse Bar & Staggered Tool Drawer Motion */
+.continuity-pulse-bar {
+  margin-top: 6px;
+  padding: 6px 9px;
+  border-radius: 12px;
+  background: linear-gradient(180deg, #FFFDF9 0%, #FBF1E8 100%);
+  border: 1px solid rgba(201, 100, 66, 0.28);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  animation: ymFadeRise 260ms var(--ym-spring-snappy, cubic-bezier(0.22, 1, 0.36, 1)) both;
+}
+.continuity-pulse-text {
+  font-size: 11px;
+  font-weight: 700;
+  color: #9A3F21;
+  min-width: 0;
+  flex: 1;
+  line-height: 1.3;
+}
+.continuity-pulse-btns {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.tool-drawer-panel:not(.hidden) {
+  animation: ymFadeRise 240ms var(--ym-spring-bouncy, cubic-bezier(0.175, 0.885, 0.32, 1.24)) both;
+}
+.orb-sat-btn {
+  transition: transform 180ms var(--ym-spring-bouncy, cubic-bezier(0.175, 0.885, 0.32, 1.24)),
+              background-color 140ms ease,
+              color 140ms ease;
+}

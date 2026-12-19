@@ -1949,23 +1949,26 @@ select:focus-visible {
 }
 .ym-deck-card {
   border-radius: 20px;
-  background: linear-gradient(180deg, #FDFCFA 0%, #F5F2EB 100%);
-  border: 1px solid rgba(28, 25, 23, 0.085);
-  box-shadow: 0 4px 12px -5px rgba(20, 24, 34, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.94);
+  background: linear-gradient(180deg, var(--ym-surface, #FDFCFA) 0%, #F5F2EB 100%);
+  border: 1px solid var(--ym-hairline, rgba(28, 25, 23, 0.085));
+  box-shadow: var(--ym-shadow-rest, 0 4px 12px -5px rgba(20, 24, 34, 0.10));
   margin-bottom: -4px;
   overflow: hidden;
   transform-origin: top center;
   transform: scale(0.985);
-  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1),
-              margin 280ms cubic-bezier(0.22, 1, 0.36, 1),
+  transition: transform 280ms var(--ym-spring-snappy, cubic-bezier(0.22, 1, 0.36, 1)),
+              margin 280ms var(--ym-spring-snappy, cubic-bezier(0.22, 1, 0.36, 1)),
               box-shadow 260ms ease;
 }
 .ym-deck-card.expanded {
   margin-top: 8px;
   margin-bottom: 12px;
   transform: scale(1);
-  box-shadow: 0 14px 28px -12px rgba(20, 24, 34, 0.18), inset 0 1.5px 0 rgba(255, 255, 255, 0.98);
+  box-shadow: var(--ym-shadow-lift, 0 14px 28px -12px rgba(20, 24, 34, 0.18));
   z-index: 4;
+}
+.v263-scheduler-card {
+  animation: ymFadeRise 320ms var(--ym-spring-snappy, cubic-bezier(0.22, 1, 0.36, 1)) both;
 }
 .ym-deck-head {
   width: 100%;

@@ -4,6 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>时之轮 · 专注与认知圣殿</title>
+  <link rel="stylesheet" href="../shared/porcelain_tokens.css" />
   <link rel="stylesheet" href="sanctuary.css" />
 </head>
 <body>
@@ -67,6 +68,13 @@
             <button type="button" class="inline-link-btn" onclick="onToggleBreakpointEdit()">改停点</button>
           </div>
           <div id="v263StateStrip" class="v263-state-strip">主线 · 精力 3/5 · 薄弱项 · 待复测</div>
+          <div id="continuityPulseBar" class="continuity-pulse-bar hidden">
+            <span id="continuityPulsePill" class="continuity-pulse-text">接续建议</span>
+            <div class="continuity-pulse-btns">
+              <button id="continuityApplyBtn" type="button" class="mini-pill-btn primary" onclick="onApplyContinuityBaton()">接棒</button>
+              <button id="continuityBreakBtn" type="button" class="mini-pill-btn hidden" onclick="onOpenQuickPlayPassSheet()">10m 放风</button>
+            </div>
+          </div>
         </div>
         <button id="collapseWheelBtn" class="chip-btn hidden" type="button" onclick="onReturnToWheelCard()">回圆盘</button>
       </div>

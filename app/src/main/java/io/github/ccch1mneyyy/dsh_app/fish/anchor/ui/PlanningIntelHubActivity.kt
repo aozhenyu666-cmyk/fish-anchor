@@ -502,6 +502,30 @@ class PlanningIntelHubActivity : Activity() {
         }
 
         @JavascriptInterface
+        fun launchLive6DScreenCoach() {
+            val app = applicationContext ?: this@PlanningIntelHubActivity
+            val db = YumaoDb.get(app)
+            val topSlice = runCatching {
+                db.listTodaySlices().firstOrNull { it.status != "done" }?.title.orEmpty()
+            }.getOrDefault("")
+            val anchor = topSlice.ifBlank { YumaoPrefs.pinnedFocusAnchor12(app) }.ifBlank { "今天主线首槽" }
+            val prompt = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiSkillFirmware.buildSkillPrompt(
+                kind = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiSkillKind.LIVE_6D_SCREEN_COACH,
+                focusAnchor12 = anchor,
+                studyMinToday = runCatching { db.summarizeDays(1).firstOrNull()?.studyMin ?: 0 }.getOrDefault(0),
+                openSlicesCount = runCatching { db.listTodaySlices().count { it.status != "done" } }.getOrDefault(0),
+                urgentRealTaskTitle = runCatching { db.listOpenRealTasks(1).firstOrNull()?.title.orEmpty() }.getOrDefault(""),
+            )
+            mainHandler.post {
+                YumaoPrefs.armTextBriefGraceWindow(app, 60)
+                YumaoPrefs.armConnectingProtectWindow(app, 30)
+                val (_, msg) = ScreenshotHandoffHelper.sendToGeminiMultimodal(app, prompt, null)
+                Toast.makeText(this@PlanningIntelHubActivity, "$msg（收到“已就位”后再点开 Live 共享屏幕）", Toast.LENGTH_LONG).show()
+                finish()
+            }
+        }
+
+        @JavascriptInterface
         fun launchGeminiLiveWithHubBrief() {
             val app = applicationContext ?: this@PlanningIntelHubActivity
             val inbox = WechatNotifAggregatorEngine.decodeList(YumaoPrefs.aggregatedNotifInboxJson(app))

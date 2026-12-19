@@ -190,6 +190,29 @@
     var r = 84;
     ctx.clearRect(0, 0, cssSize, cssSize);
 
+    // Soft radial recessed ivory dial face
+    var faceGrad = ctx.createRadialGradient(cx, cy - 18, 12, cx, cy, r - 6);
+    faceGrad.addColorStop(0, 'rgba(255, 255, 255, 0.92)');
+    faceGrad.addColorStop(1, 'rgba(235, 229, 217, 0.45)');
+    ctx.beginPath();
+    ctx.arc(cx, cy, r - 7, 0, Math.PI * 2);
+    ctx.fillStyle = faceGrad;
+    ctx.fill();
+
+    // Subtle sage breathing halo when Gemini Live is online
+    if (state.liveConnected) {
+      var reduceMotion = false;
+      try {
+        reduceMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+      } catch (e) {}
+      var pulse = reduceMotion ? 0.28 : (0.18 + 0.14 * Math.sin(Date.now() / 680));
+      ctx.beginPath();
+      ctx.arc(cx, cy, r + 18, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(31, 107, 72, ' + pulse.toFixed(3) + ')';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+    }
+
     // Outer calibrated watch rim
     ctx.beginPath();
     ctx.arc(cx, cy, r + 14, 0, Math.PI * 2);
@@ -197,16 +220,17 @@
     ctx.lineWidth = 1.5;
     ctx.stroke();
 
-    // 30 discrete watchmaker tick marks
-    for (var i = 0; i < 30; i++) {
-      var ta = -Math.PI / 2 + (i / 30) * Math.PI * 2;
-      var innerR = i % 5 === 0 ? r - 16 : r - 11;
+    // 60 precision watchmaker tick marks (every 5th bolded)
+    for (var i = 0; i < 60; i++) {
+      var ta = -Math.PI / 2 + (i / 60) * Math.PI * 2;
+      var isMajor = i % 5 === 0;
+      var innerR = isMajor ? r - 16 : r - 10;
       var outerR = r - 6;
       ctx.beginPath();
       ctx.moveTo(cx + Math.cos(ta) * innerR, cy + Math.sin(ta) * innerR);
       ctx.lineTo(cx + Math.cos(ta) * outerR, cy + Math.sin(ta) * outerR);
-      ctx.strokeStyle = i % 5 === 0 ? '#78716C' : '#D6D0C4';
-      ctx.lineWidth = i % 5 === 0 ? 1.6 : 1.0;
+      ctx.strokeStyle = isMajor ? '#78716C' : '#DDD6C8';
+      ctx.lineWidth = isMajor ? 1.7 : 0.9;
       ctx.stroke();
     }
 
@@ -251,12 +275,23 @@
     var kx = cx + Math.cos(endA) * r;
     var ky = cy + Math.sin(endA) * r;
     ctx.beginPath();
-    ctx.arc(kx, ky, 8, 0, Math.PI * 2);
+    ctx.arc(kx, ky, 8.5, 0, Math.PI * 2);
     ctx.fillStyle = '#FCFBF8';
     ctx.fill();
     ctx.lineWidth = 2.8;
     ctx.strokeStyle = arcColor;
     ctx.stroke();
+    // Specular highlight bead on arc endpoint
+    ctx.beginPath();
+    ctx.arc(kx - 2, ky - 2, 2.2, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+    ctx.fill();
+
+    if (state.liveConnected) {
+      var rmCheck = false;
+      try { rmCheck = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) {}
+      if (!rmCheck) needsMoreFrames = true;
+    }
 
     ctx.restore();
     return needsMoreFrames;
@@ -978,6 +1013,28 @@
       psStrip.textContent = (ps8.activeTrack || '主线') + ' · 精力 ' + (ps8.energyScore || 3) + '/5 · 薄弱 ' + (ps8.recentWeakness || '待评估') + ' · ' + (ps8.nextRecall || '待安排');
     }
 
+    var baton = state.continuityBaton || null;
+    var cadence = state.adaptiveCadence || null;
+    var cpBar = document.getElementById('continuityPulseBar');
+    var cpText = document.getElementById('continuityPulsePill');
+    var cpApply = document.getElementById('continuityApplyBtn');
+    var cpBreak = document.getElementById('continuityBreakBtn');
+    var showPulse = !!(cadence && (cadence.tier === 'friction_choice' || (baton && baton.state === 'stale')));
+    if (cpBar) cpBar.classList.toggle('hidden', !showPulse);
+    if (showPulse) {
+      if (cpText) {
+        cpText.textContent = (cadence && cadence.tier === 'friction_choice')
+          ? (cadence.badgeText || '防僵死二选一')
+          : ((baton && baton.headline) || '10m 最小重启');
+      }
+      if (cpApply) {
+        cpApply.textContent = '调至 ' + ((baton && baton.durationMin) || (cadence && cadence.suggestedMinutes) || 10) + 'm';
+      }
+      if (cpBreak) {
+        cpBreak.classList.toggle('hidden', !(cadence && cadence.offerLegitBreakValve));
+      }
+    }
+
     var flexToggleBtn = document.getElementById('flexDrawerToggleBtn');
     var flexRem = evo.flexRemainingToday != null ? evo.flexRemainingToday : 2;
     if (flexToggleBtn) {
@@ -1395,6 +1452,18 @@
   window.onOpenQuickPlayPassSheet = function () {
     if (bridge() && bridge().openQuickPlayPassSheet) bridge().openQuickPlayPassSheet();
     else showToast('请在 Android 实机领取 10m 正当放风短票');
+  };
+
+  window.onApplyContinuityBaton = function () {
+    var b = state.continuityBaton || {};
+    var c = state.adaptiveCadence || {};
+    var mins = Number(b.durationMin || c.suggestedMinutes || 10);
+    if (mins < 10) mins = 10;
+    if (mins > 25) mins = 25;
+    if (typeof window.selectWheelMinutes === 'function') window.selectWheelMinutes(mins, true);
+    var anchorEl = document.getElementById('focusAnchorLabel');
+    if (anchorEl && b.batonTitle) anchorEl.textContent = b.batonTitle;
+    showToast('已把表盘调到 ' + mins + 'm 接续棒，点圆心开跑');
   };
 
   window.onToggleSheetGroup = function (sgId) {

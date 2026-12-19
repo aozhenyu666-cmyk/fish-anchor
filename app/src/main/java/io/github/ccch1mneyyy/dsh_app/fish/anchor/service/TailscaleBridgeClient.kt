@@ -99,7 +99,7 @@ object TailscaleBridgeClient {
                 autoSyncEnabled = rawCfg.autoSyncEnabled || preset.pcToken.isNotBlank(),
             )
             val healthUrl = TailscaleBridgeProtocol.obsidianHealthUrl(candCfg)
-            val (ok, _) = probeHttp(healthUrl, timeoutMs = 1_800)
+            val (ok, _) = probeHttp(healthUrl, timeoutMs = 1_800, authToken = candCfg.authToken)
             if (ok) {
                 cachedReachableHostPort = "${cand.host}:${cand.port}"
                 cachedReachableWallMs = now
@@ -198,7 +198,7 @@ object TailscaleBridgeClient {
 
             val (apiOk, apiMs) = probeHttp(TailscaleBridgeProtocol.deepTutorApiHealthUrl(cfg))
             val (webOk, _) = probeHttp(TailscaleBridgeProtocol.deepTutorWebUrl(cfg))
-            val (obsOk, obsMs) = probeHttp(TailscaleBridgeProtocol.obsidianHealthUrl(cfg))
+            val (obsOk, obsMs) = probeHttp(TailscaleBridgeProtocol.obsidianHealthUrl(cfg), authToken = cfg.authToken)
             if (apiOk || webOk || obsOk) {
                 YumaoPrefs.setLastTailscaleOnlineWallMs(app, System.currentTimeMillis())
             }
@@ -687,7 +687,7 @@ object TailscaleBridgeClient {
         return ""
     }
 
-    private fun probeHttp(urlStr: String, timeoutMs: Int = 3_000): Pair<Boolean, Int?> {
+    private fun probeHttp(urlStr: String, timeoutMs: Int = 3_000, authToken: String = ""): Pair<Boolean, Int?> {
         if (urlStr.isEmpty()) return false to null
         val start = System.currentTimeMillis()
         return runCatching {
@@ -696,6 +696,11 @@ object TailscaleBridgeClient {
                 instanceFollowRedirects = false
                 connectTimeout = timeoutMs
                 readTimeout = timeoutMs
+                val tok = authToken.trim()
+                if (tok.isNotEmpty()) {
+                    setRequestProperty("X-Yumao-Token", tok)
+                    setRequestProperty("Authorization", "Bearer $tok")
+                }
             }
             val code = conn.responseCode
             conn.disconnect()
@@ -839,7 +844,7 @@ object TailscaleBridgeClient {
                 onResult(false, "请先在电脑中枢点「复制配对三元组」或填入电脑 Funnel/Tailscale 地址")
                 return@execute
             }
-            val (ok, ms) = probeHttp(healthUrl)
+            val (ok, ms) = probeHttp(healthUrl, authToken = candidateCfg.authToken)
             if (!ok) {
                 onResult(false, "PC 中枢未连上 ($healthUrl)，请确认电脑已启动 BrainOS :8765 与 Funnel")
                 return@execute
@@ -909,7 +914,7 @@ object TailscaleBridgeClient {
             var bridgeMs: Int? = null
             var bridgeNote = "未找到可达 PC 中枢（请确认电脑 BrainOS 与 Funnel 在线）"
             for (cand in candidates) {
-                val (ok, ms) = probeHttp(TailscaleBridgeProtocol.obsidianHealthUrl(cand))
+                val (ok, ms) = probeHttp(TailscaleBridgeProtocol.obsidianHealthUrl(cand), authToken = cand.authToken)
                 if (ok) {
                     activeCfg = cand
                     bridgeOk = true
