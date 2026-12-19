@@ -138,7 +138,6 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         ClaudeTheme.isDark(this)
-        applyPorcelainSystemBars()
         requestNotificationPermissionIfNeeded()
         TelemetryBlackbox.recordEvent(this, "app_launch")
 
@@ -205,6 +204,7 @@ class MainActivity : Activity() {
             loadUrl("file:///android_asset/cockpit/index.html")
         }
         setContentView(webView)
+        applyPorcelainSystemBars()
         handleIncomingShareIntent(intent)
         handlePairingDeepLinkIntent(intent)
         handleOpenSheetIntent(intent)
@@ -2905,514 +2905,34 @@ class MainActivity : Activity() {
                 }
             }
         }
-    }
-
-    private fun handleNativeAction(act: String) {
-        when (act) {
-            "applyHarvestOrder" -> {
-                val order = GeminiBridgeParser.decodeDispatchOrder(YumaoPrefs.lastHarvestedOrderJson(this))
-                    ?: AnchorA11yService.pendingHarvestedOrder
-                if (order != null) {
-                    WindowOverlayGuard.applyHarvestedOrder(this, order)
-                    YumaoPrefs.clearLastHarvestedSnapshot(this)
-                } else {
-                    Toast.makeText(this, "未发现待执行指令", Toast.LENGTH_SHORT).show()
-                }
-                pushStateToWebView()
-            }
-            "promoteHarvestFocus" -> {
-                val text = YumaoPrefs.lastHarvestedRawText(this).trim()
-                val firstLine = text.lineSequence().firstOrNull { it.isNotBlank() }?.take(12).orEmpty()
-                if (firstLine.isNotEmpty()) {
-                    YumaoPrefs.setPinnedFocusAnchor12(this, firstLine)
-                    YumaoPrefs.clearLastHarvestedSnapshot(this)
-                    Toast.makeText(this, "✓ 已提取为此刻焦点：$firstLine", Toast.LENGTH_SHORT).show()
-                }
-                pushStateToWebView()
-            }
-            "saveHarvestObsidian" -> {
-                val text = YumaoPrefs.lastHarvestedRawText(this).trim()
-                if (text.isNotEmpty()) {
-                    YumaoDb.get(this).saveMemory("gemini_note", "Gemini 收割沉淀", text)
-                    LifeLedgerExporter.autoExportTodayAsync(this) { status ->
-                        main.post {
-                            Toast.makeText(this@MainActivity, "✓ 已存档案：$status", Toast.LENGTH_SHORT).show()
-                            pushStateToWebView()
-                        }
-                    }
-                    YumaoPrefs.clearLastHarvestedSnapshot(this)
-                }
-                pushStateToWebView()
-            }
-            "dismissHarvest" -> {
-                YumaoPrefs.clearLastHarvestedSnapshot(this)
-                AnchorA11yService.pendingHarvestedOrder = null
-                pushStateToWebView()
-            }
-            "harvestClipboardNow" -> {
-                val order = AnchorA11yService.harvestNow(this) ?: run {
-                    val clip = (getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
-                        ?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
-                    val parsed = GeminiBridgeParser.parseDispatchOrder(clip)
-                    if (clip.isNotBlank()) {
-                        val natural = GeminiBridgeParser.extractLatestGeminiNaturalReply(clip).ifBlank { clip.take(400) }
-                        YumaoPrefs.setLastHarvestedSnapshot(
-                            this,
-                            natural,
-                            clip.length,
-                            parsed?.let { GeminiBridgeParser.encodeDispatchOrder(it) }.orEmpty(),
-                        )
-                    }
-                    parsed
-                }
-                if (order != null) {
-                    Toast.makeText(this, "✓ 已捕获【语锚调度】，可直接点击采纳生效", Toast.LENGTH_SHORT).show()
-                } else if (YumaoPrefs.lastHarvestedRawText(this).isNotBlank()) {
-                    Toast.makeText(this, "✓ 已抓取回复原文进收割箱", Toast.LENGTH_SHORT).show()
-                } else {
-                    Toast.makeText(this, "剪贴板与无障碍缓存均为空，请先在 Gemini 回复点「复制」或切回重抓", Toast.LENGTH_LONG).show()
-                }
-                pushStateToWebView()
-            }
-            "launchLive" -> {
-                YumaoPrefs.armConnectingProtectWindow(this, 25)
-                val (_, msg) = AnchorA11yService.triggerGuidedVisionShortcut(this)
-                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
-            }
-            "launchGeminiWithBrief" -> {
-                YumaoPrefs.armTextBriefGraceWindow(this, 90)
-                val (_, msg) = GeminiLiveProbe.copyContextAndLaunchGemini(this, "主动汇报今日客观4栏耗时并请求下一棒指令")
-                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
-            }
-            "openVerify", "drillVerify" -> {
-                AnchorA11yService.armOwnTransitionGrace(2_200L)
-                startActivity(Intent(this, VerificationSubmitActivity::class.java))
-            }
-            "openBreakWithdraw" -> {
-                showQuickBreakWithdrawSheet()
-            }
-            "drillLiveGate" -> {
-                FocusSanctuaryActivity.launchLivePullback(
-                    this,
-                    reason = "真机全屏强门禁演练：关闭 Live 后统一由时之轮圣殿接管防偷溜",
-                    offlineSec = 6,
-                )
-            }
-            "drillCatchBackRing" -> {
-                WindowOverlayGuard.showExitCatchBackOverlay(
-                    this,
-                    awaySec = 6,
-                    mode = YumaoPrefs.companionMode(this),
-                    reason = "8 秒收紧警戒环实景演练（关闭 Live 立刻抓回）",
-                )
-            }
-            "drillFrictionGate" -> {
-                val (spec, _) = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProgressiveFrictionEngine.evaluateAppAttempt(
-                    pkg = "com.tencent.mm",
-                    appLabel = "实景连击测试应用",
-                    recentAttemptTimestamps = listOf(System.currentTimeMillis() - 30_000L),
-                    nowMs = System.currentTimeMillis(),
-                    baseTapCount = YumaoPrefs.frictionBaseTapCount(this),
-                )
-                WindowOverlayGuard.showProgressiveFrictionOverlay(
-                    context = this,
-                    targetPkg = "com.tencent.mm",
-                    appLabel = "实景连击测试",
-                    spec = spec,
-                    isUtility = true,
-                )
-            }
-            "toggleCapsuleNow" -> {
-                val next = !YumaoPrefs.floatingCapsuleEnabled(this)
-                YumaoPrefs.setFloatingCapsuleEnabled(this, next)
-                if (next) WindowOverlayGuard.showOrUpdateCapsule(this) else WindowOverlayGuard.dismissCapsule()
-                Toast.makeText(this, if (next) "已开启边缘随行胶囊（切出语锚即显示）" else "已关闭边缘随行胶囊", Toast.LENGTH_SHORT).show()
-                pushStateToWebView(force = true)
-            }
-            "drillMorning" -> {
-                if (WindowOverlayGuard.canRenderOverlay(this)) {
-                    WindowOverlayGuard.showMorningIgnitionOverlay(this)
-                } else {
-                    startActivity(
-                        Intent(this, FeaturePushActivity::class.java).apply {
-                            putExtra(FeaturePushActivity.EXTRA_STAGE, FeaturePushStage.FOCUS_LAUNCHPAD.code)
-                            putExtra(FeaturePushActivity.EXTRA_TRIGGER_REASON, "晨间点火 · 接住昨晚第 1 步并启动随行伴航")
-                        },
-                    )
-                }
-            }
-            "openSelfCheck" -> showSelfCheckDiagnosticSheet(pingApi = false)
-            "openToolHub" -> {
-                AnchorA11yService.armOwnTransitionGrace(2_200L)
-                startActivity(Intent(this, ToolHubActivity::class.java))
-            }
-            "runCleanupNow" -> {
-                val db = YumaoDb.get(this)
-                val (moved, prunedLogs, prunedAudits) = db.cleanupLegacyPollutedFragmentsAndColdLogs(keepDays = 30)
-                val archived = db.archiveExpiredOpenSlices(YumaoDb.todayKey())
-                Toast.makeText(this, "✓ 清淤完成：迁出系统杂音 $moved 条 · 清理冷日志 ${prunedLogs + prunedAudits} 条 · 归档过期切片 $archived 块", Toast.LENGTH_LONG).show()
-                pushStateToWebView()
-            }
-            "consultSlotsGemini" -> {
-                val db = YumaoDb.get(this)
-                val day = YumaoDb.todayKey()
-                val avg7d = db.countRecentVerifiedSlots(7).toDouble() / 7.0
-                val brief = LegoBlockSchedulerEngine.buildConsultDailySlotsBrief(
-                    verifiedSlots = db.countTodayVerificationUnits(day).first,
-                    dailyTargetSlots = YumaoPrefs.dailyTargetSlots(this),
-                    slotsPerPass = YumaoPrefs.slotsPerWithdrawPass(this),
-                    openSlices = db.listPlanSlices(day).filter { it.status == "open" },
-                    recent7dAvgSlots = avg7d,
-                    todayDay = day,
-                )
-                YumaoPrefs.armTextBriefGraceWindow(this, 90)
-                val (_, msg) = ScreenshotHandoffHelper.sendToGeminiMultimodal(this, brief, null)
-                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
-            }
-            "grantA11ySelfHeal" -> {
-                A11ySelfHealer.grantPermanentSelfHealViaShizuku(this) { _, msg ->
-                    Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
-                    pushStateToWebView()
-                }
-            }
-            "restartA11yNow" -> {
-                A11ySelfHealer.attemptSoftRestartA11y(this, "shield_manual") { _, msg ->
-                    Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
-                    pushStateToWebView()
-                }
-            }
-            "revokeActivePassNow" -> {
-                YumaoPrefs.setTempUnfreezeUntilWallMs(this, 0L)
-                YumaoPrefs.clearActiveBreakDeclaration(this)
-                RefreezeAlarmReceiver.cancelRefreezeAlarm(this)
-                EntertainmentFreezeController.freezeBlacklist(this, "manual_revoke_pass") { _, msg ->
-                    main.post { Toast.makeText(this@MainActivity, "已吊销放风并复冻：$msg", Toast.LENGTH_SHORT).show(); pushStateToWebView() }
-                }
-            }
-            "drillIdleGate" -> {
-                FocusSanctuaryActivity.launchMandatoryTakeover(
-                    this,
-                    stageLevel = 1,
-                    reason = "15m 学习窗空转破冰接管演练：拨转时之轮立刻开跑 10 分钟",
-                )
-            }
-            "toggleStrictLive" -> {
-                val next = !YumaoPrefs.strictLiveGuardEnabled(this)
-                YumaoPrefs.setStrictLiveGuardEnabled(this, next)
-                YumaoPrefs.setCompanionEnforced(this, next)
-                Toast.makeText(this, if (next) "✓ 已开启 Live 铁律全屏守门" else "已暂停 Live 铁律守门", Toast.LENGTH_SHORT).show()
-                pushStateToWebView()
-            }
-            "toggleEnforceWeChat" -> {
-                val next = !YumaoPrefs.liveGuardEnforceWeChat(this)
-                YumaoPrefs.setLiveGuardEnforceWeChat(this, next)
-                pushStateToWebView()
-            }
-            "toggleEnforceStudy" -> {
-                val next = !YumaoPrefs.liveGuardEnforceStudy(this)
-                YumaoPrefs.setLiveGuardEnforceStudy(this, next)
-                pushStateToWebView()
-            }
-            "applyShizukuKeepalive" -> {
-                ShizukuProbeClient.applyLiveKeepalivePolicy(this) { ok, msg ->
-                    main.post {
-                        Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
-                        if (ok) pushStateToWebView()
-                    }
-                }
-            }
-            "pickExtraSafe" -> {
-                showTierMultiPicker(
-                    title = "第 0 层宪法永久免锁（含系统应用救回）",
-                    currentSelection = YumaoPrefs.extraSafePackages(this),
-                    allowSystemToggle = true,
-                ) { next ->
-                    YumaoPrefs.setExtraSafePackages(this, next)
-                    EntertainmentFreezeController.unsuspendSpecificPackages(this, next, "extra_safe_save")
-                    Toast.makeText(this, "✓ 已保存第 0 层免锁名单 (${next.size} 款)", Toast.LENGTH_SHORT).show()
-                    pushStateToWebView()
-                }
-            }
-            "pickStudyApps" -> {
-                editTierWithFocusCooldown("一类学习工作白名单", YumaoPrefs.studyToolPackages(this), allowSystemToggle = true) { next ->
-                    YumaoPrefs.setStudyToolPackages(this, next)
-                    EntertainmentFreezeController.unsuspendSpecificPackages(this, next, "study_save")
-                    pushStateToWebView()
-                }
-            }
-            "pickUtilityApps" -> {
-                editTierWithFocusCooldown("二类生活刚需限时", YumaoPrefs.lifeUtilityPackages(this), allowSystemToggle = false) { next ->
-                    YumaoPrefs.setLifeUtilityPackages(this, next)
-                    EntertainmentFreezeController.unsuspendSpecificPackages(this, next, "utility_save")
-                    pushStateToWebView()
-                }
-            }
-            "pickBlacklistApps" -> {
-                showTierMultiPicker(
-                    title = "三类纯娱乐红区黑名单",
-                    currentSelection = YumaoPrefs.blacklistPackages(this),
-                    excludeConstitutional = true,
-                    allowSystemToggle = false,
-                ) { next ->
-                    val old = YumaoPrefs.blacklistPackages(this)
-                    YumaoPrefs.setBlacklistPackages(this, next)
-                    val removed = old.filterNot { it in next }
-                    if (removed.isNotEmpty()) {
-                        EntertainmentFreezeController.unsuspendSpecificPackages(this, removed, "removed_from_blacklist")
-                    }
-                    EntertainmentFreezeController.freezeBlacklist(this, "blacklist_updated")
-                    pushStateToWebView()
-                }
-            }
-            "freezeNow" -> {
-                EntertainmentFreezeController.freezeBlacklist(this, "manual_freeze") { _, msg ->
-                    main.post { Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show(); pushStateToWebView() }
-                }
-            }
-            "unfreezeAll" -> {
-                EntertainmentFreezeController.unfreezeAllForRecovery(this, "manual_recovery") { _, msg ->
-                    main.post { Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show(); pushStateToWebView() }
-                }
-            }
-            "jumpA11y" -> runCatching { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-            "jumpShizuku" -> {
-                if (!EntertainmentFreezeController.openShizukuApp(this)) {
-                    Toast.makeText(this, "未检测到 Shizuku App，请先安装", Toast.LENGTH_SHORT).show()
-                }
-            }
-            "jumpOverlay" -> runCatching {
-                startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
-            }
-            "jumpNotif" -> runCatching { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
-            "requestBatteryOptimizationWhitelist" -> {
-                val okDirect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    runCatching {
-                        startActivity(
-                            Intent(
-                                Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                                Uri.parse("package:$packageName"),
-                            ),
-                        )
-                    }.isSuccess
-                } else {
-                    false
-                }
-                if (!okDirect) {
-                    val okList = runCatching {
-                        startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-                    }.isSuccess
-                    if (!okList) {
-                        RefreezeAlarmReceiver.openAppDetailsSettings(this)
-                    }
-                    Toast.makeText(this, "请将「语锚」设为无限制/允许后台高耗电", Toast.LENGTH_LONG).show()
-                }
-            }
-            "openOemAutostartSettings" -> {
-                val candidates = listOf(
-                    ComponentName("com.iqoo.powersaving", "com.iqoo.powersaving.PowerSavingManagerActivity"),
-                    ComponentName("com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.BgStartUpManagerActivity"),
-                    ComponentName("com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.PurviewTabActivity"),
-                    ComponentName("com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.BgStartUpManager"),
-                )
-                var launched = false
-                for (cn in candidates) {
-                    if (runCatching {
-                            startActivity(Intent().setComponent(cn).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                        }.isSuccess
-                    ) {
-                        launched = true
-                        break
-                    }
-                }
-                if (!launched) {
-                    RefreezeAlarmReceiver.openAppDetailsSettings(this)
-                    Toast.makeText(this, "请在应用详情 -> 耗电/权限中开启「自启动 + 允许后台高耗电 + 锁后台」", Toast.LENGTH_LONG).show()
-                }
-            }
-            "openExactAlarmSettings" -> {
-                if (Build.VERSION.SDK_INT >= 31) {
-                    RefreezeAlarmReceiver.openExactAlarmSettings(this)
-                } else {
-                    RefreezeAlarmReceiver.openAppDetailsSettings(this)
-                }
-            }
-            "toggleWartime" -> {
-                val now = System.currentTimeMillis()
-                val active = YumaoPrefs.isForceStudyOverrideActive(this, now)
-                YumaoPrefs.setForceStudyOverrideUntilWallMs(this, if (active) 0L else now + 2 * 3_600_000L)
-                Toast.makeText(this, if (active) "已关闭战时 2h 强锁" else "🔥 已开启战时 2h 全天学习强锁", Toast.LENGTH_SHORT).show()
-                pushStateToWebView()
-            }
-            "toggleFastTest" -> {
-                val next = !YumaoPrefs.fastTestEscalationEnabled(this)
-                YumaoPrefs.setFastTestEscalationEnabled(this, next)
-                Toast.makeText(this, if (next) "⚡ 1m 极速真机测试已开启" else "已切回正常 15m 节律", Toast.LENGTH_SHORT).show()
-                pushStateToWebView()
-            }
-            "bindObsidianFolder" -> {
-                runCatching {
-                    val i = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
-                    }
-                    startActivityForResult(i, REQ_PICK_OBSIDIAN_TREE)
-                }
-            }
-            "syncObsidianNow" -> {
-                LifeLedgerExporter.autoExportTodayAsync(this) { status ->
-                    main.post { Toast.makeText(this@MainActivity, status, Toast.LENGTH_LONG).show(); pushStateToWebView() }
-                }
-            }
-            "importQuizDoc" -> {
-                AnchorA11yService.armOwnTransitionGrace(2_200L)
-                startActivity(Intent(this, QuizStudioActivity::class.java))
-            }
-            "openQuizStudio" -> {
-                AnchorA11yService.armOwnTransitionGrace(2_200L)
-                startActivity(Intent(this, QuizStudioActivity::class.java))
-            }
-            "openQuizSprintVerify" -> {
-                QuizGateActivity.launchVerifySprint(
-                    this,
-                    targetCount = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.QuizSprintVerificationEngine.DEFAULT_VERIFY_TARGET,
-                    anchorTitle = YumaoPrefs.pinnedFocusAnchor12(this),
-                )
-            }
-            "drillProactiveRhythm" -> {
-                WindowOverlayGuard.showProactiveRhythmOverlay(
-                    context = this,
-                    title = "⚡ 主动节拍官演练 · 先刷 6 题唤醒",
-                    subtitle = "白天离屏 ≥10m 解锁或 35m 无推进时自动递题；支持一直多刷或到点直接核销。",
-                    primaryLabel = "⚡ 立即连刷 6 题",
-                    secondaryLabel = "▶ 开转 10m 切片",
-                    targetQuizCount = 6,
-                    isSliceClosure = false,
-                )
-            }
-            "openAiCoachStudio" -> {
-                AnchorA11yService.armOwnTransitionGrace(2_200L)
-                startActivity(Intent(this, ApiCoachActivity::class.java))
-            }
-            "openApiMistakeCritique" -> {
-                val q = runCatching { YumaoDb.get(this).pickNextQuizQuestion(emptySet()) }.getOrNull()
-                val prompt = if (q != null) {
-                    val opts = q.options.mapIndexed { idx, opt -> "${'A' + idx}. $opt" }.joinToString("\n")
-                    "你怎么看这道题？请写出或语音说出你的解题思路、错因和选项排除逻辑，我来逐条给你深度追问批改：\n\n【${q.topic}】${q.stem}\n$opts"
-                } else {
-                    "你怎么看最近做错或卡壳的一道真题？请把题干和你的思路发给我，我来逐条给你深度追问批改。"
-                }
-                AnchorA11yService.armOwnTransitionGrace(2_200L)
-                startActivity(
-                    Intent(this, ApiCoachActivity::class.java).apply {
-                        putExtra(ApiCoachActivity.EXTRA_MISTAKE_CRITIQUE_PROMPT, prompt)
-                    },
-                )
-            }
-            "toggleAcousticIndoorOnly" -> {
-                val next = !YumaoPrefs.acousticIndoorOnly(this)
-                YumaoPrefs.setAcousticIndoorOnly(this, next)
-                Toast.makeText(
-                    this,
-                    if (next) "✓ 已开启仅居家 Wi-Fi 主动外放（户外通勤静音防社死）" else "已允许全时段主动语音外放",
-                    Toast.LENGTH_SHORT,
-                ).show()
-                pushStateToWebView(force = true)
-            }
-            "clearTaintedChallenge" -> {
-                val db = YumaoDb.get(this)
-                val ch = YumaoPrefs.activeChallengeState(this)
-                if (ch != null) {
-                    db.logDispatchEvent(
-                        channel = "cockpit_shield",
-                        target = "污染断点清理 (${ch.taintOffenderPkg})",
-                        outcome = DispatchOutcome.PENALIZED,
-                        durationSec = 0,
-                        bankDeltaMin = 0,
-                        verdictText = "手动清理污染挑战码 ${ch.code} 并重开干净 10m",
-                    )
-                }
-                YumaoPrefs.setActiveChallengeState(this, null)
-                YumaoPrefs.clearEscalationState(this, System.currentTimeMillis())
-                val anchor = YumaoPrefs.pinnedFocusAnchor12(this).ifBlank { "10m 最小起手" }
-                MicroBlockService.startOrResume(this, 10, anchor)
-                Toast.makeText(this, "✓ 已清除挑战码污染并重启干净 10m", Toast.LENGTH_LONG).show()
-                pushStateToWebView(force = true)
-            }
-            "jumpUsageAccess" -> {
-                UsageStatsCollector.openUsageAccessSettings(this)
-            }
-            "syncPcHubNow" -> {
-                Toast.makeText(this, "正在双向同步电脑 BrainOS / 领下发指令…", Toast.LENGTH_SHORT).show()
-                TailscaleBridgeClient.syncToObsidianPcAsync(this) { _, msg ->
-                    main.post {
-                        Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
-                        pushStateToWebView(force = true)
-                    }
-                }
-            }
-            "openDeepTutorNow" -> {
-                val (ok, msg) = TailscaleBridgeClient.openDeepTutorInBrowser(this)
-                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
-                if (!ok) handleNativeAction("openToolHub")
-            }
-            "openPcDashboardNow" -> {
-                val (_, msg) = TailscaleBridgeClient.openPcDashboardInBrowser(this)
-                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
-            }
-            "toggleSimpleFlowMode" -> {
-                val next = !YumaoPrefs.simpleFlowModeEnabled(this)
-                YumaoPrefs.setSimpleFlowModeEnabled(this, next)
-                Toast.makeText(
-                    this,
-                    if (next) "✓ 已开启极简日常流（仅留焦点计时 + 今日3块 + 电脑同步）" else "已切回完整驾驶舱视图",
-                    Toast.LENGTH_SHORT,
-                ).show()
-                pushStateToWebView(force = true)
-            }
-            "claimEveningGuiltFreeBreak" -> {
-                val now = System.currentTimeMillis()
-                val db = YumaoDb.get(this)
-                val day = YumaoDb.todayKey(now)
-                val vTotal = db.countTodayVerificationUnits(day).first
-                val bjCal = java.util.Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai")).apply { timeInMillis = now }
-                val logicalDay = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayLifecycleEngine.logicalDayKey(now)
-                val verdict = LegoBlockSchedulerEngine.evaluateEveningGuiltFreeWindow(
-                    verifiedSlotsToday = vTotal,
-                    hourOfDay = bjCal.get(java.util.Calendar.HOUR_OF_DAY),
-                    minuteOfHour = bjCal.get(java.util.Calendar.MINUTE),
-                    targetSlots = YumaoPrefs.eveningGuiltFreeTargetSlots(this),
-                    alreadyClaimedToday = YumaoPrefs.eveningGuiltFreeClaimedDay(this) == logicalDay,
-                )
-                if (!verdict.canClaim) {
-                    Toast.makeText(this, verdict.reason, Toast.LENGTH_LONG).show()
-                } else {
-                    val mins = verdict.grantMinutes
-                    val until = now + mins * 60_000L
-                    YumaoPrefs.setEveningGuiltFreeClaimedDay(this, logicalDay)
-                    YumaoPrefs.setMandatoryTakeoverPending(this, false)
-                    YumaoPrefs.clearEscalationState(this, now)
-                    MicroBlockService.stop(this)
-                    YumaoPrefs.setTempUnfreezeUntilWallMs(this, until)
-                    YumaoPrefs.setActiveBreakDeclaration(this, "*", "晚间整块无罪放风", "今日保底达标 · 整块放风 ${mins}m", now)
-                    YumaoPrefs.setActivePassType(this, "entertainment")
-                    RefreezeAlarmReceiver.scheduleRefreezeAlarm(this, until)
-                    EntertainmentFreezeController.tempUnfreezeForMinutes(this, mins, "晚间整块无罪放风窗") { _, _ -> }
-                    db.logDispatchEvent(
-                        channel = "evening_break",
-                        target = "晚间整块无罪放风 ${mins}m",
-                        outcome = DispatchOutcome.COMPLETED,
-                        durationSec = mins * 60,
-                        verdictText = "保底 ${verdict.verifiedSlots}/${verdict.targetSlots} 槽达标，一次性解锁全应用 ${mins}m",
-                    )
-                    Toast.makeText(this, "🎉 已领取今晚 ${mins}m 无罪整块放风！全部娱乐已解冻、到点自动收回", Toast.LENGTH_LONG).show()
-                    pushStateToWebView(force = true)
-                }
-            }
-        }
 
         // ==================== V26.12.0 Companion OS Unified Bridge ====================
 
         @JavascriptInterface
         fun getCompanionOsSnapshotJson(selectedDayKey: String, monthKey: String): String {
+            return runCatching {
+                buildCompanionOsSnapshotJsonUnsafe(selectedDayKey, monthKey)
+            }.getOrElse { ex ->
+                TelemetryBlackbox.recordWebError(this@MainActivity, "cockpit_snapshot", ex.message ?: ex.javaClass.simpleName)
+                AnchorJson.encode(
+                    mapOf(
+                        "todayKey" to YumaoDb.todayKey(),
+                        "selectedDayKey" to selectedDayKey.ifBlank { YumaoDb.todayKey() },
+                        "monthKey" to monthKey.ifBlank { YumaoDb.todayKey().take(7) },
+                        "dayMode" to mapOf("modeLabel" to "安全降级", "windowLabel" to "默认", "minuteOfDay" to 720, "isWeekend" to false, "isBusyWindow" to false),
+                        "blocks" to emptyList<Any>(),
+                        "echoes" to emptyList<Any>(),
+                        "inputQueue" to emptyList<Any>(),
+                        "tuningLogs" to emptyList<Any>(),
+                        "weekBars" to emptyList<Any>(),
+                        "blacklistApps" to emptyList<Any>(),
+                        "health" to emptyMap<String, Any>(),
+                    ),
+                )
+            }
+        }
+
+        private fun buildCompanionOsSnapshotJsonUnsafe(selectedDayKey: String, monthKey: String): String {
             val app = applicationContext ?: this@MainActivity
             val db = YumaoDb.get(app)
             val now = System.currentTimeMillis()
@@ -3951,7 +3471,9 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun syncStatusBarToneV2613(bgHex: String, darkIcons: Boolean) {
             runOnUiThread {
-                ClaudeTheme.applyLightStatusBar(this@MainActivity, bgHex.ifBlank { "#F5F6F8" }, darkIcons)
+                if (!isFinishing && !isDestroyed) {
+                    ClaudeTheme.applyLightStatusBar(this@MainActivity, bgHex.ifBlank { "#F5F6F8" }, darkIcons)
+                }
             }
         }
 
@@ -4035,6 +3557,509 @@ class MainActivity : Activity() {
                 )
             }
             return arr.toString()
+        }
+    }
+
+    private fun handleNativeAction(act: String) {
+        when (act) {
+            "applyHarvestOrder" -> {
+                val order = GeminiBridgeParser.decodeDispatchOrder(YumaoPrefs.lastHarvestedOrderJson(this))
+                    ?: AnchorA11yService.pendingHarvestedOrder
+                if (order != null) {
+                    WindowOverlayGuard.applyHarvestedOrder(this, order)
+                    YumaoPrefs.clearLastHarvestedSnapshot(this)
+                } else {
+                    Toast.makeText(this, "未发现待执行指令", Toast.LENGTH_SHORT).show()
+                }
+                pushStateToWebView()
+            }
+            "promoteHarvestFocus" -> {
+                val text = YumaoPrefs.lastHarvestedRawText(this).trim()
+                val firstLine = text.lineSequence().firstOrNull { it.isNotBlank() }?.take(12).orEmpty()
+                if (firstLine.isNotEmpty()) {
+                    YumaoPrefs.setPinnedFocusAnchor12(this, firstLine)
+                    YumaoPrefs.clearLastHarvestedSnapshot(this)
+                    Toast.makeText(this, "✓ 已提取为此刻焦点：$firstLine", Toast.LENGTH_SHORT).show()
+                }
+                pushStateToWebView()
+            }
+            "saveHarvestObsidian" -> {
+                val text = YumaoPrefs.lastHarvestedRawText(this).trim()
+                if (text.isNotEmpty()) {
+                    YumaoDb.get(this).saveMemory("gemini_note", "Gemini 收割沉淀", text)
+                    LifeLedgerExporter.autoExportTodayAsync(this) { status ->
+                        main.post {
+                            Toast.makeText(this@MainActivity, "✓ 已存档案：$status", Toast.LENGTH_SHORT).show()
+                            pushStateToWebView()
+                        }
+                    }
+                    YumaoPrefs.clearLastHarvestedSnapshot(this)
+                }
+                pushStateToWebView()
+            }
+            "dismissHarvest" -> {
+                YumaoPrefs.clearLastHarvestedSnapshot(this)
+                AnchorA11yService.pendingHarvestedOrder = null
+                pushStateToWebView()
+            }
+            "harvestClipboardNow" -> {
+                val order = AnchorA11yService.harvestNow(this) ?: run {
+                    val clip = (getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
+                        ?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
+                    val parsed = GeminiBridgeParser.parseDispatchOrder(clip)
+                    if (clip.isNotBlank()) {
+                        val natural = GeminiBridgeParser.extractLatestGeminiNaturalReply(clip).ifBlank { clip.take(400) }
+                        YumaoPrefs.setLastHarvestedSnapshot(
+                            this,
+                            natural,
+                            clip.length,
+                            parsed?.let { GeminiBridgeParser.encodeDispatchOrder(it) }.orEmpty(),
+                        )
+                    }
+                    parsed
+                }
+                if (order != null) {
+                    Toast.makeText(this, "✓ 已捕获【语锚调度】，可直接点击采纳生效", Toast.LENGTH_SHORT).show()
+                } else if (YumaoPrefs.lastHarvestedRawText(this).isNotBlank()) {
+                    Toast.makeText(this, "✓ 已抓取回复原文进收割箱", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(this, "剪贴板与无障碍缓存均为空，请先在 Gemini 回复点「复制」或切回重抓", Toast.LENGTH_LONG).show()
+                }
+                pushStateToWebView()
+            }
+            "launchLive" -> {
+                YumaoPrefs.armConnectingProtectWindow(this, 25)
+                val (_, msg) = AnchorA11yService.triggerGuidedVisionShortcut(this)
+                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+            }
+            "launchGeminiWithBrief" -> {
+                YumaoPrefs.armTextBriefGraceWindow(this, 90)
+                val (_, msg) = GeminiLiveProbe.copyContextAndLaunchGemini(this, "主动汇报今日客观4栏耗时并请求下一棒指令")
+                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+            }
+            "openVerify", "drillVerify" -> {
+                AnchorA11yService.armOwnTransitionGrace(2_200L)
+                startActivity(Intent(this, VerificationSubmitActivity::class.java))
+            }
+            "openBreakWithdraw" -> {
+                showQuickBreakWithdrawSheet()
+            }
+            "drillLiveGate" -> {
+                FocusSanctuaryActivity.launchLivePullback(
+                    this,
+                    reason = "真机全屏强门禁演练：关闭 Live 后统一由时之轮圣殿接管防偷溜",
+                    offlineSec = 6,
+                )
+            }
+            "drillCatchBackRing" -> {
+                WindowOverlayGuard.showExitCatchBackOverlay(
+                    this,
+                    awaySec = 6,
+                    mode = YumaoPrefs.companionMode(this),
+                    reason = "8 秒收紧警戒环实景演练（关闭 Live 立刻抓回）",
+                )
+            }
+            "drillFrictionGate" -> {
+                val (spec, _) = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProgressiveFrictionEngine.evaluateAppAttempt(
+                    pkg = "com.tencent.mm",
+                    appLabel = "实景连击测试应用",
+                    recentAttemptTimestamps = listOf(System.currentTimeMillis() - 30_000L),
+                    nowMs = System.currentTimeMillis(),
+                    baseTapCount = YumaoPrefs.frictionBaseTapCount(this),
+                )
+                WindowOverlayGuard.showProgressiveFrictionOverlay(
+                    context = this,
+                    targetPkg = "com.tencent.mm",
+                    appLabel = "实景连击测试",
+                    spec = spec,
+                    isUtility = true,
+                )
+            }
+            "toggleCapsuleNow" -> {
+                val next = !YumaoPrefs.floatingCapsuleEnabled(this)
+                YumaoPrefs.setFloatingCapsuleEnabled(this, next)
+                if (next) WindowOverlayGuard.showOrUpdateCapsule(this) else WindowOverlayGuard.dismissCapsule()
+                Toast.makeText(this, if (next) "已开启边缘随行胶囊（切出语锚即显示）" else "已关闭边缘随行胶囊", Toast.LENGTH_SHORT).show()
+                pushStateToWebView(force = true)
+            }
+            "drillMorning" -> {
+                if (WindowOverlayGuard.canRenderOverlay(this)) {
+                    WindowOverlayGuard.showMorningIgnitionOverlay(this)
+                } else {
+                    startActivity(
+                        Intent(this, FeaturePushActivity::class.java).apply {
+                            putExtra(FeaturePushActivity.EXTRA_STAGE, FeaturePushStage.FOCUS_LAUNCHPAD.code)
+                            putExtra(FeaturePushActivity.EXTRA_TRIGGER_REASON, "晨间点火 · 接住昨晚第 1 步并启动随行伴航")
+                        },
+                    )
+                }
+            }
+            "openSelfCheck" -> showSelfCheckDiagnosticSheet(pingApi = false)
+            "openToolHub" -> {
+                AnchorA11yService.armOwnTransitionGrace(2_200L)
+                startActivity(Intent(this, ToolHubActivity::class.java))
+            }
+            "runCleanupNow" -> {
+                val db = YumaoDb.get(this)
+                val (moved, prunedLogs, prunedAudits) = db.cleanupLegacyPollutedFragmentsAndColdLogs(keepDays = 30)
+                val archived = db.archiveExpiredOpenSlices(YumaoDb.todayKey())
+                Toast.makeText(this, "✓ 清淤完成：迁出系统杂音 $moved 条 · 清理冷日志 ${prunedLogs + prunedAudits} 条 · 归档过期切片 $archived 块", Toast.LENGTH_LONG).show()
+                pushStateToWebView()
+            }
+            "consultSlotsGemini" -> {
+                val db = YumaoDb.get(this)
+                val day = YumaoDb.todayKey()
+                val avg7d = db.countRecentVerifiedSlots(7).toDouble() / 7.0
+                val brief = LegoBlockSchedulerEngine.buildConsultDailySlotsBrief(
+                    verifiedSlots = db.countTodayVerificationUnits(day).first,
+                    dailyTargetSlots = YumaoPrefs.dailyTargetSlots(this),
+                    slotsPerPass = YumaoPrefs.slotsPerWithdrawPass(this),
+                    openSlices = db.listPlanSlices(day).filter { it.status == "open" },
+                    recent7dAvgSlots = avg7d,
+                    todayDay = day,
+                )
+                YumaoPrefs.armTextBriefGraceWindow(this, 90)
+                val (_, msg) = ScreenshotHandoffHelper.sendToGeminiMultimodal(this, brief, null)
+                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+            }
+            "grantA11ySelfHeal" -> {
+                A11ySelfHealer.grantPermanentSelfHealViaShizuku(this) { _, msg ->
+                    Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+                    pushStateToWebView()
+                }
+            }
+            "restartA11yNow" -> {
+                A11ySelfHealer.attemptSoftRestartA11y(this, "shield_manual") { _, msg ->
+                    Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+                    pushStateToWebView()
+                }
+            }
+            "revokeActivePassNow" -> {
+                YumaoPrefs.setTempUnfreezeUntilWallMs(this, 0L)
+                YumaoPrefs.clearActiveBreakDeclaration(this)
+                RefreezeAlarmReceiver.cancelRefreezeAlarm(this)
+                EntertainmentFreezeController.freezeBlacklist(this, "manual_revoke_pass") { _, msg ->
+                    main.post { Toast.makeText(this@MainActivity, "已吊销放风并复冻：$msg", Toast.LENGTH_SHORT).show(); pushStateToWebView() }
+                }
+            }
+            "drillIdleGate" -> {
+                FocusSanctuaryActivity.launchMandatoryTakeover(
+                    this,
+                    stageLevel = 1,
+                    reason = "15m 学习窗空转破冰接管演练：拨转时之轮立刻开跑 10 分钟",
+                )
+            }
+            "toggleStrictLive" -> {
+                val next = !YumaoPrefs.strictLiveGuardEnabled(this)
+                YumaoPrefs.setStrictLiveGuardEnabled(this, next)
+                YumaoPrefs.setCompanionEnforced(this, next)
+                Toast.makeText(this, if (next) "✓ 已开启 Live 铁律全屏守门" else "已暂停 Live 铁律守门", Toast.LENGTH_SHORT).show()
+                pushStateToWebView()
+            }
+            "toggleEnforceWeChat" -> {
+                val next = !YumaoPrefs.liveGuardEnforceWeChat(this)
+                YumaoPrefs.setLiveGuardEnforceWeChat(this, next)
+                pushStateToWebView()
+            }
+            "toggleEnforceStudy" -> {
+                val next = !YumaoPrefs.liveGuardEnforceStudy(this)
+                YumaoPrefs.setLiveGuardEnforceStudy(this, next)
+                pushStateToWebView()
+            }
+            "applyShizukuKeepalive" -> {
+                ShizukuProbeClient.applyLiveKeepalivePolicy(this) { ok, msg ->
+                    main.post {
+                        Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+                        if (ok) pushStateToWebView()
+                    }
+                }
+            }
+            "pickExtraSafe" -> {
+                showTierMultiPicker(
+                    title = "第 0 层宪法永久免锁（含系统应用救回）",
+                    currentSelection = YumaoPrefs.extraSafePackages(this),
+                    allowSystemToggle = true,
+                ) { next ->
+                    YumaoPrefs.setExtraSafePackages(this, next)
+                    EntertainmentFreezeController.unsuspendSpecificPackages(this, next, "extra_safe_save")
+                    Toast.makeText(this, "✓ 已保存第 0 层免锁名单 (${next.size} 款)", Toast.LENGTH_SHORT).show()
+                    pushStateToWebView()
+                }
+            }
+            "pickStudyApps" -> {
+                editTierWithFocusCooldown("一类学习工作白名单", YumaoPrefs.studyToolPackages(this), allowSystemToggle = true) { next ->
+                    YumaoPrefs.setStudyToolPackages(this, next)
+                    EntertainmentFreezeController.unsuspendSpecificPackages(this, next, "study_save")
+                    pushStateToWebView()
+                }
+            }
+            "pickUtilityApps" -> {
+                editTierWithFocusCooldown("二类生活刚需限时", YumaoPrefs.lifeUtilityPackages(this), allowSystemToggle = false) { next ->
+                    YumaoPrefs.setLifeUtilityPackages(this, next)
+                    EntertainmentFreezeController.unsuspendSpecificPackages(this, next, "utility_save")
+                    pushStateToWebView()
+                }
+            }
+            "pickBlacklistApps" -> {
+                showTierMultiPicker(
+                    title = "三类纯娱乐红区黑名单",
+                    currentSelection = YumaoPrefs.blacklistPackages(this),
+                    excludeConstitutional = true,
+                    allowSystemToggle = false,
+                ) { next ->
+                    val old = YumaoPrefs.blacklistPackages(this)
+                    YumaoPrefs.setBlacklistPackages(this, next)
+                    val removed = old.filterNot { it in next }
+                    if (removed.isNotEmpty()) {
+                        EntertainmentFreezeController.unsuspendSpecificPackages(this, removed, "removed_from_blacklist")
+                    }
+                    EntertainmentFreezeController.freezeBlacklist(this, "blacklist_updated")
+                    pushStateToWebView()
+                }
+            }
+            "freezeNow" -> {
+                EntertainmentFreezeController.freezeBlacklist(this, "manual_freeze") { _, msg ->
+                    main.post { Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show(); pushStateToWebView() }
+                }
+            }
+            "unfreezeAll" -> {
+                EntertainmentFreezeController.unfreezeAllForRecovery(this, "manual_recovery") { _, msg ->
+                    main.post { Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show(); pushStateToWebView() }
+                }
+            }
+            "jumpA11y" -> runCatching { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+            "jumpShizuku" -> {
+                if (!EntertainmentFreezeController.openShizukuApp(this)) {
+                    Toast.makeText(this, "未检测到 Shizuku App，请先安装", Toast.LENGTH_SHORT).show()
+                }
+            }
+            "jumpOverlay" -> runCatching {
+                startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+            }
+            "jumpNotif" -> runCatching { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+            "requestBatteryOptimizationWhitelist" -> {
+                val okDirect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    runCatching {
+                        startActivity(
+                            Intent(
+                                Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                Uri.parse("package:$packageName"),
+                            ),
+                        )
+                    }.isSuccess
+                } else {
+                    false
+                }
+                if (!okDirect) {
+                    val okList = runCatching {
+                        startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                    }.isSuccess
+                    if (!okList) {
+                        RefreezeAlarmReceiver.openAppDetailsSettings(this)
+                    }
+                    Toast.makeText(this, "请将「语锚」设为无限制/允许后台高耗电", Toast.LENGTH_LONG).show()
+                }
+            }
+            "openOemAutostartSettings" -> {
+                val candidates = listOf(
+                    ComponentName("com.iqoo.powersaving", "com.iqoo.powersaving.PowerSavingManagerActivity"),
+                    ComponentName("com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.BgStartUpManagerActivity"),
+                    ComponentName("com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.PurviewTabActivity"),
+                    ComponentName("com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.BgStartUpManager"),
+                )
+                var launched = false
+                for (cn in candidates) {
+                    if (runCatching {
+                            startActivity(Intent().setComponent(cn).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        }.isSuccess
+                    ) {
+                        launched = true
+                        break
+                    }
+                }
+                if (!launched) {
+                    RefreezeAlarmReceiver.openAppDetailsSettings(this)
+                    Toast.makeText(this, "请在应用详情 -> 耗电/权限中开启「自启动 + 允许后台高耗电 + 锁后台」", Toast.LENGTH_LONG).show()
+                }
+            }
+            "openExactAlarmSettings" -> {
+                if (Build.VERSION.SDK_INT >= 31) {
+                    RefreezeAlarmReceiver.openExactAlarmSettings(this)
+                } else {
+                    RefreezeAlarmReceiver.openAppDetailsSettings(this)
+                }
+            }
+            "toggleWartime" -> {
+                val now = System.currentTimeMillis()
+                val active = YumaoPrefs.isForceStudyOverrideActive(this, now)
+                YumaoPrefs.setForceStudyOverrideUntilWallMs(this, if (active) 0L else now + 2 * 3_600_000L)
+                Toast.makeText(this, if (active) "已关闭战时 2h 强锁" else "🔥 已开启战时 2h 全天学习强锁", Toast.LENGTH_SHORT).show()
+                pushStateToWebView()
+            }
+            "toggleFastTest" -> {
+                val next = !YumaoPrefs.fastTestEscalationEnabled(this)
+                YumaoPrefs.setFastTestEscalationEnabled(this, next)
+                Toast.makeText(this, if (next) "⚡ 1m 极速真机测试已开启" else "已切回正常 15m 节律", Toast.LENGTH_SHORT).show()
+                pushStateToWebView()
+            }
+            "bindObsidianFolder" -> {
+                runCatching {
+                    val i = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+                    }
+                    startActivityForResult(i, REQ_PICK_OBSIDIAN_TREE)
+                }
+            }
+            "syncObsidianNow" -> {
+                LifeLedgerExporter.autoExportTodayAsync(this) { status ->
+                    main.post { Toast.makeText(this@MainActivity, status, Toast.LENGTH_LONG).show(); pushStateToWebView() }
+                }
+            }
+            "importQuizDoc" -> {
+                AnchorA11yService.armOwnTransitionGrace(2_200L)
+                startActivity(Intent(this, QuizStudioActivity::class.java))
+            }
+            "openQuizStudio" -> {
+                AnchorA11yService.armOwnTransitionGrace(2_200L)
+                startActivity(Intent(this, QuizStudioActivity::class.java))
+            }
+            "openQuizSprintVerify" -> {
+                QuizGateActivity.launchVerifySprint(
+                    this,
+                    targetCount = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.QuizSprintVerificationEngine.DEFAULT_VERIFY_TARGET,
+                    anchorTitle = YumaoPrefs.pinnedFocusAnchor12(this),
+                )
+            }
+            "drillProactiveRhythm" -> {
+                WindowOverlayGuard.showProactiveRhythmOverlay(
+                    context = this,
+                    title = "⚡ 主动节拍官演练 · 先刷 6 题唤醒",
+                    subtitle = "白天离屏 ≥10m 解锁或 35m 无推进时自动递题；支持一直多刷或到点直接核销。",
+                    primaryLabel = "⚡ 立即连刷 6 题",
+                    secondaryLabel = "▶ 开转 10m 切片",
+                    targetQuizCount = 6,
+                    isSliceClosure = false,
+                )
+            }
+            "openAiCoachStudio" -> {
+                AnchorA11yService.armOwnTransitionGrace(2_200L)
+                startActivity(Intent(this, ApiCoachActivity::class.java))
+            }
+            "openApiMistakeCritique" -> {
+                val q = runCatching { YumaoDb.get(this).pickNextQuizQuestion(emptySet()) }.getOrNull()
+                val prompt = if (q != null) {
+                    val opts = q.options.mapIndexed { idx, opt -> "${'A' + idx}. $opt" }.joinToString("\n")
+                    "你怎么看这道题？请写出或语音说出你的解题思路、错因和选项排除逻辑，我来逐条给你深度追问批改：\n\n【${q.topic}】${q.stem}\n$opts"
+                } else {
+                    "你怎么看最近做错或卡壳的一道真题？请把题干和你的思路发给我，我来逐条给你深度追问批改。"
+                }
+                AnchorA11yService.armOwnTransitionGrace(2_200L)
+                startActivity(
+                    Intent(this, ApiCoachActivity::class.java).apply {
+                        putExtra(ApiCoachActivity.EXTRA_MISTAKE_CRITIQUE_PROMPT, prompt)
+                    },
+                )
+            }
+            "toggleAcousticIndoorOnly" -> {
+                val next = !YumaoPrefs.acousticIndoorOnly(this)
+                YumaoPrefs.setAcousticIndoorOnly(this, next)
+                Toast.makeText(
+                    this,
+                    if (next) "✓ 已开启仅居家 Wi-Fi 主动外放（户外通勤静音防社死）" else "已允许全时段主动语音外放",
+                    Toast.LENGTH_SHORT,
+                ).show()
+                pushStateToWebView(force = true)
+            }
+            "clearTaintedChallenge" -> {
+                val db = YumaoDb.get(this)
+                val ch = YumaoPrefs.activeChallengeState(this)
+                if (ch != null) {
+                    db.logDispatchEvent(
+                        channel = "cockpit_shield",
+                        target = "污染断点清理 (${ch.taintOffenderPkg})",
+                        outcome = DispatchOutcome.PENALIZED,
+                        durationSec = 0,
+                        bankDeltaMin = 0,
+                        verdictText = "手动清理污染挑战码 ${ch.code} 并重开干净 10m",
+                    )
+                }
+                YumaoPrefs.setActiveChallengeState(this, null)
+                YumaoPrefs.clearEscalationState(this, System.currentTimeMillis())
+                val anchor = YumaoPrefs.pinnedFocusAnchor12(this).ifBlank { "10m 最小起手" }
+                MicroBlockService.startOrResume(this, 10, anchor)
+                Toast.makeText(this, "✓ 已清除挑战码污染并重启干净 10m", Toast.LENGTH_LONG).show()
+                pushStateToWebView(force = true)
+            }
+            "jumpUsageAccess" -> {
+                UsageStatsCollector.openUsageAccessSettings(this)
+            }
+            "syncPcHubNow" -> {
+                Toast.makeText(this, "正在双向同步电脑 BrainOS / 领下发指令…", Toast.LENGTH_SHORT).show()
+                TailscaleBridgeClient.syncToObsidianPcAsync(this) { _, msg ->
+                    main.post {
+                        Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+                        pushStateToWebView(force = true)
+                    }
+                }
+            }
+            "openDeepTutorNow" -> {
+                val (ok, msg) = TailscaleBridgeClient.openDeepTutorInBrowser(this)
+                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                if (!ok) handleNativeAction("openToolHub")
+            }
+            "openPcDashboardNow" -> {
+                val (_, msg) = TailscaleBridgeClient.openPcDashboardInBrowser(this)
+                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+            }
+            "toggleSimpleFlowMode" -> {
+                val next = !YumaoPrefs.simpleFlowModeEnabled(this)
+                YumaoPrefs.setSimpleFlowModeEnabled(this, next)
+                Toast.makeText(
+                    this,
+                    if (next) "✓ 已开启极简日常流（仅留焦点计时 + 今日3块 + 电脑同步）" else "已切回完整驾驶舱视图",
+                    Toast.LENGTH_SHORT,
+                ).show()
+                pushStateToWebView(force = true)
+            }
+            "claimEveningGuiltFreeBreak" -> {
+                val now = System.currentTimeMillis()
+                val db = YumaoDb.get(this)
+                val day = YumaoDb.todayKey(now)
+                val vTotal = db.countTodayVerificationUnits(day).first
+                val bjCal = java.util.Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai")).apply { timeInMillis = now }
+                val logicalDay = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayLifecycleEngine.logicalDayKey(now)
+                val verdict = LegoBlockSchedulerEngine.evaluateEveningGuiltFreeWindow(
+                    verifiedSlotsToday = vTotal,
+                    hourOfDay = bjCal.get(java.util.Calendar.HOUR_OF_DAY),
+                    minuteOfHour = bjCal.get(java.util.Calendar.MINUTE),
+                    targetSlots = YumaoPrefs.eveningGuiltFreeTargetSlots(this),
+                    alreadyClaimedToday = YumaoPrefs.eveningGuiltFreeClaimedDay(this) == logicalDay,
+                )
+                if (!verdict.canClaim) {
+                    Toast.makeText(this, verdict.reason, Toast.LENGTH_LONG).show()
+                } else {
+                    val mins = verdict.grantMinutes
+                    val until = now + mins * 60_000L
+                    YumaoPrefs.setEveningGuiltFreeClaimedDay(this, logicalDay)
+                    YumaoPrefs.setMandatoryTakeoverPending(this, false)
+                    YumaoPrefs.clearEscalationState(this, now)
+                    MicroBlockService.stop(this)
+                    YumaoPrefs.setTempUnfreezeUntilWallMs(this, until)
+                    YumaoPrefs.setActiveBreakDeclaration(this, "*", "晚间整块无罪放风", "今日保底达标 · 整块放风 ${mins}m", now)
+                    YumaoPrefs.setActivePassType(this, "entertainment")
+                    RefreezeAlarmReceiver.scheduleRefreezeAlarm(this, until)
+                    EntertainmentFreezeController.tempUnfreezeForMinutes(this, mins, "晚间整块无罪放风窗") { _, _ -> }
+                    db.logDispatchEvent(
+                        channel = "evening_break",
+                        target = "晚间整块无罪放风 ${mins}m",
+                        outcome = DispatchOutcome.COMPLETED,
+                        durationSec = mins * 60,
+                        verdictText = "保底 ${verdict.verifiedSlots}/${verdict.targetSlots} 槽达标，一次性解锁全应用 ${mins}m",
+                    )
+                    Toast.makeText(this, "🎉 已领取今晚 ${mins}m 无罪整块放风！全部娱乐已解冻、到点自动收回", Toast.LENGTH_LONG).show()
+                    pushStateToWebView(force = true)
+                }
+            }
         }
     }
 

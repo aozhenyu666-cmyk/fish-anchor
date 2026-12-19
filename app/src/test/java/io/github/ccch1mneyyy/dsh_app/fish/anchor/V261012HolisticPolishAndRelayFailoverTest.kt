@@ -81,6 +81,6 @@ class V261012HolisticPolishAndRelayFailoverTest {
         assertTrue(apiAgentKt.contains("quickDiagnosticChipsForAntiFluff"))
 
         val gradleSrc = File(appDir, "build.gradle.kts").readText(Charsets.UTF_8)
-        assertTrue(gradleSrc.contains("\"26.13.0-fish-anchor\""))
+        assertTrue(gradleSrc.contains("\"26.13.1-fish-anchor\""))
     }
 }

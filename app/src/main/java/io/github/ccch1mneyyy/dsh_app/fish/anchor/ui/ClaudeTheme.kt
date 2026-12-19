@@ -287,28 +287,42 @@ object ClaudeTheme {
     }
 
     fun applyLightStatusBar(activity: Activity, bgHex: String = "#F5F6F8", darkIcons: Boolean = true) {
-        val w = activity.window ?: return
-        val bg = runCatching { Color.parseColor(bgHex) }.getOrDefault(Color.parseColor("#F5F6F8"))
-        @Suppress("DEPRECATION")
-        w.statusBarColor = bg
-        @Suppress("DEPRECATION")
-        w.navigationBarColor = Color.parseColor("#F5F6F8")
-        setSystemBarIconTone(w, darkIcons = darkIcons)
+        if (activity.isFinishing || activity.isDestroyed) return
+        runCatching {
+            val w = activity.window ?: return
+            val bg = runCatching { Color.parseColor(bgHex) }.getOrDefault(Color.parseColor("#F5F6F8"))
+            @Suppress("DEPRECATION")
+            w.statusBarColor = bg
+            @Suppress("DEPRECATION")
+            w.navigationBarColor = Color.parseColor("#F5F6F8")
+            setSystemBarIconTone(w, darkIcons = darkIcons)
+        }
     }
 
     fun setSystemBarIconTone(window: Window, darkIcons: Boolean) {
-        if (Build.VERSION.SDK_INT >= 30) {
-            window.insetsController?.let { ic ->
-                val mask = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
-                    android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-                ic.setSystemBarsAppearance(if (darkIcons) mask else android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS, mask)
+        runCatching {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = if (darkIcons) {
+                View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+            } else {
+                View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
             }
         }
-        @Suppress("DEPRECATION")
-        window.decorView.systemUiVisibility = if (darkIcons) {
-            View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
-        } else {
-            View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+        if (Build.VERSION.SDK_INT >= 30) {
+            runCatching {
+                window.decorView.post {
+                    runCatching {
+                        window.insetsController?.let { ic ->
+                            val mask = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                                android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                            ic.setSystemBarsAppearance(
+                                if (darkIcons) mask else android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
+                                mask,
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 

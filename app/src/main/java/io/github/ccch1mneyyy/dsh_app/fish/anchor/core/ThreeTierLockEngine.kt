@@ -142,6 +142,7 @@ data class ThreeTierLockInput(
     val bufferPassesUsedToday: Int = 0,
     val sameAppLastPassEndMs: Long = 0L,
     val globalRedeemCooldownUntilMs: Long = 0L,
+    val isRestOrPaused: Boolean = false,
     val nowMs: Long = System.currentTimeMillis(),
 )
 
@@ -166,10 +167,19 @@ object ThreeTierLockEngine {
             input.isHomeLauncher -> LockTier.ABSOLUTE_WHITELIST
         input.isEntertainmentBlacklist -> LockTier.ENTERTAINMENT_BLACKLIST
         input.isBufferUtility -> LockTier.BUFFER_TIMED
-        else -> LockTier.BUFFER_TIMED
+        // V26.13.1: Unclassified general apps (WeChat, browser, office tools, etc.) MUST NOT be
+        // hard-kicked by the 25m buffer cap; delegate them to UnifiedPopupPolicyEngine's gentle friction.
+        else -> LockTier.ABSOLUTE_WHITELIST
     }
 
     fun evaluate(input: ThreeTierLockInput): ThreeTierLockDecision {
+        if (input.isRestOrPaused) {
+            return ThreeTierLockDecision(
+                kind = ThreeTierDecisionKind.ALLOW,
+                tier = LockTier.ABSOLUTE_WHITELIST,
+                reason = "休息日/暂停状态放行",
+            )
+        }
         val tier = classify(input)
         val cfg = input.policy.threeTier.normalized()
 

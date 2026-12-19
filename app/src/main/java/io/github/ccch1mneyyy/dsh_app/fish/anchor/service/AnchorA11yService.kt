@@ -779,12 +779,25 @@ class AnchorA11yService : AccessibilityService() {
                 bufferPassesUsedToday = YumaoPrefs.todayTier2PassCount(app, YumaoDb.todayKey(nowWall)),
                 sameAppLastPassEndMs = YumaoPrefs.lastTier2AppPassEndMs(app, front),
                 globalRedeemCooldownUntilMs = YumaoPrefs.globalRedeemCooldownUntilWallMs(app),
+                isRestOrPaused = (sanctuaryMode == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryEnforcementMode.OFF) ||
+                    sanctuaryPaused || restDayActive || ownTransitionGrace || anyOwnUiActive || cameraProtectedNow,
                 nowMs = nowWall,
             ),
         )
-        if (threeTierDec.kind == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ThreeTierDecisionKind.HARD_BLOCK_CAP_EXCEEDED ||
-            threeTierDec.kind == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ThreeTierDecisionKind.HARD_BLOCK_HOP_BYPASS ||
-            threeTierDec.kind == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ThreeTierDecisionKind.HARD_BLOCK_COOLDOWN
+        // V26.13.1: ONLY hard-kick entertainment blacklist apps when guard is actively enforced (never non-blacklist / rest day / own UI / pass active).
+        val allowHardKickShortcut = frontInBlacklist &&
+            !activePassValidNow &&
+            sanctuaryMode != io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SanctuaryEnforcementMode.OFF &&
+            !sanctuaryPaused &&
+            !restDayActive &&
+            !ownTransitionGrace &&
+            !anyOwnUiActive &&
+            !cameraProtectedNow
+        if (allowHardKickShortcut && (
+                threeTierDec.kind == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ThreeTierDecisionKind.HARD_BLOCK_CAP_EXCEEDED ||
+                    threeTierDec.kind == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ThreeTierDecisionKind.HARD_BLOCK_HOP_BYPASS ||
+                    threeTierDec.kind == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ThreeTierDecisionKind.HARD_BLOCK_COOLDOWN
+                )
         ) {
             if (nowWall - lastGateLaunchWallMs >= 1_000L) {
                 lastGateLaunchWallMs = nowWall
@@ -859,7 +872,7 @@ class AnchorA11yService : AccessibilityService() {
                 isHardCurfewSurvivalEssential = isHardCurfewSurvival,
                 geminiCurfewBlocked = geminiGov.curfewBlocked,
                 tier2BudgetExhausted = tier2Verdict?.allowed == false,
-                eveningAlwaysGuardBlacklist = !dayModeV2612.isWeekend || threeTierDec.kind != io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ThreeTierDecisionKind.ALLOW,
+                eveningAlwaysGuardBlacklist = !dayModeV2612.isWeekend && !restDayActive,
                 geminiTextQuotaBlocked = geminiTextQuotaBlockedNow,
                 geminiLiveCurrentlyActive = rawLiveOn,
                 geminiTextQuotaSummary = quotaSummary,
