@@ -22,6 +22,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MicroPingCheckinEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MicroPingVerifyInput
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PingPongSchedulerEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PlanSliceRow
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ScheduleStubCalendarEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.WechatNotifAggregatorEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.WorkProfile
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
@@ -235,10 +236,51 @@ class PlanningIntelHubActivity : Activity() {
             )
         }
 
+    private fun buildCalendarMonthPayload(
+        app: Context,
+        year: Int,
+        month: Int,
+        selectedDay: String,
+    ): ScheduleStubCalendarEngine.CalendarMonthPayload {
+        val db = YumaoDb.get(app)
+        val now = System.currentTimeMillis()
+        val today = YumaoDb.todayKey(now)
+        val calNow = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Shanghai")).apply { timeInMillis = now }
+        val safeYear = if (year in 2020..2099) year else calNow.get(java.util.Calendar.YEAR)
+        val safeMonth = if (month in 1..12) month else (calNow.get(java.util.Calendar.MONTH) + 1)
+        val safeSelected = if (Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(selectedDay)) selectedDay else today
+        val summaries = runCatching { db.summarizeDays(45) }.getOrDefault(emptyList())
+        val verifiedMap = runCatching { db.countVerifiedSlotsByDay(90) }.getOrDefault(emptyMap())
+        val weekDone = runCatching { db.countRecentVerifiedSlots(7) }.getOrDefault(0)
+        val daySlices = runCatching { db.listPlanSlices(safeSelected) }.getOrDefault(emptyList())
+        val dayVerifications = runCatching { db.listVerificationUnits(35, 120) }.getOrDefault(emptyList())
+        val dayLedger = runCatching { db.listLifeLedgerByPrefix(safeSelected) }.getOrDefault(emptyList())
+        val dayApps = runCatching { db.listDayAppUsage(safeSelected) }.getOrDefault(emptyList())
+        val realTasks = runCatching { db.listOpenRealTasks(12) }.getOrDefault(emptyList())
+        val recurring = runCatching { db.listCustomTaskSources(true) }.getOrDefault(emptyList())
+        return ScheduleStubCalendarEngine.buildMonthPayload(
+            year = safeYear,
+            month = safeMonth,
+            todayKey = today,
+            selectedDayKey = safeSelected,
+            dailySummaries = summaries,
+            verifiedSlotsByDay = verifiedMap,
+            selectedDaySlices = daySlices,
+            selectedDayVerifications = dayVerifications,
+            selectedDayLedger = dayLedger,
+            selectedDayApps = dayApps,
+            openRealTasks = realTasks,
+            recurringTasks = recurring,
+            breakBankMin = YumaoPrefs.breakBankBalanceMin(app),
+            weekDoneSlots = weekDone,
+        )
+    }
+
     private fun buildHubStateJson(): String {
         val app = applicationContext ?: this
         val now = System.currentTimeMillis()
         val today = YumaoDb.todayKey(now)
+        val calNow = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Shanghai")).apply { timeInMillis = now }
         val bucket = MicroPingCheckinEngine.hourBucketKey(now)
         val inbox = WechatNotifAggregatorEngine.decodeList(YumaoPrefs.aggregatedNotifInboxJson(app))
         val summary = WechatNotifAggregatorEngine.summarize(inbox)
@@ -265,6 +307,13 @@ class PlanningIntelHubActivity : Activity() {
                     mapOf("id" to s.id, "title" to s.title, "durationMin" to s.durationMin)
                 },
                 "continuity" to computeContinuityBaton(app, now).toMap(),
+                "calendar" to buildCalendarMonthPayload(
+                    app = app,
+                    year = calNow.get(java.util.Calendar.YEAR),
+                    month = calNow.get(java.util.Calendar.MONTH) + 1,
+                    selectedDay = today,
+                ).toMap(),
+                "triage" to YumaoApiAgent.buildLiveContextTriage(app).toMap(),
                 "readiness" to linkedMapOf(
                     "pcConfigured" to YumaoPrefs.tailscaleBridgeConfig(app).host.isNotBlank(),
                     "aiKeyReady" to YumaoPrefs.apiKey(app).isNotBlank(),
@@ -769,6 +818,69 @@ class PlanningIntelHubActivity : Activity() {
                 Toast.makeText(this@PlanningIntelHubActivity, msg, Toast.LENGTH_LONG).show()
                 finish()
             }
+        }
+
+        @JavascriptInterface
+        fun loadCalendarMonth(year: Int, month: Int, selectedDay: String): String {
+            val app = applicationContext ?: this@PlanningIntelHubActivity
+            return AnchorJson.encode(buildCalendarMonthPayload(app, year, month, selectedDay).toMap())
+        }
+
+        @JavascriptInterface
+        fun loadContextTriage(userNote: String): String {
+            val app = applicationContext ?: this@PlanningIntelHubActivity
+            return AnchorJson.encode(YumaoApiAgent.buildLiveContextTriage(app, userNote).toMap())
+        }
+
+        @JavascriptInterface
+        fun requestAiTriageAdvice(userNote: String) {
+            val app = applicationContext ?: this@PlanningIntelHubActivity
+            YumaoApiAgent.refineContextTriageWithAiAsync(app, userNote) { ok, advice, shouldEscalate ->
+                val textJson = AnchorJson.encode(advice)
+                mainHandler.post {
+                    if (webReady && !isDestroyed) {
+                        webView.evaluateJavascript(
+                            "window.onHubTriageAiResult($ok, $textJson, $shouldEscalate)",
+                            null,
+                        )
+                    }
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun escalateTriageToGemini(mode: String, userNote: String): String {
+            val app = applicationContext ?: this@PlanningIntelHubActivity
+            val triage = YumaoApiAgent.buildLiveContextTriage(app, userNote)
+            val fullBrief = if (mode == "gemini_live_6d") {
+                val db = YumaoDb.get(app)
+                val today = YumaoDb.todayKey()
+                val openSlices = runCatching { db.listTodaySlices(today).filter { it.status != "done" } }.getOrDefault(emptyList())
+                val urgent = runCatching { db.listOpenRealTasks(1).firstOrNull()?.title.orEmpty() }.getOrDefault("")
+                val anchor = openSlices.firstOrNull()?.title.orEmpty().ifBlank { YumaoPrefs.pinnedFocusAnchor12(app) }.ifBlank { "今天主线首槽" }
+                val skill = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiSkillFirmware.buildSkillPrompt(
+                    kind = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiSkillKind.LIVE_6D_SCREEN_COACH,
+                    focusAnchor12 = anchor.take(12),
+                    studyMinToday = YumaoApiAgent.collectLiveKpiSnapshot(app).studyMin,
+                    openSlicesCount = openSlices.size,
+                    urgentRealTaskTitle = urgent,
+                )
+                "${triage.geminiHandoffDossier}\n\n$skill"
+            } else {
+                triage.geminiHandoffDossier
+            }
+            TelemetryBlackbox.recordEvent(app, "triage_escalate_${mode.take(20)}")
+            mainHandler.post {
+                YumaoPrefs.armTextBriefGraceWindow(app, 60)
+                YumaoPrefs.armConnectingProtectWindow(app, 30)
+                val (_, msg) = ScreenshotHandoffHelper.sendToGeminiMultimodal(app, fullBrief, null)
+                Toast.makeText(
+                    this@PlanningIntelHubActivity,
+                    "$msg（已打包实据与盲区档案）",
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
+            return AnchorJson.encode(mapOf("ok" to true, "mode" to mode))
         }
     }
 

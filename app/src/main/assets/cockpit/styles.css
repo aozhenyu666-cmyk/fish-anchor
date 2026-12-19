@@ -553,19 +553,25 @@ body {
 }
 
 .dock-pill {
+  position: relative;
   flex: 1;
   height: 58px;
-  background: rgba(252, 251, 248, 0.92);
-  backdrop-filter: blur(22px);
-  -webkit-backdrop-filter: blur(22px);
-  border: 1px solid rgba(28, 25, 23, 0.09);
+  background: linear-gradient(180deg, rgba(255, 254, 251, 0.84) 0%, rgba(248, 246, 240, 0.72) 100%);
+  backdrop-filter: blur(22px) saturate(155%);
+  -webkit-backdrop-filter: blur(22px) saturate(155%);
+  border: 1px solid rgba(255, 255, 255, 0.82);
   border-radius: 999px;
   padding: 5px;
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   gap: 4px;
-  box-shadow: 0 12px 28px -10px rgba(28, 25, 23, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  box-shadow: 0 14px 32px -12px rgba(20, 24, 34, 0.22),
+              0 1px 0 rgba(28, 25, 23, 0.08),
+              inset 0 1.5px 0 rgba(255, 255, 255, 0.96),
+              inset 0 -1px 0 rgba(28, 25, 23, 0.04);
   pointer-events: auto;
+  touch-action: pan-y;
+  user-select: none;
 }
 
 .dock-tab {
@@ -581,7 +587,7 @@ body {
   justify-content: center;
   gap: 2px;
   cursor: pointer;
-  transition: transform 0.12s ease, background-color 0.16s ease;
+  transition: transform 0.14s var(--ym-spring-snappy, cubic-bezier(0.22, 1, 0.36, 1)), background-color 0.18s ease, color 0.16s ease;
 }
 
 .dock-tab:active {
@@ -589,7 +595,8 @@ body {
 }
 
 .dock-tab.active {
-  background: var(--surface-soft);
+  background: linear-gradient(180deg, #FFFFFF 0%, #EFECE4 100%);
+  box-shadow: 0 4px 10px -4px rgba(20, 24, 34, 0.18), inset 0 1px 0 #FFFFFF;
   color: var(--sapphire);
 }
 

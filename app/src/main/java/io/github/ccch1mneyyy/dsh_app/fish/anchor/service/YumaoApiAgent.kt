@@ -2147,6 +2147,106 @@ object YumaoApiAgent {
      * Grounds an opening message + interactive Generative UI widgets in live KPIs, Obsidian Vault cards,
      * unread HIGH WeChat/BOSS items, or pending 72h deadlines.
      */
+    fun buildLiveContextTriage(
+        app: Context,
+        userNote: String = "",
+    ): io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveContextTriageEngine.ContextTriageVerdict {
+        val db = YumaoDb.get(app)
+        val now = System.currentTimeMillis()
+        val today = YumaoDb.todayKey(now)
+        val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai")).apply { timeInMillis = now }
+        val hour = cal.get(Calendar.HOUR_OF_DAY)
+        val todaySum = UsageStatsCollector.collectRecentDaysSync(app, daysBack = 0)
+            ?: db.summarizeDays(1).firstOrNull { it.day == today }
+        val slices = runCatching { db.listTodaySlices(today) }.getOrDefault(emptyList())
+        val doneSlices = slices.filter { it.status == "done" }.map { it.title }
+        val openSlices = slices.filter { it.status != "done" }.map { it.title }
+        val realTasks = runCatching { db.listOpenRealTasks(4).map { "[${it.dueLabel.ifBlank { "急" }}] ${it.title}" } }.getOrDefault(emptyList())
+        val intelSummary = WechatNotifAggregatorEngine.summarize(
+            WechatNotifAggregatorEngine.decodeList(YumaoPrefs.aggregatedNotifInboxJson(app)),
+        )
+        val highIntel = intelSummary.highItems.filter { !it.handled }.take(4).map { "${it.appLabel}(${it.sender}): ${it.body.take(28)}" }
+        val vaultCards = DailyKpiAndVaultEngine.decodeVaultCards(YumaoPrefs.cachedVaultCardsJson(app))
+        val pcSnap = YumaoPrefs.lastPcActivitySnapshot(app)
+        val pcSummary = pcSnap?.let {
+            if (it.dayKey == today || it.workMinutes > 0.0 || it.entertainmentMinutes > 0.0) {
+                "正事${it.workMinutes.toInt()}m/娱${it.entertainmentMinutes.toInt()}m (${it.activeApp.ifBlank { "PC" }})"
+            } else ""
+        }.orEmpty()
+        val lastProd = YumaoPrefs.lastProductiveProgressWallMs(app)
+        val minsSinceOut = if (lastProd > 0L && now >= lastProd) ((now - lastProd) / 60_000L).toInt() else ((hour - 8).coerceAtLeast(0) * 30).coerceAtMost(240)
+        val verifiedToday = runCatching { db.countTodayVerificationUnits(today).first }.getOrDefault(0)
+        val energy = YumaoPrefs.dayJournalFor(app, today)?.energyScore ?: 3
+        val apiConfigured = YumaoPrefs.apiKey(app).isNotBlank()
+        val apiHealthy = lastApiProbeLatencyMs != null || apiConfigured
+        return io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveContextTriageEngine.evaluate(
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProactiveContextTriageEngine.ContextDossierInput(
+                hourOfDay = hour,
+                todayCoreMin = todaySum?.coreInvestedMin ?: 0,
+                todayGreyMin = todaySum?.effectiveGreyZoneMin ?: 0,
+                todayEntMin = todaySum?.entertainmentMin ?: 0,
+                todayAiMin = todaySum?.aiMin ?: 0,
+                todayLiveMin = YumaoPrefs.todayLiveOnlineSec(app) / 60,
+                verifiedSlotsToday = verifiedToday,
+                targetSlotsToday = 8,
+                breakBankMin = YumaoPrefs.breakBankBalanceMin(app),
+                doneSliceTitles = doneSlices,
+                openSliceTitles = openSlices,
+                urgentRealTasks = realTasks,
+                unreadHighIntel = highIntel,
+                vaultCardsCount = vaultCards.size,
+                topVaultTitle = vaultCards.firstOrNull()?.title.orEmpty(),
+                pcActivitySummary = pcSummary,
+                minutesSinceLastOutput = minsSinceOut,
+                unansweredStreak = YumaoPrefs.unansweredPopupStreak(app),
+                energyScore = energy,
+                apiConfigured = apiConfigured,
+                apiHealthy = apiHealthy,
+                liveOnline = AnchorA11yService.latestLiveOnline,
+                userContextNote = userNote,
+            ),
+        )
+    }
+
+    fun refineContextTriageWithAiAsync(
+        context: Context,
+        userNote: String,
+        onComplete: (ok: Boolean, advice: String, shouldEscalate: Boolean) -> Unit,
+    ) {
+        val app = context.applicationContext ?: context
+        fastExec.execute {
+            val triage = buildLiveContextTriage(app, userNote)
+            val apiKey = YumaoPrefs.apiKey(app).trim()
+            if (apiKey.isEmpty()) {
+                onComplete(false, "本地 AI Key 未配置，已自动整理交接档案，直接点下方交由 Gemini 接管。\n\n${triage.escalationReason}", true)
+                return@execute
+            }
+            val prompt = buildString {
+                append(triage.geminiHandoffDossier).append("\n\n")
+                append("请以冷峻参谋口吻，用不超过 160 字给出：1) 唯一卡脖子变量；2) 接下来 15m 精确物理动作；3) 若你自己信息不足或需要语音督导，明确写「建议交接Gemini」。")
+            }
+            val (ok, raw, err) = callChatCompletions(
+                baseUrl = YumaoPrefs.apiBaseUrl(app),
+                apiKey = apiKey,
+                model = YumaoPrefs.apiModel(app),
+                messages = listOf(
+                    mapOf("role" to "system", "content" to "你是语锚主动态势分诊参谋。禁止鸡汤说教，只基于给定事实与盲区给出极短可执行判断。"),
+                    mapOf("role" to "user", "content" to prompt),
+                ),
+                temperature = 0.25,
+                connectTimeoutMs = 6_000,
+                readTimeoutMs = 16_000,
+            )
+            if (ok && raw.isNotBlank()) {
+                val clean = raw.replace(Regex("<think>[\\s\\S]*?</think>"), "").trim().take(420)
+                val escalate = triage.shouldEscalateToGemini || clean.contains("建议交接Gemini", ignoreCase = true)
+                onComplete(true, clean, escalate)
+            } else {
+                onComplete(false, "本地 AI 通道暂不可用 (${err.take(40).ifBlank { "超时" }})，建议直接点下方「交由 Gemini 接管」——完整档案已备好。", true)
+            }
+        }
+    }
+
     fun triggerProactiveInterrogationAsync(
         context: Context,
         focusTopic: String = "",
@@ -2161,15 +2261,21 @@ object YumaoApiAgent {
                 val topIntel = loadTopUnreadHighIntel(app)
                 val topSlice = db.listTodaySlices(YumaoDb.todayKey()).firstOrNull { it.status != "done" }?.title.orEmpty()
                 val calHour = Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai")).get(Calendar.HOUR_OF_DAY)
+                val triage = buildLiveContextTriage(app, focusTopic)
 
                 val apiKey = YumaoPrefs.apiKey(app).trim()
                 if (apiKey.isNotEmpty()) {
                     val sysPrompt = buildSystemPrompt(app)
                     val userAsk = buildString {
-                        append("【系统触发主动质询】现在是 ").append(calHour).append(" 点，请不要等用户敷衍。")
+                        append("【系统触发主动质询】现在是 ").append(calHour).append(" 点，请不要等用户敷衍，严禁空泛说教。")
                         if (focusTopic.isNotBlank()) append("用户指定关注：").append(focusTopic).append("。")
-                        append("请基于【今日硬指标仪表】和【知识库/Obsidian 质询素材（重点：").append(card.title).append("）】，")
-                        append("直接发起 1 条尖锐短促的一对一质询追问（120字内），并务必在 `widgets` 中附带 1 张 `vault_interrogation` 和 1 张 `kpi_tracker` 或 `action_slice`。")
+                        append("\n已知实据：").append(triage.knownFacts.take(4).joinToString("；"))
+                        if (triage.missingGaps.isNotEmpty()) {
+                            append("\n信息盲区：").append(triage.missingGaps.take(3).joinToString("；"))
+                        }
+                        append("\n分诊结论：").append(triage.escalationReason)
+                        append("\n请基于以上实据 + 【知识库质询素材（重点：").append(card.title).append("）】，")
+                        append("直接发起 1 条尖锐短促的一对一追问（120字内，缺信息就直接点名要用户补什么），并务必在 `widgets` 中附带 1 张 `vault_interrogation` 和 1 张 `kpi_tracker` 或 `action_slice`。")
                     }
                     val (ok, raw, _) = callChatCompletions(
                         baseUrl = YumaoPrefs.apiBaseUrl(app),

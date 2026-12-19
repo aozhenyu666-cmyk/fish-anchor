@@ -228,6 +228,7 @@ class ApiCoachActivity : Activity() {
                     "dailyKpi" to kpiMap,
                     "vaultSyncedCount" to vaultSyncedCnt,
                     "unreadHighIntelCount" to unreadHighIntel,
+                    "triage" to YumaoApiAgent.buildLiveContextTriage(app).toMap(),
                     "fetchedModels" to fetchedModels,
                     "presets" to ApiProviderPresets.PRESETS.map { p ->
                         linkedMapOf(
@@ -911,6 +912,35 @@ class ApiCoachActivity : Activity() {
         @JavascriptInterface
         fun openPlanningHubFromCoach() {
             main.post { PlanningIntelHubActivity.launch(this@ApiCoachActivity) }
+        }
+
+        @JavascriptInterface
+        fun escalateDossierToGemini(mode: String, userNote: String) {
+            val app = applicationContext ?: this@ApiCoachActivity
+            val triage = YumaoApiAgent.buildLiveContextTriage(app, userNote)
+            val fullBrief = if (mode == "gemini_live_6d") {
+                val db = YumaoDb.get(app)
+                val today = YumaoDb.todayKey()
+                val openSlices = runCatching { db.listTodaySlices(today).filter { it.status != "done" } }.getOrDefault(emptyList())
+                val urgent = runCatching { db.listOpenRealTasks(1).firstOrNull()?.title.orEmpty() }.getOrDefault("")
+                val anchor = openSlices.firstOrNull()?.title.orEmpty().ifBlank { YumaoPrefs.pinnedFocusAnchor12(app) }.ifBlank { "今天主线首槽" }
+                val skill = GeminiSkillFirmware.buildSkillPrompt(
+                    kind = GeminiSkillKind.LIVE_6D_SCREEN_COACH,
+                    focusAnchor12 = anchor.take(12),
+                    studyMinToday = YumaoApiAgent.collectLiveKpiSnapshot(app).studyMin,
+                    openSlicesCount = openSlices.size,
+                    urgentRealTaskTitle = urgent,
+                )
+                "${triage.geminiHandoffDossier}\n\n$skill"
+            } else {
+                triage.geminiHandoffDossier
+            }
+            main.post {
+                YumaoPrefs.armTextBriefGraceWindow(app, 60)
+                YumaoPrefs.armConnectingProtectWindow(app, 30)
+                val (_, msg) = ScreenshotHandoffHelper.sendToGeminiMultimodal(app, fullBrief, null)
+                Toast.makeText(this@ApiCoachActivity, "$msg（已交接完整态势）", Toast.LENGTH_LONG).show()
+            }
         }
     }
 

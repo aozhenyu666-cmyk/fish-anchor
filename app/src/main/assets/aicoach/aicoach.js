@@ -122,6 +122,7 @@
     if (tray) tray.classList.toggle('hidden', !trayOpen);
 
     renderKpiHeader();
+    renderTriageBanner();
 
     var stream = document.getElementById('chatStream');
     if (!stream) return;
@@ -738,6 +739,49 @@
   window.triggerSkill = function (code) {
     window.closeSheet();
     if (bridge() && bridge().launchSkillExternal) bridge().launchSkillExternal(code);
+  };
+
+  function renderTriageBanner() {
+    var box = document.getElementById('triageBanner');
+    if (!box) return;
+    var tr = state.triage;
+    if (!tr || typeof tr !== 'object') {
+      box.classList.add('hidden');
+      return;
+    }
+    var conf = Math.max(0, Math.min(100, tr.confidenceScore || 0));
+    var gap = (Array.isArray(tr.missingGaps) && tr.missingGaps[0]) ? tr.missingGaps[0] : '';
+    var hot = !!tr.shouldEscalateToGemini;
+    var escMode = tr.escalationMode || 'gemini_deep_chat';
+    var qOpt = (tr.sharpQuestions && tr.sharpQuestions[0] && tr.sharpQuestions[0].options && tr.sharpQuestions[0].options[0]) || null;
+    box.className = 'triage-banner' + (hot ? ' urgent' : '');
+    box.innerHTML =
+      '<div class="triage-banner-row">' +
+        '<span class="triage-conf-tag ym-tabular">分诊 ' + conf + '%</span>' +
+        '<span class="triage-banner-txt">' + esc(gap ? ('盲区：' + gap) : (tr.escalationReason || '上下文清晰')) + '</span>' +
+      '</div>' +
+      '<div class="triage-banner-acts">' +
+        (qOpt ? '<button type="button" class="triage-chip" data-note="' + esc(qOpt.injectNote || '') + '" onclick="onQuickTriageProbe(this.getAttribute(\'data-note\'))">补：' + esc(qOpt.label || '') + '</button>' : '') +
+        '<button type="button" class="triage-chip' + (hot ? ' escalate' : '') + '" onclick="onEscalateCoachToGemini(\'' + esc(escMode) + '\')">' + (escMode === 'gemini_live_6d' ? '交 Gemini Live 接管' : '交由 Gemini 接管') + '</button>' +
+      '</div>';
+  }
+
+  window.onQuickTriageProbe = function (note) {
+    var inp = document.getElementById('msgInput');
+    if (inp) {
+      inp.value = note || '';
+      inp.focus();
+    }
+  };
+
+  window.onEscalateCoachToGemini = function (mode) {
+    var inp = document.getElementById('msgInput');
+    var note = inp ? String(inp.value || '').trim() : '';
+    if (bridge() && bridge().escalateDossierToGemini) {
+      bridge().escalateDossierToGemini(mode || 'gemini_deep_chat', note);
+    } else {
+      showToast('请在 Android 实机一键交接 Gemini');
+    }
   };
 
   window.renderStudioState = function (next) {

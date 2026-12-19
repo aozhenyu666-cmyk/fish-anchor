@@ -221,23 +221,51 @@
 
   function bindTabs() {
     var tabs = document.querySelectorAll(".dock-tab");
+    function activateDockTab(next) {
+      activeSubpage = "";
+      syncDockVisibility();
+      if (currentTab === next) {
+        render();
+        return;
+      }
+      currentTab = next;
+      if (navigator.vibrate) { try { navigator.vibrate(6); } catch (e) {} }
+      tabs.forEach(function (t) {
+        t.classList.toggle("active", t.getAttribute("data-tab") === currentTab);
+      });
+      render();
+      if (typeof window.scrollTo === "function") window.scrollTo(0, 0);
+    }
     tabs.forEach(function (btn) {
       btn.addEventListener("click", function () {
-        var next = btn.getAttribute("data-tab") || "now";
-        activeSubpage = "";
-        syncDockVisibility();
-        if (currentTab === next) {
-          render();
-          return;
-        }
-        currentTab = next;
-        tabs.forEach(function (t) {
-          t.classList.toggle("active", t.getAttribute("data-tab") === currentTab);
-        });
-        render();
-        if (typeof window.scrollTo === "function") window.scrollTo(0, 0);
+        activateDockTab(btn.getAttribute("data-tab") || "now");
       });
     });
+
+    // Cungen Liquid Glass press-and-slide tab switching gesture
+    var dockPill = document.querySelector(".dock-pill");
+    if (dockPill) {
+      var dockDragging = false;
+      var slideTo = function (evt) {
+        var rect = dockPill.getBoundingClientRect();
+        if (!rect || rect.width <= 0) return;
+        var rel = Math.max(0, Math.min(0.999, (evt.clientX - rect.left) / rect.width));
+        var idx = Math.floor(rel * tabs.length);
+        var target = tabs[idx] ? (tabs[idx].getAttribute("data-tab") || "now") : "";
+        if (target && target !== currentTab) activateDockTab(target);
+      };
+      dockPill.addEventListener("pointerdown", function (evt) {
+        dockDragging = true;
+        slideTo(evt);
+      });
+      dockPill.addEventListener("pointermove", function (evt) {
+        if (!dockDragging) return;
+        slideTo(evt);
+      });
+      var stopDock = function () { dockDragging = false; };
+      dockPill.addEventListener("pointerup", stopDock);
+      dockPill.addEventListener("pointercancel", stopDock);
+    }
 
     var orb = document.getElementById("cmd-orb");
     if (orb) {
@@ -854,6 +882,16 @@
     var archAllOpen = archiveDeckOpen.ledger && archiveDeckOpen.fragments && archiveDeckOpen.tracks && archiveDeckOpen.obsidian;
     var frags = s.pureFragments || [];
     var vt = s.verificationTracks || {};
+    var vToday = s.verifiedToday || (vt.exec || 0);
+    var vTarget = s.targetSlots || 8;
+    var stubPct = Math.max(0, Math.min(100, Math.round(((s.studyMin || 0) / 120) * 100)));
+    html.push('<section class="ym-stub-card" style="padding:13px 16px;margin-bottom:10px;">');
+    html.push('<div class="row-between"><span class="ym-stub-serial">STUB · TODAY · 每日存根尺</span><span class="ym-stub-stamp ' + (vToday > 0 ? "sage" : "terracotta") + '">' + (vToday > 0 ? "已出票" : "待开票") + '</span></div>');
+    html.push('<div class="ym-stub-tear"></div>');
+    html.push('<div class="row-between" style="align-items:baseline;"><strong style="font-size:17px;" class="ym-tabular">实干 ' + (s.studyMin || 0) + 'm · 硬验 ' + vToday + '/' + vTarget + '</strong><span class="hero-sub ym-tabular">余额 ' + (s.bankMin || 0) + 'm</span></div>');
+    html.push('<div class="ym-ruler-wrap" style="margin:8px 0 6px;"><div class="ym-ruler-ticks"></div><div class="ym-crimson-needle" style="left:' + Math.max(2, Math.min(97, stubPct)) + '%;"></div></div>');
+    html.push('<div class="chip-group"><button type="button" class="btn btn-sapphire btn-sm" data-act="openAiCoachStudio">AI 参谋分诊</button><button type="button" class="btn btn-porcelain btn-sm" data-act="goDepartments">四大部门</button></div>');
+    html.push('</section>');
     html.push('<div class="ym-deck-toolbar"><span class="hero-sub">档案堆叠舱 · 默认仅展今日总账</span><button type="button" class="btn btn-porcelain btn-sm" data-act="toggleAllArchiveDecks">' + (archAllOpen ? "折叠堆叠" : "展开全部") + "</button></div>");
     html.push('<div class="ym-stack-deck">');
 

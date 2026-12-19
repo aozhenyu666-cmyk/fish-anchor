@@ -900,6 +900,77 @@ body {
 .typing-dots span:nth-child(2) { animation-delay: 0.16s; }
 .typing-dots span:nth-child(3) { animation-delay: 0.32s; }
 
+/* Cungen Liquid Glass polish + Active Context Triage Strip */
+.top-studio-bar {
+  background: linear-gradient(180deg, rgba(252, 251, 248, 0.90) 0%, rgba(245, 243, 238, 0.80) 100%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  backdrop-filter: blur(18px) saturate(140%);
+}
+.triage-banner {
+  margin: 4px 10px 0;
+  padding: 8px 10px;
+  border-radius: 14px;
+  background: linear-gradient(180deg, rgba(255, 254, 251, 0.92) 0%, rgba(246, 243, 236, 0.92) 100%);
+  border: 1px solid rgba(28, 25, 23, 0.1);
+  box-shadow: 0 3px 10px -6px rgba(20, 24, 34, 0.16), inset 0 1px 0 #FFFFFF;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.triage-banner.hidden { display: none; }
+.triage-banner.urgent {
+  border-color: rgba(201, 100, 66, 0.45);
+  background: linear-gradient(180deg, #FFFDF9 0%, #FBF0E8 100%);
+}
+.triage-banner-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.triage-conf-tag {
+  font-size: 10.5px;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(31, 94, 75, 0.14);
+  color: #1F5E4B;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.triage-banner.urgent .triage-conf-tag {
+  background: rgba(201, 100, 66, 0.18);
+  color: #A94F31;
+}
+.triage-banner-txt {
+  font-size: 11.5px;
+  color: #57534E;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.triage-banner-acts {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.triage-chip {
+  min-height: 44px;
+  border: 1px solid rgba(28, 25, 23, 0.12);
+  background: #FFFFFF;
+  color: #1C1917;
+  border-radius: 10px;
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 0 11px;
+  cursor: pointer;
+}
+.triage-chip.escalate {
+  background: #C96442;
+  border-color: #C96442;
+  color: #FFFFFF;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .msg-card,
   .typing-dots span {
