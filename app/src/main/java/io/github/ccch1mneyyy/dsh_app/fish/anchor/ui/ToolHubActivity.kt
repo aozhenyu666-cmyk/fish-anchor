@@ -93,7 +93,7 @@ class ToolHubActivity : Activity() {
         currentPage = intent?.getStringExtra(EXTRA_PAGE) ?: PAGE_HOME
         appliedThemeSig = ClaudeTheme.activeThemeSignature(this)
         val dark = ClaudeTheme.isDark(this)
-        ClaudeTheme.applyEdgeBars(window, dark)
+        ClaudeTheme.applyLightStatusBar(this, "#F5F6F8", true)
 
         val dp = { v: Int -> ClaudeTheme.dp(this, v) }
         val root = LinearLayout(this).apply {

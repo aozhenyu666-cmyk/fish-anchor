@@ -6,21 +6,32 @@
   <title>时之轮 · 专注与认知圣殿</title>
   <link rel="stylesheet" href="../shared/porcelain_tokens.css" />
   <link rel="stylesheet" href="sanctuary.css" />
+  <link rel="stylesheet" href="../shared/companion_ds.css" />
 </head>
 <body>
   <div class="sanctuary-shell">
-    <!-- 1. Calm 2-Column Top Bar -->
-    <header class="top-bar">
-      <button id="livePillBtn" class="live-pill" type="button" onclick="onTapLivePill()">
-        <span id="liveDot" class="live-dot"></span>
-        <span id="livePillText">伴航检测中</span>
+    <!-- 1. V26.13.0 Reference-Style Subpage Top Bar: Glass Back + Title + Single Collapsible Context Pill -->
+    <header class="cds-sub-topbar san-topbar">
+      <button id="returnCockpitBtn" class="cds-glass-circle" type="button" aria-label="返回主台" onclick="onReturnCockpit()">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>
       </button>
-      <div class="top-actions">
-        <span id="modeBadge" class="mode-badge">柔和试做</span>
-        <button id="returnCockpitBtn" class="ghost-mini-btn" type="button" onclick="onReturnCockpit()">主台</button>
-        <button id="moreSheetBtn" class="ghost-mini-btn" type="button" onclick="onOpenMoreSheet()">更多 ⋯</button>
-      </div>
+      <h1 class="cds-sub-title">时之轮 · 圣殿</h1>
+      <button id="sanDrillMetaBtn" class="cds-top-pill" type="button" onclick="window.__toggleSanMetaPopover()">
+        <span id="liveDot" class="live-dot"></span>
+        <span id="sanMetaPillText">S5 · 工具</span>
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+      </button>
     </header>
+
+    <!-- Collapsible Meta/Rule/Skill/Live Drawer (keeps first screen calm and focused) -->
+    <div id="sanMetaPopover" class="san-meta-popover hidden">
+      <div class="san-meta-row">
+        <button id="livePillBtn" class="san-meta-chip" type="button" onclick="onTapLivePill()"><span id="livePillText">Live 就绪 · 点此唤起</span></button>
+        <span id="modeBadge" class="san-meta-badge">柔和试做</span>
+        <button id="moreSheetBtn" class="san-meta-chip" type="button" onclick="window.__toggleSanMetaPopover(false); onOpenMoreSheet()">更多设置</button>
+      </div>
+      <div id="sanMetaStatsHost" class="san-meta-stats-host"></div>
+    </div>
 
     <!-- 2. Single Highest-Priority Context Card (Max 1 banner visible at a time) -->
     <section id="priorityBanner" class="priority-banner hidden">
@@ -35,13 +46,11 @@
       </div>
     </section>
 
-    <!-- 2.5 Paged Modal Switcher (Eliminates Vertical Stacking Overload) -->
-    <nav id="sanctuaryPagerBar" class="sanctuary-pager-bar" aria-label="圣殿页面切换">
-      <button type="button" class="sanctuary-arrow-btn" aria-label="上一页" onclick="onStepSanctuaryPage(-1)">◀</button>
-      <button type="button" class="sanctuary-page-tab active" data-page="0" onclick="onSwitchSanctuaryPage(0)">起手</button>
-      <button type="button" class="sanctuary-page-tab" data-page="1" onclick="onSwitchSanctuaryPage(1)">互动卡</button>
-      <button type="button" class="sanctuary-page-tab" data-page="2" onclick="onSwitchSanctuaryPage(2)">白名单</button>
-      <button type="button" class="sanctuary-arrow-btn" aria-label="下一页" onclick="onStepSanctuaryPage(1)">▶</button>
+    <!-- 2.5 Gliding Segmented Switcher (Reference-Style Floating White Pill) -->
+    <nav id="sanctuaryPagerBar" class="sanctuary-pager-bar cds-seg-track" aria-label="圣殿页面切换">
+      <button type="button" class="sanctuary-page-tab cds-seg-btn active" data-page="0" onclick="onSwitchSanctuaryPage(0)">起手</button>
+      <button type="button" class="sanctuary-page-tab cds-seg-btn" data-page="1" onclick="onSwitchSanctuaryPage(1)">互动推演</button>
+      <button type="button" class="sanctuary-page-tab cds-seg-btn" data-page="2" onclick="onSwitchSanctuaryPage(2)">白名单</button>
     </nav>
 
     <!-- 3. Bedtime Hard Curfew Card (shown cleanly at 23:30+ instead of clutter) -->
@@ -135,8 +144,8 @@
       <div class="spotlight-head">
         <span id="cardBadge" class="card-badge">转动时之轮</span>
         <div class="spotlight-head-actions">
-          <button type="button" class="shuffle-btn" aria-label="上一张卡" onclick="onCycleSpotlight(-1)">◀</button>
-          <button id="shuffleCardBtn" class="shuffle-btn" type="button" onclick="onShuffleSpotlight()">换一张 ▶</button>
+          <button type="button" class="shuffle-btn" aria-label="上一张卡" onclick="onCycleSpotlight(-1)">上一张</button>
+          <button id="shuffleCardBtn" class="shuffle-btn" type="button" onclick="onShuffleSpotlight()">换一张</button>
           <button id="toolsDrawerBtn" class="shuffle-btn" type="button" onclick="onToggleToolDrawer()">全部工具 ▾</button>
         </div>
       </div>
@@ -198,7 +207,7 @@
     <!-- 6. Clean Whitelist App Dock & 1-Line Telemetry Footer -->
     <section id="safeDockCard" class="dock-card porcelain-card">
       <div class="dock-head">
-        <span class="eyebrow">WHITE LIST · 圣殿直通学习/白名单</span>
+        <span class="eyebrow">直通学习白名单</span>
         <span id="bankStatText" class="bank-stat">地板连 0 天 · 0/20 槽</span>
       </div>
       <div id="safeAppGrid" class="app-grid"></div>
@@ -368,6 +377,7 @@
       </div>
     </div>
   </div>
+  <script src="../shared/companion_ds.js"></script>
   <script src="sanctuary.js"></script>
 </body>
 </html>

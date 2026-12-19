@@ -71,8 +71,7 @@ class ApiCoachActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         ClaudeTheme.isDark(this)
-        ClaudeTheme.applyEdgeBars(window, false)
-        window.statusBarColor = Color.parseColor("#F5F3EE")
+        ClaudeTheme.applyLightStatusBar(this, "#F5F6F8", true)
 
         webView = WebView(this).apply {
             ClaudeTheme.configurePorcelainWebView(this, dark = false, allowFileAccess = true)

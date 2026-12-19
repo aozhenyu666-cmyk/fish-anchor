@@ -156,16 +156,16 @@ object ClaudeTheme {
 
     fun cardColor(dark: Boolean): Int = Color.parseColor(currentVariant.cardTop)
     fun softPillColor(dark: Boolean): Int = Color.parseColor(currentVariant.softPill)
-    fun hairlineColor(dark: Boolean): Int = Color.argb(22, 24, 28, 38)
-    fun buttonBorderColor(dark: Boolean): Int = Color.argb(26, 24, 28, 38)
-    fun inputFillColor(dark: Boolean): Int = Color.parseColor("#F4F5F8")
-    fun rippleTintColor(dark: Boolean): Int = Color.argb(24, 24, 28, 38)
+    fun hairlineColor(dark: Boolean): Int = Color.argb(12, 15, 23, 42)
+    fun buttonBorderColor(dark: Boolean): Int = Color.argb(14, 15, 23, 42)
+    fun inputFillColor(dark: Boolean): Int = Color.parseColor("#F2F4F7")
+    fun rippleTintColor(dark: Boolean): Int = Color.argb(20, 15, 23, 42)
     fun inkPrimary(dark: Boolean): Int = Color.parseColor(PorcelainTokens.INK_PRIMARY)
     fun inkBody(dark: Boolean): Int = Color.parseColor(PorcelainTokens.INK_SECONDARY)
     fun inkMuted(dark: Boolean): Int = Color.parseColor(PorcelainTokens.INK_MUTED)
 
-    fun primaryCtaFill(dark: Boolean): Int = Color.parseColor(PorcelainTokens.INK_PRIMARY)
-    fun primaryCtaPressed(dark: Boolean): Int = Color.parseColor("#2D323E")
+    fun primaryCtaFill(dark: Boolean): Int = Color.parseColor("#2563EB")
+    fun primaryCtaPressed(dark: Boolean): Int = Color.parseColor("#1D4ED8")
     fun primaryCtaInk(dark: Boolean): Int = Color.WHITE
 
     fun signalAccent(): Int = Color.parseColor(PorcelainTokens.SIGNAL_SAGE)
@@ -283,11 +283,32 @@ object ClaudeTheme {
         window.statusBarColor = bg
         @Suppress("DEPRECATION")
         window.navigationBarColor = bg
+        setSystemBarIconTone(window, darkIcons = !dark)
+    }
+
+    fun applyLightStatusBar(activity: Activity, bgHex: String = "#F5F6F8", darkIcons: Boolean = true) {
+        val w = activity.window ?: return
+        val bg = runCatching { Color.parseColor(bgHex) }.getOrDefault(Color.parseColor("#F5F6F8"))
         @Suppress("DEPRECATION")
-        window.decorView.systemUiVisibility = if (!dark) {
+        w.statusBarColor = bg
+        @Suppress("DEPRECATION")
+        w.navigationBarColor = Color.parseColor("#F5F6F8")
+        setSystemBarIconTone(w, darkIcons = darkIcons)
+    }
+
+    fun setSystemBarIconTone(window: Window, darkIcons: Boolean) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.insetsController?.let { ic ->
+                val mask = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                    android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                ic.setSystemBarsAppearance(if (darkIcons) mask else android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS, mask)
+            }
+        }
+        @Suppress("DEPRECATION")
+        window.decorView.systemUiVisibility = if (darkIcons) {
             View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         } else {
-            0
+            View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         }
     }
 
@@ -453,10 +474,10 @@ object ClaudeTheme {
         PorcelainCardDrawable(
             density = context.resources.displayMetrics.density,
             cornerDp = cornerDp,
-            topColor = Color.parseColor(if (tintedMist) PorcelainTokens.MIST_TINTED_TOP else currentVariant.cardTop),
-            botColor = Color.parseColor(if (tintedMist) PorcelainTokens.MIST_TINTED_BOT else currentVariant.cardBot),
-            hairlineArgb = if (tintedMist) Color.argb(38, 64, 102, 178) else Color.argb(20, 24, 28, 38),
-            ambientTintArgb = if (tintedMist) Color.argb(18, 56, 98, 175) else Color.argb(15, 22, 26, 38),
+            topColor = Color.parseColor(if (tintedMist) PorcelainTokens.MIST_TINTED_TOP else "#FFFFFF"),
+            botColor = Color.parseColor(if (tintedMist) PorcelainTokens.MIST_TINTED_BOT else "#FFFFFF"),
+            hairlineArgb = if (tintedMist) Color.argb(18, 37, 99, 235) else Color.argb(8, 15, 23, 42),
+            ambientTintArgb = if (tintedMist) Color.argb(14, 37, 99, 235) else Color.argb(12, 15, 23, 42),
             topAccentColor = topAccentColor,
         )
 
@@ -576,7 +597,6 @@ object ClaudeTheme {
         shape = GradientDrawable.RECTANGLE
         cornerRadius = dp(context, 14).toFloat()
         setColor(inputFillColor(dark))
-        setStroke(dp(context, 1).coerceAtLeast(1), buttonBorderColor(dark))
     }
 
     fun buttonBackground(
@@ -845,12 +865,11 @@ object ClaudeTheme {
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
         val sheetRoot = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            val r = dp(context, 24).toFloat()
+            val r = dp(context, 26).toFloat()
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
-                setColor(cardColor(dark))
-                setStroke(dp(context, 1).coerceAtLeast(1), hairlineColor(dark))
+                setColor(Color.WHITE)
             }
             setPadding(dp(context, 20), dp(context, 10), dp(context, 20), dp(context, 24))
         }
@@ -986,13 +1005,13 @@ object ClaudeTheme {
         gravity = Gravity.CENTER
         minHeight = dp(context, 44)
         minimumHeight = dp(context, 44)
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
         typeface = thickTitleTypeface()
         setTextColor(inkPrimary(dark))
         stateListAnimator = null
-        val fill = softPillColor(dark)
+        val fill = Color.parseColor("#EEF1F6")
         val pressed = rippleTintColor(dark)
-        background = buttonBackground(context, fill, pressed, buttonBorderColor(dark))
+        background = buttonBackground(context, fill, pressed, Color.TRANSPARENT, radiusDp = 16)
         MotionKit.attachSpringPress(this, 0.97f)
         val pv = dp(context, 10)
         val ph = dp(context, 12)

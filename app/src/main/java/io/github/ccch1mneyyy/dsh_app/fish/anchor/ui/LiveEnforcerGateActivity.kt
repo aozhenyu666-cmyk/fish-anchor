@@ -101,7 +101,7 @@ class LiveEnforcerGateActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         ClaudeTheme.isDark(this)
-        ClaudeTheme.applyEdgeBars(window, false)
+        ClaudeTheme.applyLightStatusBar(this, "#F5F6F8", true)
         configureLockScreenFlags()
         readExtras(intent)
         buildPorcelainGateUi()

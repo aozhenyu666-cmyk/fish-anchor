@@ -100,7 +100,7 @@ class ThinkingGraphActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         initialMoveExtra = intent?.getStringExtra(EXTRA_INITIAL_MOVE).orEmpty().ifBlank { "M1" }
-        window.statusBarColor = Color.parseColor("#F4F1EA")
+        ClaudeTheme.applyLightStatusBar(this, "#F5F6F8", true)
 
         webView = WebView(this).apply {
             ClaudeTheme.configurePorcelainWebView(this, dark = false, allowFileAccess = true, wideViewport = true)

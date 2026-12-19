@@ -167,7 +167,7 @@ class V26120CompanionOsEvolutionTest {
 
         val brief = PredictionEvolutionEngine.buildOptimizationBriefMarkdown(
             dayKey = "2026-12-21",
-            appVersion = "26.12.0-fish-anchor",
+            appVersion = "26.13.0-fish-anchor",
             policy = prop.patchedPolicy,
             healthMap = mapOf("a11yAlive" to true),
             incidents = listOf(DiagnosticIncidentRow("i1", "a11y_drop", "watchdog", "{}", "26.12.0", 1L)),

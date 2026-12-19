@@ -98,12 +98,8 @@ class ProactivePopupActivity : Activity() {
             YumaoPrefs.setPendingProactivePopupWallMs(this, 0L)
             YumaoPrefs.setLastPopupDispatchedWallMs(this, 0L)
         }
-        val dark = ClaudeTheme.isDark(this)
-        ClaudeTheme.applyEdgeBars(window, dark)
-        @Suppress("DEPRECATION")
-        window.statusBarColor = ClaudeTheme.claudeParchmentBg()
-        @Suppress("DEPRECATION")
-        window.navigationBarColor = ClaudeTheme.claudeParchmentBg()
+        val dark = false
+        ClaudeTheme.applyLightStatusBar(this, "#F5F6F8", true)
 
         val db = YumaoDb.get(this)
         val rules = db.rulesMap()
@@ -1624,16 +1620,106 @@ class ProactivePopupActivity : Activity() {
 
     private fun showErrorFeedback(msg: String) {
         rejectCount++
+        val guidance = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TieredVerificationEngine.evaluateRejection(
+            consecutiveRejects = rejectCount,
+            rawText = inputEt.text?.toString().orEmpty(),
+            rawReason = msg,
+        )
         feedbackTv.visibility = View.VISIBLE
-        feedbackTv.text = msg
-        MotionKit.shakeError(inputEt)
+        feedbackTv.setTextColor(android.graphics.Color.parseColor("#B45309"))
+        feedbackTv.background = android.graphics.drawable.GradientDrawable().apply {
+            cornerRadius = ClaudeTheme.dp(this@ProactivePopupActivity, 14).toFloat()
+            setColor(android.graphics.Color.parseColor("#FFF7E8"))
+        }
+        feedbackTv.setPadding(
+            ClaudeTheme.dp(this, 12),
+            ClaudeTheme.dp(this, 10),
+            ClaudeTheme.dp(this, 12),
+            ClaudeTheme.dp(this, 10),
+        )
+        feedbackTv.text = "${guidance.gentleMessage}\n\n点此填入参考句：${guidance.copyableTemplate}"
+        feedbackTv.setOnClickListener {
+            inputEt.setText(guidance.copyableTemplate)
+            inputEt.setSelection(guidance.copyableTemplate.length)
+            Toast.makeText(this, "已填入参考句，按真实情况改几个字即可", Toast.LENGTH_SHORT).show()
+        }
         MotionKit.shakeError(feedbackTv)
-        if (rejectCount >= 2) {
+        if (guidance.fallbackUnlocked) {
             debateBtnRef?.let { btn ->
-                btn.text = "卡壳了？切 Gemini 语音理清"
-                MotionKit.startPulseBreath(btn, minAlpha = 0.72f, periodMs = 1500L)
+                btn.text = "阶梯快通（勾选 + 1句）"
+                btn.setOnClickListener { showTieredFallbackSheet(guidance) }
+                MotionKit.startPulseBreath(btn, minAlpha = 0.80f, periodMs = 1800L)
             }
         }
+    }
+
+    private fun showTieredFallbackSheet(guidance: io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TieredVerdictGuidance) {
+        ClaudeTheme.makeBottomSheetDialog(
+            this,
+            title = "阶梯快通 · 防卡死通道",
+            subtitle = "已连续卡住 ${guidance.consecutiveRejects} 次。勾选至少 2 项并留 1 句简述即可过关。",
+        ) { col, dialog ->
+            val checks = guidance.fallbackChecklist.map { label ->
+                android.widget.CheckBox(this).apply {
+                    text = label
+                    setTextColor(ClaudeTheme.inkPrimary(false))
+                    textSize = 14f
+                    setPadding(
+                        ClaudeTheme.dp(this@ProactivePopupActivity, 6),
+                        ClaudeTheme.dp(this@ProactivePopupActivity, 8),
+                        ClaudeTheme.dp(this@ProactivePopupActivity, 6),
+                        ClaudeTheme.dp(this@ProactivePopupActivity, 8),
+                    )
+                    col.addView(this)
+                }
+            }
+            val noteEt = ClaudeTheme.makeEditText(this, false, "1 句简短说明（如：准备先做第 1 题）").apply {
+                setText(inputEt.text?.toString()?.take(40).orEmpty())
+            }
+            col.addView(noteEt, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = ClaudeTheme.dp(this@ProactivePopupActivity, 8)
+                bottomMargin = ClaudeTheme.dp(this@ProactivePopupActivity, 12)
+            })
+            col.addView(ClaudeTheme.makeTerracottaButton(this, "确认通过并进入专注").apply {
+                setOnClickListener {
+                    val checkedCnt = checks.count { it.isChecked }
+                    val note = noteEt.text?.toString().orEmpty().trim()
+                    if (io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TieredVerificationEngine.canPassViaTieredFallback(
+                            fallbackUnlocked = true,
+                            checkedCount = checkedCnt,
+                            hasShortNoteOrPhoto = note.length >= 2,
+                        )
+                    ) {
+                        val app = applicationContext ?: this@ProactivePopupActivity
+                        YumaoDb.persistAsync {
+                            runCatching {
+                                YumaoDb.get(app).saveMemory(
+                                    kind = "verification_fallback",
+                                    title = "阶梯快通完成",
+                                    content = "勾选 $checkedCnt 项 · $note",
+                                )
+                            }
+                        }
+                        YumaoPrefs.setUnansweredPopupStreak(app, 0)
+                        dialog.dismiss()
+                        Toast.makeText(this@ProactivePopupActivity, "已通过阶梯快通，直接开跑吧", Toast.LENGTH_SHORT).show()
+                        authorizedExit = true
+                        finish()
+                    } else {
+                        Toast.makeText(this@ProactivePopupActivity, "请至少勾选 2 项并写 2 个字以上的简述", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            })
+            col.addView(ClaudeTheme.makeStoneButton(this, false, "卡壳了？切 Gemini 语音理清").apply {
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = ClaudeTheme.dp(this@ProactivePopupActivity, 8)
+                }
+                setOnClickListener {
+                    dialog.dismiss()
+                    launchGeminiDebate("卡壳求助：请用 2 句短话帮我理清下一步最小物理动作。")
+                }
+            })
+        }.show()
     }
 
     companion object {

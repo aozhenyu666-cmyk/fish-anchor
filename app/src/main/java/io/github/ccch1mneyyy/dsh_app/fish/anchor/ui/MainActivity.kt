@@ -237,14 +237,7 @@ class MainActivity : Activity() {
     }
 
     private fun applyPorcelainSystemBars() {
-        val bg = Color.parseColor("#F4F1EA")
-        @Suppress("DEPRECATION")
-        window.statusBarColor = bg
-        @Suppress("DEPRECATION")
-        window.navigationBarColor = bg
-        @Suppress("DEPRECATION")
-        window.decorView.systemUiVisibility =
-            View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+        ClaudeTheme.applyLightStatusBar(this, "#7E4D32", darkIcons = false)
     }
 
     override fun onNewIntent(intent: Intent?) {
@@ -3951,6 +3944,97 @@ class MainActivity : Activity() {
                     }
                 }
             }
+        }
+
+        // ==================== V26.13.0 Direct Subpage & Trigger Bridges (Zero Fake Buttons) ====================
+
+        @JavascriptInterface
+        fun syncStatusBarToneV2613(bgHex: String, darkIcons: Boolean) {
+            runOnUiThread {
+                ClaudeTheme.applyLightStatusBar(this@MainActivity, bgHex.ifBlank { "#F5F6F8" }, darkIcons)
+            }
+        }
+
+        @JavascriptInterface
+        fun openPlanningHubV2613(deptCode: String) {
+            runOnUiThread {
+                runCatching {
+                    val intent = Intent(this@MainActivity, PlanningIntelHubActivity::class.java).apply {
+                        if (deptCode.isNotBlank()) putExtra("dept", deptCode.trim())
+                    }
+                    startActivity(intent)
+                }.onFailure {
+                    Toast.makeText(this@MainActivity, "打开四大部门失败：${it.message}", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun openVerificationV2613() {
+            runOnUiThread {
+                runCatching { startActivity(Intent(this@MainActivity, VerificationSubmitActivity::class.java)) }
+            }
+        }
+
+        @JavascriptInterface
+        fun openMorningRitualV2613() {
+            runOnUiThread {
+                runCatching { startActivity(Intent(this@MainActivity, MorningRitualActivity::class.java)) }
+            }
+        }
+
+        @JavascriptInterface
+        fun openAiCoachV2613() {
+            runOnUiThread {
+                runCatching { startActivity(Intent(this@MainActivity, ApiCoachActivity::class.java)) }
+            }
+        }
+
+        @JavascriptInterface
+        fun openQuizStudioV2613() {
+            runOnUiThread {
+                runCatching { startActivity(Intent(this@MainActivity, QuizStudioActivity::class.java)) }
+            }
+        }
+
+        @JavascriptInterface
+        fun openThinkingGraphV2613(moveCode: String) {
+            runOnUiThread {
+                ThinkingGraphActivity.launch(this@MainActivity, moveCode.trim().ifBlank { "M1" })
+            }
+        }
+
+        @JavascriptInterface
+        fun openToolHubV2613() {
+            runOnUiThread {
+                runCatching { startActivity(Intent(this@MainActivity, ToolHubActivity::class.java)) }
+            }
+        }
+
+        @JavascriptInterface
+        fun launchGeminiLiveCoachV2613() {
+            runOnUiThread {
+                YumaoPrefs.armConnectingProtectWindow(this@MainActivity, 25)
+                val coachPrompt = "开启降维六维读屏主线陪练：每次只问 1 句（2~3 句短话内立刻停下等我），结合我当前主线任务纠偏，不要照念屏幕。"
+                val (_, msg) = GeminiLiveProbe.copyContextAndLaunchGemini(this@MainActivity, extraScenario = coachPrompt)
+                Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        @JavascriptInterface
+        fun listBrainOsTriggersV2613(): String {
+            val arr = org.json.JSONArray()
+            for (sc in GeminiTriggerScenario.values()) {
+                arr.put(
+                    org.json.JSONObject().apply {
+                        put("code", sc.code)
+                        put("label", sc.label)
+                        put("desc", sc.desc)
+                        put("tool", sc.suggestedTool)
+                    },
+                )
+            }
+            return arr.toString()
         }
     }
 

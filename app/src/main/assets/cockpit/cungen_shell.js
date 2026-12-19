@@ -23,13 +23,17 @@
       .replace(/"/g, '&quot;');
   }
 
-  function toast(msg) {
+  function toast(msg, tone) {
+    if (window.CompanionDS && window.CompanionDS.toast) {
+      window.CompanionDS.toast(msg, tone || 'info');
+      return;
+    }
     var el = document.getElementById('cg-toast');
     if (!el) return;
     el.textContent = msg || '';
     el.classList.remove('hidden');
     clearTimeout(toast._t);
-    toast._t = setTimeout(function () { el.classList.add('hidden'); }, 2600);
+    toast._t = setTimeout(function () { el.classList.add('hidden'); }, 2400);
   }
 
   function pad2(n) { return n < 10 ? ('0' + n) : String(n); }
@@ -242,7 +246,8 @@
     return '' +
       '<section class="cg-hero-today">' +
         '<div class="cg-hero-row">' +
-          '<div><h1 class="cg-hero-title">今天</h1><div class="cg-hero-sub">' + esc(weekdayLabel(s.todayKey)) + ' · ' + esc(s.dayMode.modeLabel) + '</div></div>' +
+          '<div><h1 class="cg-hero-title">今天</h1><div class="cg-hero-sub">' + esc(weekdayLabel(s.todayKey)) + ' · ' + esc(s.dayMode.modeLabel) + '</div>' +
+          '<button type="button" class="cg-live-pill" onclick="window.__cgLaunchLiveCoach()"><span class="cg-live-dot"></span><span>Live 读屏教练 · 点此唤起</span></button></div>' +
           '<div class="cg-hero-actions">' +
             '<button type="button" class="cg-glass-circle" aria-label="AI 参谋" onclick="window.__cgOpenAiDispatcher()">' + SVG.ai + '</button>' +
             '<button type="button" class="cg-glass-circle" aria-label="新建排期" onclick="window.__cgOpenNewBlockModal()">' + SVG.plus + '</button>' +
@@ -259,6 +264,7 @@
           '</button>' +
         '</div>' +
         '<div class="cg-ruler-area">' +
+          '<div class="cg-ruler-band ' + (s.dayMode.isBusyWindow ? 'busy' : 'idle') + '"></div>' +
           '<div class="cg-ruler-ticks"></div>' +
           '<div class="cg-crimson-needle" style="left:' + needlePct.toFixed(1) + '%;"></div>' +
           '<div class="cg-ruler-labels">' + labels.map(function (l) { return '<span>' + l + '</span>'; }).join('') + '</div>' +
@@ -290,11 +296,23 @@
         '</div>' +
         '<div class="cg-section-title"><span>最近时段票根</span><button type="button" class="cg-link-btn" style="font-size:13px;" onclick="window.__cgReplanToday()">动态重排</button></div>' +
         (recentHtml || '<div class="cg-card" style="text-align:center;color:#848A95;padding:24px 16px;" onclick="window.__cgOpenNewBlockModal()"><div style="font-weight:700;color:#17181C;margin-bottom:4px;">还没有时段票根</div><div>点这里或右上角 + 建第一个带质询的原子块</div></div>') +
-        '<div class="cg-section-title"><span>快速入口</span></div>' +
+        '<div class="cg-section-title"><span>核心调度入口</span></div>' +
+        '<div class="cg-bento-2" style="margin-bottom:10px;">' +
+          '<div class="cg-card cg-mini-entry" onclick="window.__cgOpenPlanningHub(\'all\')">' +
+            '<span class="cds-icon-tile green">' + ((window.CompanionDS && window.CompanionDS.icons.grid) || SVG.cpu) + '</span>' +
+            '<div style="font-weight:800;font-size:14.5px;margin-top:8px;">四大部门</div>' +
+            '<div style="font-size:11.5px;color:#838B9A;margin-top:2px;">收集 / 谋划 / 规划 / 行为</div>' +
+          '</div>' +
+          '<div class="cg-card cg-mini-entry" onclick="window.__cgOpenVerification()">' +
+            '<span class="cds-icon-tile amber">' + ((window.CompanionDS && window.CompanionDS.icons.camera) || SVG.check) + '</span>' +
+            '<div style="font-weight:800;font-size:14.5px;margin-top:8px;">阶梯硬验收</div>' +
+            '<div style="font-size:11.5px;color:#838B9A;margin-top:2px;">拍图或文本 · 2次可降级</div>' +
+          '</div>' +
+        '</div>' +
         '<div class="cg-card cg-row-card" onclick="window.__cgOpenSanctuary()">' +
-          '<span class="cg-icon-tile blue">' + SVG.bolt + '</span>' +
-          '<div style="flex:1;"><div style="font-weight:800;font-size:15px;">进入链式认知挑刺</div><div style="font-size:12px;color:#848A95;">打乱选项 + 变条件反问 + 自动写入回响队列</div></div>' +
-          '<span style="color:#848A95;">›</span>' +
+          '<span class="cds-icon-tile blue">' + SVG.bolt + '</span>' +
+          '<div style="flex:1;min-width:0;"><div style="font-weight:800;font-size:15px;">进入链式认知挑刺</div><div style="font-size:12px;color:#838B9A;">单拍聚焦 · 乱序选项 · 自动写入回响队列</div></div>' +
+          '<span style="color:#838B9A;flex-shrink:0;">›</span>' +
         '</div>' +
       '</section>';
   }
@@ -403,22 +421,30 @@
           '<button type="button" class="cg-setting-row" onclick="window.__cgRollbackPolicy()">' + SVG.refresh + '<div class="cg-setting-main"><div class="cg-setting-name">热配置一键回滚</div><div class="cg-setting-desc">' + esc(s.policy.changeReason || '保存最近 20 个版本') + '</div></div><span class="cg-setting-val">回滚 ›</span></button>' +
         '</div>' +
         '<div class="cg-group-card">' +
-          '<button type="button" class="cg-setting-row" onclick="window.__cgOpenInputQueueModal()">' + SVG.inbox + '<div class="cg-setting-main"><div class="cg-setting-name">统一输入队列</div><div class="cg-setting-desc">碎片/分享转结构化任务卡（Gmail 预留默认关）</div></div><span class="cg-setting-val">' + ((s.inputQueue || []).filter(function (x) { return x.status === 'pending'; }).length) + ' 待拆 ›</span></button>' +
+          '<button type="button" class="cg-setting-row" onclick="window.__cgOpenInputQueueModal()">' + SVG.inbox + '<div class="cg-setting-main"><div class="cg-setting-name">统一输入队列</div><div class="cg-setting-desc">碎片/分享转结构化任务卡 · Gmail 默认关</div></div><span class="cg-setting-val">' + ((s.inputQueue || []).filter(function (x) { return x.status === 'pending'; }).length) + ' 待拆 ›</span></button>' +
           '<button type="button" class="cg-setting-row" onclick="window.__cgOpenAiDispatcher()">' + SVG.spark + '<div class="cg-setting-main"><div class="cg-setting-name">AI 参谋与对话调度</div><div class="cg-setting-desc">直接复用现有 API 配置，返回可执行提案卡</div></div><span class="cg-setting-val ' + (s.apiConfigured ? 'ok' : 'warn') + '">' + (s.apiConfigured ? '已接入 ›' : '待配置 ›') + '</span></button>' +
           '<button type="button" class="cg-setting-row" onclick="window.__cgFixHealth(\'obsidian\')">' + SVG.book + '<div class="cg-setting-main"><div class="cg-setting-name">Obsidian 本地蒸馏与索引</div><div class="cg-setting-desc">已索引 ' + (s.obsidianIndexedCount || 0) + ' 篇笔记 · 自动归档</div></div><span class="cg-setting-val ' + (s.obsidianBound ? 'ok' : 'warn') + '">' + (s.obsidianBound ? '已授权 ›' : '去授权 ›') + '</span></button>' +
-          '<button type="button" class="cg-setting-row" onclick="window.__cgOpenBrainOsLegacy()">' + SVG.cpu + '<div class="cg-setting-main"><div class="cg-setting-name">BrainOS 触发器与旧工作台</div><div class="cg-setting-desc">直达 PC 联动与 6 大超级触发器</div></div><span class="cg-setting-val">打开 ›</span></button>' +
+          '<button type="button" class="cg-setting-row" onclick="window.__cgOpenBrainOsLegacy()">' + SVG.cpu + '<div class="cg-setting-main"><div class="cg-setting-name">@BrainOS 超级触发器</div><div class="cg-setting-desc">直调晨间点火 / 拍图回执 / 沙盘 / 晚间放风</div></div><span class="cg-setting-val">打开 ›</span></button>' +
+          '<button type="button" class="cg-setting-row" onclick="window.__cgOpenPlanningHub(\'all\')">' + ((window.CompanionDS && window.CompanionDS.icons.grid) || SVG.sliders) + '<div class="cg-setting-main"><div class="cg-setting-name">四大部门工作台</div><div class="cg-setting-desc">信息收集 / 谋划思考 / 统筹规划 / 行为管理</div></div><span class="cg-setting-val">进入 ›</span></button>' +
+          '<button type="button" class="cg-setting-row" onclick="window.__cgOpenMorningRitual()">' + ((window.CompanionDS && window.CompanionDS.icons.sun) || SVG.spark) + '<div class="cg-setting-main"><div class="cg-setting-name">晨间定锚</div><div class="cg-setting-desc">深呼吸 + 手写首步验收</div></div><span class="cg-setting-val">打开 ›</span></button>' +
+          '<button type="button" class="cg-setting-row" onclick="window.__cgOpenQuizStudio()">' + ((window.CompanionDS && window.CompanionDS.icons.pen) || SVG.book) + '<div class="cg-setting-main"><div class="cg-setting-name">题库工坊与六维图谱</div><div class="cg-setting-desc">管理离线题库与错因沉淀</div></div><span class="cg-setting-val">进入 ›</span></button>' +
+          '<button type="button" class="cg-setting-row" onclick="window.__cgOpenThinkingGraph()">' + ((window.CompanionDS && window.CompanionDS.icons.layers) || SVG.target) + '<div class="cg-setting-main"><div class="cg-setting-name">六维思维图谱</div><div class="cg-setting-desc">查看 M1–M6 推演路径与迁移规律</div></div><span class="cg-setting-val">查看 ›</span></button>' +
         '</div>' +
         '<div class="cg-group-card">' +
           '<button type="button" class="cg-setting-row" onclick="window.__cgOpenHealthModal()">' + SVG.check + '<div class="cg-setting-main"><div class="cg-setting-name">后台保活与 6 项权限自检</div><div class="cg-setting-desc">无障碍 / UsageStats / 悬浮窗 / 电池 / 闹钟 / Shizuku</div></div><span class="cg-setting-val ' + (okCount === 5 ? 'ok' : 'bad') + '">' + okCount + '/5 绿灯 ›</span></button>' +
+          '<button type="button" class="cg-setting-row" onclick="window.__cgOpenToolHub()">' + SVG.sliders + '<div class="cg-setting-main"><div class="cg-setting-name">工具箱与高级配置</div><div class="cg-setting-desc">完整系统配置、API 与低频工具收纳</div></div><span class="cg-setting-val">打开 ›</span></button>' +
           '<button type="button" class="cg-setting-row" onclick="window.__cgExportBrief()">' + SVG.file + '<div class="cg-setting-main"><div class="cg-setting-name">导出自诊断简报</div><div class="cg-setting-desc">真实异常 ' + (s.incidentsCount || 0) + ' 条 → optimization_brief.md</div></div><span class="cg-setting-val">导出 ›</span></button>' +
         '</div>' +
       '</section>';
   }
 
+  var _lastTab = '';
   function render() {
     var root = document.getElementById('cg-root');
     var main = document.getElementById('cg-main');
     if (!root || !main) return;
+    var tabChanged = _lastTab && _lastTab !== state.tab;
+    _lastTab = state.tab;
     root.setAttribute('data-tab', state.tab);
     var s = safeSnap();
     if (state.tab === 'today') main.innerHTML = renderToday(s);
@@ -426,9 +452,27 @@
     else if (state.tab === 'insights') main.innerHTML = renderInsights(s);
     else main.innerHTML = renderHub(s);
 
+    var dockEl = document.getElementById('cg-dock-pill');
     var tabs = document.querySelectorAll('.cg-dock-tab');
+    var activeTabEl = null;
     for (var i = 0; i < tabs.length; i++) {
-      tabs[i].classList.toggle('active', tabs[i].getAttribute('data-cg-tab') === state.tab);
+      var isAct = tabs[i].getAttribute('data-cg-tab') === state.tab;
+      tabs[i].classList.toggle('active', isAct);
+      if (isAct) activeTabEl = tabs[i];
+    }
+    if (window.CompanionDS) {
+      if (dockEl && activeTabEl) {
+        requestAnimationFrame(function () { window.CompanionDS.syncDockGlider(dockEl, activeTabEl); });
+      }
+      if (tabChanged) {
+        window.CompanionDS.clearToast();
+        window.CompanionDS.triggerBlurSwap(main);
+      }
+    }
+    if (br() && br().syncStatusBarToneV2613) {
+      if (state.tab === 'today') br().syncStatusBarToneV2613('#7E4D32', false);
+      else if (state.tab === 'calendar') br().syncStatusBarToneV2613('#5B9BD5', false);
+      else br().syncStatusBarToneV2613('#F5F6F8', true);
     }
     if (state.tab === 'calendar') {
       requestAnimationFrame(startWaterRipple);
@@ -479,20 +523,135 @@
     loadSnapshot();
   };
 
-  window.__cgOpenNewBlockModal = function () {
+  // ==================== V26.13.0 Dynamic Color Jagged-Edge Composer ====================
+  var _comp = { mode: 'block', cat: '省考刷题', dur: 25 };
+  var COMP_CATS = [
+    { label: '省考刷题', icon: 'pen', dur: 25 },
+    { label: '资料分析', icon: 'target', dur: 20 },
+    { label: '简历投递', icon: 'briefcase', dur: 15 },
+    { label: '深度阅读', icon: 'book', dur: 30 },
+    { label: '复盘蒸馏', icon: 'spark', dur: 10 },
+  ];
+
+  function renderComposer() {
+    var ov = document.getElementById('cg-composer-overlay');
+    if (!ov) return;
+    var ic = (window.CompanionDS && window.CompanionDS.icons) || SVG;
+    var modeCls = _comp.mode === 'verify' ? 'mode-verify' : (_comp.mode === 'inbox' ? 'mode-inbox' : 'mode-block');
+    var curCat = COMP_CATS.filter(function (c) { return c.label === _comp.cat; })[0] || COMP_CATS[0];
+    var bigText = _comp.mode === 'block' ? (_comp.dur + ' 分钟') : (_comp.mode === 'verify' ? '阶梯验收' : '碎片入队');
     var s = safeSnap();
     var nowMin = (s.dayMode && s.dayMode.minuteOfDay) || 540;
     var hh = Math.min(22, Math.floor(nowMin / 60));
-    openModal(
-      '<h2 style="margin:0 0 10px;font-size:19px;">新建质询排期</h2>' +
-      '<input id="cg-nb-title" class="cg-input" placeholder="具体动作（如：资料分析P14前5题）" />' +
-      '<div style="display:flex;gap:8px;"><input id="cg-nb-hour" class="cg-input" type="number" min="5" max="23" value="' + hh + '" placeholder="开始小时" />' +
-      '<input id="cg-nb-min" class="cg-input" type="number" min="10" max="60" value="' + s.policy.defaultBlockMin + '" placeholder="预计分钟" /></div>' +
-      '<input id="cg-nb-accept" class="cg-input" placeholder="硬验收标准（如：完成5题并红笔订正）" />' +
-      '<input id="cg-nb-risk" class="cg-input" placeholder="最大打断风险（如：刷手机消息/犯困）" />' +
-      '<div id="cg-nb-verdict" style="margin-bottom:8px;font-size:13px;color:#C26A1B;"></div>' +
-      '<button type="button" class="cg-btn blue" style="width:100%;" onclick="window.__cgSubmitNewBlock(false)">先过排期质询并保存</button>'
-    );
+
+    var catHtml = COMP_CATS.map(function (c) {
+      var act = c.label === _comp.cat ? ('active ' + modeCls) : '';
+      return '<button type="button" class="cds-cat-item ' + act + '" onclick="window.__cgCompPickCat(\'' + c.label + '\', ' + c.dur + ')">' +
+        '<span class="cds-cat-sq">' + (ic[c.icon] || SVG.spark) + '</span><span>' + c.label + '</span></button>';
+    }).join('');
+
+    var bodyFields = '';
+    if (_comp.mode === 'block') {
+      bodyFields =
+        '<div class="cds-cat-grid">' + catHtml + '</div>' +
+        '<input id="cg-nb-title" class="cds-pill-input" placeholder="具体物理动作（如：' + esc(_comp.cat) + ' P14 前5题）" />' +
+        '<div style="display:flex;gap:8px;">' +
+          '<input id="cg-nb-hour" class="cds-pill-input" type="number" min="5" max="23" value="' + hh + '" placeholder="开始小时" />' +
+          '<input id="cg-nb-min" class="cds-pill-input" type="number" min="10" max="60" value="' + _comp.dur + '" oninput="window.__cgCompUpdateDur(this.value)" placeholder="预计分钟" />' +
+        '</div>' +
+        '<input id="cg-nb-accept" class="cds-pill-input" placeholder="硬验收标准（如：完成5题并红笔订正）" />' +
+        '<input id="cg-nb-risk" class="cds-pill-input" placeholder="最大打断风险（如：刷手机消息/犯困）" />' +
+        '<div id="cg-nb-verdict" style="margin-bottom:10px;font-size:13px;color:#B45309;"></div>' +
+        '<button type="button" class="cg-btn blue" style="width:100%;min-height:48px;" onclick="window.__cgSubmitNewBlock(false)">先过排期质询并保存</button>';
+    } else if (_comp.mode === 'verify') {
+      bodyFields =
+        '<div class="cds-card" style="margin-bottom:14px;">' +
+          '<div style="font-weight:800;font-size:16px;margin-bottom:6px;">阶梯式防破防硬验收</div>' +
+          '<div style="font-size:13px;color:#4E5563;line-height:1.55;">支持拍图免回执或 1 句文本验收。第 1 次未过给出缺项与模板；连续未过 2 次自动解锁勾选 + 口述快通。</div>' +
+        '</div>' +
+        '<button type="button" class="cg-btn green" style="width:100%;min-height:48px;" onclick="window.__cgCloseComposer();window.__cgOpenVerification()">进入拍图 / 文本硬验收台</button>';
+    } else {
+      bodyFields =
+        '<textarea id="cg-comp-iq-in" class="cds-pill-input" rows="4" style="resize:none;" placeholder="甩进一段想法、聊天记录或待办碎片，稍后由 AI 参谋一键拆成带验收标准的时段卡"></textarea>' +
+        '<button type="button" class="cg-btn blue" style="width:100%;min-height:48px;" onclick="window.__cgCompSubmitInbox()">入统一输入队列</button>';
+    }
+
+    ov.innerHTML =
+      '<div class="cds-composer-hero ' + modeCls + '">' +
+        '<div class="cds-composer-hero-top">' +
+          '<button type="button" class="cds-composer-close" aria-label="关闭" onclick="window.__cgCloseComposer()">' + (ic.close || '×') + '</button>' +
+          '<div id="cg-comp-seg" class="cds-seg-track glass-dark" style="flex:1;">' +
+            '<button type="button" class="cds-seg-btn ' + (_comp.mode === 'block' ? 'active' : '') + '" onclick="window.__cgCompSetMode(\'block\')">排期块</button>' +
+            '<button type="button" class="cds-seg-btn ' + (_comp.mode === 'verify' ? 'active' : '') + '" onclick="window.__cgCompSetMode(\'verify\')">硬验收</button>' +
+            '<button type="button" class="cds-seg-btn ' + (_comp.mode === 'inbox' ? 'active' : '') + '" onclick="window.__cgCompSetMode(\'inbox\')">碎片入队</button>' +
+          '</div>' +
+        '</div>' +
+        '<div class="cds-composer-center">' +
+          '<div class="cds-composer-badge">' + (ic[curCat.icon] || SVG.spark) + '</div>' +
+          '<div class="cds-composer-label">' + esc(_comp.cat) + '</div>' +
+          '<div id="cg-comp-metric" class="cds-composer-metric">' + esc(bigText) + '</div>' +
+        '</div>' +
+        '<div class="cds-jagged-edge"></div>' +
+      '</div>' +
+      '<div class="cds-composer-body">' + bodyFields + '</div>';
+
+    var seg = document.getElementById('cg-comp-seg');
+    var actBtn = seg ? seg.querySelector('.cds-seg-btn.active') : null;
+    if (window.CompanionDS && seg && actBtn) {
+      requestAnimationFrame(function () { window.CompanionDS.syncSegmented(seg, actBtn); });
+    }
+  }
+
+  window.__cgOpenNewBlockModal = function (initialMode) {
+    _comp.mode = initialMode || 'block';
+    _comp.dur = (safeSnap().policy && safeSnap().policy.defaultBlockMin) || 25;
+    var ov = document.getElementById('cg-composer-overlay');
+    if (!ov) return;
+    ov.classList.remove('hidden');
+    renderComposer();
+    requestAnimationFrame(function () { ov.classList.add('open'); });
+    if (br() && br().syncStatusBarToneV2613) br().syncStatusBarToneV2613('#7E4D32', false);
+  };
+  window.__cgCloseComposer = function () {
+    var ov = document.getElementById('cg-composer-overlay');
+    if (ov) {
+      ov.classList.remove('open');
+      setTimeout(function () { ov.classList.add('hidden'); }, 220);
+    }
+    if (br() && br().syncStatusBarToneV2613) {
+      if (state.tab === 'today') br().syncStatusBarToneV2613('#7E4D32', false);
+      else if (state.tab === 'calendar') br().syncStatusBarToneV2613('#5B9BD5', false);
+      else br().syncStatusBarToneV2613('#F5F6F8', true);
+    }
+  };
+  window.__cgCompSetMode = function (mode) {
+    _comp.mode = mode;
+    renderComposer();
+    if (br() && br().syncStatusBarToneV2613) {
+      var bg = mode === 'verify' ? '#1E5A35' : (mode === 'inbox' ? '#25478A' : '#7E4D32');
+      br().syncStatusBarToneV2613(bg, false);
+    }
+  };
+  window.__cgCompPickCat = function (label, dur) {
+    _comp.cat = label;
+    _comp.dur = dur;
+    renderComposer();
+  };
+  window.__cgCompUpdateDur = function (val) {
+    var n = parseInt(val, 10);
+    if (n > 0) {
+      _comp.dur = n;
+      var mEl = document.getElementById('cg-comp-metric');
+      if (mEl) mEl.textContent = n + ' 分钟';
+    }
+  };
+  window.__cgCompSubmitInbox = function () {
+    var txt = ((document.getElementById('cg-comp-iq-in') || {}).value || '').trim();
+    if (!txt) { toast('请先输入要入队的碎片内容', 'warn'); return; }
+    if (br() && br().enqueueInputItemV2612) br().enqueueInputItemV2612('manual', txt);
+    window.__cgCloseComposer();
+    toast('已进入统一输入队列', 'ok');
+    loadSnapshot();
   };
 
   window.__cgSubmitNewBlock = function (force) {
@@ -513,14 +672,15 @@
       forceConfirm: !!force,
     })));
     if (res.saved) {
+      window.__cgCloseComposer();
       closeModal();
-      toast('排期已落库并记入预测快照');
+      toast('排期已落库并记入预测快照', 'ok');
       loadSnapshot();
     } else {
       var vBox = document.getElementById('cg-nb-verdict');
       if (vBox) {
-        vBox.innerHTML = '<strong>质询拦回：</strong>' + esc((res.verdict && res.verdict.sharpQuestion) || '请补齐验收与风险') +
-          '<div style="margin-top:8px;"><button type="button" class="cg-btn soft" style="width:100%;" onclick="window.__cgSubmitNewBlock(true)">我已确认，强制保存</button></div>';
+        vBox.innerHTML = '<div class="cds-gentle-hint"><strong>先补这 1 项：</strong>' + esc((res.verdict && res.verdict.sharpQuestion) || '请补齐验收与风险') +
+          '<div style="margin-top:8px;"><button type="button" class="cg-btn soft" style="width:100%;" onclick="window.__cgSubmitNewBlock(true)">我已确认，直接保存</button></div></div>';
       }
     }
   };
@@ -683,14 +843,75 @@
   window.__cgExportBrief = function () {
     if (br() && br().exportOptimizationBriefV2612) br().exportOptimizationBriefV2612();
   };
+  // ==================== REAL V26.13.0 DIRECT SUBPAGE & TRIGGER LAUNCHERS ====================
   window.__cgOpenSanctuary = function () {
-    if (br() && br().openSanctuary) br().openSanctuary();
-    else if (br() && br().launchSanctuary) br().launchSanctuary();
-    else toast('请点此打开认知圣殿');
+    if (br() && br().openSanctuaryNow) br().openSanctuaryNow();
+    else toast('请在真机环境中打开认知圣殿', 'warn');
+  };
+  window.__cgLaunchLiveCoach = function () {
+    if (br() && br().launchGeminiLiveCoachV2613) br().launchGeminiLiveCoachV2613();
+    else toast('已准备降维六维读屏教练', 'info');
+  };
+  window.__cgOpenPlanningHub = function (dept) {
+    if (br() && br().openPlanningHubV2613) br().openPlanningHubV2613(dept || 'all');
+    else toast('请在真机环境中打开四大部门', 'warn');
+  };
+  window.__cgOpenVerification = function () {
+    if (br() && br().openVerificationV2613) br().openVerificationV2613();
+    else toast('请在真机环境中打开阶梯硬验收', 'warn');
+  };
+  window.__cgOpenMorningRitual = function () {
+    if (br() && br().openMorningRitualV2613) br().openMorningRitualV2613();
+    else toast('请在真机环境中打开晨间定锚', 'warn');
+  };
+  window.__cgOpenAiCoachStudio = function () {
+    if (br() && br().openAiCoachV2613) br().openAiCoachV2613();
+    else toast('请在真机环境中打开 AI 参谋长', 'warn');
+  };
+  window.__cgOpenQuizStudio = function () {
+    if (br() && br().openQuizStudioV2613) br().openQuizStudioV2613();
+    else toast('请在真机环境中打开题库工坊', 'warn');
+  };
+  window.__cgOpenThinkingGraph = function () {
+    if (br() && br().openThinkingGraphV2613) br().openThinkingGraphV2613('M1');
+    else toast('请在真机环境中打开六维思维图谱', 'warn');
+  };
+  window.__cgOpenToolHub = function () {
+    if (br() && br().openToolHubV2613) br().openToolHubV2613();
+    else toast('请在真机环境中打开工具箱', 'warn');
+  };
+  window.__cgFireTrigger = function (code) {
+    closeModal();
+    if (br() && br().fireBrainOsTrigger) br().fireBrainOsTrigger(code);
+    else toast('已触发 ' + code, 'info');
   };
   window.__cgOpenBrainOsLegacy = function () {
-    if (typeof window.openBrainOsTriggersSheet === 'function') window.openBrainOsTriggersSheet();
-    else toast('BrainOS 抽屉未加载');
+    var list = [];
+    if (br() && br().listBrainOsTriggersV2613) {
+      try { list = JSON.parse(br().listBrainOsTriggersV2613()); } catch (e) { list = []; }
+    }
+    if (!list.length) {
+      list = [
+        { code: 'morning_open', label: '晨间/换挡点火', desc: '拉取双端实测并直接下发前 2 块切片' },
+        { code: 'remote_verify_photo', label: '拍图免回执硬验收', desc: '挂近 20m 书桌图，审完秒过 +4m' },
+        { code: 'thinking_wargame', label: '深度谋划与沙盘推演', desc: '查旧账底数与卡脖子变量写入待审区' },
+        { code: 'mistake_drill', label: '错题/薄弱点炼题灌库', desc: '推 3 道变式题到手机题库' },
+        { code: 'four_dept_inbox', label: '四部门清淤入 Obsidian', desc: '碎碎念与 72h 急办压成物理首步' },
+        { code: 'evening_verdict', label: '晚间对账与放风裁决', desc: '达标直批 45m 双端放风' },
+      ];
+    }
+    var tones = ['blue', 'green', 'purple', 'amber', 'coral', 'slate'];
+    var rows = list.slice(0, 10).map(function (t, i) {
+      return '<button type="button" class="cg-setting-row" onclick="window.__cgFireTrigger(\'' + esc(t.code) + '\')">' +
+        '<span class="cds-icon-tile ' + tones[i % tones.length] + '">' + SVG.cpu + '</span>' +
+        '<div class="cg-setting-main"><div class="cg-setting-name">' + esc(t.label) + '</div><div class="cg-setting-desc">' + esc(t.desc) + '</div></div>' +
+        '<span class="cg-setting-val">出发 ›</span></button>';
+    }).join('');
+    openModal(
+      '<h2 style="margin:0 0 4px;font-size:19px;">@BrainOS 超级触发器</h2>' +
+      '<div style="font-size:12.5px;color:#838B9A;margin-bottom:10px;">点任意条目直接装载上下文并联动 Gemini / PC MCP。</div>' +
+      '<div class="cg-group-card" style="margin:0;">' + rows + '</div>'
+    );
   };
 
   // ==================== SMART AI DISPATCHER MODAL ====================
@@ -735,15 +956,19 @@
     if (!host) return;
     var clean = (q || '').trim();
     if (!clean) {
-      host.innerHTML = '<div style="font-size:13px;color:#848A95;font-weight:700;margin:4px 4px 10px;">快捷操作</div>' +
+      var ic = (window.CompanionDS && window.CompanionDS.icons) || SVG;
+      host.innerHTML = '<div style="font-size:13px;color:#838B9A;font-weight:700;margin:4px 4px 10px;">快捷操作</div>' +
         '<div class="cg-group-card">' +
-        quickRow('blue', SVG.plus, '新建质询排期', '先问清验收标准与打断风险', 'window.__cgCloseSearch();window.__cgOpenNewBlockModal()') +
-        quickRow('green', SVG.inbox, '丢入统一输入队列', '碎片/想法 AI 拆成时段卡', 'window.__cgCloseSearch();window.__cgOpenInputQueueModal()') +
-        quickRow('amber', SVG.bolt, '链式认知挑刺', '乱序选项 + 变条件反问', 'window.__cgCloseSearch();window.__cgOpenSanctuary()') +
-        quickRow('lavender', SVG.spark, '智能参谋对话', '返回可执行动作提案卡', 'window.__cgCloseSearch();window.__cgOpenAiDispatcher()') +
-        quickRow('slate', SVG.shield, '忙闲兑换临时放行', '带全局停滞期防止叠兑', 'window.__cgCloseSearch();window.__cgOpenRedeemModal()') +
-        quickRow('coral', SVG.book, '早晚反思与蒸馏', '写入回响队列 + Obsidian', 'window.__cgCloseSearch();window.__cgOpenSceneTemplateModal()') +
-        quickRow('slate', SVG.file, '导出自诊断简报', '生成 optimization_brief.md', 'window.__cgCloseSearch();window.__cgExportBrief()') +
+        quickRow('blue', ic.live || SVG.spark, '唤醒 Gemini Live 读屏教练', '自动装载降维六维提示词 + 当前主线', 'window.__cgCloseSearch();window.__cgLaunchLiveCoach()') +
+        quickRow('purple', SVG.cpu, '@BrainOS 超级触发器', '1–10 号 PC MCP / 拍图回执 / 晨晚点火', 'window.__cgCloseSearch();window.__cgOpenBrainOsLegacy()') +
+        quickRow('green', ic.grid || SVG.sliders, '打开四大部门工作台', '信息收集 / 谋划思考 / 统筹规划 / 行为管理', 'window.__cgCloseSearch();window.__cgOpenPlanningHub(\'all\')') +
+        quickRow('amber', ic.camera || SVG.check, '发起本时段阶梯硬验收', '拍图或文本，连未过 2 次自动降级', 'window.__cgCloseSearch();window.__cgOpenVerification()') +
+        quickRow('coral', SVG.plus, '新建质询排期 / 碎片入队', '变色锯齿票据页 · 先问验收再落库', 'window.__cgCloseSearch();window.__cgOpenNewBlockModal(\'block\')') +
+        quickRow('blue', SVG.bolt, '进入链式认知挑刺', '单拍聚焦 · 乱序选项 · 写入回响队列', 'window.__cgCloseSearch();window.__cgOpenSanctuary()') +
+        quickRow('slate', SVG.shield, '忙闲兑换临时放行', '忙 2:1 / 闲 1:1 + 全局停滞防叠兑', 'window.__cgCloseSearch();window.__cgOpenRedeemModal()') +
+        quickRow('green', SVG.book, '早晚反思与 Obsidian 蒸馏', '写入回响队列并自动归档本地', 'window.__cgCloseSearch();window.__cgOpenSceneTemplateModal()') +
+        quickRow('purple', SVG.ai, 'AI 参谋长对话', '打开独立对话工作台（带交互卡片）', 'window.__cgCloseSearch();window.__cgOpenAiCoachStudio()') +
+        quickRow('slate', SVG.sliders, '中枢与权限红绿灯', '保活自检 / 热配置回滚 / 自诊断简报', 'window.__cgCloseSearch();window.__cgJumpTab(\'hub\')') +
         '</div>';
       return;
     }
@@ -770,13 +995,26 @@
 
   function quickRow(tone, icon, title, desc, fn) {
     return '<button type="button" class="cg-setting-row" onclick="' + fn + '">' +
-      '<span class="cg-icon-tile ' + tone + '">' + icon + '</span>' +
+      '<span class="cds-icon-tile ' + tone + '">' + icon + '</span>' +
       '<div class="cg-setting-main"><div class="cg-setting-name">' + title + '</div><div class="cg-setting-desc">' + desc + '</div></div></button>';
   }
 
+  window.__cgJumpTab = function (tab) {
+    state.tab = tab || 'today';
+    loadSnapshot();
+  };
+
   window.__cgCloseSearch = function () {
     var ov = document.getElementById('cg-search-overlay');
-    if (ov) ov.classList.add('hidden');
+    if (ov) {
+      ov.classList.remove('cds-anim-open');
+      ov.classList.add('hidden');
+    }
+    if (br() && br().syncStatusBarToneV2613) {
+      if (state.tab === 'today') br().syncStatusBarToneV2613('#7E4D32', false);
+      else if (state.tab === 'calendar') br().syncStatusBarToneV2613('#5B9BD5', false);
+      else br().syncStatusBarToneV2613('#F5F6F8', true);
+    }
   };
 
   window.onCompanionRefreshNeeded = loadSnapshot;
@@ -792,9 +1030,15 @@
     var fab = document.getElementById('cg-search-fab');
     if (fab) fab.addEventListener('click', function () {
       var ov = document.getElementById('cg-search-overlay');
-      if (ov) ov.classList.remove('hidden');
+      if (ov) {
+        ov.classList.remove('hidden');
+        ov.classList.remove('cds-anim-open');
+        void ov.offsetWidth;
+        ov.classList.add('cds-anim-open');
+      }
+      if (br() && br().syncStatusBarToneV2613) br().syncStatusBarToneV2613('#F5F6F8', true);
       var inp = document.getElementById('cg-search-input');
-      if (inp) { inp.value = ''; inp.focus(); }
+      if (inp) { inp.value = ''; }
       renderSearchContent('');
     });
     var cancelBtn = document.getElementById('cg-search-cancel');

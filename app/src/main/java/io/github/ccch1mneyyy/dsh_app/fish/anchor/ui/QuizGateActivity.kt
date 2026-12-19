@@ -100,7 +100,7 @@ class QuizGateActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val dark = ClaudeTheme.isDark(this)
-        ClaudeTheme.applyEdgeBars(window, dark)
+        ClaudeTheme.applyLightStatusBar(this, "#F5F6F8", true)
 
         val db = YumaoDb.get(this)
         val rules = db.rulesMap()

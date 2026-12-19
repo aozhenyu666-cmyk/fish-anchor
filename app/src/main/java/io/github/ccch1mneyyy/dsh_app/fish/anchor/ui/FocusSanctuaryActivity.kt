@@ -258,8 +258,7 @@ class FocusSanctuaryActivity : Activity() {
             setShowWhenLocked(true)
             setTurnScreenOn(true)
         }
-        window.statusBarColor = Color.parseColor("#F4F1EA")
-        window.navigationBarColor = Color.parseColor("#F4F1EA")
+        ClaudeTheme.applyLightStatusBar(this, "#F5F6F8", true)
 
         applyIntentExtras(intent)
 
@@ -1074,12 +1073,12 @@ class FocusSanctuaryActivity : Activity() {
             out.add(
                 mapOf(
                     "pkg" to pkg,
-                    "label" to label.take(8),
-                    "tag" to "已装白名单",
+                    "label" to label.take(12),
+                    "tag" to "白名单",
                 ),
             )
         }
-        out.add(mapOf("pkg" to "__manage_whitelist__", "label" to "+ 管白名单", "tag" to "自选App"))
+        out.add(mapOf("pkg" to "__manage_whitelist__", "label" to "管理白名单", "tag" to "自选"))
         return out.take(8)
     }
 
@@ -1204,11 +1203,9 @@ class FocusSanctuaryActivity : Activity() {
                 forceSpeakerIfStrict = true,
             )
             mainHandler.post {
-                Toast.makeText(
-                    this@FocusSanctuaryActivity,
-                    if (spoken) "🔊 已语音播报提示" else "未检测到语音引擎，可先查看文字提示",
-                    Toast.LENGTH_SHORT,
-                ).show()
+                val msg = if (spoken) "已语音播报提示" else "未检测到语音引擎，可先查看文字提示"
+                val tone = if (spoken) "info" else "warn"
+                webView.evaluateJavascript("window.__sanctuaryBanner && window.__sanctuaryBanner(${org.json.JSONObject.quote(msg)}, '$tone');", null)
             }
         }
 
@@ -3202,7 +3199,7 @@ class FocusSanctuaryActivity : Activity() {
                 awaitingFreshVariant = true
                 recordAndLoadNewDrill(db, drill.tier, now)
                 mainHandler.post {
-                    Toast.makeText(this@FocusSanctuaryActivity, "脚手架 2 步通关（+0m）！请再独立过 1 道新变式题", Toast.LENGTH_LONG).show()
+                    webView.evaluateJavascript("window.__sanctuaryBanner && window.__sanctuaryBanner('已看懂扶梯提示（+0m），请独立完成 1 道新变式题', 'ok');", null)
                     lastPushedHash = 0
                     pushStateAsync(shuffle = false)
                 }

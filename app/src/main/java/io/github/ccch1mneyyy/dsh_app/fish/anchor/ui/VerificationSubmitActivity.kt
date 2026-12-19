@@ -272,7 +272,7 @@ class VerificationSubmitActivity : Activity() {
         }
         ClaudeTheme.isDark(this)
         appliedThemeSig = ClaudeTheme.activeThemeSignature(this)
-        ClaudeTheme.applyEdgeBars(window, false)
+        ClaudeTheme.applyLightStatusBar(this, "#F5F6F8", true)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true)
             setTurnScreenOn(true)
@@ -2510,7 +2510,94 @@ class VerificationSubmitActivity : Activity() {
                 forceSpeakerIfStrict = YumaoPrefs.sanctuaryMode(this) == SanctuaryEnforcementMode.STRICT_PORTAL,
             )
         }
-        showFeedback("$detailMsg\n${verdict.bannerMessage}", isError = true, stepOverride = stepOverride)
+        val guidance = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TieredVerificationEngine.evaluateRejection(
+            consecutiveRejects = verdict.consecutiveFails,
+            rawText = if (::bodyEt.isInitialized) bodyEt.text?.toString().orEmpty() else "",
+            rawReason = detailMsg,
+        )
+        val displayMsg = buildString {
+            append(guidance.gentleMessage)
+            append("\n示例：")
+            append(guidance.copyableTemplate)
+            if (guidance.fallbackUnlocked) append("\n\n（点此打开「阶梯快通」：勾选 + 1 句/拍图直接过）")
+        }
+        showFeedback(displayMsg, isError = false, stepOverride = stepOverride)
+        val targetTv = when (stepOverride ?: currentStepIndex) {
+            2 -> if (::stage2FeedbackTv.isInitialized) stage2FeedbackTv else step1FeedbackTv
+            3 -> if (::step3FeedbackTv.isInitialized) step3FeedbackTv else step1FeedbackTv
+            else -> step1FeedbackTv
+        }
+        targetTv.setTextColor(android.graphics.Color.parseColor("#B45309"))
+        targetTv.background = android.graphics.drawable.GradientDrawable().apply {
+            cornerRadius = ClaudeTheme.dp(this@VerificationSubmitActivity, 14).toFloat()
+            setColor(android.graphics.Color.parseColor("#FFF7E8"))
+        }
+        val padH = ClaudeTheme.dp(this, 12)
+        val padV = ClaudeTheme.dp(this, 10)
+        targetTv.setPadding(padH, padV, padH, padV)
+        targetTv.setOnClickListener {
+            if (guidance.fallbackUnlocked) {
+                openVerificationTieredFallbackSheet(guidance)
+            } else if (::bodyEt.isInitialized) {
+                bodyEt.setText(guidance.copyableTemplate)
+                Toast.makeText(this, "已填入参考句，按真实情况微调后提交", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun openVerificationTieredFallbackSheet(guidance: io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TieredVerdictGuidance) {
+        val hasPicNow = pickedSha256.isNotEmpty()
+        ClaudeTheme.makeBottomSheetDialog(
+            this,
+            title = "阶梯快通验收",
+            subtitle = "连续卡住 ${guidance.consecutiveRejects} 次，勾选至少 2 项并留 1 句说明或已选图即可完成本轮。",
+        ) { col, dialog ->
+            val checks = guidance.fallbackChecklist.map { label ->
+                android.widget.CheckBox(this).apply {
+                    text = label
+                    setTextColor(ClaudeTheme.inkPrimary(false))
+                    textSize = 14f
+                    col.addView(this)
+                }
+            }
+            val noteEt = ClaudeTheme.makeEditText(this, false, "1 句简述（如：完成资料分析前 3 题）").apply {
+                if (::bodyEt.isInitialized) setText(bodyEt.text?.toString()?.take(60).orEmpty())
+            }
+            col.addView(noteEt, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = ClaudeTheme.dp(this@VerificationSubmitActivity, 8)
+                bottomMargin = ClaudeTheme.dp(this@VerificationSubmitActivity, 12)
+            })
+            col.addView(ClaudeTheme.makeTerracottaButton(this, "确认通过（阶梯快通 +1m）").apply {
+                setOnClickListener {
+                    val checkedCnt = checks.count { it.isChecked }
+                    val note = noteEt.text?.toString().orEmpty().trim()
+                    if (io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TieredVerificationEngine.canPassViaTieredFallback(
+                            fallbackUnlocked = true,
+                            checkedCount = checkedCnt,
+                            hasShortNoteOrPhoto = hasPicNow || note.length >= 2,
+                        )
+                    ) {
+                        val app = applicationContext ?: this@VerificationSubmitActivity
+                        YumaoPrefs.setConsecutiveVerifyFailCount(app, 0)
+                        YumaoPrefs.addBreakBankMinutes(app, 1)
+                        YumaoDb.persistAsync {
+                            runCatching {
+                                YumaoDb.get(app).saveMemory(
+                                    kind = "verification_fallback",
+                                    title = "阶梯快通验收完成",
+                                    content = "勾选 $checkedCnt 项 · ${if (hasPicNow) "已附照片 · " else ""}$note",
+                                )
+                            }
+                        }
+                        dialog.dismiss()
+                        Toast.makeText(this@VerificationSubmitActivity, "已通过阶梯快通验收（+1m）", Toast.LENGTH_SHORT).show()
+                        finish()
+                    } else {
+                        Toast.makeText(this@VerificationSubmitActivity, "请至少勾选 2 项并补 2 字说明或选一张图", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            })
+        }.show()
     }
 
     companion object {

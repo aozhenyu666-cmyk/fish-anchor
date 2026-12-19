@@ -153,9 +153,7 @@ class PlanningIntelHubActivity : Activity() {
     @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        ClaudeTheme.applyEdgeBars(window, dark = false)
-        @Suppress("DEPRECATION")
-        window.statusBarColor = Color.parseColor("#F6F4EE")
+        ClaudeTheme.applyLightStatusBar(this, "#F5F6F8", true)
 
         webView = WebView(this).apply {
             ClaudeTheme.configurePorcelainWebView(this, dark = false, allowFileAccess = false, wideViewport = true)

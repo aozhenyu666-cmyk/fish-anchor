@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="../shared/porcelain_tokens.css" />
   <link rel="stylesheet" href="styles.css" />
   <link rel="stylesheet" href="cungen_shell.css" />
+  <link rel="stylesheet" href="../shared/companion_ds.css" />
 </head>
 <body class="cg-mode-active">
   <!-- Legacy mount kept hidden for fallback trigger dialogs / BrainOS drawer compatibility -->
@@ -100,8 +101,12 @@
     </div>
   </div>
 
+  <!-- V26.13.0 Dynamic Color Jagged-Edge Composer (Schedule / Verification / Input Queue) -->
+  <div id="cg-composer-overlay" class="cds-composer-overlay hidden" role="dialog" aria-modal="true"></div>
+
   <div id="cg-toast" class="cg-toast hidden"></div>
 
+  <script src="../shared/companion_ds.js"></script>
   <script src="app.js"></script>
   <script src="cungen_shell.js"></script>
 </body>

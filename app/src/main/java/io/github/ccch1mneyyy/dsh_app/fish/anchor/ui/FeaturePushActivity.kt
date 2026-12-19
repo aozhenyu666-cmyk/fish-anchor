@@ -80,9 +80,7 @@ class FeaturePushActivity : Activity() {
         }
 
         val dark = ClaudeTheme.isDark(this)
-        ClaudeTheme.applyEdgeBars(window, dark)
-        @Suppress("DEPRECATION")
-        window.statusBarColor = ClaudeTheme.claudeParchmentBg()
+        ClaudeTheme.applyLightStatusBar(this, "#F5F6F8", true)
         @Suppress("DEPRECATION")
         window.navigationBarColor = ClaudeTheme.claudeParchmentBg()
 

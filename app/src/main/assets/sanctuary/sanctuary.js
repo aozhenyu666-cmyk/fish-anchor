@@ -134,7 +134,11 @@
     return typeof window.SanctuaryBridge !== 'undefined' ? window.SanctuaryBridge : null;
   }
 
-  function showToast(msg) {
+  function showToast(msg, tone) {
+    if (window.CompanionDS && window.CompanionDS.toast) {
+      window.CompanionDS.toast(msg, tone || 'info');
+      return;
+    }
     var bar = document.getElementById('toastBar');
     if (!bar) return;
     bar.textContent = msg;
@@ -142,8 +146,15 @@
     if (toastTimer) clearTimeout(toastTimer);
     toastTimer = setTimeout(function () {
       bar.classList.add('hidden');
-    }, 2400);
+    }, 2200);
   }
+  window.__sanctuaryBanner = function (msg, tone) { showToast(msg, tone || 'info'); };
+  window.__toggleSanMetaPopover = function (force) {
+    var pop = document.getElementById('sanMetaPopover');
+    if (!pop) return;
+    var nextOpen = typeof force === 'boolean' ? force : pop.classList.contains('hidden');
+    pop.classList.toggle('hidden', !nextOpen);
+  };
 
   function escapeHtml(s) {
     return String(s || '')
@@ -409,6 +420,7 @@
     if (!banner || !tag || !titleEl || !guideEl || !actEl) return;
 
     var nc = state.nightCurfew || {};
+    var isHardCurfew = !!(nc.isNightHardCurfew) || String(nc.stage || '').toLowerCase() === 'hard_curfew';
     var evo = state.evolutionSnapshot || {};
     var chief = state.chiefOfStaff || {};
     var kpiCard = document.getElementById('dailyKpiBentoCard');
@@ -772,38 +784,45 @@
           pingPongBeat = 3;
         }
 
+        var micSvg = (window.CompanionDS && window.CompanionDS.icons && window.CompanionDS.icons.mic) || '';
+        var headsetSvg = (window.CompanionDS && window.CompanionDS.icons && window.CompanionDS.icons.headphones) || '';
+        var volSvg = (window.CompanionDS && window.CompanionDS.icons && window.CompanionDS.icons.volume) || '';
+        var metaTextEl = document.getElementById('sanMetaPillText');
+        if (metaTextEl) metaTextEl.textContent = skillCode + ' · 规则与工具';
+        var metaHost = document.getElementById('sanMetaStatsHost');
+        if (metaHost) {
+          metaHost.innerHTML = renderSkillPills(skillCode) +
+            '<div class="san-meta-sub">' +
+              '<span class="v263-combo-badge">' + escapeHtml(moveCode + ' ' + moveLabel + ' × ' + skillCode + ' ' + (tg.activeSkillLabel || skillCode)) + '</span>' +
+              '<div class="headset-coach-bar">' +
+                '<button type="button" class="mini-pill-btn ' + (state.headsetCoachEnabled ? 'primary' : '') + '" onclick="onToggleHeadsetCoach()">' + headsetSvg + ' ' + (state.headsetCoachEnabled ? '耳机领航:开' : '耳机领航') + '</button>' +
+                '<button type="button" class="mini-pill-btn" onclick="onSpeakCurrentPrompt()">' + volSvg + ' 读题</button>' +
+                '<button type="button" class="mini-pill-btn primary" onclick="window.__toggleSanMetaPopover(false); onOpenThinkingGraphFlow(\'' + escapeHtml(moveCode) + '\')">六维图谱</button>' +
+              '</div>' +
+            '</div>';
+        }
+
         var h = [];
-        h.push(renderSkillPills(skillCode));
         h.push(
-          '<div class="v263-combo-bar">' +
-          '<span class="v263-combo-badge">' + escapeHtml(moveCode + ' ' + moveLabel + ' × ' + skillCode + ' ' + (tg.activeSkillLabel || skillCode)) + '</span>' +
-          '<div class="headset-coach-bar">' +
-          '<button type="button" class="mini-pill-btn ' + (state.headsetCoachEnabled ? 'primary' : '') + '" onclick="onToggleHeadsetCoach()">' + (state.headsetCoachEnabled ? '🎧 耳机领航:开' : '🎧 耳机领航') + '</button>' +
-          '<button type="button" class="mini-pill-btn" onclick="onSpeakCurrentPrompt()">🔊 读题</button>' +
-          '<button type="button" class="mini-pill-btn primary" onclick="onOpenThinkingGraphFlow(\'' + escapeHtml(moveCode) + '\')">六思考图谱 ›</button>' +
-          '</div>' +
-          '</div>'
-        );
-        h.push(
-          '<div class="v263-beat-row">' +
-          '<div class="v263-beat-pill ' + (pingPongBeat >= 1 ? 'active' : '') + '" onclick="onJumpPingPongBeat(1)">① 抓核心</div>' +
-          '<div class="v263-beat-pill ' + (pingPongBeat >= 2 ? 'active' : '') + '" onclick="onJumpPingPongBeat(2)">② 1句反推</div>' +
-          '<div class="v263-beat-pill ' + (pingPongBeat >= 3 || (tv && tv.headline) ? 'active' : '') + '">③ 1句落袋</div>' +
+          '<div class="san-thin-progress v263-beat-row" role="progressbar" aria-valuenow="' + pingPongBeat + '" aria-valuemin="1" aria-valuemax="3">' +
+            '<button type="button" class="san-prog-seg ' + (pingPongBeat >= 1 ? 'on' : '') + '" onclick="onJumpPingPongBeat(1)"><span>1 抓核心</span></button>' +
+            '<button type="button" class="san-prog-seg ' + (pingPongBeat >= 2 ? 'on' : '') + '" onclick="onJumpPingPongBeat(2)"><span>2 1句反推</span></button>' +
+            '<button type="button" class="san-prog-seg ' + (pingPongBeat >= 3 || (tv && tv.headline) ? 'on' : '') + '"><span>3 1句落袋</span></button>' +
           '</div>'
         );
 
         if (bp.stageLevel >= 1 && bp.statusBanner) {
-          h.push('<div class="v23-bp-alert">' + escapeHtml(bp.statusBanner) + '</div>');
+          h.push('<div class="cds-gentle-hint" style="margin-bottom:8px;">' + escapeHtml(bp.statusBanner) + '</div>');
         }
 
         if (pingPongBeat === 1) {
           h.push('<div class="pingpong-beat-stage">');
           if (movePrompt) {
-            h.push('<div style="font-size:12px;color:var(--muted);line-height:1.5;">本拍动作：' + escapeHtml(movePrompt) + '</div>');
+            h.push('<div class="san-move-caption">' + escapeHtml(movePrompt) + '</div>');
           }
-          h.push('<div class="v263-reading-box"><strong>材料：</strong>' + escapeHtml(d.shortMaterial || '') + '<br/><strong>第 1 拍 · 判断抓手：</strong>' + escapeHtml(d.step1FactPrompt || '') + '</div>');
+          h.push('<div class="v263-reading-box"><strong>材料：</strong>' + escapeHtml(d.shortMaterial || '') + '<br/><strong>第 1 拍 · 核心判断：</strong>' + escapeHtml(d.step1FactPrompt || '') + '</div>');
           if (pingPongChoiceWrongNote) {
-            h.push('<div class="pingpong-hint-pill" style="margin-bottom:6px;border-left:3px solid #D9534F;">' + escapeHtml(pingPongChoiceWrongNote) + '</div>');
+            h.push('<div class="cds-gentle-hint" style="margin-bottom:8px;">' + escapeHtml(pingPongChoiceWrongNote) + '</div>');
           }
           (d.step2Choices || []).forEach(function (ch, idx) {
             var corrIdx = typeof d.step2CorrectIndex === 'number' ? d.step2CorrectIndex : -1;
@@ -813,57 +832,57 @@
             }
             h.push('<button type="button" class="' + cls + '" onclick="onPickWarmupChoice(' + idx + ')">' + String.fromCharCode(65 + idx) + '. ' + escapeHtml(ch) + '</button>');
           });
-          h.push('<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:6px;">');
-          h.push('<button type="button" class="mini-pill-btn" onclick="onShuffleSpotlight()">换一道新题</button>');
-          h.push('<button type="button" class="mini-pill-btn primary" onclick="onAdvanceBeat2()">' + (warmupChosenIdx >= 0 ? '带着判断进第 2 拍挑刺 ›' : '直接进入第 2 拍 ›') + '</button>');
+          h.push('<div class="san-beat-footer-row">');
+          h.push('<button type="button" class="mini-pill-btn san-ghost-btn" onclick="onShuffleSpotlight()">换一题</button>');
+          h.push('<button type="button" class="mini-pill-btn primary san-next-btn" onclick="onAdvanceBeat2()">' + (warmupChosenIdx >= 0 ? '进第 2 拍挑刺 ›' : '进入第 2 拍 ›') + '</button>');
           h.push('</div>');
           h.push('</div>');
         } else if (pingPongBeat === 2) {
           h.push('<div class="pingpong-beat-stage">');
           if (tg.awaitingFreshVariant) {
-            h.push('<div class="pingpong-recap-pill"><span>✓ 已看懂提示，请独立过这道同技能新题</span></div>');
+            h.push('<div class="pingpong-recap-pill"><span>已看懂提示，请独立过这道同技能新题</span></div>');
           } else {
             var pickedText = (d.step2Choices && warmupChosenIdx >= 0 && d.step2Choices[warmupChosenIdx]) ? d.step2Choices[warmupChosenIdx] : '已跳过第 1 拍';
-            h.push('<div class="pingpong-recap-pill" onclick="onJumpPingPongBeat(1)"><span>第 1 拍：' + escapeHtml(pickedText.slice(0, 22)) + '</span><span>回看 ›</span></div>');
+            h.push('<button type="button" class="pingpong-recap-pill" onclick="onJumpPingPongBeat(1)"><span class="san-recap-txt">第 1 拍：' + escapeHtml(pickedText) + '</span><span class="san-recap-link">回看 ›</span></button>');
           }
           if (tg.counterfactual && tg.counterfactual.followUpQuestion) {
-            h.push('<div class="pingpong-hint-pill"><strong>' + escapeHtml(tg.counterfactual.variableShiftTag || '反条件挑刺') + '：</strong>' + escapeHtml(tg.counterfactual.flawDiagnosis || '') + '<br/>' + escapeHtml(tg.counterfactual.followUpQuestion) + '</div>');
+            h.push('<div class="cds-gentle-hint" style="margin-bottom:8px;"><strong>' + escapeHtml(tg.counterfactual.variableShiftTag || '反条件挑刺') + '：</strong>' + escapeHtml(tg.counterfactual.flawDiagnosis || '') + '<br/>' + escapeHtml(tg.counterfactual.followUpQuestion) + '</div>');
           }
           if (tg.scaffoldMode && Array.isArray(d.scaffoldStepBChoices) && d.scaffoldStepBChoices.length > 0) {
-            h.push('<div class="pingpong-hint-pill"><strong>思路扶梯（+0m）：</strong>' + escapeHtml(d.scaffoldStepAHint || '') + '</div>');
+            h.push('<div class="cds-gentle-hint" style="margin-bottom:8px;"><strong>思路扶梯（+0m）：</strong>' + escapeHtml(d.scaffoldStepAHint || '') + '</div>');
             d.scaffoldStepBChoices.forEach(function (sc, sIdx) {
-              h.push('<button type="button" class="quiz-choice" onclick="onCompleteScaffoldChoice(' + sIdx + ')">点选思路 ' + String.fromCharCode(65 + sIdx) + '：' + escapeHtml(sc) + '</button>');
+              h.push('<button type="button" class="quiz-choice" onclick="onCompleteScaffoldChoice(' + sIdx + ')">思路 ' + String.fromCharCode(65 + sIdx) + '：' + escapeHtml(sc) + '</button>');
             });
           } else {
             h.push('<div class="v263-reading-box"><strong>第 2 拍 · 1 句反推：</strong>' + escapeHtml(d.step3WhatIfPrompt || '') + '</div>');
             if (bp.collapseTypingToBinaryVoice && !forceShowThinkingTyping) {
               h.push(
                 '<div class="v23-voice-row">' +
-                '<button type="button" class="mini-pill-btn primary" style="flex:1;padding:11px;" onclick="onStartVoiceFor(\'warmupWhatIfIn\')">🎤 语音直答这一拍（免打字）</button>' +
-                '<button type="button" class="mini-pill-btn" onclick="onRevealThinkingTyping()">手写</button>' +
+                '<button type="button" class="mini-pill-btn primary san-voice-cta" onclick="onStartVoiceFor(\'warmupWhatIfIn\')">' + micSvg + ' 语音直答这一拍</button>' +
+                '<button type="button" class="mini-pill-btn san-ghost-btn" onclick="onRevealThinkingTyping()">打字</button>' +
                 '</div>' +
                 '<input id="warmupWhatIfIn" class="thought-input hidden" type="text" maxlength="160" onpaste="window.onThinkingPasteAttempt(event); return false;" />'
               );
             } else {
               h.push(
                 '<div class="v23-voice-row">' +
-                '<input id="warmupWhatIfIn" class="thought-input" style="flex:1;" type="text" maxlength="160" onpaste="window.onThinkingPasteAttempt(event); return false;" placeholder="用 1 句大白话回答后果（禁粘贴，≥6字）" />' +
-                '<button type="button" class="mini-pill-btn" onclick="onStartVoiceFor(\'warmupWhatIfIn\')">🎤 语音</button>' +
+                '<input id="warmupWhatIfIn" class="thought-input san-input-grow" type="text" maxlength="160" onpaste="window.onThinkingPasteAttempt(event); return false;" placeholder="写 1 句大白话后果（至少 6 字）" />' +
+                '<button type="button" class="mini-pill-btn san-mic-btn" aria-label="语音输入" onclick="onStartVoiceFor(\'warmupWhatIfIn\')">' + micSvg + ' 语音</button>' +
                 '</div>'
               );
             }
             h.push(
-              '<details class="v263-rule-fold"><summary>改写「下次先做什么」（可选，留空自动沉淀）</summary>' +
+              '<details class="v263-rule-fold"><summary>改写「下次先做什么」（可选）</summary>' +
               '<div class="v23-voice-row" style="margin-top:6px;">' +
-              '<input id="warmupIfThenIn" class="thought-input" style="flex:1;" type="text" maxlength="140" onpaste="window.onThinkingPasteAttempt(event); return false;" placeholder="留空采用：' + escapeHtml((d.defaultIfThenRule || '').slice(0, 28)) + '" />' +
-              '<button type="button" class="mini-pill-btn" onclick="onStartVoiceFor(\'warmupIfThenIn\')">语音</button>' +
+              '<input id="warmupIfThenIn" class="thought-input san-input-grow" type="text" maxlength="140" onpaste="window.onThinkingPasteAttempt(event); return false;" placeholder="留空采用：' + escapeHtml((d.defaultIfThenRule || '').slice(0, 24)) + '" />' +
+              '<button type="button" class="mini-pill-btn san-mic-btn" onclick="onStartVoiceFor(\'warmupIfThenIn\')">' + micSvg + ' 语音</button>' +
               '</div></details>'
             );
             if (tv && tv.headline && tv.category !== 'INDEPENDENT_PASS') {
-              h.push('<div class="pingpong-hint-pill"><strong>' + escapeHtml(tv.headline) + '：</strong>' + escapeHtml(tv.detailFeedback || '') + '</div>');
+              h.push('<div class="cds-gentle-hint" style="margin-top:8px;"><strong>' + escapeHtml(tv.headline) + '：</strong>' + escapeHtml(tv.detailFeedback || '') + '</div>');
             }
             if (bp.showGeminiLiveRescueBtn) {
-              h.push('<button type="button" class="mini-pill-btn" style="background:#FEE2E2;border-color:#FCA5A5;color:#991B1B;padding:9px 12px;" onclick="onTapLivePill()">90s 卡死救场 · 拉 Gemini Live 带练本题</button>');
+              h.push('<button type="button" class="mini-pill-btn san-live-rescue" onclick="onTapLivePill()">90s 卡壳 · 唤起 Gemini Live 带练本题</button>');
             }
           }
           h.push('</div>');
@@ -957,25 +976,33 @@
     }
 
     var pageTabs = document.querySelectorAll('.sanctuary-page-tab');
+    var activeTabEl = null;
     for (var pti = 0; pti < pageTabs.length; pti++) {
       var pIdx = parseInt(pageTabs[pti].getAttribute('data-page') || '0', 10);
-      pageTabs[pti].classList.toggle('active', pIdx === activeSanctuaryPage);
+      var isAct = pIdx === activeSanctuaryPage;
+      pageTabs[pti].classList.toggle('active', isAct);
+      if (isAct) activeTabEl = pageTabs[pti];
+    }
+    if (window.CompanionDS && pagerBar && activeTabEl) {
+      requestAnimationFrame(function () { window.CompanionDS.syncSegmented(pagerBar, activeTabEl); });
+    }
+    if (pageJustChanged) {
+      if (window.CompanionDS && window.CompanionDS.clearToast) window.CompanionDS.clearToast();
+      var popEl = document.getElementById('sanMetaPopover');
+      if (popEl) popEl.classList.add('hidden');
     }
 
     if (wheelStageSec) {
       wheelStageSec.classList.toggle('hidden', isHardCurfew || activeSanctuaryPage !== 0);
-      if (pageJustChanged && activeSanctuaryPage === 0 && !isHardCurfew) wheelStageSec.classList.add('sanctuary-page-anim');
-      else wheelStageSec.classList.remove('sanctuary-page-anim');
+      if (pageJustChanged && activeSanctuaryPage === 0 && !isHardCurfew && window.CompanionDS) window.CompanionDS.triggerBlurSwap(wheelStageSec);
     }
     if (spotlightSec) {
       spotlightSec.classList.toggle('hidden', isHardCurfew || activeSanctuaryPage !== 1);
-      if (pageJustChanged && activeSanctuaryPage === 1 && !isHardCurfew) spotlightSec.classList.add('sanctuary-page-anim');
-      else spotlightSec.classList.remove('sanctuary-page-anim');
+      if (pageJustChanged && activeSanctuaryPage === 1 && !isHardCurfew && window.CompanionDS) window.CompanionDS.triggerBlurSwap(spotlightSec);
     }
     if (safeDockSec) {
       safeDockSec.classList.toggle('hidden', isHardCurfew || activeSanctuaryPage !== 2);
-      if (pageJustChanged && activeSanctuaryPage === 2 && !isHardCurfew) safeDockSec.classList.add('sanctuary-page-anim');
-      else safeDockSec.classList.remove('sanctuary-page-anim');
+      if (pageJustChanged && activeSanctuaryPage === 2 && !isHardCurfew && window.CompanionDS) window.CompanionDS.triggerBlurSwap(safeDockSec);
     }
     pageJustChanged = false;
 

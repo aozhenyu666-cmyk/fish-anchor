@@ -754,7 +754,7 @@ object WindowOverlayGuard {
             minLines = 2
             background = GradientDrawable().apply {
                 cornerRadius = dp(ctx, 10).toFloat()
-                setColor(Color.parseColor("#F4F5F8"))
+                setColor(Color.parseColor("#F5F6F8"))
                 setStroke(dp(ctx, 1), Color.argb(30, 24, 28, 38))
             }
             setPadding(dp(ctx, 10), dp(ctx, 8), dp(ctx, 10), dp(ctx, 8))
@@ -1383,7 +1383,7 @@ object WindowOverlayGuard {
                 return@presentGuardLock
             }
             var extraConfirm = 0
-            val keepBtn = buildPorcelainBtn(ctx, "最后宽限 2 分钟收尾 (限1次 · 确认 0/2)", "#F4F5F8", PorcelainTokens.INK_SECONDARY) {}
+            val keepBtn = buildPorcelainBtn(ctx, "最后宽限 2 分钟收尾 (限1次 · 确认 0/2)", "#F5F6F8", PorcelainTokens.INK_SECONDARY) {}
             keepBtn.setOnClickListener {
                 keepBtn.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                 extraConfirm++
@@ -1474,7 +1474,7 @@ object WindowOverlayGuard {
                 LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 8) },
             )
             card.addView(
-                buildPorcelainBtn(ctx, "刷 5 道题换 15 分钟免抓回", "#F4F5F8", PorcelainTokens.INK_SECONDARY) {
+                buildPorcelainBtn(ctx, "刷 5 道题换 15 分钟免抓回", "#F5F6F8", PorcelainTokens.INK_SECONDARY) {
                     AnchorA11yService.armOwnTransitionGrace(2_000L)
                     dismissGuardLockInternal()
                     runCatching {
@@ -1562,7 +1562,7 @@ object WindowOverlayGuard {
                 LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 8) },
             )
             card.addView(
-                buildPorcelainBtn(ctx, "先不用了，直接回桌面", "#F4F5F8", PorcelainTokens.INK_SECONDARY) {
+                buildPorcelainBtn(ctx, "先不用了，直接回桌面", "#F5F6F8", PorcelainTokens.INK_SECONDARY) {
                     dismissGuardLockInternal()
                     goHome(app)
                 },
@@ -1594,7 +1594,7 @@ object WindowOverlayGuard {
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                 background = GradientDrawable().apply {
                     cornerRadius = dp(ctx, 12).toFloat()
-                    setColor(Color.parseColor("#F4F5F8"))
+                    setColor(Color.parseColor("#F5F6F8"))
                     setStroke(dp(ctx, 1), Color.argb(28, 24, 28, 38))
                 }
                 setPadding(dp(ctx, 11), dp(ctx, 9), dp(ctx, 11), dp(ctx, 9))
@@ -1606,7 +1606,7 @@ object WindowOverlayGuard {
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                 background = GradientDrawable().apply {
                     cornerRadius = dp(ctx, 12).toFloat()
-                    setColor(Color.parseColor("#F4F5F8"))
+                    setColor(Color.parseColor("#F5F6F8"))
                     setStroke(dp(ctx, 1), Color.argb(28, 24, 28, 38))
                 }
                 setPadding(dp(ctx, 11), dp(ctx, 9), dp(ctx, 11), dp(ctx, 9))
@@ -1663,7 +1663,7 @@ object WindowOverlayGuard {
             card.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 7) })
 
             card.addView(
-                buildPorcelainBtn(ctx, "先不用了，直接回桌面", "#F4F5F8", PorcelainTokens.INK_SECONDARY) {
+                buildPorcelainBtn(ctx, "先不用了，直接回桌面", "#F5F6F8", PorcelainTokens.INK_SECONDARY) {
                     dismissGuardLockInternal()
                     goHome(app)
                 },
@@ -1836,7 +1836,7 @@ object WindowOverlayGuard {
             )
 
             card.addView(
-                buildPorcelainBtn(ctx, "没搜到有用的（回正轨 · 12m 冷却）", "#F4F5F8", PorcelainTokens.INK_SECONDARY) {
+                buildPorcelainBtn(ctx, "没搜到有用的（回正轨 · 12m 冷却）", "#F5F6F8", PorcelainTokens.INK_SECONDARY) {
                     TelemetryBlackbox.recordTrace(app, "scouting", "receipt_empty", appLabel)
                     dismissGuardLockInternal()
                     if (YumaoPrefs.companionEnforced(app)) {
@@ -1851,7 +1851,7 @@ object WindowOverlayGuard {
             )
 
             card.addView(
-                buildPorcelainBtn(ctx, "⚠ 承认刚滑去玩了（拉长冷却 25m + 扣 1 次）", "#FDF1EC", PorcelainTokens.SIGNAL_VERMILION) {
+                buildPorcelainBtn(ctx, "⚠ 承认刚滑去玩了（拉长冷却 25m + 扣 1 次）", "#FFF7E8", PorcelainTokens.SIGNAL_VERMILION) {
                     val nowTap = System.currentTimeMillis()
                     YumaoPrefs.setScoutingNextAllowedWallMs(
                         app,
@@ -1905,7 +1905,7 @@ object WindowOverlayGuard {
             val returnBtn = buildPorcelainBtn(
                 ctx,
                 if (silentFlipSec > 0) "冷静计时中 · 暂不可跳过" else "回正轨 · 唤起随行视界 / 桌面",
-                "#F4F5F8",
+                "#F5F6F8",
                 PorcelainTokens.INK_SECONDARY,
             ) {
                 if (flipUnlocked) {
@@ -1931,7 +1931,7 @@ object WindowOverlayGuard {
                     setPadding(dp(ctx, 12), dp(ctx, 10), dp(ctx, 12), dp(ctx, 10))
                     background = GradientDrawable().apply {
                         cornerRadius = dp(ctx, 14).toFloat()
-                        setColor(Color.parseColor("#FDF1EC"))
+                        setColor(Color.parseColor("#FFF7E8"))
                         setStroke(dp(ctx, 1), Color.argb(46, 214, 90, 56))
                     }
                 }
@@ -2469,7 +2469,7 @@ object WindowOverlayGuard {
                 LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 8) },
             )
             card.addView(
-                buildPorcelainBtn(ctx, "忽略这条消息（不应用）", "#F4F5F8", PorcelainTokens.INK_SECONDARY) {
+                buildPorcelainBtn(ctx, "忽略这条消息（不应用）", "#F5F6F8", PorcelainTokens.INK_SECONDARY) {
                     YumaoPrefs.setLastHarvestedOrderHash(app, order.hashSignature())
                     AnchorA11yService.pendingHarvestedOrder = null
                     dismissUserModalInternal()
@@ -2639,7 +2639,7 @@ object WindowOverlayGuard {
             card.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 7) })
 
             card.addView(
-                buildPorcelainBtn(ctx, "先填 1 张微报/刷 5 题攒时间", "#F4F5F8", PorcelainTokens.INK_SECONDARY) {
+                buildPorcelainBtn(ctx, "先填 1 张微报/刷 5 题攒时间", "#F5F6F8", PorcelainTokens.INK_SECONDARY) {
                     dismissUserModalInternal()
                     showMicroReportHubOverlay(app)
                 },
@@ -2821,7 +2821,7 @@ object WindowOverlayGuard {
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                 background = GradientDrawable().apply {
                     cornerRadius = dp(ctx, 12).toFloat()
-                    setColor(Color.parseColor("#F4F5F8"))
+                    setColor(Color.parseColor("#F5F6F8"))
                     setStroke(dp(ctx, 1), Color.argb(26, 24, 28, 38))
                 }
                 setPadding(dp(ctx, 12), dp(ctx, 9), dp(ctx, 12), dp(ctx, 9))
@@ -2872,7 +2872,7 @@ object WindowOverlayGuard {
                 minLines = 2
                 background = GradientDrawable().apply {
                     cornerRadius = dp(ctx, 12).toFloat()
-                    setColor(Color.parseColor("#F4F5F8"))
+                    setColor(Color.parseColor("#F5F6F8"))
                     setStroke(dp(ctx, 1), Color.argb(26, 24, 28, 38))
                 }
                 setPadding(dp(ctx, 12), dp(ctx, 9), dp(ctx, 12), dp(ctx, 9))
@@ -2912,7 +2912,7 @@ object WindowOverlayGuard {
                 setTextColor(Color.parseColor(PorcelainTokens.INK_PRIMARY))
                 setHintTextColor(Color.parseColor(PorcelainTokens.INK_MUTED))
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                background = GradientDrawable().apply { cornerRadius = dp(ctx, 11).toFloat(); setColor(Color.parseColor("#F4F5F8")); setStroke(dp(ctx, 1), Color.argb(26, 24, 28, 38)) }
+                background = GradientDrawable().apply { cornerRadius = dp(ctx, 11).toFloat(); setColor(Color.parseColor("#F5F6F8")); setStroke(dp(ctx, 1), Color.argb(26, 24, 28, 38)) }
                 setPadding(dp(ctx, 11), dp(ctx, 9), dp(ctx, 11), dp(ctx, 9))
             }
             val label2Tv = TextView(ctx).apply { setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f); typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.parseColor(PorcelainTokens.INK_PRIMARY)) }
@@ -2920,7 +2920,7 @@ object WindowOverlayGuard {
                 setTextColor(Color.parseColor(PorcelainTokens.INK_PRIMARY))
                 setHintTextColor(Color.parseColor(PorcelainTokens.INK_MUTED))
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                background = GradientDrawable().apply { cornerRadius = dp(ctx, 11).toFloat(); setColor(Color.parseColor("#F4F5F8")); setStroke(dp(ctx, 1), Color.argb(26, 24, 28, 38)) }
+                background = GradientDrawable().apply { cornerRadius = dp(ctx, 11).toFloat(); setColor(Color.parseColor("#F5F6F8")); setStroke(dp(ctx, 1), Color.argb(26, 24, 28, 38)) }
                 setPadding(dp(ctx, 11), dp(ctx, 9), dp(ctx, 11), dp(ctx, 9))
             }
             val submitBtn = TextView(ctx)
@@ -3001,7 +3001,7 @@ object WindowOverlayGuard {
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(ctx, 6) },
             )
             rowB.addView(
-                buildPorcelainBtn(ctx, "关闭", "#F4F5F8", PorcelainTokens.INK_SECONDARY) { dismissUserModalInternal() },
+                buildPorcelainBtn(ctx, "关闭", "#F5F6F8", PorcelainTokens.INK_SECONDARY) { dismissUserModalInternal() },
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
             )
             card.addView(rowB)
@@ -3164,7 +3164,7 @@ object WindowOverlayGuard {
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(ctx, 6) },
             )
             rowB.addView(
-                buildPorcelainBtn(ctx, "先跳过", "#F4F5F8", PorcelainTokens.INK_SECONDARY) { dismissUserModalInternal() },
+                buildPorcelainBtn(ctx, "先跳过", "#F5F6F8", PorcelainTokens.INK_SECONDARY) { dismissUserModalInternal() },
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
             )
             card.addView(rowB)
@@ -3325,7 +3325,7 @@ object WindowOverlayGuard {
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.3f).apply { marginEnd = dp(ctx, 8) },
             )
             btns.addView(
-                buildPorcelainBtn(ctx, "取消", "#F4F5F8", PorcelainTokens.INK_SECONDARY) { dismissUserModalInternal() },
+                buildPorcelainBtn(ctx, "取消", "#F5F6F8", PorcelainTokens.INK_SECONDARY) { dismissUserModalInternal() },
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.7f),
             )
             card.addView(btns)
@@ -3351,7 +3351,7 @@ object WindowOverlayGuard {
                     setTextColor(Color.parseColor(PorcelainTokens.INK_SECONDARY))
                     setPadding(0, dp(ctx, 10), 0, dp(ctx, 12))
                 })
-                card.addView(buildPorcelainBtn(ctx, "关闭", "#F4F5F8", PorcelainTokens.INK_PRIMARY) { dismissUserModalInternal() })
+                card.addView(buildPorcelainBtn(ctx, "关闭", "#F5F6F8", PorcelainTokens.INK_PRIMARY) { dismissUserModalInternal() })
                 return@presentUserModal
             }
             card.addView(TextView(ctx).apply {
@@ -3442,7 +3442,7 @@ object WindowOverlayGuard {
                 LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 7) },
             )
             card.addView(
-                buildPorcelainBtn(ctx, "返回", "#F4F5F8", PorcelainTokens.INK_SECONDARY) { dismissUserModalInternal() },
+                buildPorcelainBtn(ctx, "返回", "#F5F6F8", PorcelainTokens.INK_SECONDARY) { dismissUserModalInternal() },
             )
         }
     }
@@ -3493,7 +3493,7 @@ object WindowOverlayGuard {
                 },
                 LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 7) },
             )
-            card.addView(buildPorcelainBtn(ctx, "取消", "#F4F5F8", PorcelainTokens.INK_SECONDARY) { dismissUserModalInternal() })
+            card.addView(buildPorcelainBtn(ctx, "取消", "#F5F6F8", PorcelainTokens.INK_SECONDARY) { dismissUserModalInternal() })
             et.requestFocus()
         }
     }

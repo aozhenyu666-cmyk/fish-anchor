@@ -159,13 +159,13 @@ enum class PorcelainVariant(
     PORCELAIN_COOL(
         code = "porcelain_cool",
         label = "微冷瓷灰（标准）",
-        subtitle = "原型默认 #EDEDF0 → #F6F5F3 · 瓷感厚卡",
-        canvasTop = "#EDEDF0",
-        canvasMid = "#F3F3F5",
-        canvasBot = "#F6F5F3",
+        subtitle = "净瓷 #F5F6F8 · 柔和无硬边纯白厚卡",
+        canvasTop = "#F5F6F8",
+        canvasMid = "#F5F6F8",
+        canvasBot = "#F1F3F7",
         cardTop = "#FFFFFF",
-        cardBot = "#F8F8FA",
-        softPill = "#EAEBEF",
+        cardBot = "#FFFFFF",
+        softPill = "#EFF1F5",
     ),
     XUAN_WARM(
         code = "xuan_warm",
@@ -198,20 +198,20 @@ enum class PorcelainVariant(
 }
 
 object PorcelainTokens {
-    const val MIST_TINTED_TOP = "#EEF3FC"
-    const val MIST_TINTED_BOT = "#E1EBF9"
-    const val INK_PRIMARY = "#181B22"
-    const val INK_SECONDARY = "#525866"
-    const val INK_MUTED = "#8A909E"
-    const val TINTED_INK = "#192742"
+    const val MIST_TINTED_TOP = "#F0F5FF"
+    const val MIST_TINTED_BOT = "#E8F0FE"
+    const val INK_PRIMARY = "#14171F"
+    const val INK_SECONDARY = "#4E5563"
+    const val INK_MUTED = "#838B9A"
+    const val TINTED_INK = "#1E3A8A"
     const val SIGNAL_VERMILION = "#D65A38"
-    const val SIGNAL_VERMILION_SOFT = "#FAECE7"
-    const val SIGNAL_SAGE = "#2E7D5B"
-    const val SIGNAL_SAGE_SOFT = "#E6F3ED"
-    const val ACCENT_SAPPHIRE = "#4A6FB5"
-    const val WARN_AMBER = "#B26B16"
-    const val WARN_AMBER_SOFT = "#FBF1E1"
-    const val XUAN_STARMAP_TOP = "#F6F4EE"
-    const val XUAN_STARMAP_BOT = "#EFECE3"
+    const val SIGNAL_VERMILION_SOFT = "#FDECE8"
+    const val SIGNAL_SAGE = "#15803D"
+    const val SIGNAL_SAGE_SOFT = "#E8F7EE"
+    const val ACCENT_SAPPHIRE = "#2563EB"
+    const val WARN_AMBER = "#B45309"
+    const val WARN_AMBER_SOFT = "#FFF7E8"
+    const val XUAN_STARMAP_TOP = "#F5F6F8"
+    const val XUAN_STARMAP_BOT = "#EEF0F4"
     const val GOLD_ENGRAVED = "#B88A3B"
 }

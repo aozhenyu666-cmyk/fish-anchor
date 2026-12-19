@@ -76,7 +76,7 @@ class FocusLockActivity : Activity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         appliedThemeSig = ClaudeTheme.activeThemeSignature(this)
         val dark = ClaudeTheme.isDark(this)
-        ClaudeTheme.applyEdgeBars(window, dark)
+        ClaudeTheme.applyLightStatusBar(this, "#F5F6F8", true)
 
         handleStartOrResumeIntent(intent)
         buildContent(dark)
