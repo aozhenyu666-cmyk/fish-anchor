@@ -7,6 +7,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.FragmentRow
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.MatterRow
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.TimeModality
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -110,12 +111,13 @@ class MatterSchedulerAndVerdictTest {
     }
 
     @Test
-    fun fallbackVerdictEscalatesOnSecondRetryAndRejectsBluff() {
+    fun fallbackVerdictRejectsBluffAndNeverPollutesFsrsWithSystemErrors() {
         val vBluff = ConvergentVerdictEngine.fallbackEvaluate("今天做了一点很努力哦哦", hasFreshScreenshot = false, currentRetryCount = 0)
         assertEquals(VerdictTier.RETRY, vBluff.tier)
         val v2 = ConvergentVerdictEngine.fallbackEvaluate("做了一点", hasFreshScreenshot = false, currentRetryCount = 1)
-        assertEquals(VerdictTier.CONVERGE, v2.tier)
-        assertTrue(v2.autoEscalatedFromRetry)
+        assertEquals("BUG-05: offline system validation error must remain RETRY and never pollute FSRS", VerdictTier.RETRY, v2.tier)
+        assertFalse(v2.autoEscalatedFromRetry)
+        assertTrue(v2.isSystemValidationError)
         assertEquals(0, v2.bankDeltaMin)
         val vPass = ConvergentVerdictEngine.fallbackEvaluate("完成了资料分析第14页全部两组计时材料并记录了误差", hasFreshScreenshot = false, currentRetryCount = 0, targetTitle = "资料分析", durationMin = 15)
         assertEquals(VerdictTier.PASS, vPass.tier)

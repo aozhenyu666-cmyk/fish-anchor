@@ -13,6 +13,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.transition.TransitionManager
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -24,11 +25,14 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.BrickStateSnapshot
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchGovernor
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MicroPingCheckinEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MicroPingVerifyInput
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.OffscreenBrickEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RewardRedemptionEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TestClock
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.FragmentRow
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.NextDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.NextPrefs
@@ -36,6 +40,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.RuntimePolicyStore
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.Agent2ApiClient
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorA11yService
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.EntertainmentFreezeController
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.GrayscaleDetoxController
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.LiveHardwareSensor
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.MicroBlockService
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.RefreezeAlarmReceiver
@@ -59,6 +64,7 @@ class EnforcerGateActivity : Activity() {
     private var reasonText = ""
     private var matterId = ""
     private var isHybrid = false
+    private var brickClockTv: TextView? = null
 
     private val autoDismissTicker = object : Runnable {
         override fun run() {
@@ -77,6 +83,18 @@ class EnforcerGateActivity : Activity() {
                         return
                     }
                 }
+                MODE_OFFSCREEN_BRICK -> {
+                    val now = System.currentTimeMillis()
+                    val ends = NextPrefs.brickEndsMs(this@EnforcerGateActivity)
+                    if (ends <= now) {
+                        NextPrefs.clearBrick(this@EnforcerGateActivity)
+                        GrayscaleDetoxController.setGrayscale(this@EnforcerGateActivity, false, "变砖归零")
+                        Toast.makeText(this@EnforcerGateActivity, "离屏静默完成，欢迎回来", Toast.LENGTH_SHORT).show()
+                        finish()
+                        return
+                    }
+                    brickClockTv?.text = OffscreenBrickEngine.formatRemainingClock(ends - now)
+                }
             }
             main.postDelayed(this, 1_000L)
         }
@@ -84,7 +102,6 @@ class EnforcerGateActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        isShowing = true
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
                 setShowWhenLocked(true)
@@ -95,18 +112,28 @@ class EnforcerGateActivity : Activity() {
                 window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON)
             }
         }
+        applyIntentAndRender(intent)
+    }
 
-        mode = intent.getStringExtra(EXTRA_MODE).orEmpty().ifBlank { MODE_HARD_BLOCK }
-        targetPkg = intent.getStringExtra(EXTRA_PKG).orEmpty()
-        targetLabel = intent.getStringExtra(EXTRA_LABEL).orEmpty().ifBlank { targetPkg.substringAfterLast('.') }
-        reasonText = intent.getStringExtra(EXTRA_REASON).orEmpty().ifBlank { "当前时段受守卫保护" }
-        matterId = intent.getStringExtra(EXTRA_MATTER_ID).orEmpty()
-        isHybrid = intent.getBooleanExtra(EXTRA_IS_HYBRID, false)
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        if (intent != null) {
+            setIntent(intent)
+            applyIntentAndRender(intent)
+        }
+    }
 
-        val root = buildContent()
-        setContentView(root)
-        setupLightSystemBars()
+    override fun onResume() {
+        super.onResume()
+        isShowing = true
+        main.removeCallbacks(autoDismissTicker)
         main.postDelayed(autoDismissTicker, 1_000L)
+    }
+
+    override fun onPause() {
+        isShowing = false
+        main.removeCallbacks(autoDismissTicker)
+        super.onPause()
     }
 
     override fun onDestroy() {
@@ -115,8 +142,21 @@ class EnforcerGateActivity : Activity() {
         super.onDestroy()
     }
 
+    private fun applyIntentAndRender(src: Intent) {
+        mode = src.getStringExtra(EXTRA_MODE).orEmpty().ifBlank { MODE_HARD_BLOCK }
+        targetPkg = src.getStringExtra(EXTRA_PKG).orEmpty()
+        targetLabel = src.getStringExtra(EXTRA_LABEL).orEmpty().ifBlank { targetPkg.substringAfterLast('.') }
+        reasonText = src.getStringExtra(EXTRA_REASON).orEmpty().ifBlank { "当前时段受守卫保护" }
+        matterId = src.getStringExtra(EXTRA_MATTER_ID).orEmpty()
+        isHybrid = src.getBooleanExtra(EXTRA_IS_HYBRID, false)
+        brickClockTv = null
+        setContentView(buildContent())
+        setupLightSystemBars()
+    }
+
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
+        if (mode == MODE_OFFSCREEN_BRICK) return
         if (mode == MODE_HARD_BLOCK || mode == MODE_IDLE_ICEBREAKER) {
             goMain("p01")
         }
@@ -125,6 +165,7 @@ class EnforcerGateActivity : Activity() {
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
     private fun buildContent(): View {
+        if (mode == MODE_OFFSCREEN_BRICK) return buildOffscreenBrickView()
         val scroll = ScrollView(this).apply {
             isFillViewport = true
             background = GradientDrawable(
@@ -287,15 +328,51 @@ class EnforcerGateActivity : Activity() {
             }
             else -> {
                 val policy = RuntimePolicyStore.load(this)
+                val now = TestClock.nowMs(this)
+                val dayKey = NextDb.todayKey(now)
+                val usedFree = NextPrefs.bufferPassesUsedToday(this, dayKey)
+                val freeLeft = (policy.threeTier.bufferDailyMaxPasses - usedFree).coerceAtLeast(0)
+                val sameCdMs = policy.threeTier.bufferSameAppCooldownMin * 60_000L
+                val lastEnd = NextPrefs.sameAppLastPassEndMs(this, targetPkg)
+                val inSameCd = lastEnd > 0L && (now - lastEnd) in 0L until sameCdMs
+
                 card.addView(primaryBtn("返回「此刻」") { goMain("p01") })
-                if (isHybrid) {
-                    val resMin = policy.hybridResearchMin
-                    card.addView(secondaryBtn("AI 标题判真（相关免费 ${resMin}m）") { runAiGreyRelevanceCheck(resMin) })
-                    card.addView(secondaryBtn("共享屏调研 ${resMin}m") { showHybridResearchDialog(resMin) })
-                    card.addView(linkBtn("花 ${policy.greyRenewCostPts} 积分续 ${policy.greyRenewMin}m（余 ${NextPrefs.breakBankMin(this)}/120）") { attemptRedeem(policy.greyRenewMin, policy.greyRenewCostPts) })
-                } else {
-                    card.addView(linkBtn("用积分兑 5m（余 ${NextPrefs.breakBankMin(this)}/120）") { attemptRedeem(5, 0) })
+
+                // UI V4.1 Family morphing dual-layer card (no 4-button vertical wall!)
+                val subPanel = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    visibility = View.GONE
+                    setPadding(0, dp(10), 0, 0)
                 }
+                if (isHybrid) {
+                    if (freeLeft > 0 && !inSameCd) {
+                        val freeMin = policy.threeTier.bufferSinglePassMin
+                        subPanel.addView(secondaryBtn("开启免费 ${freeMin}m 短窗（剩 ${freeLeft} 次）") {
+                            val endMs = TestClock.nowMs(this) + freeMin * 60_000L
+                            NextPrefs.incrementBufferPassToday(this, dayKey, targetPkg, endMs)
+                            EntertainmentFreezeController.grantSingleAppPass(this, targetPkg, freeMin, policy.threeTier.bufferSameAppCooldownMin) { _, msg ->
+                                runOnUiThread {
+                                    Toast.makeText(this, "$targetLabel：$msg（免费短窗）", Toast.LENGTH_SHORT).show()
+                                    launchPackage(targetPkg)
+                                    finish()
+                                }
+                            }
+                        })
+                    }
+                    val resMin = policy.hybridResearchMin
+                    subPanel.addView(secondaryBtn("AI 标题判真（相关免费 ${resMin}m）") { runAiGreyRelevanceCheck(resMin) })
+                    subPanel.addView(secondaryBtn("共享屏调研 ${resMin}m") { showHybridResearchDialog(resMin) })
+                    subPanel.addView(linkBtn("花 ${policy.greyRenewCostPts} 积分续 ${policy.greyRenewMin}m（余 ${NextPrefs.breakBankMin(this)}/120）") { attemptRedeem(policy.greyRenewMin, policy.greyRenewCostPts) })
+                } else {
+                    subPanel.addView(secondaryBtn("用积分兑 5m（余 ${NextPrefs.breakBankMin(this)}/120）") { attemptRedeem(5, 0) })
+                    subPanel.addView(linkBtn("用积分兑 10m") { attemptRedeem(10, 0) })
+                }
+                val expandBtn = linkBtn("申请临时放行 ›") {
+                    TransitionManager.beginDelayedTransition(card)
+                    subPanel.visibility = if (subPanel.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+                }
+                card.addView(expandBtn)
+                card.addView(subPanel)
             }
         }
 
@@ -313,6 +390,82 @@ class EnforcerGateActivity : Activity() {
 
         scroll.addView(col)
         return scroll
+    }
+
+    private fun buildOffscreenBrickView(): View {
+        val now = System.currentTimeMillis()
+        val ends = NextPrefs.brickEndsMs(this).let { if (it > now) it else now + 10 * 60_000L }
+        val emUsed = NextPrefs.brickEmergencyUsed(this)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(28), dp(96), dp(28), dp(52))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.parseColor("#15171C"), Color.parseColor("#1E222A")),
+            )
+        }
+        root.addView(TextView(this).apply {
+            text = "静默离屏"
+            setTextColor(Color.parseColor("#8E95A4"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            letterSpacing = 0.12f
+        })
+        val clock = TextView(this).apply {
+            text = OffscreenBrickEngine.formatRemainingClock(ends - now)
+            setTextColor(Color.parseColor("#F5F1E9"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 68f)
+            paint.isFakeBoldText = true
+            fontFeatureSettings = "tnum"
+            setPadding(0, dp(24), 0, dp(16))
+        }
+        brickClockTv = clock
+        root.addView(clock)
+        root.addView(TextView(this).apply {
+            text = reasonText.ifBlank { "把手机扣在桌上，喝水 / 走动 / 拿纸笔" }
+            setTextColor(Color.parseColor("#C7CCD6"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            gravity = Gravity.CENTER
+            setLineSpacing(dp(6).toFloat(), 1f)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+        })
+        val emBtn = TextView(this).apply {
+            text = if (emUsed) "本轮 1 分钟紧急口已用完" else "紧急使用 1 分钟（本轮仅 1 次）"
+            gravity = Gravity.CENTER
+            setTextColor(if (emUsed) Color.parseColor("#6B7280") else Color.parseColor("#F5F1E9"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            paint.isFakeBoldText = true
+            isEnabled = !emUsed
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(50))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(999).toFloat()
+                setColor(if (emUsed) Color.parseColor("#252932") else Color.parseColor("#313642"))
+            }
+            setOnClickListener {
+                val curNow = System.currentTimeMillis()
+                val snap = BrickStateSnapshot(
+                    active = true,
+                    endsMs = NextPrefs.brickEndsMs(this@EnforcerGateActivity),
+                    emergencyUsed = NextPrefs.brickEmergencyUsed(this@EnforcerGateActivity),
+                    emergencyEndsMs = NextPrefs.brickEmergencyEndsMs(this@EnforcerGateActivity),
+                    reason = NextPrefs.brickReason(this@EnforcerGateActivity),
+                )
+                val emMs = TestClock.scaleDurationMs(this@EnforcerGateActivity, 60_000L, minMs = 6_000L)
+                val next = OffscreenBrickEngine.useEmergencyHatch(snap, curNow, emMs)
+                if (next == null) {
+                    Toast.makeText(this@EnforcerGateActivity, "本轮紧急口已用完", Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
+                NextPrefs.saveBrickSnapshot(this@EnforcerGateActivity, next.endsMs, next.emergencyUsed, next.emergencyEndsMs, next.reason)
+                val wallTrigger = System.currentTimeMillis() + emMs
+                RefreezeAlarmReceiver.scheduleBrickEmergencyEnd(this@EnforcerGateActivity, wallTrigger)
+                GrayscaleDetoxController.setGrayscale(this@EnforcerGateActivity, false, "紧急1m放行")
+                Toast.makeText(this@EnforcerGateActivity, "紧急放行已开启，到期自动拉回", Toast.LENGTH_SHORT).show()
+                finish()
+            }
+        }
+        root.addView(emBtn)
+        return root
     }
 
     private fun buildWhitelistGrid(): View {
@@ -458,7 +611,7 @@ class EnforcerGateActivity : Activity() {
 
     private fun attemptRedeem(reqMin: Int = 5, fixedGreyCost: Int = 0) {
         val policy = RuntimePolicyStore.load(this)
-        val now = System.currentTimeMillis()
+        val now = TestClock.nowMs(this)
         val diaryPending = !isHybrid && DispatchGovernor.isDiaryCheckinRequiredNow(now, NextPrefs.diaryDoneDay(this) == NextDb.todayKey(now), policy.diaryCheckinMinute)
         if (isHybrid && fixedGreyCost > 0) {
             val bal = NextPrefs.breakBankMin(this)
@@ -521,19 +674,22 @@ class EnforcerGateActivity : Activity() {
         if (isFinishing || isDestroyed) return
         runCatching {
             val w = window ?: return
+            val darkBrick = mode == MODE_OFFSCREEN_BRICK
             @Suppress("DEPRECATION")
-            w.statusBarColor = Color.parseColor("#8BB8DE")
+            w.statusBarColor = Color.parseColor(if (darkBrick) "#15171C" else "#8BB8DE")
             @Suppress("DEPRECATION")
-            w.navigationBarColor = Color.parseColor("#FBF9F6")
-            @Suppress("DEPRECATION")
-            w.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+            w.navigationBarColor = Color.parseColor(if (darkBrick) "#1E222A" else "#FBF9F6")
+            if (!darkBrick) {
+                @Suppress("DEPRECATION")
+                w.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 w.decorView.post {
                     if (isFinishing || isDestroyed) return@post
                     runCatching {
                         w.insetsController?.let { ic ->
                             val mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-                            ic.setSystemBarsAppearance(mask, mask)
+                            ic.setSystemBarsAppearance(if (darkBrick) 0 else mask, mask)
                         }
                     }
                 }
@@ -551,6 +707,7 @@ class EnforcerGateActivity : Activity() {
         const val MODE_MICRO_PING = "MICRO_PING"
         const val MODE_DIARY_CHECKIN = "DIARY_CHECKIN"
         const val MODE_RANDOM_BOX = "RANDOM_BOX"
+        const val MODE_OFFSCREEN_BRICK = "OFFSCREEN_BRICK"
 
         const val EXTRA_MODE = "extra_mode"
         const val EXTRA_PKG = "extra_pkg"

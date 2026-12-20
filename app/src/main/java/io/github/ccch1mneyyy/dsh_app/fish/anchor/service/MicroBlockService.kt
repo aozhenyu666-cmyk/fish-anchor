@@ -147,8 +147,8 @@ class MicroBlockService : Service() {
             val endsMs = if (existing.status == "RUNNING" && existing.endsMs > now) {
                 existing.endsMs
             } else {
-                val safeDur = durationMin.coerceIn(2, 25)
-                val end = now + safeDur * 60_000L
+                val safeDur = durationMin.coerceIn(2, 60)
+                val end = now + io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TestClock.scaleDurationMs(app, safeDur * 60_000L, minMs = 3_000L)
                 db.upsertActiveSlot(
                     existing.copy(
                         matterId = matterId,

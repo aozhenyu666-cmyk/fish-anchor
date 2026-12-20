@@ -15,6 +15,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiTriggerContext
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiTriggerPacketEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiTriggerScenario
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MatterSchedulerEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.OfflineQuizAssetsLoader
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.QuizItem
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.QuizSprintEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.Stage2RubricNormalizer
@@ -463,24 +464,62 @@ object Agent2ApiClient {
         )
     }
 
-    fun launchLiveWithModality(context: Context, modalityCode: String): Pair<Boolean, String> {
+    fun launchLiveWithModality(context: Context, modalityCode: String, customExtraBrief: String = "", armHandoff: Boolean = false): Pair<Boolean, String> {
         val app = context.applicationContext ?: context
-        val brief = buildFiveModalityLiveBrief(app, modalityCode)
+        val baseBrief = buildFiveModalityLiveBrief(app, modalityCode)
+        val brief = if (customExtraBrief.isNotBlank()) "$customExtraBrief\n\n$baseBrief" else baseBrief
+        val marker = brief.trimStart().take(12).ifBlank { "伴生简报" }
         NextPrefs.setPendingGeminiBrief(app, brief)
         runCatching {
             val cm = app.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
             cm?.setPrimaryClip(ClipData.newPlainText("伴生 Live 简报", brief))
         }
-        return AnchorA11yService.triggerGuidedVisionShortcut(app)
+        val (ok, msg) = AnchorA11yService.triggerGuidedVisionShortcut(app)
+        if (armHandoff || msg.contains("打开 Gemini") || !ok) {
+            AnchorA11yService.armLiveHandoff(marker)
+        }
+        return ok to msg
     }
 
-    // ── Quiz Bank Cache & Sync (N01) ───────────────────────────────────────────
-    fun loadQuizDeck(context: Context): List<QuizItem> {
-        val f = File((context.applicationContext ?: context).filesDir, QUIZ_CACHE_FILE)
-        val cached = if (f.exists()) {
-            runCatching { QuizSprintEngine.parseQuizPackJson(f.readText(Charsets.UTF_8)) }.getOrDefault(emptyList())
-        } else emptyList()
-        return if (cached.size >= 6) cached.shuffled().take(6) else QuizSprintEngine.BUILTIN_FALLBACK_ITEMS
+    /** BUG-06 + BUG-07: Export a mainline + all unresolved fragments directly into Gemini and arm TrailLiveSwitch. */
+    fun launchMainlineIntoGemini(context: Context, matter: MatterRow, fragments: List<FragmentRow>): Pair<Boolean, String> {
+        val app = context.applicationContext ?: context
+        val marker = "【主线:${matter.title.take(8)}】"
+        val fragLines = fragments.filter { !it.isResolved }.take(8).joinToString("\n") { "- ${it.summary}" }
+        val brief = buildString {
+            appendLine(marker)
+            appendLine("当前阶段：${matter.stage.ifBlank { "推进中" }}")
+            appendLine("停手书签：${matter.nextStep.ifBlank { "待锁定首步" }}")
+            if (fragLines.isNotBlank()) {
+                appendLine("挂载线索：")
+                appendLine(fragLines)
+            }
+            appendLine("请直接按 2-3 句短乒乓帮我挑出唯一卡点与下一步 10m 物理动作。")
+        }.trim()
+        NextPrefs.setPendingGeminiBrief(app, brief)
+        runCatching {
+            val cm = app.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            cm?.setPrimaryClip(ClipData.newPlainText("伴生主线简报", brief))
+        }
+        val (ok, msg) = AnchorA11yService.triggerGuidedVisionShortcut(app)
+        AnchorA11yService.armLiveHandoff(marker)
+        return ok to "$msg（已装填 ${fragments.count { !it.isResolved }} 条线索并武装 Live 交棒）"
+    }
+
+    // ── Quiz Bank Cache & Sync (N01 + 687 offline bank items restored from v26) ─
+    fun loadQuizDeck(context: Context, trackFilter: String = OfflineQuizAssetsLoader.TRACK_ALL): List<QuizItem> {
+        val app = context.applicationContext ?: context
+        val norm = trackFilter.trim().uppercase().ifBlank { OfflineQuizAssetsLoader.TRACK_ALL }
+        val cached = File(app.filesDir, QUIZ_CACHE_FILE).takeIf { it.exists() }?.let {
+            runCatching { QuizSprintEngine.parseQuizPackJson(it.readText(Charsets.UTF_8)) }.getOrDefault(emptyList())
+        }.orEmpty()
+        val offline = OfflineQuizAssetsLoader.loadFromAssets(app, norm)
+        val pool = when (norm) {
+            OfflineQuizAssetsLoader.TRACK_ALL -> (cached + offline).distinctBy { it.id }
+            else -> offline
+        }
+        return if (pool.size >= 6) pool.shuffled().take(6)
+        else (pool + QuizSprintEngine.BUILTIN_FALLBACK_ITEMS).distinctBy { it.id }.take(6)
     }
 
     fun generateAiQuizItems(context: Context, topic: String): Pair<Boolean, String> {

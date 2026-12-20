@@ -652,6 +652,56 @@ class NextDb private constructor(context: Context) :
         writableDatabase.update("matter_fragments", cv, "id = ?", arrayOf(fragmentId))
     }
 
+    fun deleteFragment(fragmentId: String): Boolean =
+        writableDatabase.delete("matter_fragments", "id = ?", arrayOf(fragmentId)) > 0
+
+    fun hasFragmentSummary(matterId: String, summary: String): Boolean {
+        readableDatabase.rawQuery(
+            "SELECT 1 FROM matter_fragments WHERE matter_id = ? AND summary = ? LIMIT 1",
+            arrayOf(matterId, summary.trim().take(180)),
+        ).use { c -> return c.moveToFirst() }
+    }
+
+    fun countValidationErrorPollution(): Int {
+        val clauses = POLLUTION_MARKERS.joinToString(" OR ") { "summary LIKE ?" }
+        val args = POLLUTION_MARKERS.map { "%$it%" }.toTypedArray()
+        readableDatabase.rawQuery(
+            "SELECT COUNT(*) FROM matter_fragments WHERE source IN ('echo_flaw', 'quiz_wrong', 'user_note') AND ($clauses)",
+            args,
+        ).use { c -> return if (c.moveToFirst()) c.getInt(0) else 0 }
+    }
+
+    fun purgeValidationErrorPollution(): Int {
+        val clauses = POLLUTION_MARKERS.joinToString(" OR ") { "summary LIKE ?" }
+        val args = POLLUTION_MARKERS.map { "%$it%" }.toTypedArray()
+        return writableDatabase.delete(
+            "matter_fragments",
+            "source IN ('echo_flaw', 'quiz_wrong', 'user_note') AND ($clauses)",
+            args,
+        )
+    }
+
+    /** Real focus minutes per day parsed from `slot_receipt` raw_content (never fake counts * 15). */
+    fun listMonthRealFocusMinutesByDay(yearMonthPrefix: String): Map<String, Int> {
+        val startMs = dayStartMs("${yearMonthPrefix}-01")
+        val endMs = startMs + 32L * 86_400_000L
+        val totals = LinkedHashMap<String, Int>()
+        readableDatabase.rawQuery(
+            "SELECT created_ms, summary, raw_content FROM matter_fragments WHERE source = 'slot_receipt' AND created_ms >= ? AND created_ms < ?",
+            arrayOf(startMs.toString(), endMs.toString()),
+        ).use { c ->
+            while (c.moveToNext()) {
+                val k = todayKey(c.getLong(0))
+                if (!k.startsWith(yearMonthPrefix)) continue
+                val sum = c.getString(1).orEmpty()
+                val raw = c.getString(2).orEmpty()
+                val mins = parseReceiptMinutes(sum, raw)
+                if (mins > 0) totals[k] = (totals[k] ?: 0) + mins
+            }
+        }
+        return totals
+    }
+
     fun markFragmentResolved(fragmentId: String, resolved: Boolean = true) {
         writableDatabase.update(
             "matter_fragments",
@@ -687,7 +737,7 @@ class NextDb private constructor(context: Context) :
             put("tier_kind", row.tierKind)
             put("title", row.title.trim().take(80))
             put("bound_pkg", row.boundPkg.trim())
-            put("duration_min", row.durationMin.coerceIn(2, 30))
+            put("duration_min", row.durationMin.coerceIn(2, 60))
             put("verify_hint", row.verifyHint.trim().take(160))
             put("end_bookmark", row.endBookmark.trim().take(120))
             put("status", row.status)
@@ -861,6 +911,34 @@ class NextDb private constructor(context: Context) :
             instance ?: synchronized(this) {
                 instance ?: NextDb(context.applicationContext ?: context).also { instance = it }
             }
+
+        private val POLLUTION_MARKERS = listOf(
+            "离线验收需新鲜截图",
+            "去掉标题后至少",
+            "冷却墙",
+            "请先留 1 句",
+            "未满 3 分钟",
+        )
+
+        private val DURATION_MIN_RE = Regex("""DURATION_MIN:(\d+)""")
+
+        fun parseReceiptMinutes(summary: String, rawContent: String): Int {
+            DURATION_MIN_RE.find(rawContent)?.groupValues?.get(1)?.toIntOrNull()?.let {
+                return it.coerceIn(0, 180)
+            }
+            return when {
+                summary.contains("[CHAT_ONLY]") -> 0
+                summary.contains("[MICRO_3M]") -> 3
+                summary.contains("[CONVERGE_5M]") -> 5
+                summary.contains("[6题快通]") -> 5
+                summary.contains("[OFFSCREEN_BRICK]") -> 12
+                summary.contains("[FULL_10M") -> 15
+                else -> 0
+            }
+        }
+
+        fun todayKeyFor(context: Context): String =
+            todayKey(io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TestClock.nowMs(context))
 
         fun todayKey(nowMs: Long = System.currentTimeMillis()): String {
             val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)

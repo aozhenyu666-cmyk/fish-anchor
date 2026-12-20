@@ -322,6 +322,12 @@ data class RuntimePolicyConfig(
     val greyRenewCostPts: Int = 5,
     val greyRenewMin: Int = 5,
     val bossStrictMode: Boolean = true,
+    val allDayStudyLiveEnforce: Boolean = true,
+    val grayscaleDetoxEnabled: Boolean = true,
+    val offscreenBrickEnabled: Boolean = true,
+    val brickScreenOnThresholdMin: Int = 45,
+    val brickDurationMin: Int = 12,
+    val daytimeRandomQuietEnabled: Boolean = true,
     val githubRepoSlug: String = "",
 ) {
     fun normalized(): RuntimePolicyConfig = copy(
@@ -344,6 +350,8 @@ data class RuntimePolicyConfig(
         dailyPlanMinute = dailyPlanMinute.coerceIn(6 * 60, 12 * 60),
         greyRenewCostPts = greyRenewCostPts.coerceIn(1, 20),
         greyRenewMin = greyRenewMin.coerceIn(2, 15),
+        brickScreenOnThresholdMin = brickScreenOnThresholdMin.coerceIn(15, 120),
+        brickDurationMin = brickDurationMin.coerceIn(5, 25),
     )
 
     fun toJson(): String = AnchorJson.encode(toMap())
@@ -376,6 +384,12 @@ data class RuntimePolicyConfig(
         "greyRenewCostPts" to greyRenewCostPts,
         "greyRenewMin" to greyRenewMin,
         "bossStrictMode" to bossStrictMode,
+        "allDayStudyLiveEnforce" to allDayStudyLiveEnforce,
+        "grayscaleDetoxEnabled" to grayscaleDetoxEnabled,
+        "offscreenBrickEnabled" to offscreenBrickEnabled,
+        "brickScreenOnThresholdMin" to brickScreenOnThresholdMin,
+        "brickDurationMin" to brickDurationMin,
+        "daytimeRandomQuietEnabled" to daytimeRandomQuietEnabled,
         "githubRepoSlug" to githubRepoSlug,
     )
 
@@ -411,6 +425,12 @@ data class RuntimePolicyConfig(
                 greyRenewCostPts = (m["greyRenewCostPts"] as? Number)?.toInt() ?: 5,
                 greyRenewMin = (m["greyRenewMin"] as? Number)?.toInt() ?: 5,
                 bossStrictMode = (m["bossStrictMode"] as? Boolean) ?: true,
+                allDayStudyLiveEnforce = (m["allDayStudyLiveEnforce"] as? Boolean) ?: true,
+                grayscaleDetoxEnabled = (m["grayscaleDetoxEnabled"] as? Boolean) ?: true,
+                offscreenBrickEnabled = (m["offscreenBrickEnabled"] as? Boolean) ?: true,
+                brickScreenOnThresholdMin = (m["brickScreenOnThresholdMin"] as? Number)?.toInt() ?: 45,
+                brickDurationMin = (m["brickDurationMin"] as? Number)?.toInt() ?: 12,
+                daytimeRandomQuietEnabled = (m["daytimeRandomQuietEnabled"] as? Boolean) ?: true,
                 githubRepoSlug = (m["githubRepoSlug"] as? String).orEmpty(),
             ).normalized()
         }

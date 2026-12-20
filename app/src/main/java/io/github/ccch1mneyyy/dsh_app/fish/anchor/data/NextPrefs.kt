@@ -335,6 +335,71 @@ object NextPrefs {
     fun lastDraftBatonNudgeMs(ctx: Context): Long = sp(ctx).getLong("last_baton_nudge_ms", 0L)
     fun setLastDraftBatonNudgeMs(ctx: Context, ms: Long) { sp(ctx).edit().putLong("last_baton_nudge_ms", ms).apply() }
 
+    // ── v27.3: Productive idle timer, auto-freeze throttle, Offscreen Brick & Test Mode ─
+    fun lastProductiveWorkMs(ctx: Context): Long = sp(ctx).getLong("last_productive_work_ms", 0L)
+    fun setLastProductiveWorkMs(ctx: Context, ms: Long) { sp(ctx).edit().putLong("last_productive_work_ms", ms).apply() }
+
+    fun lastAutoFreezeMs(ctx: Context): Long = sp(ctx).getLong("last_auto_freeze_ms", 0L)
+    fun setLastAutoFreezeMs(ctx: Context, ms: Long) { sp(ctx).edit().putLong("last_auto_freeze_ms", ms).apply() }
+    fun lastKnownSuspendedCount(ctx: Context): Int = sp(ctx).getInt("last_suspended_cnt", 0)
+    fun setLastKnownSuspendedCount(ctx: Context, count: Int) { sp(ctx).edit().putInt("last_suspended_cnt", count.coerceAtLeast(0)).apply() }
+
+    fun testModeEnabled(ctx: Context): Boolean = sp(ctx).getBoolean("test_mode_enabled", false)
+    fun setTestModeEnabled(ctx: Context, on: Boolean) {
+        val e = sp(ctx).edit().putBoolean("test_mode_enabled", on)
+        if (!on) e.putInt("test_speed_mult", 1).putLong("test_mock_base_ms", 0L).putLong("test_mock_set_wall_ms", 0L)
+        e.apply()
+    }
+    fun testSpeedMultiplier(ctx: Context): Int = sp(ctx).getInt("test_speed_mult", 1)
+    fun setTestSpeedMultiplier(ctx: Context, mult: Int) { sp(ctx).edit().putInt("test_speed_mult", if (mult >= 60) 60 else 1).apply() }
+    fun testMockBaseMs(ctx: Context): Long = sp(ctx).getLong("test_mock_base_ms", 0L)
+    fun testMockSetWallMs(ctx: Context): Long = sp(ctx).getLong("test_mock_set_wall_ms", 0L)
+    fun setTestMockClock(ctx: Context, baseMs: Long, setWallMs: Long = System.currentTimeMillis()) {
+        sp(ctx).edit().putLong("test_mock_base_ms", baseMs).putLong("test_mock_set_wall_ms", setWallMs).apply()
+    }
+
+    fun brickEndsMs(ctx: Context): Long = sp(ctx).getLong("brick_ends_ms", 0L)
+    fun brickEmergencyUsed(ctx: Context): Boolean = sp(ctx).getBoolean("brick_em_used", false)
+    fun brickEmergencyEndsMs(ctx: Context): Long = sp(ctx).getLong("brick_em_ends_ms", 0L)
+    fun brickReason(ctx: Context): String = sp(ctx).getString("brick_reason", "").orEmpty()
+    fun continuousScreenOnSec(ctx: Context): Int = sp(ctx).getInt("brick_screen_on_sec", 0)
+    fun setContinuousScreenOnSec(ctx: Context, sec: Int) { sp(ctx).edit().putInt("brick_screen_on_sec", sec.coerceAtLeast(0)).apply() }
+    fun lastScreenOffAtMs(ctx: Context): Long = sp(ctx).getLong("brick_screen_off_ms", 0L)
+    fun setLastScreenOffAtMs(ctx: Context, ms: Long) { sp(ctx).edit().putLong("brick_screen_off_ms", ms).apply() }
+    fun brickPendingAfterSlice(ctx: Context): Boolean = sp(ctx).getBoolean("brick_pending_after_slice", false)
+    fun setBrickPendingAfterSlice(ctx: Context, pending: Boolean) { sp(ctx).edit().putBoolean("brick_pending_after_slice", pending).apply() }
+    fun daytimeQuietDoneDay(ctx: Context): String = sp(ctx).getString("brick_quiet_done_day", "").orEmpty()
+    fun setDaytimeQuietDoneDay(ctx: Context, dayKey: String) { sp(ctx).edit().putString("brick_quiet_done_day", dayKey).apply() }
+    fun brickLastWarnMs(ctx: Context): Long = sp(ctx).getLong("brick_last_warn_ms", 0L)
+    fun setBrickLastWarnMs(ctx: Context, ms: Long) { sp(ctx).edit().putLong("brick_last_warn_ms", ms).apply() }
+
+    fun saveBrickSnapshot(ctx: Context, endsMs: Long, emergencyUsed: Boolean, emergencyEndsMs: Long, reason: String) {
+        sp(ctx).edit()
+            .putLong("brick_ends_ms", endsMs)
+            .putBoolean("brick_em_used", emergencyUsed)
+            .putLong("brick_em_ends_ms", emergencyEndsMs)
+            .putString("brick_reason", reason.take(120))
+            .apply()
+    }
+
+    fun clearBrick(ctx: Context) {
+        sp(ctx).edit()
+            .putLong("brick_ends_ms", 0L)
+            .putBoolean("brick_em_used", false)
+            .putLong("brick_em_ends_ms", 0L)
+            .putString("brick_reason", "")
+            .putBoolean("brick_pending_after_slice", false)
+            .apply()
+    }
+
+    fun bumpCompletedScreenSlicesToday(ctx: Context, dayKey: String): Int {
+        val p = sp(ctx)
+        val cur = if (p.getString("brick_done_day", "") == dayKey) p.getInt("brick_done_cnt", 0) else 0
+        val next = cur + 1
+        p.edit().putString("brick_done_day", dayKey).putInt("brick_done_cnt", next).apply()
+        return next
+    }
+
     private fun decodeStringList(raw: String?): List<String>? {
         if (raw.isNullOrBlank()) return null
         val arr = runCatching { AnchorJson.parse(raw) as? List<*> }.getOrNull() ?: return null

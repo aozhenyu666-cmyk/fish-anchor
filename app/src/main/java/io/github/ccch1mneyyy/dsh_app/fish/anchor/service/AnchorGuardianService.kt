@@ -17,13 +17,17 @@ import android.os.Looper
 import android.os.PowerManager
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.R
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.YumaoApplication
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.BrickConfig
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.BrickStateSnapshot
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchGovernor
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DualModeStrategistEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LiveCompanionEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MatterSchedulerEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MicroPingCheckinEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MicroPingScheduleInput
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.OffscreenBrickEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TestClock
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.NextDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.NextPrefs
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.RuntimePolicyStore
@@ -47,9 +51,10 @@ class AnchorGuardianService : Service() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == Intent.ACTION_USER_PRESENT) {
                 runCatching {
-                    val now = System.currentTimeMillis()
+                    val now = TestClock.nowMs(applicationContext)
                     NextPrefs.setLastUserActivityMs(applicationContext, now)
                     MatterSchedulerEngine.recomputeAllDecay(applicationContext, now)
+                    EntertainmentFreezeController.autoFreezeIfWorkMode(applicationContext, "unlock")
                 }
             }
         }
@@ -98,6 +103,7 @@ class AnchorGuardianService : Service() {
         }
         main.removeCallbacks(guardianLoop)
         main.post(guardianLoop)
+        runCatching { EntertainmentFreezeController.autoFreezeIfWorkMode(applicationContext, "guardian_start") }
         return START_STICKY
     }
 
@@ -115,7 +121,9 @@ class AnchorGuardianService : Service() {
 
     private fun runGuardianTick() {
         val app = applicationContext
-        val now = System.currentTimeMillis()
+        val wallNow = System.currentTimeMillis()
+        val now = TestClock.nowMs(app, wallNow)
+        val speed = TestClock.speedMultiplier(app)
         val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
         val screenOff = pm?.isInteractive == false
         val policy = RuntimePolicyStore.load(app)
@@ -123,17 +131,134 @@ class AnchorGuardianService : Service() {
         val modality = NextPrefs.timeModality(app)
         val db = NextDb.get(app)
         val slot = db.getActiveSlot()
+        val todayKey = NextDb.todayKey(now)
 
         if (slot.status != "RUNNING") {
             AnchorLiveNotifListener.flushSnoozedIntoChores(app)
         }
 
+        if (modality == TimeModality.WORK) {
+            EntertainmentFreezeController.autoFreezeIfWorkMode(app, "work_tick")
+        }
+
+        // 0. Continuous screen-on counter & Offscreen Brick state machine (runs even when screen off!)
+        val brickCfg = BrickConfig(
+            enabled = policy.offscreenBrickEnabled,
+            continuousScreenOnMin = policy.brickScreenOnThresholdMin,
+            brickDurationMin = policy.brickDurationMin,
+            daytimeQuietSlotEnabled = policy.daytimeRandomQuietEnabled,
+        )
+        if (screenOff) {
+            val offAt = NextPrefs.lastScreenOffAtMs(app).let {
+                if (it <= 0L) { NextPrefs.setLastScreenOffAtMs(app, now); now } else it
+            }
+            if ((now - offAt) >= brickCfg.screenOffResetMin * 60_000L) {
+                NextPrefs.setContinuousScreenOnSec(app, 0)
+            }
+        } else {
+            NextPrefs.setLastScreenOffAtMs(app, 0L)
+            if (!EnforcerGateActivity.isShowing && NextPrefs.brickEndsMs(app) <= 0L) {
+                NextPrefs.setContinuousScreenOnSec(app, NextPrefs.continuousScreenOnSec(app) + 3 * speed)
+            }
+        }
+        val brickState = BrickStateSnapshot(
+            active = NextPrefs.brickEndsMs(app) > 0L,
+            endsMs = NextPrefs.brickEndsMs(app),
+            emergencyUsed = NextPrefs.brickEmergencyUsed(app),
+            emergencyEndsMs = NextPrefs.brickEmergencyEndsMs(app),
+            reason = NextPrefs.brickReason(app),
+            continuousScreenOnSec = NextPrefs.continuousScreenOnSec(app),
+            pendingAfterSlice = NextPrefs.brickPendingAfterSlice(app),
+        )
+        if (brickState.active && wallNow >= brickState.endsMs) {
+            val durMin = brickCfg.brickDurationMin.coerceIn(5, 25)
+            db.insertFragmentIgnoreDup(
+                io.github.ccch1mneyyy.dsh_app.fish.anchor.data.FragmentRow(
+                    id = "brk_${java.util.UUID.randomUUID().toString().take(8)}",
+                    matterId = null,
+                    source = "slot_receipt",
+                    summary = "[OFFSCREEN_BRICK] 强制离屏完成 ${durMin}m",
+                    rawContent = "DURATION_MIN:0\n${brickState.reason}",
+                    isResolved = true,
+                    createdMs = now,
+                ),
+            )
+            NextPrefs.clearBrick(app)
+            GrayscaleDetoxController.setGrayscale(app, false, "变砖结束")
+            RefreezeAlarmReceiver.postNotification(app, 7211, "离屏变砖已结束", "可以重新拿起手机，继续下一棒推进。", "p01")
+        }
+
+        val snap = LiveHardwareSensor.sample(app, wallNow)
+        val cameraBusyNow = ProtectedAppPolicy.isCameraQrOrPermissionPackage(AnchorA11yService.latestFrontPackage)
+        val brickActiveNow = NextPrefs.brickEndsMs(app) > wallNow
+
+        // Sync hardware grayscale detox (grey-zone / brick / post-22:30 wind-down; color always restored for camera/pay/leisure)
+        val isWindDown = DispatchGovernor.isWindDownOrCurfew(dayMode, now)
+        GrayscaleDetoxController.syncForContext(
+            context = app,
+            frontPkg = AnchorA11yService.latestFrontPackage.orEmpty(),
+            modality = modality,
+            brickActive = brickActiveNow,
+            isWindDown = isWindDown,
+        )
+
         // 1. Check A11y broken -> MODE_A11Y_REPAIR
         if (!screenOff && NextPrefs.a11yGuardEnabled(app) && !AnchorA11yService.isEnabledInSettings(app)) {
-            if (!A11ySelfHealer.attemptAutoHealIfCooledDown(app, now) && now - lastGateMs > 60_000L && !EnforcerGateActivity.isShowing) {
-                lastGateMs = now
+            if (!A11ySelfHealer.attemptAutoHealIfCooledDown(app, wallNow) && wallNow - lastGateMs > 60_000L && !EnforcerGateActivity.isShowing) {
+                lastGateMs = wallNow
                 EnforcerGateActivity.launchMode(app, EnforcerGateActivity.MODE_A11Y_REPAIR, reason = "无障碍守卫已断开且 Shizuku 未能自愈")
             }
+            return
+        }
+
+        // 1b. Enforce active Offscreen Brick (unless inside the single 60s emergency hatch or call/camera)
+        if (brickActiveNow) {
+            val curState = BrickStateSnapshot(
+                active = true,
+                endsMs = NextPrefs.brickEndsMs(app),
+                emergencyUsed = NextPrefs.brickEmergencyUsed(app),
+                emergencyEndsMs = NextPrefs.brickEmergencyEndsMs(app),
+                reason = NextPrefs.brickReason(app),
+            )
+            if (!screenOff && !snap.inPhoneCall && !cameraBusyNow && OffscreenBrickEngine.isBlockedNow(curState, wallNow) && !EnforcerGateActivity.isShowing) {
+                lastGateMs = wallNow
+                EnforcerGateActivity.launchMode(
+                    app,
+                    EnforcerGateActivity.MODE_OFFSCREEN_BRICK,
+                    label = "强制离屏",
+                    reason = curState.reason.ifBlank { "把手机扣在桌上，喝水 / 走动 / 拿纸笔" },
+                )
+            }
+            return
+        }
+
+        // 1c. Evaluate new Offscreen Brick / daytime random quiet trigger
+        val brickDec = OffscreenBrickEngine.evaluateTick(
+            cfg = brickCfg,
+            state = brickState,
+            nowMs = now,
+            dayKey = todayKey,
+            daytimeQuietDoneToday = NextPrefs.daytimeQuietDoneDay(app) == todayKey,
+            sliceRunning = slot.status == "RUNNING",
+            inPhoneCall = snap.inPhoneCall,
+            cameraInUse = cameraBusyNow,
+            isLeisureMode = modality == TimeModality.LEISURE,
+        )
+        if (brickDec.deferAfterSlice && !brickState.pendingAfterSlice) {
+            NextPrefs.setBrickPendingAfterSlice(app, true)
+        } else if (brickDec.shouldAdvanceWarn && wallNow - NextPrefs.brickLastWarnMs(app) > 90_000L) {
+            NextPrefs.setBrickLastWarnMs(app, wallNow)
+            LiveSoftKeepaliveBanner.show(app, "随机静默预告", brickDec.reason)
+        } else if (brickDec.shouldTrigger && !screenOff) {
+            val durMs = TestClock.scaleDurationMs(app, brickDec.durationMin * 60_000L, minMs = 10_000L)
+            val act = OffscreenBrickEngine.activateBrick(wallNow, durMs, brickDec.reason)
+            NextPrefs.saveBrickSnapshot(app, act.endsMs, act.emergencyUsed, act.emergencyEndsMs, act.reason)
+            NextPrefs.setContinuousScreenOnSec(app, 0)
+            NextPrefs.setBrickPendingAfterSlice(app, false)
+            if (brickDec.triggerKind == "DAYTIME_QUIET") NextPrefs.setDaytimeQuietDoneDay(app, todayKey)
+            GrayscaleDetoxController.setGrayscale(app, true, "变砖离屏")
+            lastGateMs = wallNow
+            EnforcerGateActivity.launchMode(app, EnforcerGateActivity.MODE_OFFSCREEN_BRICK, label = "强制离屏", reason = brickDec.reason)
             return
         }
 
@@ -141,66 +266,68 @@ class AnchorGuardianService : Service() {
         if (!screenOff && DispatchGovernor.isHardCurfewLock(dayMode, now, policy.nightCurfewEnabled) &&
             modality != TimeModality.LEISURE && !AnchorA11yService.ownUiResumed && !EnforcerGateActivity.isShowing
         ) {
-            if (now - lastGateMs > 20_000L) {
-                lastGateMs = now
+            if (wallNow - lastGateMs > 20_000L) {
+                lastGateMs = wallNow
                 EnforcerGateActivity.launchMode(app, EnforcerGateActivity.MODE_NIGHT_CURFEW, reason = "深夜护眠锁已生效，写 1 句明早首步书签并息屏。")
             }
             return
         }
 
         // 2b. 22:00 Mandatory Independent Photo+Text Diary Check-in
-        val todayKey = NextDb.todayKey(now)
         if (!screenOff && DispatchGovernor.isDiaryCheckinRequiredNow(now, NextPrefs.diaryDoneDay(app) == todayKey, policy.diaryCheckinMinute) &&
-            !AnchorA11yService.ownUiResumed && !EnforcerGateActivity.isShowing && now - lastGateMs > 25 * 60_000L
+            !AnchorA11yService.ownUiResumed && !EnforcerGateActivity.isShowing && wallNow - lastGateMs > 25 * 60_000L
         ) {
-            lastGateMs = now
+            lastGateMs = wallNow
             EnforcerGateActivity.launchMode(app, EnforcerGateActivity.MODE_DIARY_CHECKIN, label = "今朝日记", reason = "22:00 已到，拍 1 张独立新图 + 写 ≥15 字完成今日收口。")
             return
         }
 
-        // 3. Hardware-verified Live drop enforcement + DraftBaton 4m handoff check
-        val snap = LiveHardwareSensor.sample(app, now)
+        // 3. Hardware-verified Live drop enforcement (active LIVE_DESK slice OR optional all-day study window enforce) + DraftBaton 4m handoff check
         val baton = LiveCompanionEngine.evaluateDraftToLiveBaton(
             liveOnline = snap.liveOnline,
             continuousTextStreakSec = NextPrefs.geminiTextStreakSec(app),
         )
         if (!screenOff && (baton.shouldSoftNudge || baton.shouldForceLiveHandoff) &&
             AnchorA11yService.latestFrontPackage in ProtectedAppPolicy.REAL_GEMINI_INTERACTIVE_PACKAGES &&
-            now - NextPrefs.lastDraftBatonNudgeMs(app) >= 45_000L
+            wallNow - NextPrefs.lastDraftBatonNudgeMs(app) >= 45_000L
         ) {
-            NextPrefs.setLastDraftBatonNudgeMs(app, now)
+            NextPrefs.setLastDraftBatonNudgeMs(app, wallNow)
             LiveSoftKeepaliveBanner.show(app, baton.headline, baton.actionHint)
         }
 
-        val watchLive = modality == TimeModality.WORK && slot.status == "RUNNING" && slot.postureMode == "LIVE_DESK"
+        val activePassValid = now < NextPrefs.activePassUntilMs(app) && AnchorA11yService.latestFrontPackage == NextPrefs.activePassPkg(app)
+        val sliceWatchLive = modality == TimeModality.WORK && slot.status == "RUNNING" && slot.postureMode == "LIVE_DESK"
+        val allDayWatchLive = policy.allDayStudyLiveEnforce && modality == TimeModality.WORK && dayMode.isBusyWindow &&
+            slot.postureMode != "SILENT_SINGLE_APP" && slot.postureMode != "OUTDOOR_VOICE" && !activePassValid
+        val watchLive = sliceWatchLive || allDayWatchLive
+
         if (watchLive && !screenOff) {
             if (snap.liveOnline) {
                 NextPrefs.setLiveOfflineSinceMs(app, 0L)
                 LiveSoftKeepaliveBanner.dismiss(app)
             } else if (!AnchorA11yService.ownUiResumed) {
                 val since = NextPrefs.liveOfflineSinceMs(app).let {
-                    if (it <= 0L) { NextPrefs.setLiveOfflineSinceMs(app, now); now } else it
+                    if (it <= 0L) { NextPrefs.setLiveOfflineSinceMs(app, wallNow); wallNow } else it
                 }
-                val offSec = ((now - since) / 1000L).toInt()
-                val elapsedStart = if (slot.startedMs > 0L) ((now - slot.startedMs) / 1000L).toInt() else 999
-                val netDropElapsed = NextPrefs.lastNetDropMs(app).let { if (it > 0L) ((now - it) / 1000L).toInt() else 999 }
-                val cameraBusy = ProtectedAppPolicy.isCameraQrOrPermissionPackage(AnchorA11yService.latestFrontPackage)
+                val offSec = ((wallNow - since) / 1000L).toInt()
+                val elapsedStart = if (sliceWatchLive && slot.startedMs > 0L) ((wallNow - slot.startedMs) / 1000L).toInt() else 999
+                val netDropElapsed = NextPrefs.lastNetDropMs(app).let { if (it > 0L) ((wallNow - it) / 1000L).toInt() else 999 }
                 val dec = DispatchGovernor.shouldTriggerLiveGate(
                     offlineSec = offSec,
                     thresholdSec = policy.liveDropThresholdSec,
                     inPhoneCall = snap.inPhoneCall,
-                    cameraInUse = cameraBusy,
+                    cameraInUse = cameraBusyNow,
                     screenOff = screenOff,
                     elapsedSinceStartSec = elapsedStart,
                     elapsedSinceNetDropSec = netDropElapsed,
                 )
                 if (dec.allowed && !EnforcerGateActivity.isShowing) {
                     LiveSoftKeepaliveBanner.dismiss(app)
-                    lastGateMs = now
+                    lastGateMs = wallNow
                     EnforcerGateActivity.launchMode(
                         app,
                         mode = EnforcerGateActivity.MODE_LIVE_REQUIRED,
-                        label = slot.title.ifBlank { "当前主线" },
+                        label = if (sliceWatchLive) slot.title.ifBlank { "当前主线" } else "学习段开启 Live",
                         reason = "${if (snap.ghostNotifSuspected) "检测到状态栏幽灵残留 · " else ""}硬件确认 Live 离线 ${offSec}s（阈值 ${policy.liveDropThresholdSec}s）",
                     )
                 } else if (!dec.allowed && offSec in 1 until policy.liveDropThresholdSec) {
@@ -214,12 +341,15 @@ class AnchorGuardianService : Service() {
             LiveSoftKeepaliveBanner.dismiss(app)
         }
 
-        // 4. 15m idle icebreaker (decay >= 50) OR 12-22m MicroPing OR controlled random blind box
+        // 4. 15m idle icebreaker (using lastProductiveWorkMs so desktop wandering STILL triggers!)
         if (modality == TimeModality.WORK && dayMode.isBusyWindow && !AnchorA11yService.ownUiResumed && !EnforcerGateActivity.isShowing) {
+            val lastProd = NextPrefs.lastProductiveWorkMs(app).let {
+                if (it <= 0L) { NextPrefs.setLastProductiveWorkMs(app, now); now } else it
+            }
             val top = db.listMatters(lane = "MAINLINE").maxByOrNull { it.decayScore }
             val dec = DispatchGovernor.shouldTriggerIdleIcebreaker(
                 nowMs = now,
-                lastActivityMs = NextPrefs.lastUserActivityMs(app),
+                lastActivityMs = lastProd,
                 slotRunning = slot.status == "RUNNING",
                 inWorkWindow = true,
                 topMainlineDecayScore = top?.decayScore ?: 0.0,
@@ -228,7 +358,7 @@ class AnchorGuardianService : Service() {
             )
             if (dec.allowed && top != null) {
                 NextPrefs.setLastIcebreakerMs(app, now)
-                lastGateMs = now
+                lastGateMs = wallNow
                 val note = ObsidianSafSyncService.findRelatedNotes(app, top.title, 1).firstOrNull()?.title.orEmpty()
                 EnforcerGateActivity.launchMode(
                     app,
@@ -237,6 +367,13 @@ class AnchorGuardianService : Service() {
                     label = top.title,
                     reason = "主线衰减 ${top.decayScore} · 停手书签：${top.nextStep.ifBlank { top.stage.ifBlank { "推进 1 步" } }}${if (note.isNotBlank()) " · 笔记：$note" else ""}",
                 )
+                return
+            }
+
+            // BUG-09 fix: initialize microPingLastPromptMs on first entry into study window instead of firing in 3 seconds!
+            val lastMp = NextPrefs.microPingLastPromptMs(app)
+            if (lastMp <= 0L) {
+                NextPrefs.setMicroPingLastPromptMs(app, now)
                 return
             }
 
@@ -256,7 +393,7 @@ class AnchorGuardianService : Service() {
                 slotIndex = NextPrefs.microPingSlotIndex(app),
             )
             val gapMs = mpSched.nextDelayMin * 60_000L
-            if (mpSched.shouldTriggerNow && now - NextPrefs.microPingLastPromptMs(app) >= gapMs) {
+            if (mpSched.shouldTriggerNow && now - lastMp >= gapMs) {
                 NextPrefs.setMicroPingLastPromptMs(app, now)
                 NextPrefs.bumpMicroPingSlotIndex(app)
                 val dueFsrs = db.listDueFsrsFragments(now, 1).firstOrNull()
@@ -295,8 +432,8 @@ class AnchorGuardianService : Service() {
         )
         return Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_live)
-            .setContentTitle("伴生 · Next v27.1 守护中")
-            .setContentText("硬件 Live 判真 · 三姿态围栏 · 衰减破冰")
+            .setContentTitle("伴生 · Next v27.3 守护中")
+            .setContentText("硬件 Live 判真 · 自动冻结 · 离屏变砖")
             .setOngoing(true)
             .setContentIntent(pi)
             .build()

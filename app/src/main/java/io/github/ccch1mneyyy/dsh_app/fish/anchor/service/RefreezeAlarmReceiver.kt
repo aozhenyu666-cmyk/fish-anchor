@@ -38,10 +38,12 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
             Intent.ACTION_LOCKED_BOOT_COMPLETED,
             Intent.ACTION_USER_UNLOCKED -> {
                 ServiceRevivalCoordinator.reviveAllBackgroundMonitors(app, "boot", force = true)
+                EntertainmentFreezeController.autoFreezeIfWorkMode(app, "boot")
             }
             Intent.ACTION_USER_PRESENT -> {
-                NextPrefs.setLastUserActivityMs(app, System.currentTimeMillis())
+                NextPrefs.setLastUserActivityMs(app, io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TestClock.nowMs(app))
                 runCatching { MatterSchedulerEngine.recomputeAllDecay(app) }
+                EntertainmentFreezeController.autoFreezeIfWorkMode(app, "unlock_receiver")
             }
             ACTION_REFREEZE_ALARM -> {
                 NextPrefs.clearActivePass(app)
@@ -99,6 +101,19 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                 }
                 scheduleDiaryCheckinAlarm(app)
             }
+            ACTION_BRICK_EMERGENCY_END -> {
+                val now = System.currentTimeMillis()
+                val ends = NextPrefs.brickEndsMs(app)
+                if (ends > now) {
+                    GrayscaleDetoxController.setGrayscale(app, true, "紧急口结束")
+                    EnforcerGateActivity.launchMode(
+                        app,
+                        EnforcerGateActivity.MODE_OFFSCREEN_BRICK,
+                        label = "强制离屏",
+                        reason = "1 分钟紧急口已用完，继续完成离屏静默。",
+                    )
+                }
+            }
             ACTION_PENDING_AI_BATCH -> {
                 val pending = goAsync()
                 Thread({
@@ -124,6 +139,7 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
         const val ACTION_PENDING_AI_BATCH = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_PENDING_AI_BATCH"
         const val ACTION_HYBRID_RESEARCH_END = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_HYBRID_RESEARCH_END"
         const val ACTION_DIARY_CHECKIN_2200 = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_DIARY_CHECKIN_2200"
+        const val ACTION_BRICK_EMERGENCY_END = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_BRICK_EMERGENCY_END"
 
         private const val ALERT_CHANNEL_ID = "companion_next_alerts"
 
@@ -150,6 +166,7 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
         fun scheduleMicroBlockAlarm(ctx: Context, triggerMs: Long) = setExactCompat(ctx, triggerMs, pending(ctx, 8102, ACTION_MICRO_BLOCK_DONE))
         fun cancelMicroBlockAlarm(ctx: Context) { am(ctx)?.cancel(pending(ctx, 8102, ACTION_MICRO_BLOCK_DONE)) }
         fun scheduleHybridResearchEnd(ctx: Context, triggerMs: Long) = setExactCompat(ctx, triggerMs, pending(ctx, 8107, ACTION_HYBRID_RESEARCH_END))
+        fun scheduleBrickEmergencyEnd(ctx: Context, triggerMs: Long) = setExactCompat(ctx, triggerMs, pending(ctx, 8109, ACTION_BRICK_EMERGENCY_END))
 
         private fun nextClockMs(nowMs: Long, minuteOfDay: Int): Long {
             val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai")).apply {

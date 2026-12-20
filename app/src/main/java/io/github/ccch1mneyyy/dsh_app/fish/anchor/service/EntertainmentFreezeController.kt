@@ -50,6 +50,27 @@ object EntertainmentFreezeController {
             ownPackage = context.packageName,
         )
 
+    fun countActuallySuspendedBlacklist(context: Context): Int {
+        val app = context.applicationContext ?: context
+        val targets = getFreezeTargets(app)
+        val count = targets.count { isPackageSystemSuspended(app, it) }
+        NextPrefs.setLastKnownSuspendedCount(app, count)
+        return count
+    }
+
+    fun autoFreezeIfWorkMode(context: Context, reason: String, throttleMs: Long = 60_000L, force: Boolean = false) {
+        val app = context.applicationContext ?: context
+        if (NextPrefs.timeModality(app) == TimeModality.LEISURE) return
+        val now = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TestClock.nowMs(app)
+        if (now < NextPrefs.activePassUntilMs(app)) return
+        val last = NextPrefs.lastAutoFreezeMs(app)
+        if (!force && last > 0L && (System.currentTimeMillis() - last) in 0L until throttleMs) return
+        NextPrefs.setLastAutoFreezeMs(app, System.currentTimeMillis())
+        freezeBlacklist(app, reason) { _, _ ->
+            runCatching { countActuallySuspendedBlacklist(app) }
+        }
+    }
+
     fun freezeBlacklist(context: Context, reason: String, onDone: ((Boolean, String) -> Unit)? = null) {
         val app = context.applicationContext ?: context
         if (NextPrefs.timeModality(app) == TimeModality.LEISURE) {

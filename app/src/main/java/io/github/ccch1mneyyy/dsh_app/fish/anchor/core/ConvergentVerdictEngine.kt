@@ -19,6 +19,7 @@ data class ConvergentVerdict(
     val bankDeltaMin: Int = 0,
     val autoEscalatedFromRetry: Boolean = false,
     val bossQuestion: String = "",
+    val isSystemValidationError: Boolean = false,
 ) {
     fun toMap(): Map<String, Any?> = linkedMapOf(
         "tier" to tier.name,
@@ -30,6 +31,7 @@ data class ConvergentVerdict(
         "bankDeltaMin" to bankDeltaMin,
         "autoEscalatedFromRetry" to autoEscalatedFromRetry,
         "bossQuestion" to bossQuestion,
+        "isSystemValidationError" to isSystemValidationError,
     )
 }
 
@@ -91,7 +93,21 @@ object ConvergentVerdictEngine {
         }
     }
 
-    /** Hard anti-deadlock invariant: retryCount >= 1 converts RETRY into CONVERGE; only FULL_10M PASS pays +15/+45 pts. */
+    private val SYSTEM_ERROR_MARKERS = listOf(
+        "离线验收需新鲜截图",
+        "去掉标题后至少",
+        "冷却墙",
+        "请先留 1 句",
+        "至少 3 字",
+        "未满 3 分钟",
+    )
+
+    fun isSystemValidationMessage(text: String): Boolean {
+        val clean = text.trim()
+        return clean.isNotEmpty() && SYSTEM_ERROR_MARKERS.any { clean.contains(it) }
+    }
+
+    /** Hard anti-deadlock invariant: retryCount >= 1 converts RETRY into CONVERGE (NEVER for system format/image errors!). */
     fun reconcile(
         raw: ConvergentVerdict,
         currentRetryCount: Int,
@@ -99,6 +115,10 @@ object ConvergentVerdictEngine {
         isNightNoReward: Boolean = false,
         durationMin: Int = 15,
     ): ConvergentVerdict {
+        val isSysErr = raw.isSystemValidationError || (raw.tier == VerdictTier.RETRY && isSystemValidationMessage(raw.tip))
+        if (isSysErr) {
+            return raw.copy(tier = VerdictTier.RETRY, bankDeltaMin = 0, isSystemValidationError = true, autoEscalatedFromRetry = false)
+        }
         if (raw.tier == VerdictTier.RETRY && currentRetryCount >= 1) {
             return ConvergentVerdict(
                 tier = VerdictTier.CONVERGE,
@@ -128,6 +148,7 @@ object ConvergentVerdictEngine {
             !check.ok -> ConvergentVerdict(
                 tier = VerdictTier.RETRY,
                 tip = check.reason,
+                isSystemValidationError = true,
             )
             clean.contains("卡") || clean.contains("错") || clean.contains("混") || clean.contains("忘了") ->
                 ConvergentVerdict(
@@ -188,18 +209,20 @@ object ConvergentVerdictEngine {
             db.touchMatterProgress(slot.matterId, nextStepOverride = clean, addSlot = 0, nowMs = nowMs)
             db.resetMatterFailStreak(slot.matterId, nowMs)
         }
+        val realMin = maxOf(3, elapsedMin).coerceIn(3, 60)
         db.insertFragmentIgnoreDup(
             FragmentRow(
                 id = "sr_${UUID.randomUUID().toString().take(8)}",
                 matterId = slot.matterId,
                 source = "slot_receipt",
                 summary = "[MICRO_3M] ${slot.title.ifBlank { "短段" }} · 书签：$clean".take(160),
-                rawContent = clean,
+                rawContent = "DURATION_MIN:$realMin\nBOOKMARK:$clean",
                 isResolved = true,
                 syncState = "LOCAL",
                 createdMs = nowMs,
             ),
         )
+        NextPrefs.setLastProductiveWorkMs(context, nowMs)
         db.upsertActiveSlot(
             slot.copy(
                 tierKind = "MICRO_3M",
@@ -230,6 +253,12 @@ object ConvergentVerdictEngine {
         val newBank = if (effectiveDelta > 0) NextPrefs.addBreakBankMin(context, effectiveDelta) else NextPrefs.breakBankMin(context)
         val nextBookmark = endBookmark.trim().ifBlank { verdict.nextStep }
 
+        val realElapsedMin = if (slot.startedMs > 0L) ((nowMs - slot.startedMs) / 60_000L).toInt().coerceAtLeast(0) else 0
+        val recordedMin = when (slot.tierKind) {
+            "CONVERGE_5M" -> maxOf(5, realElapsedMin).coerceIn(5, 30)
+            "MICRO_3M" -> maxOf(3, realElapsedMin).coerceIn(3, 60)
+            else -> maxOf(slot.durationMin, realElapsedMin).coerceIn(10, 120)
+        }
         when (verdict.tier) {
             VerdictTier.PASS -> {
                 if (!slot.matterId.isNullOrBlank()) {
@@ -263,12 +292,26 @@ object ConvergentVerdictEngine {
                         matterId = slot.matterId,
                         source = "slot_receipt",
                         summary = "[FULL_10M PASS] ${slot.title.ifBlank { "整块切片" }} · ${nextBookmark.ifBlank { verdict.rule }}".take(160),
-                        rawContent = "BANK:+${effectiveDelta}m\nRULE:${verdict.rule}\nBOOKMARK:$nextBookmark",
+                        rawContent = "DURATION_MIN:$recordedMin\nBANK:+${effectiveDelta}m\nRULE:${verdict.rule}\nBOOKMARK:$nextBookmark",
                         isResolved = true,
                         createdMs = nowMs,
                     ),
                 )
                 NextPrefs.setLastVerifyWallMs(context, nowMs)
+                NextPrefs.setLastProductiveWorkMs(context, nowMs)
+                if (isFull) {
+                    val doneCnt = NextPrefs.bumpCompletedScreenSlicesToday(context, NextDb.todayKey(nowMs))
+                    val cfg = io.github.ccch1mneyyy.dsh_app.fish.anchor.data.RuntimePolicyStore.load(context)
+                    val bCfg = BrickConfig(
+                        enabled = cfg.offscreenBrickEnabled,
+                        continuousScreenOnMin = cfg.brickScreenOnThresholdMin,
+                        brickDurationMin = cfg.brickDurationMin,
+                        daytimeQuietSlotEnabled = cfg.daytimeRandomQuietEnabled,
+                    )
+                    if (OffscreenBrickEngine.shouldTriggerAfterSlice(doneCnt, kotlin.random.Random.nextInt(100), bCfg)) {
+                        NextPrefs.setBrickPendingAfterSlice(context, true)
+                    }
+                }
                 db.upsertActiveSlot(
                     slot.copy(
                         endBookmark = nextBookmark.take(120),
@@ -288,32 +331,35 @@ object ConvergentVerdictEngine {
                         nowMs = nowMs,
                     )
                 }
-                db.insertFragmentIgnoreDup(
-                    FragmentRow(
-                        id = "ef_${UUID.randomUUID().toString().take(8)}",
-                        matterId = slot.matterId,
-                        source = "echo_flaw",
-                        summary = verdict.gap.ifBlank { "待 5 分钟单点修补" },
-                        rawContent = "FIX_5M: ${verdict.fix5m}",
-                        isResolved = false,
-                        dueMs = nowMs + DAY_MS,
-                        intervalDays = 1,
-                        reps = 0,
-                        createdMs = nowMs,
-                    ),
-                )
+                if (verdict.gap.isNotBlank() && !isSystemValidationMessage(verdict.gap)) {
+                    db.insertFragmentIgnoreDup(
+                        FragmentRow(
+                            id = "ef_${UUID.randomUUID().toString().take(8)}",
+                            matterId = slot.matterId,
+                            source = "echo_flaw",
+                            summary = verdict.gap,
+                            rawContent = "FIX_5M: ${verdict.fix5m}",
+                            isResolved = false,
+                            dueMs = nowMs + DAY_MS,
+                            intervalDays = 1,
+                            reps = 0,
+                            createdMs = nowMs,
+                        ),
+                    )
+                }
                 db.insertFragmentIgnoreDup(
                     FragmentRow(
                         id = "sr_${UUID.randomUUID().toString().take(8)}",
                         matterId = slot.matterId,
                         source = "slot_receipt",
                         summary = "[CONVERGE_5M] ${slot.title} · 盲区：${verdict.gap}".take(160),
-                        rawContent = verdict.fix5m,
+                        rawContent = "DURATION_MIN:$recordedMin\nFIX_5M:${verdict.fix5m}",
                         isResolved = true,
                         createdMs = nowMs,
                     ),
                 )
                 NextPrefs.setLastVerifyWallMs(context, nowMs)
+                NextPrefs.setLastProductiveWorkMs(context, nowMs)
                 db.upsertActiveSlot(
                     slot.copy(
                         slotMode = "FIX_5M",
@@ -339,7 +385,7 @@ object ConvergentVerdictEngine {
                         matterId = slot.matterId,
                         source = "slot_receipt",
                         summary = "[CHAT_ONLY] 仅讨论未实操：${nextBookmark.ifBlank { slot.title }}".take(160),
-                        rawContent = verdict.tip,
+                        rawContent = "DURATION_MIN:0\n${verdict.tip}",
                         isResolved = true,
                         createdMs = nowMs,
                     ),
@@ -356,11 +402,16 @@ object ConvergentVerdictEngine {
                 )
             }
             VerdictTier.RETRY -> {
+                val nextRetry = if (verdict.isSystemValidationError || isSystemValidationMessage(verdict.tip)) {
+                    slot.retryCount.coerceIn(0, 1)
+                } else {
+                    (slot.retryCount + 1).coerceAtMost(1)
+                }
                 db.upsertActiveSlot(
                     slot.copy(
                         status = "VERIFYING",
                         verdictTier = "RETRY",
-                        retryCount = (slot.retryCount + 1).coerceAtMost(1),
+                        retryCount = nextRetry,
                     ),
                 )
             }

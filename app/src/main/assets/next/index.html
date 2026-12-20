@@ -12,7 +12,6 @@
     <!-- TAB 1: 此刻 -->
     <section id="tabP01" class="tab-pane active">
       <div class="wash wash-sky">
-        <div class="watermark" id="p01Watermark">15</div>
         <div class="top-row">
           <div class="page-title-wrap">
             <h1 class="page-title">此刻</h1>
@@ -47,10 +46,12 @@
 
       <div class="focus-row">
         <div class="focus-meta">
-          <div class="focus-title" id="p01Title">找工作</div>
+          <div class="focus-title-row">
+            <div class="focus-title" id="p01Title">找工作</div>
+            <button class="posture-inline" id="btnCyclePosture">纸笔Live ▾</button>
+          </div>
           <div class="focus-sub-row">
             <span class="focus-sub" id="p01Bookmark">挑 1 份 JD</span>
-            <button class="posture-inline" id="btnCyclePosture">纸笔Live ▾</button>
           </div>
         </div>
         <button class="btn-pill-dark" id="btnStartSlice">开跑</button>
@@ -131,7 +132,10 @@
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="3"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
             <span>冻结</span>
           </div>
-          <button class="switch on" id="toggleFreeze" aria-label="冻结开关"><div class="switch-knob"></div></button>
+          <div style="display:flex;align-items:center;gap:10px;">
+            <span id="freezeSubStatus" style="font-size:12px;font-weight:800;color:var(--ink-3);"></span>
+            <button class="switch on" id="toggleFreeze" aria-label="冻结开关"><div class="switch-knob"></div></button>
+          </div>
         </div>
 
         <button class="guard-row" id="btnOpenWhiteApps">
@@ -148,6 +152,14 @@
             <span>灰区</span>
           </div>
           <span class="guard-row-right"><span id="greyCountLbl">4</span> ›</span>
+        </button>
+
+        <button class="guard-row" id="btnOpenBlackApps">
+          <div class="guard-row-left">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><line x1="5.7" y1="5.7" x2="18.3" y2="18.3"/></svg>
+            <span>黑名单</span>
+          </div>
+          <span class="guard-row-right"><span id="blackCountLbl">0</span> ›</span>
         </button>
 
         <button class="guard-row" id="btnOpenEngine">
@@ -246,8 +258,12 @@
     <div class="sheet-panel">
       <div class="grabber"></div>
       <div class="sheet-head">
-        <div class="sheet-title" id="calMonthTitle">12月</div>
-        <span style="font-size:20px;font-weight:900;color:var(--ink-3);" class="tabular" id="calMonthHours">0h</span>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <button class="cal-nav-btn" id="btnCalPrev" aria-label="上个月">‹</button>
+          <div class="sheet-title" id="calMonthTitle" style="font-size:21px;">2026年12月</div>
+          <button class="cal-nav-btn" id="btnCalNext" aria-label="下个月">›</button>
+        </div>
+        <span style="font-size:18px;font-weight:900;color:var(--ink-3);" class="tabular" id="calMonthHours">0m</span>
       </div>
       <div class="pebble-dow"><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span></div>
       <div class="pebble-grid" id="pebbleGrid"></div>
@@ -357,7 +373,14 @@
 
         <!-- Sub-view 2: 6-Question Fast Pass -->
         <div id="vtabQuiz" class="hidden">
+          <div class="track-pills" id="quizTrackPills">
+            <button class="mini-pill dark" data-qtrack="ALL">全部</button>
+            <button class="mini-pill" data-qtrack="XINGCE">行测</button>
+            <button class="mini-pill" data-qtrack="THINKING">思维</button>
+            <button class="mini-pill" data-qtrack="STREET">人性局</button>
+          </div>
           <div id="quizBody"></div>
+          <div id="quizResultBanner" class="hidden" style="margin-top:10px;padding:10px 12px;border-radius:14px;background:#E2F0EA;font-size:13px;font-weight:800;color:#1D5C35;"></div>
           <div style="display:flex;gap:8px;margin-top:12px;">
             <button class="btn-pill-soft" id="btnSyncPcQuiz" style="flex:1;">PC 题库</button>
             <button class="btn-pill-soft" id="btnGenAiQuiz" style="flex:1;">AI 出题</button>
@@ -438,6 +461,14 @@
         <input class="field-input" id="cfgPcUrl" placeholder="PC Hub http://100.x.x.x:8765" style="margin-bottom:8px;" />
         <input class="field-input" id="cfgPcToken" type="password" placeholder="PC Token（留空不改）" style="margin-bottom:8px;" />
         <input class="field-input" id="cfgDeepTutor" placeholder="DeepTutor 地址（可选）" style="margin-bottom:8px;" />
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
+          <span style="font-size:13px;font-weight:700;">PC 日记与活记忆回传</span>
+          <button class="switch" id="togglePcSync"><div class="switch-knob"></div></button>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+          <span style="font-size:13px;font-weight:700;">PC 知识库摘要补强</span>
+          <button class="switch" id="togglePcBrief"><div class="switch-knob"></div></button>
+        </div>
         <div style="display:flex;gap:8px;">
           <button class="btn-pill-soft" id="btnSyncPcWallet" style="flex:1;">对账 PC 钱包</button>
           <button class="btn-pill-soft" id="btnOpenDeepTutor" style="flex:1;">DeepTutor</button>
@@ -457,10 +488,33 @@
         </div>
         <input class="field-input" id="cfgWifiSsid" placeholder="家庭 Wi-Fi 名称（回屋钩子）" style="margin-bottom:8px;" />
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+          <span style="font-size:14px;font-weight:700;">学习窗全时强制 Live</span>
+          <button class="switch on" id="toggleAllDayLive"><div class="switch-knob"></div></button>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+          <span style="font-size:14px;font-weight:700;">灰区与夜间硬件灰度</span>
+          <button class="switch on" id="toggleGrayscale"><div class="switch-knob"></div></button>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+          <span style="font-size:14px;font-weight:700;">变砖离屏屏保（防沉迷）</span>
+          <button class="switch on" id="toggleBrick"><div class="switch-knob"></div></button>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+          <span style="font-size:14px;font-weight:700;">白天随机静默离屏</span>
+          <button class="switch on" id="toggleDaytimeQuiet"><div class="switch-knob"></div></button>
+        </div>
+        <div style="display:flex;gap:8px;margin-bottom:8px;">
+          <input class="field-input" id="cfgBrickThresh" type="number" min="15" max="120" placeholder="亮屏阈值(分)" style="flex:1;" />
+          <input class="field-input" id="cfgBrickDur" type="number" min="5" max="25" placeholder="变砖时长(分)" style="flex:1;" />
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
           <span style="font-size:14px;font-weight:700;">深夜护眠锁（23:30）</span>
           <button class="switch on" id="toggleNightCurfew"><div class="switch-knob"></div></button>
         </div>
-        <button class="btn-pill-full ghost" id="btnSaveGuardOpts">保存围栏设置</button>
+        <div style="display:flex;gap:8px;">
+          <button class="btn-pill-full ghost" id="btnSaveGuardOpts" style="flex:1.4;">保存围栏设置</button>
+          <button class="btn-pill-soft" id="btnTriggerBrickNow" style="flex:1;height:50px;">立刻变砖</button>
+        </div>
       </div>
 
       <div class="engine-group">
@@ -480,6 +534,56 @@
         <div class="engine-group-title">策略版本回滚</div>
         <div id="policyVersionsList" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
       </div>
+
+      <div class="engine-group" id="testModeGroup">
+        <div style="display:flex;align-items:center;justify-content:space-between;">
+          <div style="display:flex;align-items:center;gap:6px;">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6"/><path d="M10 3v6l-5 9a2 2 0 0 0 1.7 3h10.6a2 2 0 0 0 1.7-3l-5-9V3"/></svg>
+            <span class="engine-group-title" style="margin:0;">验收测试台（Test Mode）</span>
+          </div>
+          <button class="switch" id="toggleTestMode" aria-label="Test Mode"><div class="switch-knob"></div></button>
+        </div>
+        <div id="testModePanel" class="hidden" style="margin-top:10px;">
+          <div style="font-size:12px;font-weight:800;color:var(--ink-3);margin-bottom:6px;">日模式覆盖与模拟时段</div>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;">
+            <button class="mini-pill" data-tm-dm="auto_calendar">自动</button>
+            <button class="mini-pill" data-tm-dm="force_workday">工作日</button>
+            <button class="mini-pill" data-tm-dm="force_weekend">周末</button>
+            <button class="mini-pill" data-tm-speed="1">1x</button>
+            <button class="mini-pill" data-tm-speed="60">60x 秒测</button>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;">
+            <button class="mini-pill" data-tm-preset="mon_0900">周一09:00</button>
+            <button class="mini-pill" data-tm-preset="mon_2030">周一20:30</button>
+            <button class="mini-pill" data-tm-preset="diary_2205">22:05日记</button>
+            <button class="mini-pill" data-tm-preset="curfew_2335">23:35宵禁</button>
+            <button class="mini-pill" data-tm-preset="clear">恢复真时</button>
+          </div>
+          <div style="font-size:12px;font-weight:800;color:var(--ink-3);margin-bottom:6px;">8 键单点点火</div>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;">
+            <button class="mini-pill" data-ignite="freeze_now">测冻结</button>
+            <button class="mini-pill" data-ignite="micro_ping">弹汇报</button>
+            <button class="mini-pill" data-ignite="blind_box">弹盲盒</button>
+            <button class="mini-pill" data-ignite="brick_demo">15s变砖</button>
+            <button class="mini-pill" data-ignite="diary_gate">日记门</button>
+            <button class="mini-pill" data-ignite="live_drop">Live掉线</button>
+            <button class="mini-pill" data-ignite="export_gemini">导Gemini</button>
+            <button class="mini-pill" data-ignite="grayscale_demo">切灰度</button>
+          </div>
+          <button class="btn-pill-full ghost" id="btnRunTenCheck">运行 10 项全链路自检</button>
+          <div id="tenCheckList" style="margin-top:8px;"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Redeem Single App Drawer (BUG-03) -->
+  <div class="sheet-backdrop" id="sheetRedeem">
+    <div class="sheet-panel">
+      <div class="grabber"></div>
+      <div class="sheet-head"><div class="sheet-title">兑换临时放行</div><button class="btn-pill-soft" data-close="sheetRedeem">关闭</button></div>
+      <div id="redeemRateHint" style="font-size:13px;font-weight:800;color:var(--ink-3);margin-bottom:10px;"></div>
+      <div id="redeemAppsList" style="max-height:54vh;overflow-y:auto;"></div>
     </div>
   </div>
 
@@ -488,6 +592,10 @@
     <div class="sheet-panel">
       <div class="grabber"></div>
       <div class="sheet-head"><div class="sheet-title" id="appsSheetTitle">应用分级</div><button class="btn-pill-dark" id="btnSaveApps" style="height:40px;min-width:74px;padding:0 16px;font-size:14px;">保存</button></div>
+      <div style="display:flex;gap:6px;margin-bottom:8px;">
+        <button class="mini-pill dark" id="btnAppsFilterOnly">仅本档</button>
+        <button class="mini-pill" id="btnAppsFilterAll">全部应用</button>
+      </div>
       <input class="field-input" id="inputAppSearch" placeholder="搜索应用（微信/浏览器已归办事类不硬锁）" style="margin-bottom:10px;" />
       <div id="appsList" style="max-height:58vh;overflow-y:auto;"></div>
     </div>
@@ -500,7 +608,10 @@
       <div class="sheet-head"><div class="sheet-title">新建主线</div><button class="btn-pill-soft" data-close="sheetForm">关闭</button></div>
       <input class="field-input" id="inputMatterTitle" placeholder="主线短名（≤3条活跃主线）" style="margin-bottom:8px;" />
       <input class="field-input" id="inputMatterStage" placeholder="当前阶段" style="margin-bottom:8px;" />
-      <input class="field-input" id="inputMatterNext" placeholder="下一步物理书签" style="margin-bottom:12px;" />
+      <input class="field-input" id="inputMatterNext" placeholder="下一步物理书签" style="margin-bottom:8px;" />
+      <select class="field-input" id="inputMatterBoundPkg" style="margin-bottom:12px;">
+        <option value="">不绑定目标 App（静默单应用用）</option>
+      </select>
       <button class="btn-pill-full" id="btnSaveMatter">保存主线</button>
     </div>
   </div>
@@ -510,6 +621,10 @@
     <div class="sheet-panel">
       <div class="grabber"></div>
       <div class="sheet-head"><div class="sheet-title" id="p05Title">主线详情</div><button class="btn-pill-soft" id="btnCompleteMatter">完结</button></div>
+      <div style="display:flex;gap:8px;margin-bottom:10px;">
+        <button class="btn-pill-dark" id="btnP05Run15" style="flex:1;height:42px;font-size:14px;">开跑 15m</button>
+        <button class="btn-pill-soft" id="btnP05ExportGemini" style="flex:1.2;">带线索进 Gemini</button>
+      </div>
       <div style="display:flex;gap:8px;margin-bottom:10px;">
         <input class="field-input" id="inputFragNote" placeholder="追加 1 条线索或书签" />
         <button class="btn-pill-soft" id="btnAddFrag">挂载</button>

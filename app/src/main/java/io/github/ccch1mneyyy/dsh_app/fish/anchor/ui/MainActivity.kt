@@ -34,7 +34,9 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.YumaoApplication
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorJson
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.BrickStateSnapshot
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ConvergentVerdictEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayModeOverride
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchGovernor
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DualModeStrategistEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HardVerificationEngine
@@ -42,11 +44,14 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LiveCompanionEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MatterSchedulerEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MicroPingCheckinEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MicroPingVerifyInput
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.OfflineQuizAssetsLoader
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.OffscreenBrickEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PhysicalProofInput
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.QuizSprintEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RewardRedemptionEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RuntimePolicyConfig
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TestClock
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.FragmentRow
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.MatterRow
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.NextDb
@@ -60,6 +65,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorGuardianService
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorLiveNotifListener
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.EntertainmentFreezeController
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.GeminiLiveProbe
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.GrayscaleDetoxController
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.HomeWifiHookMonitor
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.LiveHardwareSensor
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.MicroBlockService
@@ -139,7 +145,9 @@ class MainActivity : Activity() {
         runCatching { webView.loadUrl("file:///android_asset/next/index.html") }
             .onFailure { YumaoApplication.recordThrowable(applicationContext, "webview_load", it) }
         runBg("seed_default_mainline") {
+            runCatching { NextDb.get(applicationContext).purgeValidationErrorPollution() }
             runCatching { NextDb.get(applicationContext).seedDefaultMainlineIfEmpty() }
+            runCatching { EntertainmentFreezeController.autoFreezeIfWorkMode(applicationContext, "launch") }
             runCatching { ObsidianSafSyncService.syncLivingMemoryMirror(applicationContext) }
         }
         runCatching { AnchorGuardianService.startIfEnabled(this) }
@@ -164,12 +172,19 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        NextPrefs.setLastUserActivityMs(applicationContext, System.currentTimeMillis())
+        AnchorA11yService.ownUiResumed = true
+        NextPrefs.setLastUserActivityMs(applicationContext, TestClock.nowMs(applicationContext))
         runCatching { ServiceRevivalCoordinator.reviveAllBackgroundMonitors(this, "resume") }
         runBg("resume_refresh") {
+            runCatching { EntertainmentFreezeController.countActuallySuspendedBlacklist(applicationContext) }
             runCatching { MatterSchedulerEngine.recomputeAllDecay(applicationContext) }
             emitAsync("refresh", buildFullStateMap())
         }
+    }
+
+    override fun onPause() {
+        AnchorA11yService.ownUiResumed = false
+        super.onPause()
     }
 
     override fun onDestroy() {
@@ -181,7 +196,13 @@ class MainActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (resultCode != RESULT_OK) return
+        if (resultCode != RESULT_OK) {
+            if (requestCode == REQ_DIARY_CAMERA) {
+                pendingCameraUri?.let { runCatching { contentResolver.delete(it, null, null) } }
+                pendingCameraUri = null
+            }
+            return
+        }
         val uri: Uri? = if (requestCode == REQ_DIARY_CAMERA) pendingCameraUri ?: data?.data else data?.data
         if (uri == null) return
         when (requestCode) {
@@ -303,7 +324,7 @@ class MainActivity : Activity() {
 
     private fun buildFullStateMap(): Map<String, Any?> {
         val ctx = applicationContext
-        val now = System.currentTimeMillis()
+        val now = TestClock.nowMs(ctx)
         val policy = runCatching { RuntimePolicyStore.load(ctx) }.getOrDefault(RuntimePolicyConfig())
         val modality = runCatching { NextPrefs.timeModality(ctx) }.getOrDefault(TimeModality.WORK)
         val db = runCatching { NextDb.get(ctx) }.getOrNull()
@@ -342,6 +363,7 @@ class MainActivity : Activity() {
             "todayKey" to todayKey,
             "timeModality" to modality.code,
             "timeModalityLabel" to modality.label,
+            "dayModeOverride" to policy.dayModeTruth.mode.code,
             "dayModeLabel" to if (dayMode != null) "${dayMode.modeLabel} · ${dayMode.windowLabel}" else "工作日模式",
             "breakBankMin" to runCatching { NextPrefs.breakBankMin(ctx) }.getOrDefault(NextPrefs.BANK_DEFAULT_MIN),
             "breakBankMaxMin" to NextPrefs.BANK_MAX_MIN,
@@ -358,6 +380,7 @@ class MainActivity : Activity() {
             "todayDoneCount" to achievements.size,
             "achievements" to achievements.map { it.toMap() },
             "dueFsrsCount" to dueFsrs.size,
+            "offlineQuizCount" to runCatching { OfflineQuizAssetsLoader.totalOfflineCount(ctx) }.getOrDefault(0),
             "topNoteTitle" to topNote?.title.orEmpty(),
             "topFsrsHint" to dueFsrs.firstOrNull()?.summary.orEmpty(),
             "recommendation" to (rec?.toMap() ?: emptyMap<String, Any?>()),
@@ -376,18 +399,34 @@ class MainActivity : Activity() {
             "chatSessions" to sessions.map { it.toMap() },
             "sessionMessages" to activeMsgs.map { it.toMap() },
             "usage" to runCatching { UsageStatsCollector.resolveSplitUsageMap(ctx, now) }.getOrDefault(emptyMap<String, Any?>()),
+            "testMode" to linkedMapOf(
+                "enabled" to TestClock.isTestMode(ctx),
+                "speedMultiplier" to TestClock.speedMultiplier(ctx),
+                "mockActive" to (NextPrefs.testMockBaseMs(ctx) > 0L),
+                "brickActive" to (NextPrefs.brickEndsMs(ctx) > System.currentTimeMillis()),
+                "quietMinute" to OffscreenBrickEngine.computeDaytimeQuietMinute(todayKey),
+            ),
             "guard" to linkedMapOf(
                 "shizukuFreezeEnabled" to NextPrefs.shizukuFreezeEnabled(ctx),
                 "studyCount" to NextPrefs.studyToolPackages(ctx).size,
                 "greyCount" to NextPrefs.bufferHybridPackages(ctx).size,
+                "blackCount" to NextPrefs.blacklistPackages(ctx).size,
+                "actualSuspendedCount" to NextPrefs.lastKnownSuspendedCount(ctx),
                 "freezeTargetCount" to runCatching { EntertainmentFreezeController.getFreezeTargets(ctx).size }.getOrDefault(0),
                 "freezeStatus" to EntertainmentFreezeController.lastStatus,
-                "bufferUsed" to NextPrefs.bufferPassesUsedToday(ctx, NextDb.todayKey(now)),
+                "grayscaleStatus" to GrayscaleDetoxController.lastReason,
+                "bufferUsed" to NextPrefs.bufferPassesUsedToday(ctx, todayKey),
                 "bufferCap" to policy.threeTier.bufferDailyMaxPasses,
                 "choreSlotTime" to "%02d:%02d".format(policy.choreSlotMinute / 60, policy.choreSlotMinute % 60),
                 "liveDropThresholdSec" to policy.liveDropThresholdSec,
                 "homeWifiSsid" to policy.homeWifiSsid,
                 "nightCurfewEnabled" to policy.nightCurfewEnabled,
+                "allDayStudyLiveEnforce" to policy.allDayStudyLiveEnforce,
+                "grayscaleDetoxEnabled" to policy.grayscaleDetoxEnabled,
+                "offscreenBrickEnabled" to policy.offscreenBrickEnabled,
+                "brickThresholdMin" to policy.brickScreenOnThresholdMin,
+                "brickDurationMin" to policy.brickDurationMin,
+                "daytimeRandomQuietEnabled" to policy.daytimeRandomQuietEnabled,
                 "agent2Api" to policy.agent2Api.toMap(),
                 "hasAgent2Key" to NextPrefs.agent2ApiKey(ctx).isNotBlank(),
                 "agent2ChannelStatus" to NextPrefs.agent2ApiChannelStatus(ctx),
@@ -401,7 +440,8 @@ class MainActivity : Activity() {
                 "policyVersion" to policy.version,
                 "policyVersions" to RuntimePolicyStore.listHistoryVersions(ctx).take(20),
                 "deviceAdminActive" to adminOn,
-                "entDailyCapMin" to policy.threeTier.workdayEntDailyHardCapMin,
+                "entDailyCapMin" to if (dayMode?.isWeekend == true) policy.threeTier.weekendEntDailyHardCapMin else policy.threeTier.workdayEntDailyHardCapMin,
+                "busyRate" to policy.redemption.busyCostMultiplier,
             ),
             "health" to linkedMapOf(
                 "a11y" to runCatching { AnchorA11yService.isEnabledInSettings(ctx) }.getOrDefault(false),
@@ -445,6 +485,13 @@ class MainActivity : Activity() {
             emitAsync("refresh", buildFullStateMap())
         }
 
+        @JavascriptInterface fun setDayModeOverride(code: String) = safe("setDayMode") {
+            val mode = DayModeOverride.fromCode(code)
+            RuntimePolicyStore.setDayModeOverride(applicationContext, mode, durationHours = 24)
+            emitAsync("refresh", buildFullStateMap())
+            emitAsync("toast", mapOf("message" to "日模式：${mode.label}"))
+        }
+
         @JavascriptInterface fun setTimeModality(code: String) = safe("setModality") {
             val mode = TimeModality.fromCode(code)
             NextPrefs.setTimeModality(applicationContext, mode)
@@ -461,7 +508,8 @@ class MainActivity : Activity() {
             val safePosture = postureMode.takeIf { it in setOf("LIVE_DESK", "OUTDOOR_VOICE", "SILENT_SINGLE_APP", "CHORE_BATCH") } ?: "LIVE_DESK"
             val db = NextDb.get(applicationContext)
             val now = System.currentTimeMillis()
-            val end = now + safeDur * 60_000L
+            val end = now + TestClock.scaleDurationMs(applicationContext, safeDur * 60_000L, minMs = 3_000L)
+            NextPrefs.setLastProductiveWorkMs(applicationContext, TestClock.nowMs(applicationContext))
             db.upsertActiveSlot(
                 db.getActiveSlot().copy(
                     matterId = matterId.takeIf { it.isNotBlank() },
@@ -543,7 +591,7 @@ class MainActivity : Activity() {
                     emitAsync("verdictResult", mapOf("tier" to "RETRY", "tip" to "整块交割必留 1 句下一棒书签（至少 3 字）"))
                     return@runBg
                 }
-                if (slot.tierKind != "CONVERGE_5M") {
+                if (slot.tierKind != "CONVERGE_5M" && TestClock.speedMultiplier(applicationContext) < 60) {
                     val cdCheck = HardVerificationEngine.validatePhysicalProof(
                         PhysicalProofInput(hasScreenshot = false, lastVerifyWallMs = NextPrefs.lastVerifyWallMs(applicationContext), enforceCooldownWall = true),
                     )
@@ -612,6 +660,7 @@ class MainActivity : Activity() {
 
         // ── Quiz Sprint (N01), FSRS (N05), Scout (N06), Warmup (N07) ──────────
         @JavascriptInterface fun getQuizDeckJson(): String = AnchorJson.encode(Agent2ApiClient.loadQuizDeck(applicationContext).map { it.toMap() })
+        @JavascriptInterface fun getQuizDeckByTrackJson(track: String): String = AnchorJson.encode(Agent2ApiClient.loadQuizDeck(applicationContext, track).map { it.toMap() })
 
         @JavascriptInterface fun syncPcQuizBank() {
             runBg("syncQuiz") {
@@ -666,10 +715,16 @@ class MainActivity : Activity() {
                 val db = NextDb.get(applicationContext)
                 val m = db.getMatter(matterId) ?: return@runBg
                 val qs = Agent2ApiClient.generateThreeScoutQuestions(applicationContext, m)
+                var added = 0
                 qs.forEach { q ->
-                    db.insertFragmentIgnoreDup(FragmentRow(id = "sc_${UUID.randomUUID().toString().take(8)}", matterId = matterId, source = "user_note", summary = "待查：$q", rawContent = q, createdMs = System.currentTimeMillis()))
+                    val sum = "待查：$q"
+                    if (!db.hasFragmentSummary(matterId, sum)) {
+                        db.insertFragmentIgnoreDup(FragmentRow(id = "sc_${UUID.randomUUID().toString().take(8)}", matterId = matterId, source = "user_note", summary = sum, rawContent = q, createdMs = System.currentTimeMillis()))
+                        added++
+                    }
                 }
-                emitAsync("scoutResult", mapOf("matterId" to matterId, "questions" to qs))
+                emitAsync("scoutResult", mapOf("matterId" to matterId, "added" to added, "questions" to qs))
+                emitAsync("toast", mapOf("message" to if (added > 0) "新增 $added 条待核线索" else "线索已存在，未重复灌入"))
                 emitAsync("refresh", buildFullStateMap())
             }
         }
@@ -733,6 +788,22 @@ class MainActivity : Activity() {
             NextDb.get(applicationContext).insertFragmentIgnoreDup(FragmentRow("un_${UUID.randomUUID().toString().take(8)}", matterId.takeIf { it.isNotBlank() && it != "INBOX" }, "user_note", summary = clean.take(120), rawContent = clean, createdMs = System.currentTimeMillis()))
             MatterSchedulerEngine.recomputeAllDecay(applicationContext)
             emitAsync("refresh", buildFullStateMap())
+        }
+
+        @JavascriptInterface fun deleteFragment(fragmentId: String) = safe("delFrag") {
+            NextDb.get(applicationContext).deleteFragment(fragmentId)
+            MatterSchedulerEngine.recomputeAllDecay(applicationContext)
+            emitAsync("refresh", buildFullStateMap())
+        }
+
+        @JavascriptInterface fun exportMatterToGemini(matterId: String) {
+            runBg("exportGemini") {
+                val db = NextDb.get(applicationContext)
+                val m = db.getMatter(matterId) ?: return@runBg
+                val frags = db.listFragments(matterId = matterId, onlyUnresolved = true, limit = 10)
+                val (ok, msg) = Agent2ApiClient.launchMainlineIntoGemini(applicationContext, m, frags)
+                emitAsync("toast", mapOf("message" to msg, "ok" to ok))
+            }
         }
 
         @JavascriptInterface fun resolveFragment(fragmentId: String) = safe("resolveFrag") {
@@ -862,6 +933,164 @@ class MainActivity : Activity() {
             emitAsync("toast", mapOf("message" to "守卫选项已更新"))
         }
 
+        @JavascriptInterface
+        fun saveGuardOptionsV2(
+            liveDropSec: Int,
+            homeWifiSsid: String,
+            nightCurfew: Boolean,
+            allDayLive: Boolean,
+            grayscaleDetox: Boolean,
+            brickEnabled: Boolean,
+            brickThresholdMin: Int,
+            brickDurMin: Int,
+            daytimeQuiet: Boolean,
+        ) = safe("guardOptsV2") {
+            val cur = RuntimePolicyStore.load(applicationContext)
+            RuntimePolicyStore.save(
+                applicationContext,
+                cur.copy(
+                    liveDropThresholdSec = if (liveDropSec >= 25) 30 else 15,
+                    homeWifiSsid = homeWifiSsid,
+                    nightCurfewEnabled = nightCurfew,
+                    allDayStudyLiveEnforce = allDayLive,
+                    grayscaleDetoxEnabled = grayscaleDetox,
+                    offscreenBrickEnabled = brickEnabled,
+                    brickScreenOnThresholdMin = brickThresholdMin.coerceIn(15, 120),
+                    brickDurationMin = brickDurMin.coerceIn(5, 25),
+                    daytimeRandomQuietEnabled = daytimeQuiet,
+                ),
+                "user",
+                "更新 v27.3 守卫与变砖设置",
+            )
+            if (!grayscaleDetox) GrayscaleDetoxController.setGrayscale(applicationContext, false, "用户关闭")
+            emitAsync("refresh", buildFullStateMap())
+            emitAsync("toast", mapOf("message" to "守卫与变砖设置已保存"))
+        }
+
+        @JavascriptInterface fun triggerOffscreenBrickNow(durationMin: Int) = safe("brickNow") {
+            val now = System.currentTimeMillis()
+            val durMs = TestClock.scaleDurationMs(applicationContext, durationMin.coerceIn(1, 25) * 60_000L, minMs = 15_000L)
+            val act = OffscreenBrickEngine.activateBrick(now, durMs, "手动开启静默离屏，手机扣放桌面休息。")
+            NextPrefs.saveBrickSnapshot(applicationContext, act.endsMs, act.emergencyUsed, act.emergencyEndsMs, act.reason)
+            GrayscaleDetoxController.setGrayscale(applicationContext, true, "手动变砖")
+            EnforcerGateActivity.launchMode(applicationContext, EnforcerGateActivity.MODE_OFFSCREEN_BRICK, label = "强制离屏", reason = act.reason)
+        }
+
+        @JavascriptInterface fun listRedeemableAppsJson(): String = runCatching {
+            val pm = packageManager
+            val blk = NextPrefs.blacklistPackages(applicationContext)
+            val hyb = NextPrefs.bufferHybridPackages(applicationContext)
+            val items = (blk.map { it to "BLACK" } + hyb.map { it to "HYBRID" })
+                .distinctBy { it.first }
+                .filter { (pkg, _) -> pm.getLaunchIntentForPackage(pkg) != null }
+                .map { (pkg, tier) ->
+                    linkedMapOf("pkg" to pkg, "label" to UsageStatsCollector.resolveLabel(pm, pkg), "tier" to tier)
+                }
+            AnchorJson.encode(items)
+        }.getOrDefault("[]")
+
+        @JavascriptInterface fun redeemAppPass(pkg: String, minutes: Int) = safe("redeemApp") {
+            val target = pkg.trim()
+            if (target.isBlank()) { emitAsync("toast", mapOf("message" to "请选择要兑换的 App", "ok" to false)); return@safe }
+            val policy = RuntimePolicyStore.load(applicationContext)
+            val now = TestClock.nowMs(applicationContext)
+            val diaryPending = target in NextPrefs.blacklistPackages(applicationContext) &&
+                DispatchGovernor.isDiaryCheckinRequiredNow(now, NextPrefs.diaryDoneDay(applicationContext) == NextDb.todayKey(now), policy.diaryCheckinMinute)
+            val q = RewardRedemptionEngine.quote(
+                requestedPassMin = minutes.coerceIn(2, 15),
+                currentBankMin = NextPrefs.breakBankMin(applicationContext),
+                dayMode = RuntimePolicyStore.currentDayMode(applicationContext, now),
+                policy = policy,
+                entTotalTodaySec = UsageStatsCollector.getTodayTotalEntertainmentSec(applicationContext),
+                globalRedeemCooldownUntilMs = NextPrefs.globalRedeemCooldownUntilMs(applicationContext),
+                nowMs = now,
+                diaryRequiredPending = diaryPending,
+            )
+            if (!q.allowed) { emitAsync("toast", mapOf("message" to q.rejectReason, "ok" to false)); return@safe }
+            NextPrefs.addBreakBankMin(applicationContext, -q.bankCostMin)
+            val label = UsageStatsCollector.resolveLabel(packageManager, target)
+            EntertainmentFreezeController.grantSingleAppPass(applicationContext, target, q.grantedPassMin, q.cooldownAfterMin) { _, msg ->
+                emitAsync("toast", mapOf("message" to "$label：$msg（扣 ${q.bankCostMin} 积分）", "ok" to true))
+                emitAsync("refresh", buildFullStateMap())
+            }
+        }
+
+        @JavascriptInterface fun setTestModeConfig(enabled: Boolean, speedMultiplier: Int, presetCode: String) = safe("testCfg") {
+            NextPrefs.setTestModeEnabled(applicationContext, enabled)
+            if (enabled) {
+                NextPrefs.setTestSpeedMultiplier(applicationContext, if (speedMultiplier >= 60) 60 else 1)
+                if (presetCode == "clear") {
+                    NextPrefs.setTestMockClock(applicationContext, 0L, 0L)
+                } else if (presetCode.isNotBlank()) {
+                    val epoch = TestClock.presetToEpochMs(presetCode)
+                    if (epoch > 0L) NextPrefs.setTestMockClock(applicationContext, epoch, System.currentTimeMillis())
+                }
+            }
+            emitAsync("refresh", buildFullStateMap())
+            emitAsync("toast", mapOf("message" to if (!enabled) "已关闭 Test Mode 并复位 1x" else "Test Mode 已更新"))
+        }
+
+        @JavascriptInterface fun testIgniteAction(action: String) = safe("testIgnite") {
+            val app = applicationContext
+            when (action) {
+                "freeze_now" -> {
+                    EntertainmentFreezeController.autoFreezeIfWorkMode(app, "test_mode", throttleMs = 0L, force = true)
+                    val susp = EntertainmentFreezeController.countActuallySuspendedBlacklist(app)
+                    emitAsync("toast", mapOf("message" to "已触发冻结 · OS 已冻 $susp 个纯娱乐 App"))
+                    emitAsync("refresh", buildFullStateMap())
+                }
+                "micro_ping" -> EnforcerGateActivity.launchMode(app, EnforcerGateActivity.MODE_MICRO_PING, label = "及时汇报", reason = "测试台：写具体对象或题号（有效 +2 分）")
+                "blind_box" -> EnforcerGateActivity.launchMode(app, EnforcerGateActivity.MODE_RANDOM_BOX, label = "3 分钟清脑", reason = "测试台：随机盲盒演示", matterId = "MEDITATE_3M")
+                "brick_demo" -> {
+                    val now = System.currentTimeMillis()
+                    val act = OffscreenBrickEngine.activateBrick(now, 15_000L, "测试台演示：15s 变砖 + 单次紧急口")
+                    NextPrefs.saveBrickSnapshot(app, act.endsMs, act.emergencyUsed, act.emergencyEndsMs, act.reason)
+                    EnforcerGateActivity.launchMode(app, EnforcerGateActivity.MODE_OFFSCREEN_BRICK, label = "强制离屏", reason = act.reason)
+                }
+                "diary_gate" -> EnforcerGateActivity.launchMode(app, EnforcerGateActivity.MODE_DIARY_CHECKIN, label = "今朝日记", reason = "测试台：22:00 独立图文日记门禁")
+                "live_drop" -> EnforcerGateActivity.launchMode(app, EnforcerGateActivity.MODE_LIVE_REQUIRED, label = "Live 掉线测试", reason = "测试台：模拟硬件确认 Live 离线 15s")
+                "export_gemini" -> {
+                    val m = NextDb.get(app).listMatters(lane = "MAINLINE").firstOrNull()
+                    if (m != null) exportMatterToGemini(m.id) else emitAsync("toast", mapOf("message" to "请先新建 1 条主线"))
+                }
+                "grayscale_demo" -> {
+                    val next = !GrayscaleDetoxController.isGrayActive
+                    GrayscaleDetoxController.setGrayscale(app, next, "测试台切换")
+                    emitAsync("toast", mapOf("message" to GrayscaleDetoxController.lastReason))
+                    emitAsync("refresh", buildFullStateMap())
+                }
+            }
+        }
+
+        @JavascriptInterface fun runTenPointSelfCheckJson(): String = runCatching {
+            val app = applicationContext
+            val db = NextDb.get(app)
+            val js = runCatching { assets.open("next/app.js").bufferedReader(Charsets.UTF_8).use { it.readText() } }.getOrDefault("")
+            val asyncEventsOk = listOf("quizDeck", "quizResult", "chatSwitched", "scoutResult").all { js.contains("\"$it\"") }
+            val bridgeOk = listOf("setDayModeOverride", "deleteFragment", "exportMatterToGemini", "redeemAppPass", "runTenPointSelfCheckJson").all { js.contains(it) }
+            val a11yOk = AnchorA11yService.isEnabledInSettings(app)
+            val (shizukuOk, _) = ShizukuProbeClient.checkStatus()
+            val suspCnt = EntertainmentFreezeController.countActuallySuspendedBlacklist(app)
+            val dayMode = RuntimePolicyStore.currentDayMode(app)
+            val quizCnt = OfflineQuizAssetsLoader.totalOfflineCount(app)
+            val pollutionCnt = db.countValidationErrorPollution()
+            val realMinSum = db.listMonthRealFocusMinutesByDay(NextDb.todayKey(TestClock.nowMs(app)).take(7)).values.sum()
+            val brickOn = NextPrefs.brickEndsMs(app) > System.currentTimeMillis()
+            val items = listOf(
+                linkedMapOf("name" to "JS 桥接完整性", "ok" to bridgeOk, "detail" to if (bridgeOk) "关键桥接齐全" else "存在缺失调用"),
+                linkedMapOf("name" to "4 大异步事件覆盖", "ok" to asyncEventsOk, "detail" to if (asyncEventsOk) "4/4 已接通" else "存在丢弃事件"),
+                linkedMapOf("name" to "无障碍守卫活跃", "ok" to a11yOk, "detail" to if (a11yOk) "在线" else "未开启"),
+                linkedMapOf("name" to "Shizuku 在线", "ok" to shizukuOk, "detail" to if (shizukuOk) "已授权" else "离线（伴侣模式兜底）"),
+                linkedMapOf("name" to "实际已冻纯娱乐数", "ok" to (suspCnt > 0 || !shizukuOk), "detail" to "${suspCnt} 个已冻"),
+                linkedMapOf("name" to "日模式覆盖源", "ok" to true, "detail" to "${dayMode.modeLabel}·${dayMode.windowLabel}"),
+                linkedMapOf("name" to "离线大题库非空", "ok" to (quizCnt >= 600), "detail" to "${quizCnt} 题就绪"),
+                linkedMapOf("name" to "报错污染库为 0", "ok" to (pollutionCnt == 0), "detail" to "${pollutionCnt} 条污染"),
+                linkedMapOf("name" to "日历真实分钟源", "ok" to true, "detail" to "本月实计 ${realMinSum}m"),
+                linkedMapOf("name" to "离屏变砖锁状态", "ok" to true, "detail" to if (brickOn) "变砖生效中" else "待机正常"),
+            )
+            AnchorJson.encode(items)
+        }.getOrDefault("[]")
+
         @JavascriptInterface fun listInstalledAppsJson(): String = runCatching {
             val pm = packageManager
             val blk = NextPrefs.blacklistPackages(applicationContext).toSet()
@@ -945,6 +1174,7 @@ class MainActivity : Activity() {
                     pendingCameraUri = uri
                     val i = Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
                         if (uri != null) putExtra(MediaStore.EXTRA_OUTPUT, uri)
+                        addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     }
                     runCatching { startActivityForResult(i, REQ_DIARY_CAMERA) }
                 } else {
@@ -1024,8 +1254,9 @@ class MainActivity : Activity() {
                 if (countingStreak && (dm["level"] as Int) > 0) streak++
                 else if (dm["dayKey"].toString() < today) countingStreak = false
             }
-            val usageMonthMin = counts.values.sum() * 15
-            AnchorJson.encode(linkedMapOf("yearMonth" to ym, "firstDowOffset" to firstDow, "days" to days, "streakDays" to streak, "qualifiedDays" to qualified, "approxHours" to (usageMonthMin / 60)))
+            val realMinByDay = db.listMonthRealFocusMinutesByDay(ym)
+            val usageMonthMin = realMinByDay.values.sum()
+            AnchorJson.encode(linkedMapOf("yearMonth" to ym, "firstDowOffset" to firstDow, "days" to days, "streakDays" to streak, "qualifiedDays" to qualified, "totalRealMinutes" to usageMonthMin, "approxHours" to (usageMonthMin / 60)))
         }.getOrDefault("{}")
 
         @JavascriptInterface fun getDayDetailJson(dayKey: String): String = runCatching {
@@ -1063,7 +1294,7 @@ class MainActivity : Activity() {
                     emitAsync("verdictResult", mapOf("tier" to "RETRY", "tip" to "整块交割必留下一棒书签（至少 3 字）"))
                     return@runBg
                 }
-                if (slot.tierKind != "CONVERGE_5M") {
+                if (slot.tierKind != "CONVERGE_5M" && TestClock.speedMultiplier(applicationContext) < 60) {
                     val cdCheck = HardVerificationEngine.validatePhysicalProof(PhysicalProofInput(hasScreenshot = false, lastVerifyWallMs = NextPrefs.lastVerifyWallMs(applicationContext), enforceCooldownWall = true))
                     if (!cdCheck.passed) {
                         emitAsync("verdictResult", mapOf("tier" to "RETRY", "tip" to cdCheck.reason))

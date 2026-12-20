@@ -32,9 +32,9 @@ class StartupSafetyAndInsetsTest {
     @Test
     fun `EnforcerGateActivity applies system bars after setContentView with safe post`() {
         val gateSrc = File(srcRoot(), "ui/EnforcerGateActivity.kt").readText(Charsets.UTF_8)
-        val setContentIdx = gateSrc.indexOf("setContentView(root)")
+        val setContentIdx = gateSrc.indexOf("setContentView(buildContent())")
         val callBarsIdx = gateSrc.indexOf("setupLightSystemBars()")
-        assertTrue("EnforcerGateActivity must call setupLightSystemBars() after setContentView(root)", setContentIdx > 0 && callBarsIdx > setContentIdx)
+        assertTrue("EnforcerGateActivity must call setupLightSystemBars() after setContentView(buildContent())", setContentIdx > 0 && callBarsIdx > setContentIdx)
         assertTrue(gateSrc.contains("if (isFinishing || isDestroyed) return"))
         assertTrue(gateSrc.contains("w.decorView.post {"))
         assertTrue(gateSrc.contains("runCatching {"))

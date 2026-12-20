@@ -60,6 +60,8 @@ class AnchorA11yService : AccessibilityService() {
                         A11yUsageStopwatch.recordForegroundTick(applicationContext, pkg)
                     }
                     trackLiveVsTextSeconds(applicationContext, pkg)
+                    checkBrickEscape(applicationContext, pkg)
+                    refreshProductiveWorkTimestamp(applicationContext, pkg)
                     checkUtilityGentleReminder(applicationContext, pkg)
                     checkSilentSingleAppFence(applicationContext, pkg)
                 }
@@ -93,8 +95,7 @@ class AnchorA11yService : AccessibilityService() {
         val pkg = event.packageName?.toString()?.trim().orEmpty()
         if (pkg.isEmpty()) return
         val now = System.currentTimeMillis()
-        NextPrefs.setLastUserActivityMs(applicationContext, now)
-
+        // BUG-08 fix: do NOT refresh lastProductiveWorkMs on arbitrary desktop/WeChat events!
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             val prev = latestFrontPackage
             if (prev in ProtectedAppPolicy.REAL_GEMINI_INTERACTIVE_PACKAGES && pkg !in ProtectedAppPolicy.GEMINI_PACKAGES) {
@@ -102,6 +103,18 @@ class AnchorA11yService : AccessibilityService() {
             }
             latestFrontPackage = pkg
             latestGeminiOverlayActive = pkg in ProtectedAppPolicy.REAL_GEMINI_INTERACTIVE_PACKAGES
+            runCatching {
+                val testNow = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TestClock.nowMs(applicationContext)
+                val dayMode = RuntimePolicyStore.currentDayMode(applicationContext, testNow)
+                GrayscaleDetoxController.syncForContext(
+                    applicationContext,
+                    pkg,
+                    NextPrefs.timeModality(applicationContext),
+                    NextPrefs.brickEndsMs(applicationContext) > now,
+                    DispatchGovernor.isWindDownOrCurfew(dayMode, testNow),
+                )
+            }
+            checkBrickEscape(applicationContext, pkg)
         }
 
         if (pkg in ProtectedAppPolicy.GEMINI_PACKAGES) {
@@ -171,12 +184,50 @@ class AnchorA11yService : AccessibilityService() {
         }
     }
 
+    private fun refreshProductiveWorkTimestamp(app: Context, frontPkg: String) {
+        val slot = NextDb.get(app).getActiveSlot()
+        val liveOn = LiveHardwareSensor.lastSnapshot.liveOnline || latestGeminiFullscreenLiveUi || latestShareChipActive
+        val inStudyApp = frontPkg.isNotBlank() && frontPkg in NextPrefs.studyToolPackages(app)
+        if (slot.status == "RUNNING" || liveOn || inStudyApp) {
+            NextPrefs.setLastProductiveWorkMs(app, io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TestClock.nowMs(app))
+        }
+    }
+
+    private fun checkBrickEscape(app: Context, frontPkg: String) {
+        if (ownUiResumed || EnforcerGateActivity.isShowing || frontPkg == app.packageName) return
+        val wallNow = System.currentTimeMillis()
+        val ends = NextPrefs.brickEndsMs(app)
+        if (ends <= wallNow) return
+        val state = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.BrickStateSnapshot(
+            active = true,
+            endsMs = ends,
+            emergencyUsed = NextPrefs.brickEmergencyUsed(app),
+            emergencyEndsMs = NextPrefs.brickEmergencyEndsMs(app),
+            reason = NextPrefs.brickReason(app),
+        )
+        if (!io.github.ccch1mneyyy.dsh_app.fish.anchor.core.OffscreenBrickEngine.isBlockedNow(state, wallNow)) return
+        if (LiveHardwareSensor.lastSnapshot.inPhoneCall || ProtectedAppPolicy.isCameraQrOrPermissionPackage(frontPkg) || frontPkg in detectedImePackages || frontPkg in ProtectedAppPolicy.PHONE_AND_SMS_PACKAGES) return
+        if (wallNow - lastKickMs < 1_800L) return
+        lastKickMs = wallNow
+        EnforcerGateActivity.launchMode(
+            app,
+            mode = EnforcerGateActivity.MODE_OFFSCREEN_BRICK,
+            label = "强制离屏",
+            reason = state.reason.ifBlank { "把手机扣在桌上，喝水 / 走动 / 拿纸笔" },
+        )
+    }
+
     private fun snapshotGreyTitle(pkg: String): String {
+        val noise = Regex("(蓝心小V|时钟天气组件|系统桌面|状态栏|电量|Wi-Fi|移动数据|通知中心|\\b\\d{1,2}:\\d{2}\\b)")
         val cached = greyTitleCache[pkg].orEmpty()
-        val live = if (latestFrontPackage == pkg) captureCurrentScreenNow().take(180) else ""
-        val churn = greyScrollTimestamps[pkg]?.size ?: 0
-        val base = live.ifBlank { cached }.ifBlank { pkg }
-        return "$base（90s切页${churn}次）".take(200)
+        val live = if (latestFrontPackage == pkg) captureCurrentScreenNow().take(240) else ""
+        val raw = live.ifBlank { cached }
+        val cleanParts = raw.split(Regex("[\\r\\n]+|\\s{2,}"))
+            .map { it.replace(noise, "").trim() }
+            .filter { it.length >= 2 }
+            .distinct()
+        val firstClean = cleanParts.firstOrNull().orEmpty().take(36)
+        return firstClean.ifBlank { "检测到滑坡切入" }
     }
 
     private fun checkSilentSingleAppFence(app: Context, frontPkg: String) {
@@ -248,10 +299,11 @@ class AnchorA11yService : AccessibilityService() {
 
         if (!isEnt && !isBuf) return
 
+        val evalNow = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TestClock.nowMs(app, nowMs)
         val policy = RuntimePolicyStore.load(app)
-        val dayMode = RuntimePolicyStore.currentDayMode(app, nowMs)
-        val dayKey = NextDb.todayKey(nowMs)
-        val diaryBlocked = isEnt && DispatchGovernor.isDiaryCheckinRequiredNow(nowMs, NextPrefs.diaryDoneDay(app) == dayKey, policy.diaryCheckinMinute)
+        val dayMode = RuntimePolicyStore.currentDayMode(app, evalNow)
+        val dayKey = NextDb.todayKey(evalNow)
+        val diaryBlocked = isEnt && DispatchGovernor.isDiaryCheckinRequiredNow(evalNow, NextPrefs.diaryDoneDay(app) == dayKey, policy.diaryCheckinMinute)
         val entTotalSec = UsageStatsCollector.getTodayTotalEntertainmentSec(app)
         val pkgUsedSec = UsageStatsCollector.getTodayPkgSeconds(app, frontPkg)
         val hopSec = A11yUsageStopwatch.getRolling10mEntertainmentHopSec(nowMs)
@@ -280,7 +332,7 @@ class AnchorA11yService : AccessibilityService() {
                 sameAppLastPassEndMs = NextPrefs.sameAppLastPassEndMs(app, frontPkg),
                 globalRedeemCooldownUntilMs = NextPrefs.globalRedeemCooldownUntilMs(app),
                 isRestOrPaused = NextPrefs.timeModality(app) == TimeModality.LEISURE,
-                nowMs = nowMs,
+                nowMs = evalNow,
             ),
         )
 

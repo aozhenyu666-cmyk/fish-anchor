@@ -24,6 +24,8 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorA11yService
 object LiveSoftKeepaliveBanner {
     private val main = Handler(Looper.getMainLooper())
     private var bannerView: View? = null
+    private var titleTvRef: TextView? = null
+    private var subTvRef: TextView? = null
 
     fun canRender(context: Context): Boolean =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context)
@@ -32,7 +34,11 @@ object LiveSoftKeepaliveBanner {
         val app = context.applicationContext ?: context
         if (!canRender(app)) return
         main.post {
-            if (bannerView != null) return@post
+            if (bannerView != null) {
+                titleTvRef?.text = title
+                subTvRef?.text = subtitle
+                return@post
+            }
             val wm = app.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return@post
             val density = app.resources.displayMetrics.density
             fun dp(v: Int) = (v * density).toInt()
@@ -67,6 +73,8 @@ object LiveSoftKeepaliveBanner {
             }
             textCol.addView(titleTv)
             textCol.addView(subTv)
+            titleTvRef = titleTv
+            subTvRef = subTv
             card.addView(textCol)
 
             val reconnectBtn = TextView(app).apply {
@@ -121,6 +129,8 @@ object LiveSoftKeepaliveBanner {
         main.post {
             val v = bannerView ?: return@post
             bannerView = null
+            titleTvRef = null
+            subTvRef = null
             val wm = app.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return@post
             runCatching { wm.removeView(v) }
         }

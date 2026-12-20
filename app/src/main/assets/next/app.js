@@ -7,8 +7,9 @@
     { code: "OUTDOOR_VOICE", label: "户外语音 ▾" },
     { code: "SILENT_SINGLE_APP", label: "静默单应用 ▾" },
   ];
-  const SCRUB_VALUES = [3, 5, 8, 10, 12, 15, 20, 25, 30, 45];
-  const MAJOR_TICKS = new Set([3, 10, 15, 20, 45]);
+  const SCRUB_VALUES = [3, 4, 5, 6, 8, 9, 10, 12, 14, 15, 18, 20, 25, 30, 35, 40, 45];
+  const MAJOR_TICKS = new Set([3, 10, 15, 20, 30, 45]);
+  const TICK_W = 30;
 
   let state = {
     tab: "p01",
@@ -19,6 +20,9 @@
     detailMatterId: "",
     bossQuestion: "",
     dropThresh: 15,
+    calYearMonth: "",
+    quizTrack: "ALL",
+    appsOnlyTier: true,
     lastPlanSlices: [],
     appsCache: [],
     appsFilterTier: "ALL",
@@ -104,7 +108,7 @@
     ).join("");
     let lastSnapped = state.durationMin;
     track.addEventListener("scroll", () => {
-      const idx = Math.max(0, Math.min(SCRUB_VALUES.length - 1, Math.round(track.scrollLeft / 44)));
+      const idx = Math.max(0, Math.min(SCRUB_VALUES.length - 1, Math.round(track.scrollLeft / TICK_W)));
       const val = SCRUB_VALUES[idx];
       if (val !== lastSnapped) {
         lastSnapped = val;
@@ -119,20 +123,69 @@
       setDuration(m, true);
       haptic("tick");
     });
-    setDuration(state.durationMin, true);
+
+    // Direct circular rotary drag on P01 Glass Dial (V4.1 §7.1)
+    const dial = $("p01Dial");
+    if (dial) {
+      let dragging = false;
+      let lastAngle = 0;
+      let accum = 0;
+      const angleAt = (ev) => {
+        const r = dial.getBoundingClientRect();
+        return Math.atan2(ev.clientY - (r.top + r.height / 2), ev.clientX - (r.left + r.width / 2)) * 180 / Math.PI;
+      };
+      dial.addEventListener("pointerdown", (ev) => {
+        dragging = true;
+        lastAngle = angleAt(ev);
+        accum = 0;
+        dial.setPointerCapture && dial.setPointerCapture(ev.pointerId);
+      });
+      dial.addEventListener("pointermove", (ev) => {
+        if (!dragging) return;
+        let delta = angleAt(ev) - lastAngle;
+        if (delta > 180) delta -= 360;
+        if (delta < -180) delta += 360;
+        lastAngle = angleAt(ev);
+        accum += delta;
+        if (Math.abs(accum) >= 18) {
+          const step = accum > 0 ? 1 : -1;
+          accum = 0;
+          const idx = SCRUB_VALUES.indexOf(state.durationMin);
+          const nextIdx = Math.max(0, Math.min(SCRUB_VALUES.length - 1, (idx < 0 ? 9 : idx) + step));
+          if (SCRUB_VALUES[nextIdx] !== state.durationMin) {
+            setDuration(SCRUB_VALUES[nextIdx], true);
+            haptic("tick");
+          }
+        }
+      });
+      const endDrag = () => { dragging = false; };
+      dial.addEventListener("pointerup", endDrag);
+      dial.addEventListener("pointercancel", endDrag);
+    }
+    setDuration(state.durationMin, true, true);
   }
 
-  function setDuration(min, scrollTrack) {
+  function setDuration(min, scrollTrack, instant) {
     state.durationMin = min;
-    $("dialMinutes").textContent = String(min);
-    $("p01Watermark").textContent = String(min);
+    const dm = $("dialMinutes");
+    if (dm.textContent !== String(min)) {
+      dm.textContent = String(min);
+      dm.classList.remove("odometer-bump");
+      void dm.offsetWidth;
+      dm.classList.add("odometer-bump");
+    }
     $("wheelCoreMin").textContent = `${min}m`;
+    const ticksSvg = $("dialTicksSvg");
+    const idx = SCRUB_VALUES.indexOf(min);
+    if (ticksSvg) {
+      const deg = ((idx >= 0 ? idx : 9) * -12);
+      ticksSvg.style.transform = `rotate(${deg}deg)`;
+    }
     document.querySelectorAll("#scrubberTrack .tick-item").forEach((el) => {
       el.classList.toggle("selected", Number(el.dataset.min) === min);
     });
-    if (scrollTrack) {
-      const idx = SCRUB_VALUES.indexOf(min);
-      if (idx >= 0) $("scrubberTrack").scrollTo({ left: idx * 44, behavior: "smooth" });
+    if (scrollTrack && idx >= 0) {
+      $("scrubberTrack").scrollTo({ left: idx * TICK_W, behavior: instant ? "auto" : "smooth" });
     }
   }
 
@@ -265,7 +318,8 @@
     $("bankVal").textContent = String(bal);
     $("bankMax").textContent = `/${maxB}`;
     $("bankFill").style.width = `${Math.max(4, Math.min(100, Math.round(bal * 100 / maxB)))}%`;
-    $("btnDayModeChip").textContent = (d.dayModeLabel || "工作").split("·")[0].trim().slice(0, 4);
+    const dmo = d.dayModeOverride || "auto_calendar";
+    $("btnDayModeChip").textContent = dmo === "force_workday" ? "强·工作" : dmo === "force_weekend" ? "强·周末" : ((d.dayModeLabel || "工作日").includes("周末") ? "周末" : "工作日");
 
     const modIdx = d.timeModality === "FRAGMENT" ? 1 : d.timeModality === "LEISURE" ? 2 : 0;
     $("segThumb").style.transform = `translateX(${modIdx * 100}%)`;
@@ -273,8 +327,10 @@
 
     const g = d.guard || {};
     $("toggleFreeze").classList.toggle("on", !!g.shizukuFreezeEnabled);
+    $("freezeSubStatus").textContent = g.actualSuspendedCount > 0 ? `已冻 ${g.actualSuspendedCount}` : (d.health && d.health.shizuku ? "待冻" : "伴侣");
     $("studyCountLbl").textContent = String(g.studyCount != null ? g.studyCount : 0);
     $("greyCountLbl").textContent = String(g.greyCount != null ? g.greyCount : 0);
+    $("blackCountLbl").textContent = String(g.blackCount != null ? g.blackCount : 0);
     const a2s = g.agent2ChannelStatus;
     $("engineStatusLbl").textContent = a2s === "ok" ? "正常 ›" : a2s === "blocked_400" ? "熔断 ›" : a2s === "offline" ? "离线 ›" : "待测 ›";
     $("engineStatusLbl").classList.toggle("ok", a2s === "ok");
@@ -286,6 +342,8 @@
       if (!$("cfgA2Chain").matches(":focus")) $("cfgA2Chain").value = (g.agent2Api.modelsChain || []).join(",");
       if (!$("cfgPcUrl").matches(":focus")) $("cfgPcUrl").value = g.agent2Api.pcHubBaseUrl || "";
       if (!$("cfgDeepTutor").matches(":focus")) $("cfgDeepTutor").value = g.agent2Api.deepTutorUrl || "";
+      $("togglePcSync").classList.toggle("on", !!g.agent2Api.pcSyncEnabled);
+      $("togglePcBrief").classList.toggle("on", !!g.agent2Api.pcVaultBriefEnabled);
     }
     $("cfgA2Status").textContent = g.agent2LastMsg || "未测通";
     $("toggleBackupApi").classList.toggle("on", !!(g.backupApi && g.backupApi.enabled));
@@ -301,7 +359,18 @@
     $("btnDrop30").style.color = state.dropThresh === 30 ? "#FFF" : "";
     if (!$("cfgWifiSsid").matches(":focus")) $("cfgWifiSsid").value = g.homeWifiSsid || "";
     $("toggleNightCurfew").classList.toggle("on", g.nightCurfewEnabled !== false);
+    $("toggleAllDayLive").classList.toggle("on", g.allDayStudyLiveEnforce !== false);
+    $("toggleGrayscale").classList.toggle("on", g.grayscaleDetoxEnabled !== false);
+    $("toggleBrick").classList.toggle("on", g.offscreenBrickEnabled !== false);
+    $("toggleDaytimeQuiet").classList.toggle("on", g.daytimeRandomQuietEnabled !== false);
+    if (!$("cfgBrickThresh").matches(":focus")) $("cfgBrickThresh").value = String(g.brickThresholdMin || 45);
+    if (!$("cfgBrickDur").matches(":focus")) $("cfgBrickDur").value = String(g.brickDurationMin || 12);
     $("toggleDeviceAdmin").classList.toggle("on", !!g.deviceAdminActive);
+    const tm = d.testMode || {};
+    $("toggleTestMode").classList.toggle("on", !!tm.enabled);
+    $("testModePanel").classList.toggle("hidden", !tm.enabled);
+    document.querySelectorAll("[data-tm-dm]").forEach((b) => b.classList.toggle("dark", b.dataset.tmDm === dmo));
+    document.querySelectorAll("[data-tm-speed]").forEach((b) => b.classList.toggle("dark", Number(b.dataset.tmSpeed) === Number(tm.speedMultiplier || 1)));
 
     const q = d.liveQuota || {};
     $("liveQuotaLbl").textContent = `今日 Live ${Math.round((q.todayLiveSec || 0) / 60)}m / 文字 ${Math.round((q.todayGeminiTextUsedSec || 0) / 60)}m · 余文字 ${Math.round((q.remainingTextSec || 0) / 60)}m`;
@@ -347,21 +416,31 @@
     }).join("") || `<div style="text-align:center;color:var(--ink-3);font-size:13px;font-weight:700;padding:24px;">按事务隔离，新建不带旧全历史</div>`;
   }
 
-  function openCalendar() {
+  function shiftMonth(ym, delta) {
+    const [y, m] = ym.split("-").map(Number);
+    const d = new Date(y, m - 1 + delta, 1);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+  }
+
+  function openCalendar(ymOverride) {
     openSheet("sheetCalendar");
-    const ym = (state.data && state.data.todayKey ? state.data.todayKey.slice(0, 7) : "2026-12");
+    const ym = ymOverride || state.calYearMonth || (state.data && state.data.todayKey ? state.data.todayKey.slice(0, 7) : "2026-12");
+    state.calYearMonth = ym;
     try {
       const raw = B ? B.getCalendarMonthJson(ym) : "{}";
       const cal = JSON.parse(raw || "{}");
-      const mNum = Number((cal.yearMonth || ym).slice(5, 7));
-      $("calMonthTitle").textContent = `${mNum}月`;
-      $("calMonthHours").textContent = `${cal.approxHours || 0}h`;
+      const outYm = cal.yearMonth || ym;
+      const yNum = Number(outYm.slice(0, 4));
+      const mNum = Number(outYm.slice(5, 7));
+      const realMin = Number(cal.totalRealMinutes != null ? cal.totalRealMinutes : 0);
+      $("calMonthTitle").textContent = `${yNum}年${mNum}月`;
+      $("calMonthHours").textContent = realMin >= 60 ? `${Math.floor(realMin / 60)}h ${realMin % 60}m` : `${realMin}m`;
       $("calStreakPill").textContent = `连胜 ${cal.streakDays || 0}天`;
       $("calQualPill").textContent = `达标 ${cal.qualifiedDays || 0}日`;
       const empties = Array(cal.firstDowOffset || 0).fill(`<div class="pebble empty"></div>`).join("");
       const cells = (cal.days || []).map((day) => {
         const cls = ["pebble", day.level > 0 ? `lv${day.level}` : "", day.isToday ? "today" : "", day.hasDiary ? "diary" : ""].filter(Boolean).join(" ");
-        return `<button class="${cls}" data-dk="${esc(day.dayKey)}" aria-label="${esc(day.dayKey)}"></button>`;
+        return `<button class="${cls}" data-dk="${esc(day.dayKey)}" aria-label="${esc(day.dayKey)}">${day.day}</button>`;
       }).join("");
       $("pebbleGrid").innerHTML = empties + cells;
     } catch (_) {}
@@ -416,7 +495,10 @@
 
   function openAppsSheet(filterTier) {
     state.appsFilterTier = filterTier;
-    $("appsSheetTitle").textContent = filterTier === "STUDY" ? "学习白名单" : filterTier === "HYBRID" ? "滑坡灰区" : "应用分级";
+    state.appsOnlyTier = true;
+    $("appsSheetTitle").textContent = filterTier === "STUDY" ? "学习白名单" : filterTier === "HYBRID" ? "滑坡灰区" : filterTier === "BLACK" ? "纯娱乐黑名单" : "应用分级";
+    $("btnAppsFilterOnly").classList.add("dark");
+    $("btnAppsFilterAll").classList.remove("dark");
     try {
       state.appsCache = JSON.parse((B && B.listInstalledAppsJson()) || "[]");
     } catch (_) { state.appsCache = []; }
@@ -426,7 +508,11 @@
 
   function renderAppsList(q) {
     const kw = (q || "").trim().toLowerCase();
-    const list = state.appsCache.filter((a) => !kw || a.label.toLowerCase().includes(kw) || a.pkg.toLowerCase().includes(kw));
+    const list = state.appsCache.filter((a) => {
+      const matchTier = !state.appsOnlyTier || state.appsFilterTier === "ALL" || a.tier === state.appsFilterTier;
+      const matchKw = !kw || a.label.toLowerCase().includes(kw) || a.pkg.toLowerCase().includes(kw);
+      return matchTier && matchKw;
+    });
     $("appsList").innerHTML = list.map((a) =>
       `<div class="ledger-row">
         <span>${esc(a.label)}</span>
@@ -436,24 +522,45 @@
           <button class="mini-pill ${a.tier === "BLACK" ? "dark" : ""}" data-app-pkg="${esc(a.pkg)}" data-set-tier="BLACK">黑</button>
         </div>
       </div>`
-    ).join("");
+    ).join("") || `<div style="padding:18px;text-align:center;color:var(--ink-3);font-weight:700;">该档位暂无应用，切「全部应用」添加</div>`;
+  }
+
+  function openRedeemSheet() {
+    const d = state.data || {};
+    const rate = (d.guard && d.guard.busyRate) || 2.5;
+    $("redeemRateHint").textContent = `${d.dayModeLabel || ""} · 余额 ${d.breakBankMin || 0}/${d.breakBankMaxMin || 120} · 学习段 ${rate}:1 / 放松 1:1`;
+    let items = [];
+    try { items = JSON.parse((B && B.listRedeemableAppsJson()) || "[]"); } catch (_) {}
+    $("redeemAppsList").innerHTML = items.map((a) =>
+      `<div class="ledger-row">
+        <span>${esc(a.label)} <em style="font-style:normal;font-size:11px;color:var(--ink-3);">${a.tier === "HYBRID" ? "灰区" : "娱乐"}</em></span>
+        <div style="display:flex;gap:6px;">
+          <button class="mini-pill" data-rd-pkg="${esc(a.pkg)}" data-rd-min="5">5m</button>
+          <button class="mini-pill dark" data-rd-pkg="${esc(a.pkg)}" data-rd-min="10">10m</button>
+        </div>
+      </div>`
+    ).join("") || `<div style="padding:18px;text-align:center;color:var(--ink-3);font-weight:700;">暂无已安装的黑名单或灰区 App</div>`;
+    openSheet("sheetRedeem");
   }
 
   function renderQuizCard() {
     const box = $("quizBody");
+    const rb = $("quizResultBanner");
+    if (rb && state.quizIdx < state.quizDeck.length) rb.classList.add("hidden");
     if (!state.quizDeck.length) {
       box.innerHTML = `<div style="padding:18px 0;text-align:center;color:var(--ink-3);font-weight:700;">暂无题目，点下方拉取或 AI 生成</div>`;
       return;
     }
     if (state.quizIdx >= state.quizDeck.length) {
-      if (B) B.settleQuizSprint(state.quizSolved, state.quizWrong, JSON.stringify(state.quizWrongStems), "综合快通");
+      if (B) B.settleQuizSprint(state.quizSolved, state.quizWrong, JSON.stringify(state.quizWrongStems), state.quizTrack);
       box.innerHTML = `<div class="stack-card" style="text-align:center;"><div style="font-size:28px;font-weight:900;">${state.quizSolved}/${state.quizDeck.length}</div><button class="btn-pill-full" id="btnRestartQuiz" style="margin-top:12px;">再来一组</button></div>`;
       return;
     }
     const q = state.quizDeck[state.quizIdx];
-    box.innerHTML = `<div class="stack-card"><div style="font-size:12px;font-weight:800;color:var(--ink-3);margin-bottom:6px;">${state.quizIdx + 1}/${state.quizDeck.length}</div><div style="font-size:16px;font-weight:800;line-height:1.4;margin-bottom:12px;">${esc(q.stem)}</div>`
+    box.innerHTML = `<div class="stack-card"><div style="font-size:12px;font-weight:800;color:var(--ink-3);margin-bottom:6px;">${state.quizIdx + 1}/${state.quizDeck.length} · ${esc(q.track || "")}</div><div style="font-size:15px;font-weight:800;line-height:1.45;margin-bottom:12px;">${esc(q.stem)}</div>`
       + (q.options || []).map((opt, idx) => `<button class="btn-pill-full ghost" data-qopt="${idx}" style="margin-top:8px;height:auto;min-height:44px;padding:10px 14px;text-align:left;font-size:14px;">${esc(opt)}</button>`).join("")
-      + `</div>`;
+      + `<div id="quizExplainBox" class="hidden" style="margin-top:10px;padding:10px;border-radius:12px;background:#F3EFEA;font-size:13px;font-weight:700;line-height:1.45;"></div>`
+      + `<button class="btn-pill-full hidden" id="btnQuizNext" style="margin-top:10px;height:44px;font-size:14px;">下一题</button></div>`;
   }
 
   function renderFsrsCard() {
@@ -489,7 +596,9 @@
       });
     });
 
-    $("btnOpenCalendar").addEventListener("click", openCalendar);
+    $("btnOpenCalendar").addEventListener("click", () => openCalendar());
+    $("btnCalPrev").addEventListener("click", () => openCalendar(shiftMonth(state.calYearMonth || "2026-12", -1)));
+    $("btnCalNext").addEventListener("click", () => openCalendar(shiftMonth(state.calYearMonth || "2026-12", 1)));
     $("btnQuickLive").addEventListener("click", () => { if (B) B.launchLiveWithModality("DESK_PEN"); haptic("tap"); });
     $("btnCyclePosture").addEventListener("click", () => {
       state.postureIdx = (state.postureIdx + 1) % POSTURES.length;
@@ -499,7 +608,12 @@
     $("btnStartSlice").addEventListener("click", triggerStartClick);
     $("btnConfirmBrakeStart").addEventListener("click", () => {
       const ans = ($("inputBrakeAnswer").value || "").trim();
-      if (ans.length >= 2 && state.activeMatterId && B) {
+      const nonWs = ans.replace(/\s+/g, "").length;
+      if (nonWs < 4) {
+        $("inputBrakeAnswer").focus();
+        return toast("先写至少 4 个实质字锁定契约，禁止空字跳过");
+      }
+      if (state.activeMatterId && B) {
         B.addFragmentNote(state.activeMatterId, `契约：${ans}`);
       }
       commitStartSlice(state.durationMin);
@@ -518,12 +632,24 @@
     });
 
     // P02
-    $("btnAddMatter").addEventListener("click", () => openSheet("sheetForm"));
+    $("btnAddMatter").addEventListener("click", () => {
+      const sel = $("inputMatterBoundPkg");
+      let apps = [];
+      try { apps = JSON.parse((B && B.listInstalledAppsJson()) || "[]"); } catch (_) {}
+      sel.innerHTML = `<option value="">不绑定目标 App（静默单应用用）</option>` + apps.slice(0, 60).map((a) => `<option value="${esc(a.pkg)}">${esc(a.label)}</option>`).join("");
+      openSheet("sheetForm");
+    });
     $("btnSaveMatter").addEventListener("click", () => {
       const title = $("inputMatterTitle").value.trim();
       if (!title) return toast("请输入主线名");
       if (B) {
-        const res = JSON.parse(B.saveMatter(JSON.stringify({ lane: "MAINLINE", title, stage: $("inputMatterStage").value.trim(), nextStep: $("inputMatterNext").value.trim() })));
+        const res = JSON.parse(B.saveMatter(JSON.stringify({
+          lane: "MAINLINE",
+          title,
+          stage: $("inputMatterStage").value.trim(),
+          nextStep: $("inputMatterNext").value.trim(),
+          boundPkg: $("inputMatterBoundPkg").value || "",
+        })));
         if (!res.ok) return toast(res.message);
       }
       $("inputMatterTitle").value = ""; $("inputMatterStage").value = ""; $("inputMatterNext").value = "";
@@ -573,9 +699,24 @@
       if (B) B.toggleFreeze(on);
       haptic("tap");
     });
-    $("btnQuickRedeem").addEventListener("click", () => { if (B) B.redeemHybridPass(5); });
+    $("btnDayModeChip").addEventListener("click", () => {
+      const cur = (state.data && state.data.dayModeOverride) || "auto_calendar";
+      const next = cur === "auto_calendar" ? "force_workday" : cur === "force_workday" ? "force_weekend" : "auto_calendar";
+      if (B) B.setDayModeOverride(next);
+      haptic("tap");
+    });
+    $("btnQuickRedeem").addEventListener("click", openRedeemSheet);
+    $("redeemAppsList").addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-rd-pkg]");
+      if (!btn || !B) return;
+      B.redeemAppPass(btn.dataset.rdPkg, Number(btn.dataset.rdMin || 5));
+      closeSheet("sheetRedeem");
+    });
     $("btnOpenWhiteApps").addEventListener("click", () => openAppsSheet("STUDY"));
     $("btnOpenGreyApps").addEventListener("click", () => openAppsSheet("HYBRID"));
+    $("btnOpenBlackApps").addEventListener("click", () => openAppsSheet("BLACK"));
+    $("btnAppsFilterOnly").addEventListener("click", () => { state.appsOnlyTier = true; $("btnAppsFilterOnly").classList.add("dark"); $("btnAppsFilterAll").classList.remove("dark"); renderAppsList($("inputAppSearch").value); });
+    $("btnAppsFilterAll").addEventListener("click", () => { state.appsOnlyTier = false; $("btnAppsFilterAll").classList.add("dark"); $("btnAppsFilterOnly").classList.remove("dark"); renderAppsList($("inputAppSearch").value); });
     $("btnOpenEngine").addEventListener("click", () => openSheet("sheetEngine"));
 
     // P04 Focus
@@ -628,15 +769,32 @@
       haptic("stamp");
       if (B) B.submitBossDefenseVerdict($("inputVerifyReport").value, state.bossQuestion, $("inputBossDefense").value, $("inputEndBookmark").value);
     });
+    $("quizTrackPills").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-qtrack]");
+      if (!b) return;
+      state.quizTrack = b.dataset.qtrack;
+      document.querySelectorAll("[data-qtrack]").forEach((x) => x.classList.toggle("dark", x.dataset.qtrack === state.quizTrack));
+      loadQuiz();
+    });
     $("quizBody").addEventListener("click", (e) => {
       if (e.target.id === "btnRestartQuiz") return loadQuiz();
+      if (e.target.id === "btnQuizNext") { state.quizIdx++; return renderQuizCard(); }
       const idx = e.target.dataset.qopt;
       if (idx === undefined) return;
+      const expBox = $("quizExplainBox");
+      if (expBox && !expBox.classList.contains("hidden")) return;
       const q = state.quizDeck[state.quizIdx];
-      if (Number(idx) === Number(q.answerIdx)) state.quizSolved++;
+      const ok = Number(idx) === Number(q.answerIdx);
+      if (ok) state.quizSolved++;
       else { state.quizWrong++; state.quizWrongStems.push(q.stem); }
-      state.quizIdx++;
-      renderQuizCard();
+      if (expBox) {
+        expBox.textContent = `${ok ? "答对！" : `正确答案：${String.fromCharCode(65 + Number(q.answerIdx))}`} ${q.explanation || ""}`.trim();
+        expBox.classList.remove("hidden");
+        $("btnQuizNext").classList.remove("hidden");
+      } else {
+        state.quizIdx++;
+        renderQuizCard();
+      }
       haptic("tick");
     });
     $("btnSyncPcQuiz").addEventListener("click", () => { if (B) B.syncPcQuizBank(); });
@@ -691,11 +849,15 @@
         backupApiKey: $("cfgBkKey").value || "***KEEP***",
         pcHubBaseUrl: $("cfgPcUrl").value,
         pcHubToken: $("cfgPcToken").value || "***KEEP***",
+        pcSyncEnabled: $("togglePcSync").classList.contains("on"),
+        pcVaultBriefEnabled: $("togglePcBrief").classList.contains("on"),
         deepTutorUrl: $("cfgDeepTutor").value,
       }));
     });
     $("btnTestA2").addEventListener("click", () => { if (B) B.testAgent2ApiModels($("cfgA2Url").value, $("cfgA2Key").value || "***KEEP***"); });
     $("toggleBackupApi").addEventListener("click", () => $("toggleBackupApi").classList.toggle("on"));
+    $("togglePcSync").addEventListener("click", () => $("togglePcSync").classList.toggle("on"));
+    $("togglePcBrief").addEventListener("click", () => $("togglePcBrief").classList.toggle("on"));
     $("btnBindObs").addEventListener("click", () => { if (B) B.pickObsidianFolder(); });
     $("btnReindexObs").addEventListener("click", () => { if (B) B.reindexObsidian(); });
     $("btnExportReport").addEventListener("click", () => { if (B) B.exportTodayReportToObsidian(); });
@@ -706,8 +868,52 @@
     $("btnDrop15").addEventListener("click", () => { state.dropThresh = 15; toast("切至 15s（点保存生效）"); });
     $("btnDrop30").addEventListener("click", () => { state.dropThresh = 30; toast("切至 30s（点保存生效）"); });
     $("toggleNightCurfew").addEventListener("click", () => $("toggleNightCurfew").classList.toggle("on"));
+    $("toggleAllDayLive").addEventListener("click", () => $("toggleAllDayLive").classList.toggle("on"));
+    $("toggleGrayscale").addEventListener("click", () => $("toggleGrayscale").classList.toggle("on"));
+    $("toggleBrick").addEventListener("click", () => $("toggleBrick").classList.toggle("on"));
+    $("toggleDaytimeQuiet").addEventListener("click", () => $("toggleDaytimeQuiet").classList.toggle("on"));
     $("btnSaveGuardOpts").addEventListener("click", () => {
-      if (B) B.saveGuardOptions(state.dropThresh, $("cfgWifiSsid").value, $("toggleNightCurfew").classList.contains("on"));
+      if (B && B.saveGuardOptionsV2) {
+        B.saveGuardOptionsV2(
+          state.dropThresh,
+          $("cfgWifiSsid").value,
+          $("toggleNightCurfew").classList.contains("on"),
+          $("toggleAllDayLive").classList.contains("on"),
+          $("toggleGrayscale").classList.contains("on"),
+          $("toggleBrick").classList.contains("on"),
+          Number($("cfgBrickThresh").value || 45),
+          Number($("cfgBrickDur").value || 12),
+          $("toggleDaytimeQuiet").classList.contains("on"),
+        );
+      } else if (B) {
+        B.saveGuardOptions(state.dropThresh, $("cfgWifiSsid").value, $("toggleNightCurfew").classList.contains("on"));
+      }
+    });
+    $("btnTriggerBrickNow").addEventListener("click", () => { if (B) B.triggerOffscreenBrickNow(Number($("cfgBrickDur").value || 10)); });
+    $("toggleTestMode").addEventListener("click", () => {
+      const on = !$("toggleTestMode").classList.contains("on");
+      $("toggleTestMode").classList.toggle("on", on);
+      $("testModePanel").classList.toggle("hidden", !on);
+      if (B) B.setTestModeConfig(on, on ? ((state.data && state.data.testMode && state.data.testMode.speedMultiplier) || 1) : 1, "");
+    });
+    $("testModePanel").addEventListener("click", (e) => {
+      const dm = e.target.closest("[data-tm-dm]");
+      if (dm && B) return B.setDayModeOverride(dm.dataset.tmDm);
+      const sp = e.target.closest("[data-tm-speed]");
+      if (sp && B) return B.setTestModeConfig(true, Number(sp.dataset.tmSpeed), "");
+      const pr = e.target.closest("[data-tm-preset]");
+      if (pr && B) return B.setTestModeConfig(true, ((state.data && state.data.testMode && state.data.testMode.speedMultiplier) || 1), pr.dataset.tmPreset);
+      const ig = e.target.closest("[data-ignite]");
+      if (ig && B) return B.testIgniteAction(ig.dataset.ignite);
+    });
+    $("btnRunTenCheck").addEventListener("click", () => {
+      if (!B) return;
+      try {
+        const list = JSON.parse(B.runTenPointSelfCheckJson() || "[]");
+        $("tenCheckList").innerHTML = list.map((it) =>
+          `<div class="check-row"><span><i class="check-dot ${it.ok ? "" : "fail"}"></i>${esc(it.name)}</span><span style="color:var(--ink-3);font-size:12px;">${esc(it.detail)}</span></div>`
+        ).join("");
+      } catch (_) {}
     });
     $("permGrid").addEventListener("click", (e) => {
       const k = e.target.dataset.perm;
@@ -743,6 +949,22 @@
     });
 
     // P05 Detail
+    $("btnP05Run15").addEventListener("click", () => {
+      if (!state.detailMatterId) return;
+      state.activeMatterId = state.detailMatterId;
+      closeSheet("sheetP05");
+      setDuration(15, true);
+      triggerStartClick();
+    });
+    $("btnP05ExportGemini").addEventListener("click", () => {
+      if (state.detailMatterId && B) B.exportMatterToGemini(state.detailMatterId);
+    });
+    $("p05Timeline").addEventListener("click", (e) => {
+      const del = e.target.closest("[data-del-frag]");
+      if (!del || !B) return;
+      B.deleteFragment(del.dataset.delFrag);
+      openMatterDetail(state.detailMatterId);
+    });
     $("btnAddFrag").addEventListener("click", () => {
       const s = $("inputFragNote").value.trim();
       if (s && B) { B.addFragmentNote(state.detailMatterId, s); $("inputFragNote").value = ""; openMatterDetail(state.detailMatterId); }
@@ -765,7 +987,10 @@
   }
 
   function loadQuiz() {
-    try { state.quizDeck = JSON.parse((B && B.getQuizDeckJson()) || "[]"); } catch (_) { state.quizDeck = []; }
+    try {
+      const raw = B && B.getQuizDeckByTrackJson ? B.getQuizDeckByTrackJson(state.quizTrack) : (B && B.getQuizDeckJson());
+      state.quizDeck = JSON.parse(raw || "[]");
+    } catch (_) { state.quizDeck = []; }
     state.quizIdx = 0; state.quizSolved = 0; state.quizWrong = 0; state.quizWrongStems = [];
     renderQuizCard();
   }
@@ -776,7 +1001,9 @@
     $("p05Title").textContent = (m && m.title) || "主线详情";
     try {
       const det = JSON.parse((B && B.getMatterDetailJson(mid)) || "{}");
-      $("p05Timeline").innerHTML = (det.fragments || []).map((f) => `<div class="ledger-row"><span>${esc(f.summary)}</span></div>`).join("") || `<div style="padding:14px;color:var(--ink-3);">暂无挂载线索</div>`;
+      $("p05Timeline").innerHTML = (det.fragments || []).map((f) =>
+        `<div class="ledger-row" style="gap:8px;"><span style="flex:1;">${esc(f.summary)}</span><button class="mini-pill" data-del-frag="${esc(f.id)}">删</button></div>`
+      ).join("") || `<div style="padding:14px;color:var(--ink-3);">暂无挂载线索</div>`;
     } catch (_) {}
     openSheet("sheetP05");
   }
@@ -848,6 +1075,28 @@
       }
     }
     if (ev === "geminiProbe") toast((payload && payload.summary) || "诊断完成");
+    if (ev === "quizDeck") {
+      state.quizDeck = Array.isArray(payload) ? payload : [];
+      state.quizIdx = 0; state.quizSolved = 0; state.quizWrong = 0; state.quizWrongStems = [];
+      renderQuizCard();
+    }
+    if (ev === "quizResult") {
+      const rb = $("quizResultBanner");
+      if (rb) {
+        rb.textContent = (payload && payload.summary) || "结算完成";
+        rb.classList.remove("hidden");
+      }
+      toast((payload && payload.summary) || "快通结算完成");
+    }
+    if (ev === "chatSwitched") {
+      if (payload && payload.matterId !== undefined) state.activeMatterId = payload.matterId || "";
+      toast("已切换独立会话");
+    }
+    if (ev === "scoutResult") {
+      if (payload && payload.matterId && state.detailMatterId === payload.matterId) {
+        openMatterDetail(payload.matterId);
+      }
+    }
     if (ev === "warmupCase") {
       const w = payload || {};
       $("warmupBody").innerHTML = `<div style="font-size:18px;font-weight:900;margin-bottom:12px;">${esc(w.prompt)}</div><button class="btn-pill-full ghost" style="margin-bottom:8px;" onclick="this.textContent='✓ ${esc(w.nudge)}'">A · ${esc(w.optionA)}</button><button class="btn-pill-full ghost" onclick="this.textContent='→ ${esc(w.nudge)}'">B · ${esc(w.optionB)}</button>`;

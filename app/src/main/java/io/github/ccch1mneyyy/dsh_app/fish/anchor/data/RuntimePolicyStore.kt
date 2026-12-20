@@ -79,7 +79,7 @@ object RuntimePolicyStore {
         )
     }
 
-    fun currentDayMode(context: Context, nowMs: Long = System.currentTimeMillis()): DayModeSnapshot =
+    fun currentDayMode(context: Context, nowMs: Long = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TestClock.nowMs(context)): DayModeSnapshot =
         DayModeTruthEngine.resolve(load(context), nowMs)
 
     @Synchronized
