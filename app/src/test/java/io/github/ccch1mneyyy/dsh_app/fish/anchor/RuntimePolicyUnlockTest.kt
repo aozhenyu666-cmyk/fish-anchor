@@ -78,7 +78,10 @@ class RuntimePolicyUnlockTest {
         val slot = db.getField("SQL_CREATE_ACTIVE_SLOT").get(null) as String
         val pp = db.getField("SQL_CREATE_PINGPONG").get(null) as String
         val trg = db.getField("SQL_TRG_MAINLINE_INSERT").get(null) as String
-        assertEquals(2, db.getField("DB_VERSION").getInt(null))
+        assertEquals(3, db.getField("DB_VERSION").getInt(null))
+        assertTrue(frags.contains("diary_entry"))
+        assertTrue(frags.contains("micro_ping"))
+        assertTrue(slot.contains("BETWEEN 2 AND 60"))
         assertTrue(matters.contains("weekly_quota_pct <= 15"))
         assertTrue(matters.contains("fail_streak"))
         assertTrue(matters.contains("dossier_json"))

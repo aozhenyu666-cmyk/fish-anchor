@@ -32,6 +32,7 @@ object NextPrefs {
         "tv.danmaku.bilibilihd",
         "com.zhihu.android",
         "com.xingin.xhs",
+        "com.baidu.tieba",
     )
 
     val DEFAULT_PURE_ENTERTAINMENT_PACKAGES: List<String> =
@@ -253,6 +254,86 @@ object NextPrefs {
         val p = sp(ctx)
         return if (p.getString("blk_att_day", "") == dayKey) p.getInt("blk_att_cnt", 0) else 0
     }
+
+    // ── v27.2: Live vs Text quota, DraftBaton, Diary, MicroPing, Plan & BlindBox ─
+    fun todayLiveSec(ctx: Context, dayKey: String): Int {
+        val p = sp(ctx)
+        return if (p.getString("live_sec_day", "") == dayKey) p.getInt("live_sec_val", 0) else 0
+    }
+
+    fun addTodayLiveSec(ctx: Context, dayKey: String, deltaSec: Int) {
+        val cur = todayLiveSec(ctx, dayKey)
+        sp(ctx).edit().putString("live_sec_day", dayKey).putInt("live_sec_val", (cur + deltaSec).coerceAtLeast(0)).apply()
+    }
+
+    fun todayGeminiTextSec(ctx: Context, dayKey: String): Int {
+        val p = sp(ctx)
+        return if (p.getString("gtxt_sec_day", "") == dayKey) p.getInt("gtxt_sec_val", 0) else 0
+    }
+
+    fun addTodayGeminiTextSec(ctx: Context, dayKey: String, deltaSec: Int) {
+        val cur = todayGeminiTextSec(ctx, dayKey)
+        sp(ctx).edit().putString("gtxt_sec_day", dayKey).putInt("gtxt_sec_val", (cur + deltaSec).coerceAtLeast(0)).apply()
+    }
+
+    fun geminiTextStreakSec(ctx: Context): Int = sp(ctx).getInt("gtxt_streak_sec", 0)
+    fun setGeminiTextStreakSec(ctx: Context, sec: Int) { sp(ctx).edit().putInt("gtxt_streak_sec", sec.coerceAtLeast(0)).apply() }
+
+    fun todayVerifySha256s(ctx: Context, dayKey: String): List<String> {
+        val p = sp(ctx)
+        if (p.getString("vsha_day", "") != dayKey) return emptyList()
+        return decodeStringList(p.getString("vsha_list", null)) ?: emptyList()
+    }
+
+    fun appendTodayVerifySha256(ctx: Context, dayKey: String, sha256: String) {
+        val clean = sha256.trim()
+        if (clean.isEmpty()) return
+        val next = (todayVerifySha256s(ctx, dayKey) + clean).distinct().takeLast(30)
+        sp(ctx).edit().putString("vsha_day", dayKey).putString("vsha_list", AnchorJson.encode(next)).apply()
+    }
+
+    fun diaryDoneDay(ctx: Context): String = sp(ctx).getString("diary_done_day", "").orEmpty()
+    fun setDiaryDoneDay(ctx: Context, dayKey: String) { sp(ctx).edit().putString("diary_done_day", dayKey).apply() }
+
+    fun dailyPlanDoneDay(ctx: Context): String = sp(ctx).getString("daily_plan_done_day", "").orEmpty()
+    fun setDailyPlanDoneDay(ctx: Context, dayKey: String) { sp(ctx).edit().putString("daily_plan_done_day", dayKey).apply() }
+
+    fun microPingHourlyEarned(ctx: Context, hourKey: String): Int {
+        val p = sp(ctx)
+        return if (p.getString("mp_hr_key", "") == hourKey) p.getInt("mp_hr_val", 0) else 0
+    }
+
+    fun setMicroPingHourlyEarned(ctx: Context, hourKey: String, value: Int, nowMs: Long = System.currentTimeMillis()) {
+        sp(ctx).edit().putString("mp_hr_key", hourKey).putInt("mp_hr_val", value.coerceAtLeast(0)).putLong("mp_last_earn_ms", nowMs).apply()
+    }
+
+    fun microPingLastEarnedMs(ctx: Context): Long = sp(ctx).getLong("mp_last_earn_ms", 0L)
+    fun microPingLastPromptMs(ctx: Context): Long = sp(ctx).getLong("mp_last_prompt_ms", 0L)
+    fun setMicroPingLastPromptMs(ctx: Context, ms: Long) { sp(ctx).edit().putLong("mp_last_prompt_ms", ms).apply() }
+    fun microPingSlotIndex(ctx: Context): Int = sp(ctx).getInt("mp_slot_idx", 0)
+    fun bumpMicroPingSlotIndex(ctx: Context): Int {
+        val next = microPingSlotIndex(ctx) + 1
+        sp(ctx).edit().putInt("mp_slot_idx", next).apply()
+        return next
+    }
+
+    fun recentMicroPingReplies(ctx: Context): List<String> = decodeStringList(sp(ctx).getString("mp_recent_replies", null)) ?: emptyList()
+    fun appendMicroPingReply(ctx: Context, text: String) {
+        val next = (recentMicroPingReplies(ctx) + text.trim()).filter { it.isNotEmpty() }.takeLast(8)
+        sp(ctx).edit().putString("mp_recent_replies", AnchorJson.encode(next)).apply()
+    }
+
+    fun lastBlindBoxMs(ctx: Context): Long = sp(ctx).getLong("last_blind_box_ms", 0L)
+    fun setLastBlindBoxMs(ctx: Context, ms: Long) { sp(ctx).edit().putLong("last_blind_box_ms", ms).apply() }
+
+    fun antiUninstallConfirmed(ctx: Context): Boolean = sp(ctx).getBoolean("anti_uninstall_confirmed", false)
+    fun setAntiUninstallConfirmed(ctx: Context, on: Boolean) { sp(ctx).edit().putBoolean("anti_uninstall_confirmed", on).apply() }
+
+    fun utilityIdleWarnedAtMs(ctx: Context, pkg: String): Long = sp(ctx).getLong("util_warn_$pkg", 0L)
+    fun setUtilityIdleWarnedAtMs(ctx: Context, pkg: String, ms: Long) { sp(ctx).edit().putLong("util_warn_$pkg", ms).apply() }
+
+    fun lastDraftBatonNudgeMs(ctx: Context): Long = sp(ctx).getLong("last_baton_nudge_ms", 0L)
+    fun setLastDraftBatonNudgeMs(ctx: Context, ms: Long) { sp(ctx).edit().putLong("last_baton_nudge_ms", ms).apply() }
 
     private fun decodeStringList(raw: String?): List<String>? {
         if (raw.isNullOrBlank()) return null

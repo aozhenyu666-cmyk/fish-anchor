@@ -1,701 +1,552 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-<meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-<title>伴生 · Next</title>
-<link rel="stylesheet" href="tokens.css" />
-<link rel="stylesheet" href="components.css" />
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <title>伴生 · Next</title>
+  <link rel="stylesheet" href="tokens.css" />
+  <link rel="stylesheet" href="components.css" />
 </head>
 <body>
-<div class="app" id="appRoot">
-  <div class="top-toast" id="toast"></div>
+  <div id="appRoot">
+    <!-- TAB 1: 此刻 -->
+    <section id="tabP01" class="tab-pane active">
+      <div class="wash wash-sky">
+        <div class="watermark" id="p01Watermark">15</div>
+        <div class="top-row">
+          <div class="page-title-wrap">
+            <h1 class="page-title">此刻</h1>
+            <span class="status-dot off" id="liveDot" aria-label="Live状态"></span>
+          </div>
+          <div class="top-actions">
+            <button class="glass-orb-btn" id="btnOpenCalendar" aria-label="日历与日记">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="4"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+              <span class="badge-dot hidden" id="diaryDot"></span>
+            </button>
+            <button class="glass-orb-btn" id="btnQuickLive" aria-label="唤起Live">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><line x1="5" y1="10" x2="5" y2="14"/><line x1="9" y1="6" x2="9" y2="18"/><line x1="13" y1="9" x2="13" y2="15"/><line x1="17" y1="4" x2="17" y2="20"/><line x1="21" y1="11" x2="21" y2="13"/></svg>
+            </button>
+          </div>
+        </div>
 
-  <!-- P01 此刻（首屏零聊天流） -->
-  <section class="screen mood-ice active" id="p01">
-    <header class="topbar">
-      <div class="topbar-left">
-        <span class="topbar-title">此刻</span>
-        <span class="topbar-chip" id="topMetaChip">10m · 0组</span>
+        <div class="dial-stage">
+          <div class="glass-dial" id="p01Dial">
+            <svg class="dial-ticks" viewBox="0 0 200 200" id="dialTicksSvg"></svg>
+            <div class="dial-num">
+              <strong id="dialMinutes">15</strong>
+              <span>分</span>
+            </div>
+          </div>
+        </div>
       </div>
-      <div class="topbar-right">
-        <button class="glass-circle" id="btnOpenWheel" aria-label="展开工具轮盘">
-          <svg class="ico ico-sm" viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1.5"/><rect x="14" y="4" width="6" height="6" rx="1.5"/><rect x="4" y="14" width="6" height="6" rx="1.5"/><rect x="14" y="14" width="6" height="6" rx="1.5"/></svg>
+
+      <div class="scrubber-wrap">
+        <div class="scrubber-needle"></div>
+        <div class="scrubber-track" id="scrubberTrack"></div>
+      </div>
+
+      <div class="focus-row">
+        <div class="focus-meta">
+          <div class="focus-title" id="p01Title">找工作</div>
+          <div class="focus-sub-row">
+            <span class="focus-sub" id="p01Bookmark">挑 1 份 JD</span>
+            <button class="posture-inline" id="btnCyclePosture">纸笔Live ▾</button>
+          </div>
+        </div>
+        <button class="btn-pill-dark" id="btnStartSlice">开跑</button>
+      </div>
+
+      <div class="home-hook-strip hidden" id="homeHookBanner"></div>
+    </section>
+
+    <!-- TAB 2: 事务 -->
+    <section id="tabP02" class="tab-pane">
+      <div class="wash wash-terra">
+        <div class="watermark" id="p02Watermark">03</div>
+        <div class="top-row">
+          <h1 class="page-title">事务</h1>
+          <button class="glass-orb-btn" id="btnAddMatter" aria-label="新建主线">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="origami-list" id="mainlineList"></div>
+
+      <div class="usage-section">
+        <div class="usage-top" id="btnToggleUsageDetail" style="cursor:pointer;">
+          <span class="usage-big" id="usageTotalMin">0m</span>
+          <span class="usage-pct" id="usageAvoidPct">0%</span>
+        </div>
+        <div class="capsule-bar" id="usageCapsuleBar"></div>
+
+        <div class="inline-drawer hidden" id="usageDetailDrawer"></div>
+
+        <div class="morph-row">
+          <button class="morph-pill terra" id="btnToggleChores">杂事 · 0</button>
+          <button class="morph-pill sage" id="btnToggleAchieve">实绩 · 0</button>
+        </div>
+
+        <div class="inline-drawer hidden" id="choreDrawer">
+          <div style="display:flex;gap:8px;margin-bottom:10px;">
+            <input class="field-input" id="inputQuickChore" placeholder="随手扔 1 件杂事" />
+            <button class="btn-pill-soft" id="btnQuickChoreAdd">存入</button>
+          </div>
+          <div id="choreListMini"></div>
+          <button class="btn-pill-full ghost" id="btnOpenP06" style="margin-top:8px;">15m 批处理清淤</button>
+        </div>
+
+        <div class="inline-drawer hidden" id="achieveDrawer"></div>
+      </div>
+    </section>
+
+    <!-- TAB 3: 守卫 -->
+    <section id="tabP03" class="tab-pane">
+      <div class="wash wash-sage">
+        <div class="top-row">
+          <h1 class="page-title">守卫</h1>
+          <button class="mode-chip-top" id="btnDayModeChip">工作</button>
+        </div>
+        <div class="bank-big">
+          <strong id="bankVal">10</strong>
+          <span id="bankMax">/120</span>
+        </div>
+        <div class="ticket-ribbon" id="btnQuickRedeem">
+          <div class="ticket-inner">
+            <div class="ticket-fill" id="bankFill" style="width:8%;"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="seg-wrap">
+        <div class="seg-thumb" id="segThumb"></div>
+        <button class="seg-btn active" data-mode="WORK">工作</button>
+        <button class="seg-btn" data-mode="FRAGMENT">碎片</button>
+        <button class="seg-btn" data-mode="LEISURE">放风</button>
+      </div>
+
+      <div class="guard-rows">
+        <div class="guard-row">
+          <div class="guard-row-left">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="3"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+            <span>冻结</span>
+          </div>
+          <button class="switch on" id="toggleFreeze" aria-label="冻结开关"><div class="switch-knob"></div></button>
+        </div>
+
+        <button class="guard-row" id="btnOpenWhiteApps">
+          <div class="guard-row-left">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg>
+            <span>白名单</span>
+          </div>
+          <span class="guard-row-right"><span id="studyCountLbl">0</span> ›</span>
         </button>
-        <button class="glass-pill" id="btnOpenChat">
-          <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-          <span>对话</span>
+
+        <button class="guard-row" id="btnOpenGreyApps">
+          <div class="guard-row-left">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg>
+            <span>灰区</span>
+          </div>
+          <span class="guard-row-right"><span id="greyCountLbl">4</span> ›</span>
         </button>
-        <button class="glass-pill" id="btnLiveTop">
-          <span class="dot dot-muted" id="liveDot"></span>
-          <span id="livePillText">Live</span>
-        </button>
-      </div>
-    </header>
 
-    <div class="card card-compact card-hook" id="homeHookCard" style="display:none;">
-      <div class="eyebrow" style="margin-bottom:4px;">
-        <span style="color:var(--ym-accent-blue);">回屋落座钩子 · 前 15m</span>
-        <span class="badge badge-blue">起手书签</span>
-      </div>
-      <div class="body-text" id="homeHookText" style="color:var(--ym-ink-1);font-weight:600;"></div>
-      <button class="btn-secondary blue" style="margin-top:10px;width:100%;" id="btnStartFromHook">接上这句书签开干 10m</button>
-    </div>
-
-    <div class="card" id="focusCard">
-      <div class="eyebrow">
-        <span style="display:inline-flex;align-items:center;gap:6px;">
-          <span class="dot dot-blue" id="recDot"></span>
-          <span id="recEyebrow">准备推进</span>
-        </span>
-        <span class="hint-line" data-hint="p01_daymode" id="nowModeLabel">工作模态</span>
-      </div>
-      <div class="card-h2" id="recTitle">先建立 1 条主线事务</div>
-      <div class="body-text" id="recSub" style="margin-top:6px;">前往「事务」添加核心大事件（最多 3 条）</div>
-
-      <div id="focusContextHints" style="margin-top:8px;">
-        <div class="frag-pill hint-line" data-hint="p01_note" id="topNotePill" style="display:none;">
-          <span class="frag-tag green">笔记</span>
-          <span class="frag-text" id="topNoteText"></span>
-        </div>
-        <div class="frag-pill hint-line" data-hint="p01_fsrs" id="topFsrsPill" style="display:none;">
-          <span class="frag-tag terra">盲区</span>
-          <span class="frag-text" id="topFsrsText"></span>
-        </div>
-      </div>
-
-      <div class="dur-pills" id="durPills">
-        <button class="dur-pill" data-dur="3">3m</button>
-        <button class="dur-pill" data-dur="10">10m</button>
-        <button class="dur-pill active" data-dur="15">15m</button>
-        <button class="dur-pill" data-dur="20">20m</button>
-      </div>
-
-      <button class="btn-primary" id="btnStartFocus">
-        <svg class="ico" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg>
-        <span id="btnStartFocusText">开始这一组</span>
-      </button>
-      <button class="btn-tertiary" id="btnStartWarmup" style="margin-top:4px;">起不动 · 降 2m 破冰</button>
-    </div>
-
-    <div class="section-label">
-      <span>执行姿态</span>
-      <span class="hint-line" data-hint="p01_posture_tip" id="postureTipText">掉线 15s 强弹回</span>
-    </div>
-    <div class="posture-grid" id="postureGrid">
-      <button class="posture-card active" data-posture="LIVE_DESK">
-        <span class="posture-icon"><svg class="ico" viewBox="0 0 24 24"><rect x="3" y="6" width="14" height="12" rx="2"/><polygon points="17 10 22 7 22 17 17 14 17 10"/></svg></span>
-        <span>纸笔 Live</span>
-      </button>
-      <button class="posture-card" data-posture="OUTDOOR_VOICE">
-        <span class="posture-icon"><svg class="ico" viewBox="0 0 24 24"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/></svg></span>
-        <span>户外纯语音</span>
-      </button>
-      <button class="posture-card" data-posture="SILENT_SINGLE_APP">
-        <span class="posture-icon"><svg class="ico" viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12" y2="18.01"/></svg></span>
-        <span>静默单应用</span>
-      </button>
-    </div>
-
-    <div class="meta hint-line" data-hint="p01_hide_intro" style="text-align:center;margin-top:8px;">
-      点击任意淡色小字即可隐藏（可在「守卫」开极净模式）
-    </div>
-    <div class="hint-restore-bar" id="hintRestoreBar" style="display:none;text-align:center;margin-top:6px;">
-      <button class="btn-secondary" style="min-height:30px;padding:0 12px;font-size:11px;" id="btnRestoreHints">恢复已隐藏提示</button>
-    </div>
-  </section>
-
-  <!-- P02 事务 -->
-  <section class="screen mood-terra" id="p02">
-    <header class="topbar">
-      <span class="topbar-title">事务</span>
-      <div class="topbar-right">
-        <button class="glass-pill" id="btnNewMainline">
-          <svg class="ico ico-sm" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-          <span>新增主线</span>
+        <button class="guard-row" id="btnOpenEngine">
+          <div class="guard-row-left">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="17" x2="20" y2="17"/><circle cx="9" cy="7" r="2.5" fill="var(--paper)"/><circle cx="15" cy="17" r="2.5" fill="var(--paper)"/></svg>
+            <span>引擎</span>
+          </div>
+          <span class="guard-row-right ok" id="engineStatusLbl">待测 ›</span>
         </button>
       </div>
-    </header>
+    </section>
 
-    <div class="section-label" style="margin-top:2px;">
-      <span id="mainlineLabel">主线并行 · 0 / 3</span>
-      <span class="hint-line" data-hint="p02_cap">工具改造 ≤15%</span>
-    </div>
-    <div id="mainlineList"></div>
-
-    <div class="card card-compact" id="inboxCard" style="display:none;cursor:pointer;">
-      <div class="eyebrow" style="margin-bottom:0;">
-        <span style="color:var(--ym-accent-blue);">待归类碎片（INBOX）</span>
-        <span id="inboxCountText">0 条</span>
+    <!-- Floating Glass Bottom Dock -->
+    <nav class="dock-wrap" id="dockWrap">
+      <div class="dock-pill">
+        <button class="dock-tab active" data-tab="p01">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg>
+          <span>此刻</span>
+        </button>
+        <button class="dock-tab" data-tab="p02">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="14" rx="3"/><path d="M8 6V4h8v2"/></svg>
+          <span>事务</span>
+        </button>
+        <button class="dock-tab" data-tab="p03">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6l8-3z"/></svg>
+          <span>守卫</span>
+        </button>
       </div>
-    </div>
-
-    <div class="card card-compact">
-      <div class="chore-header" id="choreToggle">
-        <div>
-          <div class="card-h3">杂事批处理池</div>
-          <div class="meta hint-line" data-hint="p02_chore_desc" id="choreCountLabel">0 件待清淤 · 工作时段静默隔离</div>
-        </div>
-        <svg class="ico" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>
-      </div>
-      <div class="chore-list" id="choreList"></div>
-      <div class="row-inline" style="margin-top:10px;">
-        <input class="input-field" id="choreInput" placeholder="随手扔一件杂事..." />
-        <button class="btn-primary btn-primary-compact" id="btnChoreAction">添加</button>
-      </div>
-      <button class="btn-tertiary" id="btnOpenChoreBatch" style="margin-top:4px;">开启 15 分钟清淤槽</button>
-    </div>
-
-    <div class="section-label">
-      <span>今日已完成实绩账单</span>
-      <span id="achievementCountLabel">0 笔</span>
-    </div>
-    <div class="card card-compact" id="achievementCard">
-      <div class="meta">今日暂无实绩，跑完 3m 书签存盘或 10m 整块 PASS 会记在这里</div>
-    </div>
-
-    <div class="section-label">
-      <span>今日真实 App 用时</span>
-      <span id="usageTotalLabel">0 min</span>
-    </div>
-    <div class="card card-compact">
-      <div class="row-inline" style="justify-content:space-between;margin-bottom:8px;">
-        <span class="meta">分桶统计（含元工具 / AI对话）</span>
-        <span class="badge badge-muted" id="avoidanceBadge">回避 0%</span>
-      </div>
-      <div class="usage-bar" id="usageBar"></div>
-      <div class="usage-legend" id="usageLegend"></div>
-      <button class="btn-tertiary" id="btnToggleTopApps" style="margin-top:6px;">展开 Top 8 App 分钟数明细</button>
-      <div id="topAppsList" style="display:none;margin-top:4px;"></div>
-    </div>
-  </section>
-
-  <!-- P03 守卫 -->
-  <section class="screen mood-lavender" id="p03">
-    <header class="topbar">
-      <span class="topbar-title">守卫</span>
-      <span class="meta" id="dayModeText">工作日模式</span>
-    </header>
-
-    <div class="segmented" id="modeSeg">
-      <button class="seg-btn" data-mode="WORK">工作</button>
-      <button class="seg-btn" data-mode="FRAGMENT">碎片</button>
-      <button class="seg-btn" data-mode="LEISURE">纯娱乐</button>
-    </div>
-
-    <div class="section-label" style="margin-top:0;">时间、银行与 App 三档</div>
-    <div class="group-card">
-      <div class="list-row" id="rowToggleFreeze">
-        <span class="row-icon"><svg class="ico" viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="9" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></span>
-        <div class="row-main">
-          <div class="row-title">娱乐黑名单冻结</div>
-          <div class="row-sub" id="freezeSubText">Shizuku 保护</div>
-        </div>
-        <span class="row-val" id="freezeValText">开启</span>
-      </div>
-      <div class="list-row" id="rowOpenApps">
-        <span class="row-icon"><svg class="ico" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></span>
-        <div class="row-main">
-          <div class="row-title">App 三档勾选抽屉</div>
-          <div class="row-sub hint-line" data-hint="p03_apps">白名单学习 / 混合灰区 / 黑名单娱乐</div>
-        </div>
-        <span class="row-val">配置</span>
-      </div>
-      <div class="list-row" id="rowRedeemHybrid">
-        <span class="row-icon"><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/></svg></span>
-        <div class="row-main">
-          <div class="row-title">混合型 App 限时兑换</div>
-          <div class="row-sub" id="hybridSubText">B站 / 知乎 / 小红书</div>
-        </div>
-        <span class="row-val" id="hybridValText">剩 4/4</span>
-      </div>
-      <div class="list-row">
-        <span class="row-icon"><svg class="ico" viewBox="0 0 24 24"><path d="M12 2v20"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg></span>
-        <div class="row-main">
-          <div class="row-title">单钱包银行（上限 120m）</div>
-          <div class="row-sub hint-line" data-hint="p03_bank">仅 FULL_10M PASS 与 6 题快通入账</div>
-        </div>
-        <span class="row-val" id="guardBankText">10 / 120m</span>
-      </div>
-      <div class="list-row" id="rowToggleChoreSlot">
-        <span class="row-icon"><svg class="ico" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><line x1="3" y1="10" x2="21" y2="10"/></svg></span>
-        <div class="row-main">
-          <div class="row-title">每日杂事清淤槽</div>
-          <div class="row-sub hint-line" data-hint="p03_chore">工作时段严禁杂事弹窗</div>
-        </div>
-        <span class="row-val" id="choreSlotText">17:30</span>
-      </div>
-      <div class="drawer-form" id="choreSlotDrawer">
-        <div class="row-inline">
-          <input class="input-field" id="choreTimeInput" placeholder="17:30" />
-          <button class="btn-secondary" id="btnSaveChoreTime">保存</button>
-        </div>
-      </div>
-    </div>
-
-    <div class="section-label">Agent2API 反代与笔记双向同步</div>
-    <div class="group-card">
-      <div class="list-row" id="rowToggleA2">
-        <span class="row-icon"><svg class="ico" viewBox="0 0 24 24"><path d="M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9L12 3z"/></svg></span>
-        <div class="row-main">
-          <div class="row-title">Tailscale Agent2API 反代</div>
-          <div class="row-sub" id="a2SubText">未配置反代地址</div>
-        </div>
-        <span style="display:inline-flex;align-items:center;gap:6px;">
-          <span class="dot dot-muted" id="a2StatusDot"></span>
-          <span class="row-val" id="a2StateText">配置</span>
-        </span>
-      </div>
-      <div class="drawer-form" id="a2Drawer">
-        <label class="form-label">Tailscale Base URL（自动补 /v1）</label>
-        <input class="input-field" id="a2BaseUrl" placeholder="http://100.x.x.x:3065/v1" />
-        <label class="form-label">Gateway Key</label>
-        <input class="input-field" id="a2ApiKey" type="password" placeholder="仅本机存储" />
-        <label class="form-label">当前主模型</label>
-        <input class="input-field" id="a2ActiveModel" placeholder="gemini-3-flash" />
-        <label class="form-label">有序主备模型链（逗号分隔）</label>
-        <input class="input-field" id="a2ModelsChain" placeholder="gemini-3-flash,deepseek-v4.1-flash,glm-5.3-flash" />
-        <div class="row-inline" style="margin-top:10px;">
-          <button class="btn-secondary" style="flex:1;" id="btnSaveA2">保存配置</button>
-          <button class="btn-secondary blue" style="flex:1;" id="btnTestA2">测通拉模型</button>
-        </div>
-        <div id="a2ModelsChips" class="row-wrap" style="margin-top:8px;"></div>
-        <div class="meta" id="a2ModelsOut" style="margin-top:6px;"></div>
-
-        <label class="form-label" style="margin-top:14px;">异构直连备用 API（防同源熔断）</label>
-        <label style="display:flex;align-items:center;gap:7px;font-size:12px;color:var(--ym-ink-2);margin-bottom:6px;">
-          <input type="checkbox" id="bkEnabled" /> 启用备用直连 API
-        </label>
-        <input class="input-field" id="bkBaseUrl" placeholder="https://api.deepseek.com/v1" />
-        <div class="row-inline" style="margin-top:6px;">
-          <input class="input-field" id="bkApiKey" type="password" placeholder="备用 Key" style="flex:1;" />
-          <input class="input-field" id="bkModel" placeholder="deepseek-chat" style="flex:1;" />
-        </div>
-
-        <label class="form-label" style="margin-top:14px;">可选 PC 中枢 (:8765) 与 DeepTutor 5G</label>
-        <input class="input-field" id="pcHubBaseUrl" placeholder="http://100.x.x.x:8765" />
-        <input class="input-field" id="pcHubToken" type="password" placeholder="PC Token（可选）" style="margin-top:6px;" />
-        <input class="input-field" id="deepTutorUrl" placeholder="http://100.x.x.x:8765/dt-web/" style="margin-top:6px;" />
-        <div class="row-wrap" style="margin-top:8px;">
-          <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--ym-ink-2);">
-            <input type="checkbox" id="pcBriefEnabled" /> PC 只读摘要补强
-          </label>
-          <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--ym-ink-2);">
-            <input type="checkbox" id="pcSyncEnabled" /> 开启单钱包对账
-          </label>
-        </div>
-        <div class="row-inline" style="margin-top:8px;">
-          <button class="btn-secondary" style="flex:1;" id="btnSyncPcWallet">立即对账单钱包</button>
-          <button class="btn-secondary blue" style="flex:1;" id="btnOpenDTInGuard">打开 DeepTutor</button>
-        </div>
-      </div>
-
-      <div class="list-row" id="rowToggleObsidian">
-        <span class="row-icon"><svg class="ico" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg></span>
-        <div class="row-main">
-          <div class="row-title">Obsidian 本地目录 (SAF)</div>
-          <div class="row-sub" id="obsSubText">未绑定目录</div>
-        </div>
-        <span class="row-val" id="obsStateText">绑定</span>
-      </div>
-      <div class="drawer-form" id="obsDrawer">
-        <div class="row-inline" style="margin-top:6px;">
-          <button class="btn-secondary blue" style="flex:1;" id="btnPickObs">选择 Vault 目录</button>
-          <button class="btn-secondary" style="flex:1;" id="btnReindexObs">重建索引</button>
-        </div>
-        <button class="btn-secondary" style="width:100%;margin-top:8px;" id="btnExportObsReport">导出今日日报至 Yumao_Inbox/</button>
-      </div>
-    </div>
-
-    <div class="section-label">围栏阈值、显示与回滚</div>
-    <div class="group-card">
-      <div class="list-row" id="rowToggleLiveDrop">
-        <span class="row-icon"><svg class="ico" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></span>
-        <div class="row-main">
-          <div class="row-title">Live 断线强弹回阈值</div>
-          <div class="row-sub">切出单应用围栏同步生效</div>
-        </div>
-        <span class="row-val on" id="liveDropValText">15s</span>
-      </div>
-      <div class="list-row" id="rowToggleCurfew">
-        <span class="row-icon"><svg class="ico" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg></span>
-        <div class="row-main">
-          <div class="row-title">夜间双阶宵禁</div>
-          <div class="row-sub hint-line" data-hint="p03_curfew">22:30 提醒 · 23:30 硬锁（周五六豁免）</div>
-        </div>
-        <span class="row-val on" id="curfewValText">开启</span>
-      </div>
-      <div class="list-row" id="rowToggleWifi">
-        <span class="row-icon"><svg class="ico" viewBox="0 0 24 24"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg></span>
-        <div class="row-main">
-          <div class="row-title">家庭 Wi-Fi 回屋钩子</div>
-          <div class="row-sub" id="wifiSubText">未指定 SSID（仅手动触发）</div>
-        </div>
-        <span class="row-val">设置</span>
-      </div>
-      <div class="drawer-form" id="wifiDrawer">
-        <div class="row-inline">
-          <input class="input-field" id="homeWifiInput" placeholder="输入家庭 Wi-Fi 名称" />
-          <button class="btn-secondary" id="btnSaveWifi">保存</button>
-        </div>
-      </div>
-      <div class="list-row" id="rowToggleUltraClean">
-        <span class="row-icon"><svg class="ico" viewBox="0 0 24 24"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><line x1="1" y1="1" x2="23" y2="23"/></svg></span>
-        <div class="row-main">
-          <div class="row-title">极净模式（隐藏全部小字提示）</div>
-          <div class="row-sub">也支持在界面上单独点隐藏</div>
-        </div>
-        <span class="row-val" id="ultraCleanValText">关闭</span>
-      </div>
-      <div class="list-row" id="rowTogglePolicy">
-        <span class="row-icon"><svg class="ico" viewBox="0 0 24 24"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg></span>
-        <div class="row-main">
-          <div class="row-title">策略版本回滚</div>
-          <div class="row-sub" id="policyVerSub">当前 v1（最多保留 20 版）</div>
-        </div>
-        <span class="row-val">回滚</span>
-      </div>
-      <div class="drawer-form" id="policyDrawer">
-        <div class="row-inline">
-          <select class="select-field" id="policySelect"></select>
-          <button class="btn-secondary" id="btnRollbackPolicy">执行回滚</button>
-        </div>
-      </div>
-    </div>
-
-    <div class="section-label">5 项核心权限红绿灯</div>
-    <div class="card card-compact">
-      <div class="health-grid" id="healthGrid"></div>
-    </div>
-
-    <div class="card card-compact" id="crashCard" style="display:none;margin-top:12px;">
-      <div class="eyebrow" style="margin-bottom:6px;">
-        <span style="color:var(--ym-accent-terra);">最近崩溃日志</span>
-        <div class="row-inline">
-          <button class="btn-secondary" style="min-height:28px;padding:0 10px;font-size:11px;" id="btnCopyCrash">复制</button>
-          <button class="btn-secondary" style="min-height:28px;padding:0 10px;font-size:11px;" id="btnClearCrash">清除</button>
-        </div>
-      </div>
-      <pre id="crashLogText" style="margin:0;white-space:pre-wrap;word-break:break-all;font-size:11px;line-height:1.45;color:var(--ym-ink-2);max-height:160px;overflow:auto;"></pre>
-    </div>
-  </section>
-
-  <!-- P04 专注切片执行态（隐藏底栏） -->
-  <section class="screen mood-ice focus-mode" id="p04">
-    <header class="topbar">
-      <button class="glass-circle" id="btnExitFocus" aria-label="返回">
-        <svg class="ico" viewBox="0 0 24 24"><polyline points="15 18 9 12 15 6"/></svg>
+      <button class="dock-plus" id="btnOpenWheel" aria-label="星轨快捷轮盘">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
       </button>
-      <span class="badge badge-blue" id="focusPostureBadge">纸笔 Live 镜头</span>
-      <button class="glass-pill" id="btnFocusLivePill">
-        <span class="dot dot-muted" id="focusLiveDot"></span>
-        <span>Live</span>
-      </button>
-    </header>
+    </nav>
+  </div>
 
-    <div class="ring-wrap">
-      <div class="glass-ring">
-        <svg viewBox="0 0 226 226">
-          <circle cx="113" cy="113" r="107" stroke="rgba(20,23,31,0.06)" stroke-width="5" fill="none"/>
-          <circle id="ringArc" cx="113" cy="113" r="107" stroke="#2563EB" stroke-width="5" stroke-linecap="round" fill="none" stroke-dasharray="672" stroke-dashoffset="0"/>
-        </svg>
-        <div class="hero-num" id="focusClock">15:00</div>
-        <div class="meta" id="focusSlotTitle" style="margin-top:4px;max-width:166px;text-align:center;">推进中</div>
-      </div>
-      <div class="meta hint-line" data-hint="p04_fence" id="focusHintText" style="margin-top:14px;text-align:center;">掉线或切出超阈值将全屏弹回护航</div>
-    </div>
-
-    <div class="row-inline" style="margin-bottom:10px;">
-      <button class="btn-secondary" style="flex:1;" id="btnOpenBoundApp">打开目标 App</button>
-      <button class="btn-secondary blue" style="flex:1;" id="btnToggleMicroBox">满 3m 存书签</button>
-    </div>
-
-    <div class="card card-compact" id="microSaveBox" style="display:none;margin-bottom:10px;">
-      <div class="meta" id="microSaveHint" style="margin-bottom:6px;">留 1 句停手书签存盘（记实绩，0m 银行）</div>
-      <div class="row-inline">
-        <input class="input-field" id="microBookmarkInput" placeholder="例如：已推到第 3 题分母换算" />
-        <button class="btn-primary btn-primary-compact" id="btnConfirmMicroSave">存盘</button>
-      </div>
-    </div>
-
-    <button class="btn-primary" id="btnFinishSlice">整块交卷验收</button>
-    <button class="btn-tertiary" id="btnToggleAbortBox" style="margin-top:6px;">中断回 IDLE</button>
-
-    <div class="card card-compact" id="abortReasonBox" style="display:none;margin-top:6px;">
-      <div class="meta" style="margin-bottom:8px;">选 1 个真实中断原因（计 0 进度）</div>
-      <div class="row-wrap">
-        <button class="btn-secondary terra" data-abort="被来电/急事打断">被来电/急事打断</button>
-        <button class="btn-secondary terra" data-abort="思路卡死">思路卡死</button>
-        <button class="btn-secondary" data-abort="临时改计划">临时改计划</button>
-      </div>
-    </div>
-  </section>
-
-  <!-- 液态玻璃 3-Tab 浮层底栏 -->
-  <nav class="dock" id="dock">
-    <button class="dock-tab active" data-tab="p01">
-      <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/></svg>
-      <span>此刻</span>
-    </button>
-    <button class="dock-tab" data-tab="p02">
-      <svg class="ico" viewBox="0 0 24 24"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg>
-      <span>事务</span>
-    </button>
-    <button class="dock-tab" data-tab="p03">
-      <svg class="ico" viewBox="0 0 24 24"><path d="M12 3l8 4v5c0 5-3.4 8.5-8 10-4.6-1.5-8-5-8-10V7l8-4z"/></svg>
-      <span>守卫</span>
-    </button>
-  </nav>
-
-  <!-- N03 液态玻璃 8 节点轮盘 / 堆叠面板（零常驻悬浮球） -->
+  <!-- N03 Orbital Bloom Wheel -->
   <div class="wheel-backdrop" id="sheetWheel">
-    <div class="wheel-topbar">
-      <button class="glass-pill" id="btnToggleWheelView">切换堆叠列表</button>
-      <button class="glass-circle" id="btnCloseWheel" aria-label="关闭">
-        <svg class="ico ico-sm" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+    <div class="orbit-stage" id="orbitStage">
+      <svg class="orbit-ring-svg" viewBox="0 0 300 300">
+        <circle class="orbit-ring-circle" cx="150" cy="150" r="106" fill="none" stroke="rgba(255,255,255,0.88)" stroke-width="2"/>
+      </svg>
+      <button class="orbit-node c1" data-act="quiz">快通</button>
+      <button class="orbit-node c2" data-act="fsrs">抽背</button>
+      <button class="orbit-node c3" data-act="warmup">破冰</button>
+      <button class="orbit-node c4" data-act="plan">计划</button>
+      <button class="orbit-node c5" data-act="chat">对话</button>
+      <button class="orbit-node c6" data-act="live">Live</button>
+      <button class="orbit-core" id="btnCloseWheel">
+        <span id="wheelCoreMin">15m</span>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
       </button>
     </div>
-    <div class="wheel-ring" id="wheelRing"></div>
-    <div class="wheel-stack" id="wheelStack"></div>
   </div>
 
-  <!-- 分区对话抽屉（同 WebView 内） -->
-  <div class="sheet-backdrop" id="sheetChat">
-    <div class="sheet sheet-full">
-      <div class="sheet-handle"></div>
-      <div class="topbar" style="height:40px;margin-bottom:6px;flex-shrink:0;">
-        <span class="topbar-title">分区对话</span>
-        <div class="topbar-right">
-          <button class="btn-secondary" style="min-height:32px;padding:0 10px;" id="btnNewBlankChat">+ 空白对话</button>
-          <button class="btn-secondary" style="min-height:32px;padding:0 10px;" id="btnToggleOldChats">旧对话</button>
-          <button class="glass-circle" data-close="sheetChat">
-            <svg class="ico ico-sm" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-          </button>
+  <!-- P04 Warm Graphite Focus Flip Clock -->
+  <div class="focus-overlay" id="focusOverlay">
+    <div class="top-row">
+      <div class="page-title" style="font-size:24px;">专注</div>
+      <div class="dynamic-island">
+        <span class="island-dot" id="islandDot"></span>
+        <span id="islandLabel">资料分析</span>
+      </div>
+    </div>
+
+    <div class="flip-clock">
+      <div class="flip-card" id="flipMin">15</div>
+      <div class="flip-card" id="flipSec">00</div>
+    </div>
+
+    <div style="display:flex;flex-direction:column;gap:18px;align-items:center;">
+      <div class="flip-controls">
+        <button class="ctrl-round" id="btnMicroSave">
+          <div class="ctrl-circle">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4h12v16l-6-4-6 4z"/></svg>
+          </div>
+          <span>书签</span>
+        </button>
+        <button class="ctrl-round" id="btnOpenBoundApp">
+          <div class="ctrl-circle coral">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>
+          </div>
+          <span>切应用</span>
+        </button>
+        <button class="ctrl-round" id="btnOpenVerifyFromP04">
+          <div class="ctrl-circle">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+          </div>
+          <span>交卷</span>
+        </button>
+      </div>
+      <button style="color:rgba(245,241,233,.5);font-size:13px;font-weight:700;" id="btnAbortSlice">中断退出</button>
+    </div>
+  </div>
+
+  <!-- Vaul Calendar + Mandatory Independent Diary -->
+  <div class="sheet-backdrop" id="sheetCalendar">
+    <div class="sheet-panel">
+      <div class="grabber"></div>
+      <div class="sheet-head">
+        <div class="sheet-title" id="calMonthTitle">12月</div>
+        <span style="font-size:20px;font-weight:900;color:var(--ink-3);" class="tabular" id="calMonthHours">0h</span>
+      </div>
+      <div class="pebble-dow"><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span></div>
+      <div class="pebble-grid" id="pebbleGrid"></div>
+      <div style="display:flex;gap:10px;margin:16px 0 12px;">
+        <div class="morph-pill terra" style="flex:1;display:flex;align-items:center;justify-content:center;" id="calStreakPill">连胜 0天</div>
+        <div class="morph-pill sage" style="flex:1;display:flex;align-items:center;justify-content:center;" id="calQualPill">达标 0日</div>
+      </div>
+
+      <div class="engine-group" id="diaryBox">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+          <span class="engine-group-title" style="margin:0;">今朝独立图文日记（22:00）</span>
+          <span id="diaryStatusLbl" style="font-size:12px;font-weight:800;color:var(--coral);">未打卡</span>
         </div>
+        <div style="display:flex;gap:10px;align-items:center;margin-bottom:10px;">
+          <img id="diaryPreviewImg" class="polaroid hidden" alt="日记预览" />
+          <div style="display:flex;flex-direction:column;gap:8px;flex:1;">
+            <button class="btn-pill-soft" id="btnDiaryCam">拍新图</button>
+            <button class="btn-pill-soft" id="btnDiaryPick">选独立图</button>
+          </div>
+        </div>
+        <textarea class="field-textarea" id="inputDiaryText" placeholder="今日真实推进与复盘（≥15字，图片独立于验收图）"></textarea>
+        <button class="btn-pill-full" id="btnSubmitDiary" style="margin-top:10px;">存入日记并双路同步 Obsidian</button>
       </div>
-      <div class="chip-scroll" id="chatMatterChips" style="flex-shrink:0;margin-bottom:6px;"></div>
-      <div class="card card-compact" id="oldChatsPanel" style="display:none;max-height:160px;overflow-y:auto;flex-shrink:0;margin-bottom:8px;"></div>
-      <div class="chat-scroll" id="chatMessagesBox"></div>
-      <div class="chat-composer" style="flex-shrink:0;">
-        <input class="input-field" id="chatInput" placeholder="仅携带本会话上下文，≤3 句短乒乓..." />
-        <button class="send-btn" id="btnSendChat" aria-label="发送">
-          <svg class="ico ico-sm" viewBox="0 0 24 24"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
-        </button>
+
+      <div class="engine-group hidden" id="dayDetailBox">
+        <div class="engine-group-title" id="dayDetailTitle">当日档案</div>
+        <img id="dayDetailImg" class="polaroid hidden" style="margin:6px 0 10px;" alt="历史日记图" />
+        <div id="dayDetailText" style="font-size:14px;font-weight:700;color:var(--ink-2);line-height:1.5;margin-bottom:8px;"></div>
+        <div id="dayDetailItems"></div>
       </div>
     </div>
   </div>
 
-  <!-- P05 事务脉络 + 书签时间轴 + 3 问侦察 -->
-  <div class="sheet-backdrop" id="sheetP05">
-    <div class="sheet">
-      <div class="sheet-handle"></div>
-      <div class="topbar" style="height:44px;margin-bottom:4px;">
-        <span class="topbar-title" id="p05Title">事务脉络</span>
-        <button class="glass-circle" data-close="sheetP05">
-          <svg class="ico ico-sm" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-        </button>
+  <!-- 3-Ball Brake Gate (Ceramic Dice + Stacked Cards) -->
+  <div class="sheet-backdrop" id="sheetBrake">
+    <div class="sheet-panel">
+      <div class="grabber"></div>
+      <div class="dice-cube" id="brakeDiceCode">M4</div>
+      <div style="text-align:center;font-size:13px;font-weight:800;color:var(--terra-top);margin-bottom:12px;" id="brakeDiceName">M4 · 提问</div>
+      <div class="stack-card">
+        <div style="font-size:19px;font-weight:900;line-height:1.35;margin-bottom:12px;" id="brakeQuestion"></div>
+        <input class="field-input" id="inputBrakeAnswer" placeholder="1 句话锁定契约与边界" />
+        <div id="brakeQuickReplies" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;"></div>
+        <div id="brakeClarityRow" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;border-top:1px solid var(--hairline);padding-top:10px;"></div>
       </div>
-      <div class="meta" id="p05Meta"></div>
-      <div class="row-wrap" id="p05Actions" style="margin-top:10px;">
-        <button class="btn-secondary blue" style="flex:1;" id="btnP05StartSlice">开 15m 切片</button>
-        <button class="btn-secondary" id="btnP05Chat">对话</button>
-        <button class="btn-secondary" id="btnP05Scout">3 问侦察</button>
-        <button class="btn-secondary green" id="btnP05Done">归档</button>
-      </div>
-      <div class="section-label" style="margin:12px 0 4px;">停手书签历史</div>
-      <div id="p05Bookmarks" class="meta">暂无书签记录</div>
-      <div class="section-label" style="margin:12px 0 4px;">碎片与情报脉络</div>
-      <div class="timeline" id="p05Timeline"></div>
-      <div class="row-inline">
-        <input class="input-field" id="fragInput" placeholder="追加一条碎片线索..." />
-        <button class="btn-primary btn-primary-compact" id="btnAddFrag">挂载</button>
+      <button class="btn-pill-full" id="btnConfirmBrakeStart" style="margin-top:16px;">签发契约 · 开跑</button>
+    </div>
+  </div>
+
+  <!-- Daily 10m Ping-Pong Plan Sheet -->
+  <div class="sheet-backdrop" id="sheetPlan">
+    <div class="sheet-panel">
+      <div class="grabber"></div>
+      <div class="sheet-head"><div class="sheet-title">每日计划局</div><button class="btn-pill-soft" data-close="sheetPlan">关闭</button></div>
+      <div id="planDraftBox" class="bubble-ai" style="width:100%;max-width:100%;margin-bottom:12px;">点下方生成围绕【找工作】的 30 字可挑刺草案</div>
+      <div id="planSlicesBox" style="margin-bottom:10px;"></div>
+      <div style="display:flex;gap:8px;">
+        <input class="field-input" id="inputPlanReply" placeholder="哪里要改？（如：先投简历再刷题）" />
+        <button class="btn-pill-dark" id="btnRunPlan" style="min-width:78px;padding:0 16px;font-size:14px;">推进</button>
       </div>
     </div>
   </div>
 
-  <!-- P06 15 分钟杂事清淤槽 -->
-  <div class="sheet-backdrop" id="sheetP06">
-    <div class="sheet">
-      <div class="sheet-handle"></div>
-      <div class="topbar" style="height:44px;margin-bottom:4px;">
-        <span class="topbar-title">杂事清淤槽</span>
-        <span class="meta" id="choreProgressText">0 / 0</span>
-      </div>
-      <div class="progress-track"><div class="progress-fill" id="choreProgressBar" style="width:0%;background:var(--ym-ink-1);"></div></div>
-      <div class="card" style="text-align:center;padding:28px 18px;">
-        <div class="meta" style="margin-bottom:8px;">预计 2 分钟了结</div>
-        <div class="card-h2" id="currentChoreTitle">暂无杂事</div>
-      </div>
-      <button class="btn-primary" id="btnCompleteChore">办完，下一件</button>
-      <button class="btn-tertiary" data-close="sheetP06">先收起</button>
-    </div>
-  </div>
-
-  <!-- P07 整块交卷验收抽屉 -->
+  <!-- P07 Forest Green Sawtooth Ticket (Boss Verification + Quiz + FSRS) -->
   <div class="sheet-backdrop" id="sheetP07">
-    <div class="sheet">
-      <div class="sheet-handle"></div>
-      <div class="topbar" style="height:44px;margin-bottom:4px;">
-        <span class="topbar-title">整块交卷验收</span>
-        <button class="glass-circle" data-close="sheetP07">
-          <svg class="ico ico-sm" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-        </button>
-      </div>
-      <div class="meta hint-line" data-hint="p07_rule" style="margin-bottom:10px;">9m 冷却墙（CONVERGE 豁免）· 必须填写下一棒书签 · retry 硬锁 ≤1</div>
-      <div class="row-wrap" style="margin-bottom:8px;">
-        <button class="btn-secondary" style="flex:1;" id="btnPickShot">选近 20m 截图</button>
-        <button class="btn-secondary blue" style="flex:1;" id="btnGrabLiveReply">抓 Live 对话</button>
-        <button class="btn-secondary" id="btnCaptureScreen">读当前屏</button>
-      </div>
-      <div class="meta" id="shotStatusText" style="margin-bottom:8px;">未附截图</div>
-      <div class="card card-compact" style="margin-bottom:10px;">
-        <textarea class="textarea-field" id="verdictInput" placeholder="简述本轮真实推进痕迹，或粘贴 Gemini 最后回复..."></textarea>
-        <label class="form-label">下一棒停手书签（必填，≥3字）</label>
-        <input class="input-field" id="verdictBookmark" placeholder="例如：下轮直接从第 15 题开始计时" />
-      </div>
-      <button class="btn-primary" id="btnSubmitVerdict">提交冷裁判验收</button>
-      <div class="verdict-box" id="verdictBox">
-        <div style="font-size:14px;font-weight:700;" id="verdictTitle"></div>
-        <div style="font-size:12px;margin-top:4px;" id="verdictDesc"></div>
-      </div>
-    </div>
-  </div>
-
-  <!-- 新增主线 / 导入外部计划 -->
-  <div class="sheet-backdrop" id="sheetForm">
-    <div class="sheet">
-      <div class="sheet-handle"></div>
-      <div class="topbar" style="height:44px;margin-bottom:4px;">
-        <span class="topbar-title" id="formTitle">新增主线事务</span>
-        <button class="glass-circle" data-close="sheetForm">
-          <svg class="ico ico-sm" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-        </button>
-      </div>
-      <div id="newMatterFields">
-        <label class="form-label">标题（≤20字）</label>
-        <input class="input-field" id="fmTitle" placeholder="例如：求职简历初稿" />
-        <label class="form-label">当前阶段</label>
-        <input class="input-field" id="fmStage" placeholder="例如：项目 2 重写" />
-        <label class="form-label">下一步物理书签</label>
-        <input class="input-field" id="fmNext" placeholder="例如：打开文档补量化指标" />
-        <div class="row-inline" style="margin-top:8px;">
-          <select class="select-field" id="fmCat" style="flex:1;">
-            <option value="CORE_GOAL">核心目标</option>
-            <option value="TOOL_MOD">工具改造 (≤15%)</option>
-            <option value="LIFE">重要生活</option>
-          </select>
-          <input class="input-field" id="fmQuota" type="number" placeholder="周配额%" style="flex:0.8;" />
+    <div class="sheet-panel flush">
+      <div class="ticket-head">
+        <div class="seg-wrap" style="margin:0 0 8px;background:rgba(255,255,255,.16);">
+          <div class="seg-thumb" id="p07SegThumb"></div>
+          <button class="seg-btn active" data-vtab="boss" style="color:var(--ink-1);">实据验收</button>
+          <button class="seg-btn" data-vtab="quiz" style="color:rgba(255,255,255,.9);">6题快通</button>
+          <button class="seg-btn" data-vtab="fsrs" style="color:rgba(255,255,255,.9);">闭卷复测</button>
         </div>
-        <label class="form-label">多少小时后截止（留空无死线）</label>
-        <input class="input-field" id="fmDueH" type="number" placeholder="例如：24" />
-        <button class="btn-primary" style="margin-top:14px;" id="btnSaveMatter">保存主线</button>
+        <div class="stamp-seal" id="p07StampSeal">
+          <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="8.5 12.5 11 15 16 9.5"/></svg>
+        </div>
+        <div style="font-size:20px;font-weight:900;" id="p07HeadTitle">Boss 检票台</div>
       </div>
-      <div id="importPlanFields" style="display:none;">
-        <label class="form-label">粘贴外部 GPT / Gemini 宏观计划 JSON</label>
-        <textarea class="textarea-field" id="importJsonArea" style="min-height:130px;" placeholder='[{"title":"求职简历","stage":"初稿","next_step":"补项目数据"}]'></textarea>
-        <button class="btn-primary" style="margin-top:14px;" id="btnDoImport">导入更新事务</button>
-      </div>
-    </div>
-  </div>
+      <svg class="ticket-zig" viewBox="0 0 360 16" preserveAspectRatio="none">
+        <path d="M0,0 L12,16 L24,0 L36,16 L48,0 L60,16 L72,0 L84,16 L96,0 L108,16 L120,0 L132,16 L144,0 L156,16 L168,0 L180,16 L192,0 L204,16 L216,0 L228,16 L240,0 L252,16 L264,0 L276,16 L288,0 L300,16 L312,0 L324,16 L336,0 L348,16 L360,0 L360,16 L0,16 Z" fill="#FBF9F6"/>
+      </svg>
 
-  <!-- N01 6 题快通 -->
-  <div class="sheet-backdrop" id="sheetQuiz">
-    <div class="sheet">
-      <div class="sheet-handle"></div>
-      <div class="topbar" style="height:44px;margin-bottom:4px;">
-        <span class="topbar-title">6 题快通</span>
-        <div class="topbar-right">
-          <button class="btn-secondary" style="min-height:30px;padding:0 10px;" id="btnSyncPcQuiz">PC 真题</button>
-          <button class="btn-secondary blue" style="min-height:30px;padding:0 10px;" id="btnGenAiQuiz">AI 出题</button>
-          <button class="glass-circle" data-close="sheetQuiz">
-            <svg class="ico ico-sm" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-          </button>
+      <div style="padding:12px 20px 6px;">
+        <!-- Sub-view 1: Boss Defense -->
+        <div id="vtabBoss">
+          <div style="display:flex;gap:12px;align-items:center;margin-bottom:10px;">
+            <img id="p07ShotImg" class="polaroid hidden" alt="证据图" />
+            <div style="display:flex;flex-wrap:wrap;gap:8px;flex:1;">
+              <button class="btn-pill-soft" id="btnPickShot">附 20m 新图</button>
+              <button class="btn-pill-soft" id="btnHarvestLive">抓 Live 回执</button>
+            </div>
+          </div>
+          <textarea class="field-textarea" id="inputVerifyReport" placeholder="本轮交付实物、页码/题号或改写段落"></textarea>
+          <label class="field-label">下一棒停手书签</label>
+          <input class="field-input" id="inputEndBookmark" placeholder="下次坐下第 1 秒打开哪一步" />
+          <div id="bossChallengeBox" class="hidden" style="margin-top:12px;padding:12px;border-radius:16px;background:#F6E6DB;">
+            <div style="font-size:13px;font-weight:900;color:#9A4F2F;margin-bottom:6px;">Boss 追刀</div>
+            <div id="bossChallengeText" style="font-size:15px;font-weight:800;margin-bottom:8px;"></div>
+            <input class="field-input" id="inputBossDefense" placeholder="1 句话正面回答依据或反例" style="background:#FFFFFF;" />
+          </div>
+          <div id="verdictBanner" class="hidden" style="margin-top:12px;font-size:14px;font-weight:800;color:var(--emerald);"></div>
+          <div style="display:flex;gap:10px;margin-top:14px;">
+            <button class="btn-pill-soft" id="btnAskBoss" style="flex:1;">请 Boss 追问</button>
+            <button class="btn-pill-dark" id="btnStampVerdict" style="flex:1.4;">盖章核销</button>
+          </div>
+        </div>
+
+        <!-- Sub-view 2: 6-Question Fast Pass -->
+        <div id="vtabQuiz" class="hidden">
+          <div id="quizBody"></div>
+          <div style="display:flex;gap:8px;margin-top:12px;">
+            <button class="btn-pill-soft" id="btnSyncPcQuiz" style="flex:1;">PC 题库</button>
+            <button class="btn-pill-soft" id="btnGenAiQuiz" style="flex:1;">AI 出题</button>
+          </div>
+        </div>
+
+        <!-- Sub-view 3: FSRS -->
+        <div id="vtabFsrs" class="hidden">
+          <div id="fsrsBody"></div>
         </div>
       </div>
-      <div id="quizBody"></div>
     </div>
   </div>
 
-  <!-- N05 FSRS 抽背 -->
-  <div class="sheet-backdrop" id="sheetFsrs">
-    <div class="sheet">
-      <div class="sheet-handle"></div>
-      <div class="topbar" style="height:44px;margin-bottom:4px;">
-        <span class="topbar-title">FSRS 到期抽背</span>
-        <button class="glass-circle" data-close="sheetFsrs">
-          <svg class="ico ico-sm" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-        </button>
+  <!-- Partitioned Chat Drawer -->
+  <div class="sheet-backdrop" id="sheetChat">
+    <div class="sheet-panel">
+      <div class="grabber"></div>
+      <div class="sheet-head">
+        <div class="sheet-title">分区对话</div>
+        <button class="btn-pill-soft" id="btnNewBlankChat">+ 新空白</button>
       </div>
-      <div id="fsrsBody"></div>
-    </div>
-  </div>
-
-  <!-- N07 90s 破冰卡 -->
-  <div class="sheet-backdrop" id="sheetWarmup">
-    <div class="sheet">
-      <div class="sheet-handle"></div>
-      <div class="topbar" style="height:44px;margin-bottom:4px;">
-        <span class="topbar-title">2 分钟零打字破冰</span>
-        <button class="glass-circle" data-close="sheetWarmup">
-          <svg class="ico ico-sm" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-        </button>
-      </div>
-      <div id="warmupBody"><div class="meta">正在生成因果二选一...</div></div>
-    </div>
-  </div>
-
-  <!-- N06 3 问侦察 -->
-  <div class="sheet-backdrop" id="sheetScout">
-    <div class="sheet">
-      <div class="sheet-handle"></div>
-      <div class="topbar" style="height:44px;margin-bottom:4px;">
-        <span class="topbar-title">陌生事务 3 问侦察</span>
-        <button class="glass-circle" data-close="sheetScout">
-          <svg class="ico ico-sm" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-        </button>
-      </div>
-      <div id="scoutBody"><div class="meta">正在拆解缺失参数...</div></div>
-    </div>
-  </div>
-
-  <!-- N09 5 模态 Live 简报发射器 -->
-  <div class="sheet-backdrop" id="sheetLiveModes">
-    <div class="sheet">
-      <div class="sheet-handle"></div>
-      <div class="topbar" style="height:44px;margin-bottom:4px;">
-        <span class="topbar-title">5 模态 Gemini Live</span>
-        <button class="glass-circle" data-close="sheetLiveModes">
-          <svg class="ico ico-sm" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-        </button>
-      </div>
-      <div class="group-card">
-        <div class="list-row" data-livemode="IGNITE"><div class="row-main"><div class="row-title">IGNITE · 点火破冰</div><div class="row-sub">只问 1 个最易动手的 2 分钟动作</div></div><span class="row-val on">唤起</span></div>
-        <div class="list-row" data-livemode="DESK_PEN"><div class="row-main"><div class="row-title">DESK_PEN · 架远纸笔镜头</div><div class="row-sub">盯草图/笔迹追问漏洞，2~3 句短乒乓</div></div><span class="row-val on">唤起</span></div>
-        <div class="list-row" data-livemode="OUTDOOR_VOICE"><div class="row-main"><div class="row-title">OUTDOOR_VOICE · 户外纯语音</div><div class="row-sub">闭卷抽背旧盲区 + 压缩回屋起手书签</div></div><span class="row-val on">唤起</span></div>
-        <div class="list-row" data-livemode="GREY_SCREEN"><div class="row-main"><div class="row-title">GREY_SCREEN · 灰区读屏</div><div class="row-sub">推荐流/评论区停留超 10s 立刻点醒</div></div><span class="row-val on">唤起</span></div>
-        <div class="list-row" data-livemode="WRAP_UP"><div class="row-main"><div class="row-title">WRAP_UP · 收尾锁书签</div><div class="row-sub">提炼 1 句口诀 + 下次开干物理书签</div></div><span class="row-val on">唤起</span></div>
+      <div id="chatMatterChips" style="display:flex;gap:6px;overflow-x:auto;padding-bottom:8px;"></div>
+      <div id="chatSessionCollapse" style="display:flex;gap:6px;overflow-x:auto;padding-bottom:8px;"></div>
+      <div id="chatMsgList" style="display:flex;flex-direction:column;gap:10px;min-height:200px;max-height:46vh;overflow-y:auto;padding:8px 0;"></div>
+      <div style="display:flex;gap:8px;margin-top:10px;">
+        <input class="field-input" id="inputChatMsg" placeholder="说一句此刻的卡点" />
+        <button class="btn-pill-dark" id="btnSendChat" style="min-width:74px;padding:0 14px;font-size:14px;">发送</button>
       </div>
     </div>
   </div>
 
-  <!-- App 三档勾选抽屉 -->
+  <!-- P03 Engine Vaul Secondary Drawer (Layer 3: all 16 engineering knobs tucked cleanly inside!) -->
+  <div class="sheet-backdrop" id="sheetEngine">
+    <div class="sheet-panel">
+      <div class="grabber"></div>
+      <div class="sheet-head">
+        <div class="sheet-title">引擎配置</div>
+        <button class="btn-pill-soft" data-close="sheetEngine">完成</button>
+      </div>
+
+      <div class="engine-group" style="border-top:0;padding-top:0;">
+        <div class="engine-group-title">Agent2API 反代链</div>
+        <label class="field-label">BaseURL</label>
+        <input class="field-input" id="cfgA2Url" placeholder="http://100.x.x.x:3065/v1" />
+        <label class="field-label">Gateway Key</label>
+        <input class="field-input" id="cfgA2Key" type="password" placeholder="留空不覆盖" />
+        <label class="field-label">主模型</label>
+        <input class="field-input" id="cfgA2Model" placeholder="gemini-3-flash" />
+        <label class="field-label">主备模型链（逗号分隔）</label>
+        <input class="field-input" id="cfgA2Chain" placeholder="gemini-3-flash,deepseek-v4.1-flash" />
+        <div style="display:flex;gap:8px;margin-top:10px;">
+          <button class="btn-pill-soft" id="btnTestA2" style="flex:1;">测通拉模型</button>
+          <button class="btn-pill-dark" id="btnSaveA2" style="flex:1;height:44px;font-size:14px;">保存网关</button>
+        </div>
+        <div id="cfgA2Status" style="font-size:12px;font-weight:800;color:var(--ink-3);margin-top:6px;"></div>
+      </div>
+
+      <div class="engine-group">
+        <div class="engine-group-title">异构备用直连 API</div>
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
+          <span style="font-size:14px;font-weight:700;">启用备用直连</span>
+          <button class="switch" id="toggleBackupApi"><div class="switch-knob"></div></button>
+        </div>
+        <input class="field-input" id="cfgBkUrl" placeholder="https://api.deepseek.com/v1" style="margin-bottom:8px;" />
+        <input class="field-input" id="cfgBkModel" placeholder="deepseek-chat" style="margin-bottom:8px;" />
+        <input class="field-input" id="cfgBkKey" type="password" placeholder="备用 Key（留空不改）" />
+      </div>
+
+      <div class="engine-group">
+        <div class="engine-group-title">Obsidian 双路同步 & PC Hub</div>
+        <div id="cfgObsStatus" style="font-size:13px;font-weight:700;color:var(--ink-2);margin-bottom:8px;">未绑定</div>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+          <button class="btn-pill-soft" id="btnBindObs">绑 SAF 目录</button>
+          <button class="btn-pill-soft" id="btnReindexObs">重建索引</button>
+          <button class="btn-pill-soft" id="btnExportReport">导出日报</button>
+        </div>
+        <input class="field-input" id="cfgPcUrl" placeholder="PC Hub http://100.x.x.x:8765" style="margin-bottom:8px;" />
+        <input class="field-input" id="cfgPcToken" type="password" placeholder="PC Token（留空不改）" style="margin-bottom:8px;" />
+        <input class="field-input" id="cfgDeepTutor" placeholder="DeepTutor 地址（可选）" style="margin-bottom:8px;" />
+        <div style="display:flex;gap:8px;">
+          <button class="btn-pill-soft" id="btnSyncPcWallet" style="flex:1;">对账 PC 钱包</button>
+          <button class="btn-pill-soft" id="btnOpenDeepTutor" style="flex:1;">DeepTutor</button>
+        </div>
+      </div>
+
+      <div class="engine-group">
+        <div class="engine-group-title">Gemini Live 与围栏阈值</div>
+        <div id="liveQuotaLbl" style="font-size:13px;font-weight:800;color:var(--sky-top);margin-bottom:8px;">今日 Live 0m / 文字 0m</div>
+        <div style="display:flex;gap:8px;margin-bottom:10px;">
+          <button class="btn-pill-soft" id="btnProbeGemini" style="flex:1;">Live 诊断</button>
+          <button class="btn-pill-soft" id="btnShareScreen" style="flex:1;">直触共享屏</button>
+        </div>
+        <div style="display:flex;gap:8px;margin-bottom:10px;">
+          <button class="btn-pill-soft" id="btnDrop15" style="flex:1;">掉线 15s</button>
+          <button class="btn-pill-soft" id="btnDrop30" style="flex:1;">掉线 30s</button>
+        </div>
+        <input class="field-input" id="cfgWifiSsid" placeholder="家庭 Wi-Fi 名称（回屋钩子）" style="margin-bottom:8px;" />
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+          <span style="font-size:14px;font-weight:700;">深夜护眠锁（23:30）</span>
+          <button class="switch on" id="toggleNightCurfew"><div class="switch-knob"></div></button>
+        </div>
+        <button class="btn-pill-full ghost" id="btnSaveGuardOpts">保存围栏设置</button>
+      </div>
+
+      <div class="engine-group">
+        <div class="engine-group-title">权限灯与防误删</div>
+        <div id="permGrid" style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px;"></div>
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
+          <span style="font-size:14px;font-weight:700;">防卸载 DeviceAdmin</span>
+          <button class="switch" id="toggleDeviceAdmin"><div class="switch-knob"></div></button>
+        </div>
+        <div style="display:flex;gap:8px;">
+          <button class="btn-pill-soft" id="btnCopyCrash" style="flex:1;">复制崩溃日志</button>
+          <button class="btn-pill-soft" id="btnClearCrash" style="flex:1;">清空日志</button>
+        </div>
+      </div>
+
+      <div class="engine-group">
+        <div class="engine-group-title">策略版本回滚</div>
+        <div id="policyVersionsList" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- App Tiers Drawer (White / Grey / Black) -->
   <div class="sheet-backdrop" id="sheetApps">
-    <div class="sheet sheet-full">
-      <div class="sheet-handle"></div>
-      <div class="topbar" style="height:40px;margin-bottom:6px;flex-shrink:0;">
-        <span class="topbar-title">App 三档管理</span>
-        <div class="topbar-right">
-          <button class="btn-primary btn-primary-compact" style="height:34px;padding:0 14px;" id="btnSaveAppTiers">保存</button>
-          <button class="glass-circle" data-close="sheetApps">
-            <svg class="ico ico-sm" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-          </button>
-        </div>
-      </div>
-      <input class="input-field" id="appSearchInput" placeholder="搜索已安装应用（已过滤系统免疫包）..." style="flex-shrink:0;margin-bottom:8px;" />
-      <div style="flex:1;overflow-y:auto;" id="appsTierList"></div>
+    <div class="sheet-panel">
+      <div class="grabber"></div>
+      <div class="sheet-head"><div class="sheet-title" id="appsSheetTitle">应用分级</div><button class="btn-pill-dark" id="btnSaveApps" style="height:40px;min-width:74px;padding:0 16px;font-size:14px;">保存</button></div>
+      <input class="field-input" id="inputAppSearch" placeholder="搜索应用（微信/浏览器已归办事类不硬锁）" style="margin-bottom:10px;" />
+      <div id="appsList" style="max-height:58vh;overflow-y:auto;"></div>
     </div>
   </div>
-</div>
-<script src="app.js"></script>
+
+  <!-- Add/Edit Matter Sheet -->
+  <div class="sheet-backdrop" id="sheetForm">
+    <div class="sheet-panel">
+      <div class="grabber"></div>
+      <div class="sheet-head"><div class="sheet-title">新建主线</div><button class="btn-pill-soft" data-close="sheetForm">关闭</button></div>
+      <input class="field-input" id="inputMatterTitle" placeholder="主线短名（≤3条活跃主线）" style="margin-bottom:8px;" />
+      <input class="field-input" id="inputMatterStage" placeholder="当前阶段" style="margin-bottom:8px;" />
+      <input class="field-input" id="inputMatterNext" placeholder="下一步物理书签" style="margin-bottom:12px;" />
+      <button class="btn-pill-full" id="btnSaveMatter">保存主线</button>
+    </div>
+  </div>
+
+  <!-- Matter Detail P05 -->
+  <div class="sheet-backdrop" id="sheetP05">
+    <div class="sheet-panel">
+      <div class="grabber"></div>
+      <div class="sheet-head"><div class="sheet-title" id="p05Title">主线详情</div><button class="btn-pill-soft" id="btnCompleteMatter">完结</button></div>
+      <div style="display:flex;gap:8px;margin-bottom:10px;">
+        <input class="field-input" id="inputFragNote" placeholder="追加 1 条线索或书签" />
+        <button class="btn-pill-soft" id="btnAddFrag">挂载</button>
+      </div>
+      <div id="p05Timeline"></div>
+    </div>
+  </div>
+
+  <!-- P06 Chore Batch -->
+  <div class="sheet-backdrop" id="sheetP06">
+    <div class="sheet-panel">
+      <div class="grabber"></div>
+      <div class="sheet-head"><div class="sheet-title">15m 清淤槽</div><button class="btn-pill-soft" data-close="sheetP06">关闭</button></div>
+      <div id="p06List"></div>
+    </div>
+  </div>
+
+  <!-- Warmup L0 Sheet -->
+  <div class="sheet-backdrop" id="sheetWarmup">
+    <div class="sheet-panel">
+      <div class="grabber"></div>
+      <div class="sheet-head"><div class="sheet-title">2m 破冰</div><button class="btn-pill-soft" data-close="sheetWarmup">关闭</button></div>
+      <div class="stack-card" id="warmupBody">加载中...</div>
+    </div>
+  </div>
+
+  <!-- Micro 3m Bookmark Save Sheet (replaces window.prompt) -->
+  <div class="sheet-backdrop" id="sheetMicroSave">
+    <div class="sheet-panel">
+      <div class="grabber"></div>
+      <div class="sheet-head"><div class="sheet-title">留停手书签</div><button class="btn-pill-soft" data-close="sheetMicroSave">取消</button></div>
+      <input class="field-input" id="inputMicroBookmark" placeholder="写下停手位置（≥3字，满3m存盘记实绩）" style="margin-bottom:12px;" />
+      <button class="btn-pill-full" id="btnConfirmMicroSave">存盘（0 积分）</button>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+  <script src="app.js"></script>
 </body>
 </html>

@@ -24,20 +24,27 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.NextPrefs
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.RuntimePolicyStore
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.TimeModality
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.EnforcerGateActivity
+import java.util.ArrayDeque
 
 /**
- * Companion Next v27.1 Accessibility Service:
+ * Companion Next v27.2 Accessibility Service:
  * - Preserves constitutional IME / Camera / QR / 2FA / Phone immunity.
- * - Enforces ThreeTierLockEngine, SILENT_SINGLE_APP 15s fence, OUTDOOR_VOICE whitelist, and hybrid 6m research pass.
- * - Boosts Gemini bottom-up harvest to >= 28,000 chars / 420 nodes + exposes `captureCurrentScreenNow()`.
- * - Feeds `latestShareChipActive` & `latestGeminiOverlayActive` to `LiveHardwareSensor`.
+ * - Integrates TrailLiveSwitch, 3-tier screen share trigger, Live vs Text time tracking, DraftBaton.
+ * - Separates UTILITY_GENTLE (WeChat/Browser: 15m gentle remind only) from GREY_SLIPPERY (B站/知乎/小红书/贴吧: 5m window + title snapshot).
  */
 class AnchorA11yService : AccessibilityService() {
     private val main = Handler(Looper.getMainLooper())
     private var lastAutoInjectBriefHash = ""
     private var lastKickMs = 0L
     private var lastTickMs = 0L
+    private var lastHelperRefreshMs = 0L
     private var homePackages: Set<String> = emptySet()
+    private var detectedGeminiHelpers: Set<String> = emptySet()
+    private var trailLiveSwitch: TrailLiveSwitch? = null
+    private var utilityStayPkg = ""
+    private var utilityStaySinceMs = 0L
+    private val greyScrollTimestamps = HashMap<String, ArrayDeque<Long>>()
+    private val greyTitleCache = HashMap<String, String>()
 
     private val stopwatchTicker = object : Runnable {
         override fun run() {
@@ -46,11 +53,14 @@ class AnchorA11yService : AccessibilityService() {
                 val interactive = pm?.isInteractive != false
                 if (!interactive) {
                     A11yUsageStopwatch.resetGapOnScreenOff()
+                    utilityStaySinceMs = 0L
                 } else {
                     val pkg = latestFrontPackage.orEmpty()
                     if (pkg.isNotEmpty() && pkg != packageName) {
                         A11yUsageStopwatch.recordForegroundTick(applicationContext, pkg)
                     }
+                    trackLiveVsTextSeconds(applicationContext, pkg)
+                    checkUtilityGentleReminder(applicationContext, pkg)
                     checkSilentSingleAppFence(applicationContext, pkg)
                 }
             }
@@ -61,13 +71,16 @@ class AnchorA11yService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        trailLiveSwitch = TrailLiveSwitch(this)
         homePackages = resolveInstalledHomePackages(this)
         refreshDynamicImePackages(this)
+        refreshDynamicGeminiHelpersIfNeeded(this, true)
         main.removeCallbacks(stopwatchTicker)
         main.post(stopwatchTicker)
     }
 
     override fun onDestroy() {
+        trailLiveSwitch?.cancel()
         main.removeCallbacks(stopwatchTicker)
         if (instance === this) instance = null
         super.onDestroy()
@@ -92,17 +105,78 @@ class AnchorA11yService : AccessibilityService() {
         }
 
         if (pkg in ProtectedAppPolicy.GEMINI_PACKAGES) {
+            refreshDynamicGeminiHelpersIfNeeded(this, false)
             tryAutoFillPendingGeminiBrief(this)
-            if (event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED && now - lastTickMs > 2_500L) {
+            if (event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED && now - lastTickMs > 2_000L) {
                 lastTickMs = now
+                scanLiveSignals(force = false)
                 harvestGeminiReplyNow(this)
             }
             return
         }
 
+        // Only cache window titles / scroll churn for the 4 slippery grey-zone apps (never WeChat/pay/IME/camera!)
+        if (ProtectedAppPolicy.isSlipperyGreyPackage(pkg) || pkg in NextPrefs.bufferHybridPackages(this)) {
+            recordSlipperyGreyEvent(pkg, event, now)
+        }
+
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && now - lastTickMs < 2_500L) return
         lastTickMs = now
         evaluateForegroundLock(this, pkg, now)
+    }
+
+    private fun trackLiveVsTextSeconds(app: Context, frontPkg: String) {
+        val day = NextDb.todayKey()
+        val liveOn = LiveHardwareSensor.lastSnapshot.liveOnline || latestGeminiFullscreenLiveUi || latestShareChipActive
+        if (liveOn) {
+            NextPrefs.addTodayLiveSec(app, day, 2)
+            NextPrefs.setGeminiTextStreakSec(app, 0)
+        } else if (frontPkg in ProtectedAppPolicy.REAL_GEMINI_INTERACTIVE_PACKAGES) {
+            NextPrefs.addTodayGeminiTextSec(app, day, 2)
+            NextPrefs.setGeminiTextStreakSec(app, NextPrefs.geminiTextStreakSec(app) + 2)
+        }
+    }
+
+    private fun checkUtilityGentleReminder(app: Context, frontPkg: String) {
+        if (!ProtectedAppPolicy.isUtilityGentlePackage(frontPkg)) {
+            utilityStayPkg = ""
+            utilityStaySinceMs = 0L
+            return
+        }
+        val now = System.currentTimeMillis()
+        if (frontPkg != utilityStayPkg) {
+            utilityStayPkg = frontPkg
+            utilityStaySinceMs = now
+            return
+        }
+        if (utilityStaySinceMs > 0L && now - utilityStaySinceMs >= 15 * 60_000L) {
+            val lastWarn = NextPrefs.utilityIdleWarnedAtMs(app, frontPkg)
+            if (now - lastWarn >= 20 * 60_000L && NextPrefs.timeModality(app) == TimeModality.WORK) {
+                NextPrefs.setUtilityIdleWarnedAtMs(app, frontPkg, now)
+                val label = UsageStatsCollector.resolveLabel(app.packageManager, frontPkg)
+                RefreezeAlarmReceiver.postNotification(app, 7209, "$label 已停留 15 分钟", "办完正事记得回「此刻」继续推进主线（不硬锁）", "p01")
+            }
+        }
+    }
+
+    private fun recordSlipperyGreyEvent(pkg: String, event: AccessibilityEvent, nowMs: Long) {
+        if (event.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED || event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            val q = greyScrollTimestamps.getOrPut(pkg) { ArrayDeque() }
+            q.addLast(nowMs)
+            while (q.isNotEmpty() && nowMs - q.first() > 90_000L) q.removeFirst()
+        }
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            val title = event.text.joinToString(" ") { it?.toString().orEmpty() }.trim().take(180)
+            if (title.isNotBlank()) greyTitleCache[pkg] = title
+        }
+    }
+
+    private fun snapshotGreyTitle(pkg: String): String {
+        val cached = greyTitleCache[pkg].orEmpty()
+        val live = if (latestFrontPackage == pkg) captureCurrentScreenNow().take(180) else ""
+        val churn = greyScrollTimestamps[pkg]?.size ?: 0
+        val base = live.ifBlank { cached }.ifBlank { pkg }
+        return "$base（90s切页${churn}次）".take(200)
     }
 
     private fun checkSilentSingleAppFence(app: Context, frontPkg: String) {
@@ -177,6 +251,7 @@ class AnchorA11yService : AccessibilityService() {
         val policy = RuntimePolicyStore.load(app)
         val dayMode = RuntimePolicyStore.currentDayMode(app, nowMs)
         val dayKey = NextDb.todayKey(nowMs)
+        val diaryBlocked = isEnt && DispatchGovernor.isDiaryCheckinRequiredNow(nowMs, NextPrefs.diaryDoneDay(app) == dayKey, policy.diaryCheckinMinute)
         val entTotalSec = UsageStatsCollector.getTodayTotalEntertainmentSec(app)
         val pkgUsedSec = UsageStatsCollector.getTodayPkgSeconds(app, frontPkg)
         val hopSec = A11yUsageStopwatch.getRolling10mEntertainmentHopSec(nowMs)
@@ -190,8 +265,10 @@ class AnchorA11yService : AccessibilityService() {
                 isImeOrSystemEssential = ProtectedAppPolicy.isConstitutionalProtected(frontPkg, app.packageName, detectedImePackages),
                 isHomeLauncher = frontPkg in homePackages,
                 isStudyOrExtraSafe = frontPkg in NextPrefs.studyToolPackages(app) || frontPkg in NextPrefs.extraSafePackages(app),
+                isUtilityGentle = ProtectedAppPolicy.isUtilityGentlePackage(frontPkg),
                 isBufferUtility = isBuf,
                 isEntertainmentBlacklist = isEnt,
+                diaryCheckinBlocked = diaryBlocked,
                 dayMode = dayMode,
                 policy = policy,
                 pkgUsedTodaySec = pkgUsedSec,
@@ -207,17 +284,25 @@ class AnchorA11yService : AccessibilityService() {
             ),
         )
 
+        if (decision.kind == ThreeTierDecisionKind.HARD_BLOCK_DIARY_PENDING) {
+            if (nowMs - lastKickMs < 2_500L) return
+            lastKickMs = nowMs
+            EnforcerGateActivity.launchMode(app, EnforcerGateActivity.MODE_DIARY_CHECKIN, label = "今朝日记", reason = decision.reason)
+            return
+        }
+
         if (!decision.shouldKickHome && decision.kind != ThreeTierDecisionKind.PROMPT_BUFFER_PASS) return
         if (nowMs - lastKickMs < 2_500L) return
         lastKickMs = nowMs
         if (isEnt) NextPrefs.bumpBlacklistAttempt(app, dayKey)
+        val greyTitle = if (isBuf) snapshotGreyTitle(frontPkg) else ""
 
         EnforcerGateActivity.launchMode(
             context = app,
             mode = EnforcerGateActivity.MODE_HARD_BLOCK,
             pkg = frontPkg,
             label = UsageStatsCollector.resolveLabel(app.packageManager, frontPkg),
-            reason = decision.reason,
+            reason = if (greyTitle.isNotBlank()) "${decision.reason}\n当前：$greyTitle" else decision.reason,
             isHybrid = isBuf,
         )
     }
@@ -315,6 +400,38 @@ class AnchorA11yService : AccessibilityService() {
         }
     }
 
+    private fun refreshDynamicGeminiHelpersIfNeeded(app: Context, force: Boolean) {
+        val now = System.currentTimeMillis()
+        if (!force && now - lastHelperRefreshMs < 60_000L && detectedGeminiHelpers.isNotEmpty()) return
+        lastHelperRefreshMs = now
+        val helpers = LinkedHashSet<String>()
+        listOf("assistant", "voice_interaction_service", "voice_recognition_service", "accessibility_button_targets").forEach { k ->
+            runCatching {
+                Settings.Secure.getString(app.contentResolver, k).orEmpty().split(':').forEach { entry ->
+                    val pkg = entry.trim().substringBefore('/')
+                    if (pkg.contains('.') && pkg != app.packageName) helpers.add(pkg)
+                }
+            }
+        }
+        detectedGeminiHelpers = helpers
+    }
+
+    private fun scanLiveSignals(force: Boolean) {
+        val txt = if (force) collectScreenTextForHarvest(4_000, 120) else runCatching { collectScreenTextForHarvest(2_000, 80) }.getOrDefault("")
+        latestShareChipActive = txt.contains("正在共享屏幕") || txt.contains("Stop sharing", true) || txt.contains("停止共享")
+        latestGeminiFullscreenLiveUi = txt.contains("结束 Live", true) || txt.contains("End Live", true) ||
+            ((txt.contains("静音") || txt.contains("Mute", true)) && (txt.contains("共享屏幕") || txt.contains("暂停") || txt.contains("Live", true)))
+        if (txt.isNotBlank()) scanGeminiOutputForDispatchOrder(txt)
+    }
+
+    private fun scanGeminiOutputForDispatchOrder(fullText: String) {
+        if (fullText.contains("[YUMAO_VERDICT|") || fullText.contains("【语锚调度】") || fullText.contains("【语锚指令】")) {
+            latestHarvestedDirective = fullText.lines()
+                .lastOrNull { it.contains("[YUMAO_VERDICT|") || it.contains("【语锚调度】") || it.contains("【语锚指令】") }
+                .orEmpty().take(320)
+        }
+    }
+
     private fun resolveInstalledHomePackages(context: Context): Set<String> = runCatching {
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
         val pm = context.packageManager
@@ -337,11 +454,30 @@ class AnchorA11yService : AccessibilityService() {
         @Volatile var detectedImePackages: Set<String> = emptySet()
         @Volatile var latestShareChipActive = false
         @Volatile var latestGeminiOverlayActive = false
+        @Volatile var latestGeminiFullscreenLiveUi = false
+        @Volatile var latestHarvestedDirective = ""
 
         val GUIDED_VISION_COMPONENT = ComponentName(
             "com.google.android.apps.bard",
             "com.google.android.apps.bard.shellapp.VisualInterpreterShortcutActivity",
         )
+
+        fun armLiveHandoff(marker: String) {
+            instance?.main?.post { instance?.trailLiveSwitch?.arm(marker) }
+        }
+
+        fun onInstantLiveDrop(context: Context) {
+            val svc = instance ?: return
+            svc.main.post { svc.scanLiveSignals(force = true) }
+        }
+
+        fun triggerScreenShareNow(context: Context): Pair<Boolean, String> {
+            val app = context.applicationContext ?: context
+            if (AnchorLiveNotifListener.triggerNotificationScreenShare()) {
+                return true to "已通过通知栏直触「共享屏幕」"
+            }
+            return triggerGuidedVisionShortcut(app)
+        }
 
         fun isEnabledInSettings(context: Context): Boolean {
             if (instance != null) return true

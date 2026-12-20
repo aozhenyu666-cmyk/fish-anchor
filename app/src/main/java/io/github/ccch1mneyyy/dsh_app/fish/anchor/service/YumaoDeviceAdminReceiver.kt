@@ -9,9 +9,10 @@ class YumaoDeviceAdminReceiver : DeviceAdminReceiver() {
     override fun onEnabled(context: Context, intent: Intent) {
         super.onEnabled(context, intent)
         NextPrefs.setDeviceAdminWarnDisabled(context, false)
+        NextPrefs.setAntiUninstallConfirmed(context, true)
     }
 
     override fun onDisableRequested(context: Context, intent: Intent): CharSequence {
-        return "停用设备管理将降低后台防误删保护，确认要继续吗？"
+        return "停用设备管理将关闭防误删保护，确认继续？"
     }
 }

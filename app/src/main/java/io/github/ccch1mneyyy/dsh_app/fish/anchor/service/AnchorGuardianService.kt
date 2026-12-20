@@ -18,7 +18,11 @@ import android.os.PowerManager
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.R
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.YumaoApplication
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchGovernor
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DualModeStrategistEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LiveCompanionEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MatterSchedulerEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MicroPingCheckinEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MicroPingScheduleInput
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.NextDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.NextPrefs
@@ -144,10 +148,32 @@ class AnchorGuardianService : Service() {
             return
         }
 
-        // 3. Hardware-verified Live drop enforcement during LIVE_DESK RUNNING slices
+        // 2b. 22:00 Mandatory Independent Photo+Text Diary Check-in
+        val todayKey = NextDb.todayKey(now)
+        if (!screenOff && DispatchGovernor.isDiaryCheckinRequiredNow(now, NextPrefs.diaryDoneDay(app) == todayKey, policy.diaryCheckinMinute) &&
+            !AnchorA11yService.ownUiResumed && !EnforcerGateActivity.isShowing && now - lastGateMs > 25 * 60_000L
+        ) {
+            lastGateMs = now
+            EnforcerGateActivity.launchMode(app, EnforcerGateActivity.MODE_DIARY_CHECKIN, label = "今朝日记", reason = "22:00 已到，拍 1 张独立新图 + 写 ≥15 字完成今日收口。")
+            return
+        }
+
+        // 3. Hardware-verified Live drop enforcement + DraftBaton 4m handoff check
+        val snap = LiveHardwareSensor.sample(app, now)
+        val baton = LiveCompanionEngine.evaluateDraftToLiveBaton(
+            liveOnline = snap.liveOnline,
+            continuousTextStreakSec = NextPrefs.geminiTextStreakSec(app),
+        )
+        if (!screenOff && (baton.shouldSoftNudge || baton.shouldForceLiveHandoff) &&
+            AnchorA11yService.latestFrontPackage in ProtectedAppPolicy.REAL_GEMINI_INTERACTIVE_PACKAGES &&
+            now - NextPrefs.lastDraftBatonNudgeMs(app) >= 45_000L
+        ) {
+            NextPrefs.setLastDraftBatonNudgeMs(app, now)
+            LiveSoftKeepaliveBanner.show(app, baton.headline, baton.actionHint)
+        }
+
         val watchLive = modality == TimeModality.WORK && slot.status == "RUNNING" && slot.postureMode == "LIVE_DESK"
         if (watchLive && !screenOff) {
-            val snap = LiveHardwareSensor.sample(app, now)
             if (snap.liveOnline) {
                 NextPrefs.setLiveOfflineSinceMs(app, 0L)
                 LiveSoftKeepaliveBanner.dismiss(app)
@@ -188,7 +214,7 @@ class AnchorGuardianService : Service() {
             LiveSoftKeepaliveBanner.dismiss(app)
         }
 
-        // 4. 15m idle icebreaker for high-decay MAINLINE (>= 50)
+        // 4. 15m idle icebreaker (decay >= 50) OR 12-22m MicroPing OR controlled random blind box
         if (modality == TimeModality.WORK && dayMode.isBusyWindow && !AnchorA11yService.ownUiResumed && !EnforcerGateActivity.isShowing) {
             val top = db.listMatters(lane = "MAINLINE").maxByOrNull { it.decayScore }
             val dec = DispatchGovernor.shouldTriggerIdleIcebreaker(
@@ -209,8 +235,46 @@ class AnchorGuardianService : Service() {
                     mode = EnforcerGateActivity.MODE_IDLE_ICEBREAKER,
                     matterId = top.id,
                     label = top.title,
-                    reason = "主线衰减 ${top.decayScore} · 停手书签：${top.nextStep.ifBlank { top.stage.ifBlank { "推进 1 步" } }}${if (note.isNotBlank()) " · 关联笔记：$note" else ""}",
+                    reason = "主线衰减 ${top.decayScore} · 停手书签：${top.nextStep.ifBlank { top.stage.ifBlank { "推进 1 步" } }}${if (note.isNotBlank()) " · 笔记：$note" else ""}",
                 )
+                return
+            }
+
+            // Controlled random jitter MicroPing (12..22m) or BlindBox when idle outside slice/Live
+            val mpSched = MicroPingCheckinEngine.evaluateSchedule(
+                MicroPingScheduleInput(
+                    enabled = true,
+                    hardCurfewActive = false,
+                    activeFocusRunning = slot.status == "RUNNING",
+                    geminiLiveOnline = snap.liveOnline,
+                    activeBreakRunning = now < NextPrefs.activePassUntilMs(app),
+                    ownUiActive = AnchorA11yService.ownUiResumed,
+                    screenInteractive = !screenOff,
+                    inStudyWindow = dayMode.isBusyWindow,
+                ),
+                dayKey = todayKey,
+                slotIndex = NextPrefs.microPingSlotIndex(app),
+            )
+            val gapMs = mpSched.nextDelayMin * 60_000L
+            if (mpSched.shouldTriggerNow && now - NextPrefs.microPingLastPromptMs(app) >= gapMs) {
+                NextPrefs.setMicroPingLastPromptMs(app, now)
+                NextPrefs.bumpMicroPingSlotIndex(app)
+                val dueFsrs = db.listDueFsrsFragments(now, 1).firstOrNull()
+                val oldInbox = db.listFragments(onlyInbox = true, limit = 1).firstOrNull()
+                val box = DualModeStrategistEngine.rollControlledBlindBox(
+                    nowMs = now,
+                    lastBoxMs = NextPrefs.lastBlindBoxMs(app),
+                    dueFsrsCount = if (dueFsrs != null) 1 else 0,
+                    dueFsrsSummary = dueFsrs?.summary.orEmpty(),
+                    oldFragmentSummary = oldInbox?.summary.orEmpty(),
+                    failStreak = top?.failStreak ?: 0,
+                )
+                if (box != null) {
+                    NextPrefs.setLastBlindBoxMs(app, now)
+                    EnforcerGateActivity.launchMode(app, EnforcerGateActivity.MODE_RANDOM_BOX, label = box.title, reason = box.prompt, matterId = box.kind)
+                } else {
+                    EnforcerGateActivity.launchMode(app, EnforcerGateActivity.MODE_MICRO_PING, label = "及时汇报", reason = "此刻正推进哪一步？写具体对象或题号（有效 +2 积分）")
+                }
             }
         }
     }

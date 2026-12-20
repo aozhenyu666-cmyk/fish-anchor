@@ -5,10 +5,15 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.util.Base64
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorJson
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ApiProviderPresets
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ConvergentVerdict
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ConvergentVerdictEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DualModeStrategistEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiTriggerContext
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiTriggerPacketEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiTriggerScenario
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MatterSchedulerEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.QuizItem
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.QuizSprintEngine
@@ -69,20 +74,21 @@ object Agent2ApiClient {
         systemPrompt: String,
         userPrompt: String,
         maxTokens: Int = 360,
+        budgetMs: Long = TOTAL_BUDGET_MS,
     ): String? {
         val policy = RuntimePolicyStore.load(app)
         val a2 = policy.agent2Api
         val a2Key = NextPrefs.agent2ApiKey(app)
         val startMs = System.currentTimeMillis()
         val connMs = a2.connectTimeoutSec * 1000
-        val readMs = a2.readTimeoutSec * 1000
+        val readMs = (a2.readTimeoutSec * 1000).coerceAtMost(budgetMs.toInt().coerceAtLeast(3_000))
 
         if (a2.baseUrl.isNotBlank()) {
             val endpoint = ApiProviderPresets.buildChatCompletionsEndpoint(normalizeProxyBaseUrl(a2.baseUrl))
             val ordered = (listOf(a2.activeModel) + a2.modelsChain).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
             var channelBroken = false
             for (model in ordered) {
-                if (System.currentTimeMillis() - startMs > TOTAL_BUDGET_MS) break
+                if (System.currentTimeMillis() - startMs > budgetMs) break
                 val (ok, code, text) = postChat(endpoint, a2Key, model, systemPrompt, userPrompt, maxTokens, connMs, readMs)
                 if (ok && text.isNotBlank()) {
                     NextPrefs.setAgent2ApiHealth(app, "ok", "正常 · $model")
@@ -292,23 +298,104 @@ object Agent2ApiClient {
         slot: ActiveSlotRow,
         userText: String,
         hasFreshScreenshot: Boolean,
+    ): ConvergentVerdict = evaluateBossFinalVerdict(context, slot, userText, "", "", hasFreshScreenshot)
+
+    /** Stage 2 of Serious Boss Defense: sharp 1-question logic challenge (online or local fallback). */
+    fun generateBossFollowUp(
+        context: Context,
+        slot: ActiveSlotRow,
+        userReport: String,
+        hasFreshScreenshot: Boolean,
+    ): String {
+        val app = context.applicationContext ?: context
+        val db = NextDb.get(app)
+        val due = db.listDueFsrsFragments(System.currentTimeMillis(), 1).firstOrNull()?.summary.orEmpty()
+        val prompt = "本轮目标：${slot.title}\n已附新图：$hasFreshScreenshot\n到期盲区：$due\n用户汇报：$userReport"
+        val raw = callWithFailover(app, Stage2RubricNormalizer.buildBossChallengePrompt(), prompt, maxTokens = 90, budgetMs = 8_000L)
+        return raw?.lines()?.firstOrNull { it.isNotBlank() }?.trim()?.take(80)
+            ?.takeIf { it.length >= 6 }
+            ?: DualModeStrategistEngine.buildFallbackBossChallenge(slot.title, userReport, due)
+    }
+
+    /** Stage 3 of Serious Boss Defense: final verdict paying +15 (10..44m) or +45 (>=45m). */
+    fun evaluateBossFinalVerdict(
+        context: Context,
+        slot: ActiveSlotRow,
+        initialReport: String,
+        bossQuestion: String,
+        defenseAnswer: String,
+        hasFreshScreenshot: Boolean,
     ): ConvergentVerdict {
         val app = context.applicationContext ?: context
         val isFull = slot.tierKind == "FULL_10M"
         val dayMode = RuntimePolicyStore.currentDayMode(app)
         val noReward = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchGovernor.isWindDownOrCurfew(dayMode, System.currentTimeMillis())
 
-        ConvergentVerdictEngine.parseTag(userText)?.let {
-            return ConvergentVerdictEngine.reconcile(it, slot.retryCount, isFull, noReward)
+        val combined = if (defenseAnswer.isNotBlank()) "$initialReport\n【答辩回应】$defenseAnswer" else initialReport
+        ConvergentVerdictEngine.parseTag(initialReport)?.let {
+            return ConvergentVerdictEngine.reconcile(it, slot.retryCount, isFull, noReward, slot.durationMin)
         }
 
-        val notes = ObsidianSafSyncService.findRelatedNotes(app, slot.title, 2)
-            .joinToString("；") { it.title }
-        val userPrompt = "本轮目标：${slot.title}\n关联笔记：$notes\n已附新鲜截图：$hasFreshScreenshot\n第 ${slot.retryCount + 1} 次提交\n用户汇报：$userText"
-        val raw = callWithFailover(app, Stage2RubricNormalizer.buildColdJudgeSystemPrompt(), userPrompt, maxTokens = 160)
+        val notes = ObsidianSafSyncService.findRelatedNotes(app, slot.title, 2).joinToString("；") { it.title }
+        val userPrompt = buildString {
+            appendLine("本轮目标：${slot.title}（${slot.durationMin}m）")
+            if (notes.isNotBlank()) appendLine("关联笔记：$notes")
+            appendLine("已附新鲜截图：$hasFreshScreenshot")
+            appendLine("第 ${slot.retryCount + 1} 次提交")
+            appendLine("用户交付汇报：$initialReport")
+            if (bossQuestion.isNotBlank()) appendLine("Boss追问：$bossQuestion")
+            if (defenseAnswer.isNotBlank()) appendLine("用户答辩作答：$defenseAnswer")
+        }
+        val raw = callWithFailover(app, Stage2RubricNormalizer.buildColdJudgeSystemPrompt(), userPrompt, maxTokens = 160, budgetMs = 10_000L)
         val parsed = raw?.let { ConvergentVerdictEngine.parseTag(it) }
-            ?: ConvergentVerdictEngine.fallbackEvaluate(userText, hasFreshScreenshot, slot.retryCount, slot.title)
-        return ConvergentVerdictEngine.reconcile(parsed, slot.retryCount, isFull, noReward)
+            ?: ConvergentVerdictEngine.fallbackEvaluate(combined, hasFreshScreenshot, slot.retryCount, slot.title, slot.durationMin)
+        return ConvergentVerdictEngine.reconcile(parsed, slot.retryCount, isFull, noReward, slot.durationMin)
+            .copy(bossQuestion = bossQuestion)
+    }
+
+    /** Mode 2: judges whether a slippery grey-zone app (B站/知乎/小红书/贴吧) title is aligned with the active mainline. */
+    fun judgeGreyAppRelevance(
+        context: Context,
+        pkgLabel: String,
+        windowTitleSnapshot: String,
+        activeMainlineTitle: String,
+    ): Pair<Boolean, String> {
+        val app = context.applicationContext ?: context
+        val sys = "判断当前浏览标题是否服务于用户主线。只输出 JSON：{\"relevant\":true/false,\"reason\":\"≤18字\"}"
+        val user = "主线：${activeMainlineTitle.ifBlank { "找工作" }}\n应用：$pkgLabel\n标题快照：${windowTitleSnapshot.take(180)}"
+        val raw = callWithFailover(app, sys, user, maxTokens = 80, budgetMs = 5_000L)
+            ?: return false to "离线默认进入 5 分续 5m 门禁"
+        val map = Stage2RubricNormalizer.extractFirstJson(raw)?.let {
+            runCatching { AnchorJson.parse(it) as? Map<*, *> }.getOrNull()
+        } ?: return false to "标题未判真，请确认是否继续"
+        val ok = map["relevant"] == true
+        val reason = map["reason"]?.toString()?.trim().orEmpty().ifBlank { if (ok) "与主线相关" else "疑似娱乐刷流" }
+        return ok to reason
+    }
+
+    /** Mode 2: Daily 10m ping-pong planning session draft & iteration. */
+    fun runDailyPlanRound(context: Context, userInput: String): Map<String, Any?> {
+        val app = context.applicationContext ?: context
+        val db = NextDb.get(app)
+        val top = db.listMatters(lane = "MAINLINE").firstOrNull()
+        val due = db.listDueFsrsFragments(System.currentTimeMillis(), 1).firstOrNull()?.summary.orEmpty()
+        val lm = ObsidianSafSyncService.buildCurrentLivingMemory(app)
+        val fallback = DualModeStrategistEngine.buildFallbackPlanDraft(top?.title ?: "找工作", top?.nextStep.orEmpty(), due)
+        val sys = """
+            你是极简计划参谋。围绕唯一主线【找工作】先给 30 字可挑刺草案或根据用户反馈微调。
+            只输出 JSON：{"reply":"≤50字回复","slices":[{"title":"切片名","next_step":"第1步物理动作","duration_min":15}]}（最多3块）
+        """.trimIndent()
+        val user = "活记忆：\n$lm\n用户：${userInput.trim().ifBlank { "帮我出今天的 3 块 15m 计划草案" }}"
+        val raw = callWithFailover(app, sys, user, maxTokens = 260, budgetMs = 8_000L)
+        val map = raw?.let { Stage2RubricNormalizer.extractFirstJson(it) }?.let {
+            runCatching { AnchorJson.parse(it) as? Map<*, *> }.getOrNull()
+        }
+        val reply = map?.get("reply")?.toString()?.trim()?.takeIf { it.isNotBlank() } ?: fallback
+        val slices = (map?.get("slices") as? List<*>)?.mapNotNull { it as? Map<*, *> }?.take(3).orEmpty()
+        val safeSlices = if (slices.isNotEmpty()) slices else listOf(
+            linkedMapOf("title" to (top?.title ?: "找工作"), "next_step" to (top?.nextStep?.ifBlank { "挑 1 份 JD 标出 3 条硬要求" } ?: "挑 1 份 JD 标出 3 条硬要求"), "duration_min" to 15),
+        )
+        return linkedMapOf("reply" to reply, "slices" to safeSlices)
     }
 
     /** N06: 3-question unfamiliar matter scout to prevent procrastination on ambiguous real-world tasks. */
@@ -350,30 +437,30 @@ object Agent2ApiClient {
         )
     }
 
-    /** N09: 5-modality full-ammo Gemini Live brief builder. */
+    /** N09: 5-modality full-ammo Gemini Live brief builder (unified with GeminiTriggerPacketEngine). */
     fun buildFiveModalityLiveBrief(context: Context, modalityCode: String, slot: ActiveSlotRow? = null): String {
         val db = NextDb.get(context)
         val curSlot = slot ?: db.getActiveSlot()
         val matter = curSlot.matterId?.let { db.getMatter(it) } ?: db.listMatters(lane = "MAINLINE").firstOrNull()
         val notes = ObsidianSafSyncService.findRelatedNotes(context, matter?.title ?: curSlot.title, 2)
-            .joinToString("；") { "${it.title}（${it.summarySnippet.take(40)}）" }.ifBlank { "无" }
-        val flaw = db.listDueFsrsFragments(System.currentTimeMillis(), 1).firstOrNull()?.summary ?: "无"
-        val modeHeader = when (modalityCode.uppercase()) {
-            "IGNITE" -> "模式：点火破冰。只问我 1 个最容易动手的 2 分钟动作，绝不展开大道理。"
-            "DESK_PEN" -> "模式：架远纸笔镜头。不念标题，直接盯我的草图/笔迹追问漏洞，每次 2~3 句短乒乓。"
-            "OUTDOOR_VOICE" -> "模式：户外纯语音理线。闭卷抽背 1 条旧盲区，并帮我把口述杂念压成 1 句回屋起手书签。"
-            "GREY_SCREEN" -> "模式：灰区读屏查资料。如果我停在推荐流或评论区超过 10 秒，立刻点醒我退出。"
-            "WRAP_UP" -> "模式：收尾锁书签。帮我压出 1 句口诀和下次直接开干的 1 句物理书签。"
-            else -> "模式：简短陪练，每次回复 2~3 句。"
-        }
-        return buildString {
-            appendLine("【伴生·Live 简报】")
-            appendLine(modeHeader)
-            appendLine("当前主线：${matter?.title ?: "未绑定"}（停手书签：${matter?.nextStep.orEmpty().ifBlank { "待填" }}）")
-            appendLine("相关笔记：$notes")
-            appendLine("到期盲区：$flaw")
-            append("本轮目标（${curSlot.durationMin}m）：${curSlot.title.ifBlank { matter?.nextStep.orEmpty().ifBlank { "推进 1 步" } }}")
-        }
+            .joinToString("；") { "${it.title}（${it.summarySnippet.take(40)}）" }
+        val flaw = db.listDueFsrsFragments(System.currentTimeMillis(), 1).firstOrNull()?.summary.orEmpty()
+        val usage = UsageStatsCollector.collectToday(context)
+        return GeminiTriggerPacketEngine.buildPacket(
+            GeminiTriggerScenario.fromCode(modalityCode),
+            GeminiTriggerContext(
+                dayKey = NextDb.todayKey(),
+                mainlineTitle = matter?.title ?: "找工作",
+                nextStepBookmark = matter?.nextStep.orEmpty(),
+                durationMin = curSlot.durationMin,
+                dueFsrsHint = flaw,
+                livingMemorySnippet = ObsidianSafSyncService.buildCurrentLivingMemory(context),
+                noteSnippet = notes,
+                todayStudyMin = usage.studyMin,
+                todayEntMin = usage.entertainmentMin,
+                breakBankMin = NextPrefs.breakBankMin(context),
+            ),
+        )
     }
 
     fun launchLiveWithModality(context: Context, modalityCode: String): Pair<Boolean, String> {
@@ -503,6 +590,90 @@ object Agent2ApiClient {
         }
         MatterSchedulerEngine.recomputeAllDecay(app)
         return done
+    }
+
+    fun pushLivingMemoryToPc(context: Context, livingMemoryMd: String): Pair<Boolean, String> {
+        val app = context.applicationContext ?: context
+        val base = RuntimePolicyStore.load(app).agent2Api.pcHubBaseUrl.let(::normalizePcHubBase)
+        if (base.isBlank()) return false to "未填 PC 中枢地址"
+        return postPcJson(
+            "$base/api/obsidian/living_memory",
+            NextPrefs.pcHubToken(app),
+            AnchorJson.encode(linkedMapOf("day" to NextDb.todayKey(), "markdown" to livingMemoryMd)),
+            3_000,
+            4_000,
+        )
+    }
+
+    fun pushDiaryToPcHub(
+        context: Context,
+        dayKey: String,
+        mdFileName: String,
+        markdown: String,
+        imgFileName: String,
+        jpegBytes: ByteArray,
+        livingMemoryMd: String,
+    ): Pair<Boolean, String> {
+        val app = context.applicationContext ?: context
+        val base = RuntimePolicyStore.load(app).agent2Api.pcHubBaseUrl.let(::normalizePcHubBase)
+        if (base.isBlank()) return false to "未填 PC 地址，暂存本地"
+        val payload = AnchorJson.encode(
+            linkedMapOf(
+                "day" to dayKey,
+                "mdFileName" to mdFileName,
+                "markdown" to markdown,
+                "imgFileName" to imgFileName,
+                "imgBase64" to Base64.encodeToString(jpegBytes, Base64.NO_WRAP),
+                "livingMemory" to livingMemoryMd,
+            ),
+        )
+        return postPcJson("$base/api/obsidian/diary", NextPrefs.pcHubToken(app), payload, 3_000, 6_000)
+    }
+
+    fun retryPendingDiarySyncIfWifi(context: Context): Int {
+        val app = context.applicationContext ?: context
+        if (!isOnWifi(app)) return 0
+        val db = NextDb.get(app)
+        val pending = db.listPendingDiaryEntries(6)
+        if (pending.isEmpty()) return 0
+        var synced = 0
+        pending.forEach { row ->
+            val dayKey = row.externalUid?.removePrefix("diary_").orEmpty().ifBlank { NextDb.todayKey(row.createdMs) }
+            val meta = runCatching { AnchorJson.parse(row.rawContent) as? Map<*, *> }.getOrNull()
+            val photoName = meta?.get("photoFileName")?.toString().orEmpty()
+            val text = meta?.get("text")?.toString().orEmpty().ifBlank { row.summary }
+            val bytes = if (photoName.isNotBlank()) ScreenshotHandoffHelper.readPrivateDiaryPhotoBytes(app, photoName) else null
+            if (bytes != null) {
+                val (state, relPath, _) = ObsidianSafSyncService.syncDiaryEntryDualPath(app, dayKey, "补传", text, bytes, photoName)
+                if (state == "SYNCED") {
+                    db.markFragmentSyncState(row.id, "SYNCED")
+                    synced++
+                }
+            }
+        }
+        return synced
+    }
+
+    private fun postPcJson(url: String, token: String, payload: String, connMs: Int, readMs: Int): Pair<Boolean, String> {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                connectTimeout = connMs
+                readTimeout = readMs
+                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                if (token.isNotBlank()) setRequestProperty("X-Yumao-Token", token)
+                outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+            }
+            val code = conn.responseCode
+            if (code in 200..299) true to "PC 已接收"
+            else false to "PC HTTP $code"
+        } catch (e: Throwable) {
+            false to "PC 离线(${e.javaClass.simpleName})"
+        } finally {
+            conn?.disconnect()
+        }
     }
 
     private fun normalizePcHubBase(raw: String): String {

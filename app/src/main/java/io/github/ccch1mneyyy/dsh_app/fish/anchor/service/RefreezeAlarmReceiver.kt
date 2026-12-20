@@ -90,11 +90,21 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                 }
                 scheduleNightCurfewAlarms(app)
             }
+            ACTION_DIARY_CHECKIN_2200 -> {
+                val dayKey = NextDb.todayKey()
+                if (NextPrefs.diaryDoneDay(app) != dayKey) {
+                    triggerGentleChimeAndVibrate(app)
+                    postNotification(app, 7208, "22:00 今朝独立图文日记", "拍 1 张独立新图 + 写 ≥15 字收口今日（未打卡拦娱乐兑换）", openTab = "calendar")
+                    EnforcerGateActivity.launchMode(app, EnforcerGateActivity.MODE_DIARY_CHECKIN, label = "今朝日记", reason = "22:00 独立图文日记打卡：拍新图 + 写 ≥15 字")
+                }
+                scheduleDiaryCheckinAlarm(app)
+            }
             ACTION_PENDING_AI_BATCH -> {
                 val pending = goAsync()
                 Thread({
                     try {
                         Agent2ApiClient.processPendingAiBatchIfWifi(app)
+                        Agent2ApiClient.retryPendingDiarySyncIfWifi(app)
                         Agent2ApiClient.pullPcVaultBrief(app)
                     } finally {
                         schedulePendingAiBatchAlarm(app)
@@ -113,6 +123,7 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
         const val ACTION_NIGHT_CURFEW_LOCK = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_NIGHT_CURFEW_LOCK"
         const val ACTION_PENDING_AI_BATCH = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_PENDING_AI_BATCH"
         const val ACTION_HYBRID_RESEARCH_END = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_HYBRID_RESEARCH_END"
+        const val ACTION_DIARY_CHECKIN_2200 = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_DIARY_CHECKIN_2200"
 
         private const val ALERT_CHANNEL_ID = "companion_next_alerts"
 
@@ -162,6 +173,9 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
 
         fun schedulePendingAiBatchAlarm(ctx: Context, nowMs: Long = System.currentTimeMillis()) =
             setExactCompat(ctx, nowMs + 5 * 60_000L, pending(ctx, 8108, ACTION_PENDING_AI_BATCH))
+
+        fun scheduleDiaryCheckinAlarm(ctx: Context, nowMs: Long = System.currentTimeMillis()) =
+            setExactCompat(ctx, nextClockMs(nowMs, RuntimePolicyStore.load(ctx).diaryCheckinMinute), pending(ctx, 8109, ACTION_DIARY_CHECKIN_2200))
 
         fun triggerGentleChimeAndVibrate(ctx: Context) {
             runCatching {

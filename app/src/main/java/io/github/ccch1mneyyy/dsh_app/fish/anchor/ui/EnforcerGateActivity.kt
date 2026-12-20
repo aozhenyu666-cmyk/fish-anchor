@@ -24,6 +24,9 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchGovernor
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MicroPingCheckinEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MicroPingVerifyInput
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RewardRedemptionEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.FragmentRow
@@ -126,7 +129,7 @@ class EnforcerGateActivity : Activity() {
             isFillViewport = true
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.parseColor("#C7DDF2"), Color.parseColor("#F5F6F8"), Color.parseColor("#F5F6F8")),
+                intArrayOf(Color.parseColor("#8BB8DE"), Color.parseColor("#FBF9F6"), Color.parseColor("#FBF9F6")),
             )
         }
         val col = LinearLayout(this).apply {
@@ -144,12 +147,15 @@ class EnforcerGateActivity : Activity() {
         }
 
         val (eyebrowText, headingText) = when (mode) {
-            MODE_LIVE_REQUIRED -> "有声护航 · Live 掉线" to (targetLabel.ifBlank { "请重连 Gemini Live" })
-            MODE_SILENT_FENCE -> "静默围栏 · 离开目标" to (targetLabel.ifBlank { "返回目标工作 App" })
-            MODE_IDLE_ICEBREAKER -> "主线衰减 · 15m 破冰" to (targetLabel.ifBlank { "推进 1 条高优主线" })
-            MODE_NIGHT_CURFEW -> "深夜护眠 · 23:30 硬锁" to "留 1 句明早首步书签"
-            MODE_A11Y_REPAIR -> "守卫中断 · 需修复" to "重开无障碍守卫"
-            else -> (if (isHybrid) "混合应用 · 定向调研" else "娱乐守卫 · 暂停进入") to targetLabel
+            MODE_LIVE_REQUIRED -> "有声护航" to (targetLabel.ifBlank { "重连 Live" })
+            MODE_SILENT_FENCE -> "静默围栏" to (targetLabel.ifBlank { "返回目标" })
+            MODE_IDLE_ICEBREAKER -> "主线衰减" to (targetLabel.ifBlank { "15m 破冰" })
+            MODE_NIGHT_CURFEW -> "深夜护眠" to "明早首步"
+            MODE_A11Y_REPAIR -> "守卫中断" to "重开无障碍"
+            MODE_MICRO_PING -> "及时汇报" to "推进哪一步"
+            MODE_DIARY_CHECKIN -> "今朝日记" to "独立拍照打卡"
+            MODE_RANDOM_BOX -> "随机抽查" to (targetLabel.ifBlank { "3 分钟清脑" })
+            else -> (if (isHybrid) "滑坡灰区" else "娱乐暂停") to targetLabel
         }
 
         card.addView(TextView(this).apply {
@@ -228,13 +234,68 @@ class EnforcerGateActivity : Activity() {
                     runCatching { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
                 })
             }
-            else -> {
-                card.addView(primaryBtn("返回「此刻」继续推进") { goMain("p01") })
-                if (isHybrid) {
-                    val resMin = RuntimePolicyStore.load(this).hybridResearchMin
-                    card.addView(secondaryBtn("定向调研 ${resMin}m（填搜索词 + 开读屏）") { showHybridResearchDialog(resMin) })
+            MODE_DIARY_CHECKIN -> {
+                card.addView(primaryBtn("打开今朝日记打卡") { goMain("calendar") })
+            }
+            MODE_MICRO_PING -> {
+                val input = EditText(this).apply {
+                    hint = "写具体动作或题号（有效 +2 积分）"
+                    setTextColor(Color.parseColor("#14171F"))
+                    setHintTextColor(Color.parseColor("#8E929B"))
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                    setPadding(dp(14), dp(12), dp(14), dp(12))
+                    background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(Color.parseColor("#F3EFEA")) }
                 }
-                card.addView(linkBtn("用银行兑 5m 临时通行（余 ${NextPrefs.breakBankMin(this)}m / 120m）") { attemptRedeem() })
+                card.addView(input, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) })
+                card.addView(primaryBtn("提交汇报（+2 积分）") {
+                    val now = System.currentTimeMillis()
+                    val hk = MicroPingCheckinEngine.hourBucketKey(now)
+                    val v = MicroPingCheckinEngine.verifyAndCredit(
+                        MicroPingVerifyInput(
+                            rawReply = input.text.toString(),
+                            recentReplies = NextPrefs.recentMicroPingReplies(this),
+                            hourlyEarnedCount = NextPrefs.microPingHourlyEarned(this, hk),
+                            lastEarnedWallMs = NextPrefs.microPingLastEarnedMs(this),
+                            nowWallMs = now,
+                        ),
+                    )
+                    Toast.makeText(this, v.reason, Toast.LENGTH_LONG).show()
+                    if (v.passed) {
+                        NextPrefs.appendMicroPingReply(this, v.normalizedReply)
+                        if (v.earnedPoints > 0) {
+                            NextPrefs.addBreakBankMin(this, v.earnedPoints)
+                            NextPrefs.setMicroPingHourlyEarned(this, hk, v.hourlyEarnedAfter, now)
+                        }
+                        NextDb.get(this).insertFragmentIgnoreDup(
+                            FragmentRow("mp_${UUID.randomUUID().toString().take(8)}", null, "micro_ping", summary = "[汇报] ${v.normalizedReply}".take(120), rawContent = v.normalizedReply, isResolved = true, createdMs = now),
+                        )
+                        finish()
+                    }
+                })
+                card.addView(linkBtn("回「此刻」直接开跑 10m") { goMain("p01") })
+            }
+            MODE_RANDOM_BOX -> {
+                card.addView(primaryBtn("执行这一项") {
+                    if (matterId == "MEDITATE_3M") {
+                        MicroBlockService.startOrResume(applicationContext, null, "MAINLINE_SLICE", "3m 放空冥想", "", 3, "深呼吸后回桌面")
+                        goMain("p04")
+                    } else {
+                        goMain("p01")
+                    }
+                })
+                card.addView(linkBtn("已处理，关闭") { finish() })
+            }
+            else -> {
+                val policy = RuntimePolicyStore.load(this)
+                card.addView(primaryBtn("返回「此刻」") { goMain("p01") })
+                if (isHybrid) {
+                    val resMin = policy.hybridResearchMin
+                    card.addView(secondaryBtn("AI 标题判真（相关免费 ${resMin}m）") { runAiGreyRelevanceCheck(resMin) })
+                    card.addView(secondaryBtn("共享屏调研 ${resMin}m") { showHybridResearchDialog(resMin) })
+                    card.addView(linkBtn("花 ${policy.greyRenewCostPts} 积分续 ${policy.greyRenewMin}m（余 ${NextPrefs.breakBankMin(this)}/120）") { attemptRedeem(policy.greyRenewMin, policy.greyRenewCostPts) })
+                } else {
+                    card.addView(linkBtn("用积分兑 5m（余 ${NextPrefs.breakBankMin(this)}/120）") { attemptRedeem(5, 0) })
+                }
             }
         }
 
@@ -352,6 +413,27 @@ class EnforcerGateActivity : Activity() {
             .show()
     }
 
+    private fun runAiGreyRelevanceCheck(resMin: Int) {
+        Toast.makeText(this, "正在核验当前标题是否服务主线...", Toast.LENGTH_SHORT).show()
+        Thread({
+            val topTitle = NextDb.get(applicationContext).listMatters(lane = "MAINLINE").firstOrNull()?.title ?: "找工作"
+            val (relevant, why) = Agent2ApiClient.judgeGreyAppRelevance(applicationContext, targetLabel, reasonText, topTitle)
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (relevant) {
+                    val until = System.currentTimeMillis() + resMin * 60_000L
+                    NextPrefs.setHybridResearchPass(this, targetPkg, why.take(60), until)
+                    RefreezeAlarmReceiver.scheduleHybridResearchEnd(this, until)
+                    Toast.makeText(this, "判真通过（$why）· 免费放行 ${resMin}m", Toast.LENGTH_SHORT).show()
+                    launchPackage(targetPkg)
+                    finish()
+                } else {
+                    Toast.makeText(this, "未放行：$why（可花积分续时或回「此刻」）", Toast.LENGTH_LONG).show()
+                }
+            }
+        }, "GreyAiJudge").start()
+    }
+
     private fun showHybridResearchDialog(resMin: Int) {
         val input = EditText(this).apply { hint = "要查的具体关键词（如：资料分析基期差）" }
         AlertDialog.Builder(this)
@@ -374,16 +456,36 @@ class EnforcerGateActivity : Activity() {
             .show()
     }
 
-    private fun attemptRedeem() {
+    private fun attemptRedeem(reqMin: Int = 5, fixedGreyCost: Int = 0) {
         val policy = RuntimePolicyStore.load(this)
+        val now = System.currentTimeMillis()
+        val diaryPending = !isHybrid && DispatchGovernor.isDiaryCheckinRequiredNow(now, NextPrefs.diaryDoneDay(this) == NextDb.todayKey(now), policy.diaryCheckinMinute)
+        if (isHybrid && fixedGreyCost > 0) {
+            val bal = NextPrefs.breakBankMin(this)
+            if (bal < fixedGreyCost) {
+                Toast.makeText(this, "积分不足（需 $fixedGreyCost，当前 $bal/120）", Toast.LENGTH_LONG).show()
+                return
+            }
+            NextPrefs.addBreakBankMin(this, -fixedGreyCost)
+            EntertainmentFreezeController.grantSingleAppPass(this, targetPkg, reqMin, 15) { _, msg ->
+                runOnUiThread {
+                    Toast.makeText(this, "$targetLabel：$msg（-$fixedGreyCost 积分）", Toast.LENGTH_SHORT).show()
+                    launchPackage(targetPkg)
+                    finish()
+                }
+            }
+            return
+        }
         val dayMode = RuntimePolicyStore.currentDayMode(this)
         val quote = RewardRedemptionEngine.quote(
-            requestedPassMin = 5,
+            requestedPassMin = reqMin,
             currentBankMin = NextPrefs.breakBankMin(this),
             dayMode = dayMode,
             policy = policy,
             entTotalTodaySec = UsageStatsCollector.getTodayTotalEntertainmentSec(this),
             globalRedeemCooldownUntilMs = NextPrefs.globalRedeemCooldownUntilMs(this),
+            nowMs = now,
+            diaryRequiredPending = diaryPending,
         )
         if (!quote.allowed) {
             Toast.makeText(this, quote.rejectReason, Toast.LENGTH_LONG).show()
@@ -392,7 +494,7 @@ class EnforcerGateActivity : Activity() {
         NextPrefs.addBreakBankMin(this, -quote.bankCostMin)
         EntertainmentFreezeController.grantSingleAppPass(this, targetPkg, quote.grantedPassMin, quote.cooldownAfterMin) { _, msg ->
             runOnUiThread {
-                Toast.makeText(this, "$targetLabel：$msg（扣 ${quote.bankCostMin}m）", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "$targetLabel：$msg（扣 ${quote.bankCostMin} 积分）", Toast.LENGTH_SHORT).show()
                 launchPackage(targetPkg)
                 finish()
             }
@@ -419,8 +521,10 @@ class EnforcerGateActivity : Activity() {
         if (isFinishing || isDestroyed) return
         runCatching {
             val w = window ?: return
-            @Suppress("DEPRECATION") w.statusBarColor = Color.parseColor("#C7DDF2")
-            @Suppress("DEPRECATION") w.navigationBarColor = Color.parseColor("#F5F6F8")
+            @Suppress("DEPRECATION")
+            w.statusBarColor = Color.parseColor("#8BB8DE")
+            @Suppress("DEPRECATION")
+            w.navigationBarColor = Color.parseColor("#FBF9F6")
             @Suppress("DEPRECATION")
             w.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -444,6 +548,9 @@ class EnforcerGateActivity : Activity() {
         const val MODE_IDLE_ICEBREAKER = "IDLE_ICEBREAKER"
         const val MODE_NIGHT_CURFEW = "NIGHT_CURFEW"
         const val MODE_A11Y_REPAIR = "A11Y_REPAIR"
+        const val MODE_MICRO_PING = "MICRO_PING"
+        const val MODE_DIARY_CHECKIN = "DIARY_CHECKIN"
+        const val MODE_RANDOM_BOX = "RANDOM_BOX"
 
         const val EXTRA_MODE = "extra_mode"
         const val EXTRA_PKG = "extra_pkg"

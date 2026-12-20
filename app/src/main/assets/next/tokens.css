@@ -1,35 +1,34 @@
 :root {
-  --ym-canvas: #F5F6F8;
-  --ym-card: #FFFFFF;
-  --ym-slot: #F2F4F7;
-  --ym-track: #EAECEF;
-  --ym-ink-1: #14171F;
-  --ym-ink-2: #4E5563;
-  --ym-ink-3: #838B9A;
-  --ym-mood-ice-top: #C7DDF2;
-  --ym-mood-lavender-top: #E6E8F7;
-  --ym-mood-terra-top: #F2DED0;
-  --ym-mood-sage-top: #D9EFE2;
-  --ym-accent-blue: #2563EB;
-  --ym-accent-blue-soft: #EAF2FF;
-  --ym-accent-terra: #C26F4F;
-  --ym-accent-terra-soft: #FBECE6;
-  --ym-accent-green: #15803D;
-  --ym-accent-green-soft: #E8F7EE;
-  --ym-accent-amber: #B45309;
-  --ym-accent-amber-soft: #FEF3C7;
-  --ym-glass-bg: rgba(255, 255, 255, 0.78);
-  --ym-glass-strong: rgba(255, 255, 255, 0.88);
-  --ym-glass-edge: rgba(255, 255, 255, 0.94);
-  --ym-r-sheet: 28px;
-  --ym-r-card: 22px;
-  --ym-r-tile: 14px;
-  --ym-r-input: 16px;
-  --ym-r-pill: 999px;
-  --ym-shadow-card: 0 8px 24px -14px rgba(15, 23, 42, 0.08), 0 1px 3px rgba(15, 23, 42, 0.04);
-  --ym-shadow-glass: 0 10px 28px -12px rgba(15, 23, 42, 0.14), 0 1px 2px rgba(15, 23, 42, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.94);
-  --ym-px: 16px;
-  --ym-gap-card: 12px;
-  --ym-pad-card: 20px;
-  --ym-tap-min: 44px;
+  --paper: #FBF9F6;
+  --paper-2: #F3EFEA;
+  --hairline: #EAE5DF;
+  --ink-1: #14171F;
+  --ink-2: #52525B;
+  --ink-3: #8E929B;
+
+  --sky-top: #4B82B8;
+  --sky-mid: #97C1E3;
+  --terra-top: #B36645;
+  --terra-mid: #DDA486;
+  --sage-top: #366A59;
+  --sage-mid: #7BA899;
+  --emerald: #1D5C35;
+  --emerald-2: #297445;
+  --coral: #E04F33;
+  --graphite-1: #1B1E25;
+  --graphite-2: #242933;
+  --amber: #D99B38;
+  --blue: #2563EB;
+  --violet: #6D5ACF;
+  --mint: #2D9C76;
+
+  --glass-bg: rgba(255, 255, 255, 0.72);
+  --glass-bg-strong: rgba(255, 255, 255, 0.86);
+  --glass-rim: inset 0 1.5px 0 rgba(255, 255, 255, 0.92), inset 0 -1px 0 rgba(15, 23, 42, 0.08);
+  --shadow-soft: 0 10px 28px rgba(20, 23, 31, 0.08);
+  --shadow-pop: 0 16px 38px rgba(20, 23, 31, 0.14);
+
+  --font-display: "SF Pro Rounded", "HarmonyOS Sans SC", "PingFang SC", system-ui, -apple-system, sans-serif;
+  --spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --spring-pop: cubic-bezier(0.175, 0.885, 0.32, 1.22);
 }

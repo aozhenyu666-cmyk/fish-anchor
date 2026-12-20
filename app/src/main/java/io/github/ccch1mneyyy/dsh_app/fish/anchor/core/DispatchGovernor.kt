@@ -33,6 +33,14 @@ object DispatchGovernor {
         return dayMode.isNightCurfewWindow
     }
 
+    /** True after diaryCheckinMinute (default 22:00) until today's independent photo+text diary is saved. */
+    fun isDiaryCheckinRequiredNow(nowMs: Long, diaryDoneToday: Boolean, checkinMinute: Int = 22 * 60): Boolean {
+        if (diaryDoneToday) return false
+        val cal = Calendar.getInstance(SHANGHAI_TZ).apply { timeInMillis = nowMs }
+        val min = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+        return min >= checkinMinute.coerceIn(19 * 60, 23 * 60 + 50)
+    }
+
     fun shouldTriggerLiveGate(
         offlineSec: Int,
         thresholdSec: Int,

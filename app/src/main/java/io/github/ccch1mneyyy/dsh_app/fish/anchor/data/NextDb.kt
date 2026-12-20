@@ -212,6 +212,135 @@ class NextDb private constructor(context: Context) :
         if (oldVersion < 2) {
             migrateV1ToV2(db)
         }
+        if (oldVersion < 3) {
+            migrateV2ToV3(db)
+        }
+    }
+
+    private fun migrateV2ToV3(db: SQLiteDatabase) {
+        db.execSQL("PRAGMA foreign_keys = OFF")
+        db.beginTransaction()
+        try {
+            db.execSQL("DROP TABLE IF EXISTS matter_fragments_v3")
+            db.execSQL(SQL_CREATE_FRAGMENTS.replace("IF NOT EXISTS matter_fragments", "matter_fragments_v3"))
+            db.execSQL(
+                """
+                INSERT INTO matter_fragments_v3
+                    (id, matter_id, source, external_uid, summary, raw_content, is_resolved, due_ms, interval_days, reps, sync_state, obsidian_path, created_ms)
+                SELECT
+                    id, matter_id,
+                    CASE WHEN source IN ('voice','notif','echo_flaw','user_note','slot_receipt','quiz_wrong','obsidian_sync','diary_entry','micro_ping') THEN source ELSE 'user_note' END,
+                    external_uid, summary, raw_content, is_resolved, due_ms, interval_days, reps, sync_state, obsidian_path, created_ms
+                FROM matter_fragments
+                """.trimIndent(),
+            )
+            db.execSQL("DROP TABLE matter_fragments")
+            db.execSQL("ALTER TABLE matter_fragments_v3 RENAME TO matter_fragments")
+            db.execSQL(SQL_IDX_FRAGMENTS)
+            db.execSQL(SQL_IDX_FRAGMENTS_DEDUP)
+            db.execSQL(SQL_IDX_FRAGMENTS_FSRS)
+            db.execSQL(SQL_IDX_FRAGMENTS_SYNC)
+
+            db.execSQL("DROP TABLE IF EXISTS active_slot_v3")
+            db.execSQL(SQL_CREATE_ACTIVE_SLOT.replace("IF NOT EXISTS active_slot", "active_slot_v3"))
+            db.execSQL(
+                """
+                INSERT INTO active_slot_v3
+                    (id, matter_id, slot_mode, posture_mode, tier_kind, title, bound_pkg, duration_min, verify_hint, end_bookmark, status, retry_count, verdict_tier, started_ms, ends_ms)
+                SELECT
+                    id, matter_id, slot_mode, posture_mode, tier_kind, title, bound_pkg,
+                    CASE WHEN duration_min < 2 THEN 2 WHEN duration_min > 60 THEN 60 ELSE duration_min END,
+                    verify_hint, end_bookmark, status, retry_count, verdict_tier, started_ms, ends_ms
+                FROM active_slot WHERE id = 1
+                """.trimIndent(),
+            )
+            db.execSQL("DROP TABLE active_slot")
+            db.execSQL("ALTER TABLE active_slot_v3 RENAME TO active_slot")
+            db.execSQL(
+                "INSERT OR IGNORE INTO active_slot (id, slot_mode, posture_mode, tier_kind, title, duration_min, status, retry_count, started_ms, ends_ms) VALUES (1, 'MAINLINE_SLICE', 'LIVE_DESK', 'FULL_10M', '', 15, 'IDLE', 0, 0, 0)",
+            )
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+            db.execSQL("PRAGMA foreign_keys = ON")
+        }
+    }
+
+    /** Seeds the single #1 mainline campaign 【找工作】 only when the matters table is completely empty. */
+    fun seedDefaultMainlineIfEmpty(nowMs: Long = System.currentTimeMillis()) {
+        val count = readableDatabase.rawQuery("SELECT COUNT(*) FROM matters", null).use { c ->
+            if (c.moveToFirst()) c.getInt(0) else 0
+        }
+        if (count > 0) return
+        upsertMatter(
+            MatterRow(
+                id = "m_job_hunt",
+                lane = "MAINLINE",
+                category = "CORE_GOAL",
+                title = "找工作",
+                stage = "拆解JD与简历证据",
+                nextStep = "挑 1 个目标岗位 JD 标出 3 条硬要求",
+                boundPkg = "com.hpbr.bosszhipin",
+                lastTouchedMs = nowMs,
+                decayScore = 55.0,
+                weeklyQuotaPct = 70,
+                status = "ACTIVE",
+                createdMs = nowMs,
+                updatedMs = nowMs,
+            ),
+        )
+    }
+
+    fun getDiaryEntry(dayKey: String): FragmentRow? {
+        readableDatabase.rawQuery(
+            "SELECT * FROM matter_fragments WHERE source = 'diary_entry' AND external_uid = ? LIMIT 1",
+            arrayOf("diary_$dayKey"),
+        ).use { c -> return if (c.moveToFirst()) readFragment(c) else null }
+    }
+
+    fun listDiaryEntriesForMonth(yearMonthPrefix: String): List<FragmentRow> {
+        val out = ArrayList<FragmentRow>()
+        readableDatabase.rawQuery(
+            "SELECT * FROM matter_fragments WHERE source = 'diary_entry' AND external_uid LIKE ? ORDER BY created_ms DESC",
+            arrayOf("diary_${yearMonthPrefix}%"),
+        ).use { c -> while (c.moveToNext()) out.add(readFragment(c)) }
+        return out
+    }
+
+    fun listPendingDiaryEntries(limit: Int = 10): List<FragmentRow> {
+        val out = ArrayList<FragmentRow>()
+        readableDatabase.rawQuery(
+            "SELECT * FROM matter_fragments WHERE source = 'diary_entry' AND sync_state = 'PENDING_AI' ORDER BY created_ms ASC LIMIT ?",
+            arrayOf(limit.coerceIn(1, 30).toString()),
+        ).use { c -> while (c.moveToNext()) out.add(readFragment(c)) }
+        return out
+    }
+
+    fun listAchievementCountsByDay(yearMonthPrefix: String): Map<String, Int> {
+        val startMs = dayStartMs("${yearMonthPrefix}-01")
+        val endMs = startMs + 32L * 86_400_000L
+        val counts = LinkedHashMap<String, Int>()
+        readableDatabase.rawQuery(
+            "SELECT created_ms FROM matter_fragments WHERE source IN ('slot_receipt', 'micro_ping') AND created_ms >= ? AND created_ms < ?",
+            arrayOf(startMs.toString(), endMs.toString()),
+        ).use { c ->
+            while (c.moveToNext()) {
+                val k = todayKey(c.getLong(0))
+                if (k.startsWith(yearMonthPrefix)) counts[k] = (counts[k] ?: 0) + 1
+            }
+        }
+        return counts
+    }
+
+    fun listDayTimeline(dayKey: String): List<FragmentRow> {
+        val start = dayStartMs(dayKey)
+        val end = start + 86_400_000L
+        val out = ArrayList<FragmentRow>()
+        readableDatabase.rawQuery(
+            "SELECT * FROM matter_fragments WHERE source IN ('slot_receipt', 'micro_ping', 'diary_entry') AND created_ms >= ? AND created_ms < ? ORDER BY created_ms DESC LIMIT 40",
+            arrayOf(start.toString(), end.toString()),
+        ).use { c -> while (c.moveToNext()) out.add(readFragment(c)) }
+        return out
     }
 
     private fun existingColumns(db: SQLiteDatabase, table: String): Set<String> {
@@ -720,9 +849,11 @@ class NextDb private constructor(context: Context) :
 
     companion object {
         const val DB_NAME = "companion_next.db"
-        const val DB_VERSION = 2
+        const val DB_VERSION = 3
 
-        private val VALID_FRAGMENT_SOURCES = setOf("voice", "notif", "echo_flaw", "user_note", "slot_receipt", "quiz_wrong", "obsidian_sync")
+        private val VALID_FRAGMENT_SOURCES = setOf(
+            "voice", "notif", "echo_flaw", "user_note", "slot_receipt", "quiz_wrong", "obsidian_sync", "diary_entry", "micro_ping",
+        )
 
         @Volatile private var instance: NextDb? = null
 
@@ -798,7 +929,7 @@ class NextDb private constructor(context: Context) :
             CREATE TABLE IF NOT EXISTS matter_fragments (
                 id TEXT PRIMARY KEY,
                 matter_id TEXT DEFAULT NULL REFERENCES matters(id) ON DELETE SET NULL,
-                source TEXT NOT NULL CHECK (source IN ('voice', 'notif', 'echo_flaw', 'user_note', 'slot_receipt', 'quiz_wrong', 'obsidian_sync')),
+                source TEXT NOT NULL CHECK (source IN ('voice', 'notif', 'echo_flaw', 'user_note', 'slot_receipt', 'quiz_wrong', 'obsidian_sync', 'diary_entry', 'micro_ping')),
                 external_uid TEXT DEFAULT NULL,
                 summary TEXT NOT NULL,
                 raw_content TEXT NOT NULL DEFAULT '',
@@ -833,7 +964,7 @@ class NextDb private constructor(context: Context) :
                 tier_kind TEXT NOT NULL DEFAULT 'FULL_10M' CHECK (tier_kind IN ('MICRO_3M', 'FULL_10M', 'CONVERGE_5M')),
                 title TEXT NOT NULL DEFAULT '',
                 bound_pkg TEXT NOT NULL DEFAULT '',
-                duration_min INTEGER NOT NULL DEFAULT 15 CHECK (duration_min BETWEEN 2 AND 30),
+                duration_min INTEGER NOT NULL DEFAULT 15 CHECK (duration_min BETWEEN 2 AND 60),
                 verify_hint TEXT NOT NULL DEFAULT '',
                 end_bookmark TEXT NOT NULL DEFAULT '',
                 status TEXT NOT NULL DEFAULT 'IDLE' CHECK (status IN ('IDLE', 'RUNNING', 'VERIFYING', 'DONE')),

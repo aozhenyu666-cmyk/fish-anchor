@@ -81,8 +81,11 @@ class MatterSchedulerAndVerdictTest {
         assertEquals(VerdictTier.PASS, pass.tier)
         assertEquals("先看分母", pass.rule)
 
-        val fullPass = ConvergentVerdictEngine.reconcile(pass, currentRetryCount = 0, isFullSlot = true, isNightNoReward = false)
-        assertEquals(4, fullPass.bankDeltaMin)
+        val fullPass = ConvergentVerdictEngine.reconcile(pass, currentRetryCount = 0, isFullSlot = true, isNightNoReward = false, durationMin = 15)
+        assertEquals(15, fullPass.bankDeltaMin)
+
+        val deepPass = ConvergentVerdictEngine.reconcile(pass, currentRetryCount = 0, isFullSlot = true, isNightNoReward = false, durationMin = 45)
+        assertEquals(45, deepPass.bankDeltaMin)
 
         val microPass = ConvergentVerdictEngine.reconcile(pass, currentRetryCount = 0, isFullSlot = false, isNightNoReward = false)
         assertEquals(0, microPass.bankDeltaMin)
@@ -114,9 +117,9 @@ class MatterSchedulerAndVerdictTest {
         assertEquals(VerdictTier.CONVERGE, v2.tier)
         assertTrue(v2.autoEscalatedFromRetry)
         assertEquals(0, v2.bankDeltaMin)
-        val vPass = ConvergentVerdictEngine.fallbackEvaluate("完成了资料分析第14页全部两组计时材料并记录了误差", hasFreshScreenshot = false, currentRetryCount = 0, targetTitle = "资料分析")
+        val vPass = ConvergentVerdictEngine.fallbackEvaluate("完成了资料分析第14页全部两组计时材料并记录了误差", hasFreshScreenshot = false, currentRetryCount = 0, targetTitle = "资料分析", durationMin = 15)
         assertEquals(VerdictTier.PASS, vPass.tier)
-        assertEquals(4, vPass.bankDeltaMin)
+        assertEquals(15, vPass.bankDeltaMin)
     }
 
     @Test

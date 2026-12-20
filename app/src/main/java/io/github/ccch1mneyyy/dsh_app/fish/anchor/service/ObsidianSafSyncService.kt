@@ -203,9 +203,113 @@ object ObsidianSafSyncService {
             appendLine("- 造工具（meta_tool）：${usage.topApps.filter { UsageStatsCollector.isMetaTool(it.pkg, app.packageName) }.sumOf { it.foregroundMin }}m")
             appendLine("- 聊 AI（ai_chat）：${usage.aiMin}m")
             appendLine("- 娱乐黑名单：${usage.entertainmentMin}m")
-            appendLine("- 放风银行余额：${NextPrefs.breakBankMin(app)}m / ${NextPrefs.BANK_MAX_MIN}m")
+            appendLine("- 积分余额：${NextPrefs.breakBankMin(app)} / ${NextPrefs.BANK_MAX_MIN}")
         }
         return writeToInbox(app, "伴生日报", "$day 伴生日报", listOf("daily-report"), body)
+    }
+
+    fun buildCurrentLivingMemory(context: Context): String {
+        val app = context.applicationContext ?: context
+        val db = NextDb.get(app)
+        val now = System.currentTimeMillis()
+        val mainlines = db.listMatters(lane = "MAINLINE").map { "${it.title}｜${it.stage}｜书签：${it.nextStep}" }
+        val due = db.listDueFsrsFragments(now, 5).map { it.summary }
+        val flaws = db.listFragments(limit = 20).filter { it.source == "echo_flaw" }.take(3).map { it.summary }
+        return ObsidianIndexEngine.buildLivingMemoryMarkdown(NextDb.todayKey(now), mainlines, due, flaws)
+    }
+
+    fun writeRawFileInInbox(context: Context, subFolder: String?, fileName: String, mimeType: String, bytes: ByteArray): Pair<Boolean, String> {
+        val app = context.applicationContext ?: context
+        val rawUri = NextPrefs.obsidianTreeUri(app)
+        if (rawUri.isBlank()) return false to "未绑定 SAF"
+        val cfg = RuntimePolicyStore.load(app).obsidianSync
+        return runCatching {
+            val treeUri = Uri.parse(rawUri)
+            val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
+            val rootDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, rootDocId)
+            val cr = app.contentResolver
+            val inboxId = findChildId(cr, treeUri, rootDocId, cfg.inboxFolder)
+                ?: DocumentsContract.createDocument(cr, rootDocUri, DocumentsContract.Document.MIME_TYPE_DIR, cfg.inboxFolder)
+                    ?.let { DocumentsContract.getDocumentId(it) }
+                ?: error("无法创建 ${cfg.inboxFolder}")
+            val targetParentId = if (!subFolder.isNullOrBlank()) {
+                val inboxUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, inboxId)
+                findChildId(cr, treeUri, inboxId, subFolder)
+                    ?: DocumentsContract.createDocument(cr, inboxUri, DocumentsContract.Document.MIME_TYPE_DIR, subFolder)
+                        ?.let { DocumentsContract.getDocumentId(it) }
+                    ?: error("无法创建 $subFolder")
+            } else {
+                inboxId
+            }
+            val safeName = fileName.replace(Regex("[\\\\/:*?\"<>|]"), "_")
+            val existingId = findChildId(cr, treeUri, targetParentId, safeName)
+            val targetUri = if (existingId != null) {
+                DocumentsContract.buildDocumentUriUsingTree(treeUri, existingId)
+            } else {
+                val parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, targetParentId)
+                DocumentsContract.createDocument(cr, parentUri, mimeType, safeName) ?: error("无法创建 $safeName")
+            }
+            cr.openOutputStream(targetUri, "wt")?.use { it.write(bytes) }
+            val rel = if (!subFolder.isNullOrBlank()) "${cfg.inboxFolder}/$subFolder/$safeName" else "${cfg.inboxFolder}/$safeName"
+            true to rel
+        }.getOrElse { e -> false to "SAF 失败：${e.javaClass.simpleName}" }
+    }
+
+    fun syncLivingMemoryMirror(context: Context): Pair<Boolean, String> {
+        val app = context.applicationContext ?: context
+        val md = buildCurrentLivingMemory(app)
+        val (safOk, safMsg) = writeRawFileInInbox(app, null, "living_memory.md", "text/markdown", md.toByteArray(Charsets.UTF_8))
+        if (RuntimePolicyStore.load(app).agent2Api.pcSyncEnabled) {
+            Agent2ApiClient.pushLivingMemoryToPc(app, md)
+        }
+        return safOk to safMsg
+    }
+
+    /**
+     * Dual-path diary sync:
+     * 1) Always saves compressed JPEG to `filesDir/diary_photos/`.
+     * 2) Primary: SAF direct write to `Yumao_Inbox/assets/` + `Yumao_Inbox/YYYY-MM-DD_今朝日记.md` + `living_memory.md`.
+     * 3) Backup: Tailscale PC Hub push when SAF unbound or `pcSyncEnabled` is on; returns syncState (`SYNCED` | `PENDING_AI`).
+     */
+    fun syncDiaryEntryDualPath(
+        context: Context,
+        dayKey: String,
+        timeLabel: String,
+        diaryText: String,
+        jpegBytes: ByteArray,
+        photoFileName: String,
+    ): Triple<String, String, String> {
+        val app = context.applicationContext ?: context
+        val cfg = RuntimePolicyStore.load(app)
+        ScreenshotHandoffHelper.savePrivateDiaryPhoto(app, photoFileName, jpegBytes)
+        val assetRel = "${cfg.obsidianSync.inboxFolder}/assets/$photoFileName"
+        val receipts = NextDb.get(app).listTodayAchievements(dayKey).map { it.summary }
+        val usage = UsageStatsCollector.collectToday(app)
+        val usageLine = "用时：学习 ${usage.studyMin}m · AI ${usage.aiMin}m · 娱乐 ${usage.entertainmentMin}m · 积分 ${NextPrefs.breakBankMin(app)}/120"
+        val mdName = "${dayKey}_今朝日记.md"
+        val md = ObsidianIndexEngine.buildDiaryNoteMarkdown(dayKey, timeLabel, diaryText, assetRel, receipts, usageLine)
+        val lm = buildCurrentLivingMemory(app)
+
+        var safSynced = false
+        var msg = ""
+        if (NextPrefs.obsidianTreeUri(app).isNotBlank()) {
+            val (imgOk, imgMsg) = writeRawFileInInbox(app, "assets", photoFileName, "image/jpeg", jpegBytes)
+            val (mdOk, mdMsg) = writeRawFileInInbox(app, null, mdName, "text/markdown", md.toByteArray(Charsets.UTF_8))
+            writeRawFileInInbox(app, null, "living_memory.md", "text/markdown", lm.toByteArray(Charsets.UTF_8))
+            safSynced = imgOk && mdOk
+            msg = if (safSynced) "SAF 已写 $mdMsg" else "SAF 部分失败($imgMsg/$mdMsg)"
+        }
+
+        var pcSynced = false
+        if (!safSynced || cfg.agent2Api.pcSyncEnabled) {
+            val (ok, pcMsg) = Agent2ApiClient.pushDiaryToPcHub(app, dayKey, mdName, md, photoFileName, jpegBytes, lm)
+            pcSynced = ok
+            msg = if (msg.isBlank()) pcMsg else "$msg · $pcMsg"
+        }
+
+        val state = if (safSynced || pcSynced) "SYNCED" else "PENDING_AI"
+        NextPrefs.setObsidianLastWriteStatus(app, if (state == "SYNCED") "日记已双路同步" else "已存本地，连 Wi-Fi 自动补推")
+        return Triple(state, "${cfg.obsidianSync.inboxFolder}/$mdName", msg.ifBlank { "已存本地待同步" })
     }
 
     private fun findChildId(

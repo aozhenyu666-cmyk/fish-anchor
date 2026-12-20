@@ -41,9 +41,9 @@ data class DayModeTruthConfig(
     val overrideUntilMs: Long = 0L,
     val weekendIsoDays: List<Int> = listOf(6, 7),
     val busyWindows: List<BusyWindow> = listOf(
-        BusyWindow(8 * 60 + 30, 12 * 60, "上午忙时"),
-        BusyWindow(14 * 60, 18 * 60 + 30, "下午忙时"),
-        BusyWindow(19 * 60 + 30, 22 * 60, "晚间忙时"),
+        BusyWindow(8 * 60 + 30, 12 * 60, "上午学习段"),
+        BusyWindow(14 * 60, 18 * 60 + 30, "下午学习段"),
+        BusyWindow(20 * 60, 22 * 60, "晚间学习段"),
     ),
     val curfewExemptNightIsoDays: List<Int> = listOf(5, 6),
     val windDownStartMin: Int = 22 * 60 + 30,
@@ -89,8 +89,8 @@ data class ThreeTierGuardConfig(
     val bufferDailyMaxPasses: Int = 4,
     val bufferSameAppCooldownMin: Int = 15,
     val bufferDailyCapMin: Int = 25,
-    val workdayEntDailyHardCapMin: Int = 15,
-    val weekendEntDailyHardCapMin: Int = 45,
+    val workdayEntDailyHardCapMin: Int = 75,
+    val weekendEntDailyHardCapMin: Int = 90,
     val rolling10mEntHopCapSec: Int = 90,
     val forceRefreezeOnCap: Boolean = true,
 ) {
@@ -123,8 +123,8 @@ data class ThreeTierGuardConfig(
                 bufferDailyMaxPasses = (m["bufferDailyMaxPasses"] as? Number)?.toInt() ?: 4,
                 bufferSameAppCooldownMin = (m["bufferSameAppCooldownMin"] as? Number)?.toInt() ?: 15,
                 bufferDailyCapMin = (m["bufferDailyCapMin"] as? Number)?.toInt() ?: 25,
-                workdayEntDailyHardCapMin = (m["workdayEntDailyHardCapMin"] as? Number)?.toInt() ?: 15,
-                weekendEntDailyHardCapMin = (m["weekendEntDailyHardCapMin"] as? Number)?.toInt() ?: 45,
+                workdayEntDailyHardCapMin = (m["workdayEntDailyHardCapMin"] as? Number)?.toInt() ?: 75,
+                weekendEntDailyHardCapMin = (m["weekendEntDailyHardCapMin"] as? Number)?.toInt() ?: 90,
                 rolling10mEntHopCapSec = (m["rolling10mEntHopCapSec"] as? Number)?.toInt() ?: 90,
                 forceRefreezeOnCap = (m["forceRefreezeOnCap"] as? Boolean) ?: true,
             ).normalized()
@@ -133,12 +133,12 @@ data class ThreeTierGuardConfig(
 }
 
 data class RewardRedemptionConfig(
-    val busyCostMultiplier: Double = 2.0,
-    val busySinglePassMaxMin: Int = 8,
-    val busyGlobalCooldownMin: Int = 25,
+    val busyCostMultiplier: Double = 2.5,
+    val busySinglePassMaxMin: Int = 10,
+    val busyGlobalCooldownMin: Int = 30,
     val idleCostMultiplier: Double = 1.0,
-    val idleSinglePassMaxMin: Int = 15,
-    val weekendSinglePassMaxMin: Int = 20,
+    val idleSinglePassMaxMin: Int = 20,
+    val weekendSinglePassMaxMin: Int = 30,
     val idleGlobalCooldownMin: Int = 12,
     val antiStackingEnabled: Boolean = true,
 ) {
@@ -167,12 +167,12 @@ data class RewardRedemptionConfig(
         fun fromMap(m: Map<*, *>?): RewardRedemptionConfig {
             if (m == null) return RewardRedemptionConfig()
             return RewardRedemptionConfig(
-                busyCostMultiplier = (m["busyCostMultiplier"] as? Number)?.toDouble() ?: 2.0,
-                busySinglePassMaxMin = (m["busySinglePassMaxMin"] as? Number)?.toInt() ?: 8,
-                busyGlobalCooldownMin = (m["busyGlobalCooldownMin"] as? Number)?.toInt() ?: 25,
+                busyCostMultiplier = (m["busyCostMultiplier"] as? Number)?.toDouble() ?: 2.5,
+                busySinglePassMaxMin = (m["busySinglePassMaxMin"] as? Number)?.toInt() ?: 10,
+                busyGlobalCooldownMin = (m["busyGlobalCooldownMin"] as? Number)?.toInt() ?: 30,
                 idleCostMultiplier = (m["idleCostMultiplier"] as? Number)?.toDouble() ?: 1.0,
-                idleSinglePassMaxMin = (m["idleSinglePassMaxMin"] as? Number)?.toInt() ?: 15,
-                weekendSinglePassMaxMin = (m["weekendSinglePassMaxMin"] as? Number)?.toInt() ?: 20,
+                idleSinglePassMaxMin = (m["idleSinglePassMaxMin"] as? Number)?.toInt() ?: 20,
+                weekendSinglePassMaxMin = (m["weekendSinglePassMaxMin"] as? Number)?.toInt() ?: 30,
                 idleGlobalCooldownMin = (m["idleGlobalCooldownMin"] as? Number)?.toInt() ?: 12,
                 antiStackingEnabled = (m["antiStackingEnabled"] as? Boolean) ?: true,
             ).normalized()
@@ -317,6 +317,11 @@ data class RuntimePolicyConfig(
     val hybridResearchMin: Int = 6,
     val homeWifiSsid: String = "",
     val nightCurfewEnabled: Boolean = true,
+    val diaryCheckinMinute: Int = 22 * 60,
+    val dailyPlanMinute: Int = 9 * 60,
+    val greyRenewCostPts: Int = 5,
+    val greyRenewMin: Int = 5,
+    val bossStrictMode: Boolean = true,
     val githubRepoSlug: String = "",
 ) {
     fun normalized(): RuntimePolicyConfig = copy(
@@ -335,6 +340,10 @@ data class RuntimePolicyConfig(
         liveDropThresholdSec = if (liveDropThresholdSec >= 25) 30 else 15,
         hybridResearchMin = hybridResearchMin.coerceIn(3, 10),
         homeWifiSsid = homeWifiSsid.trim().take(64),
+        diaryCheckinMinute = diaryCheckinMinute.coerceIn(19 * 60, 23 * 60 + 30),
+        dailyPlanMinute = dailyPlanMinute.coerceIn(6 * 60, 12 * 60),
+        greyRenewCostPts = greyRenewCostPts.coerceIn(1, 20),
+        greyRenewMin = greyRenewMin.coerceIn(2, 15),
     )
 
     fun toJson(): String = AnchorJson.encode(toMap())
@@ -362,6 +371,11 @@ data class RuntimePolicyConfig(
         "hybridResearchMin" to hybridResearchMin,
         "homeWifiSsid" to homeWifiSsid,
         "nightCurfewEnabled" to nightCurfewEnabled,
+        "diaryCheckinMinute" to diaryCheckinMinute,
+        "dailyPlanMinute" to dailyPlanMinute,
+        "greyRenewCostPts" to greyRenewCostPts,
+        "greyRenewMin" to greyRenewMin,
+        "bossStrictMode" to bossStrictMode,
         "githubRepoSlug" to githubRepoSlug,
     )
 
@@ -392,6 +406,11 @@ data class RuntimePolicyConfig(
                 hybridResearchMin = (m["hybridResearchMin"] as? Number)?.toInt() ?: 6,
                 homeWifiSsid = (m["homeWifiSsid"] as? String).orEmpty(),
                 nightCurfewEnabled = (m["nightCurfewEnabled"] as? Boolean) ?: true,
+                diaryCheckinMinute = (m["diaryCheckinMinute"] as? Number)?.toInt() ?: (22 * 60),
+                dailyPlanMinute = (m["dailyPlanMinute"] as? Number)?.toInt() ?: (9 * 60),
+                greyRenewCostPts = (m["greyRenewCostPts"] as? Number)?.toInt() ?: 5,
+                greyRenewMin = (m["greyRenewMin"] as? Number)?.toInt() ?: 5,
+                bossStrictMode = (m["bossStrictMode"] as? Boolean) ?: true,
                 githubRepoSlug = (m["githubRepoSlug"] as? String).orEmpty(),
             ).normalized()
         }

@@ -350,11 +350,29 @@ object ProtectedAppPolicy {
         "com.jingdong.app.mall",
     )
 
-    val DEFAULT_L35_GREY_ZONE: Set<String> = buildSet {
+    val UTILITY_GENTLE_PACKAGES: Set<String> = buildSet {
         add("com.tencent.mm")
         add("com.tencent.mobileqq")
+        add("com.eg.android.AlipayGphone")
+        add("com.alibaba.android.rimet")
+        add("com.ss.android.lark")
+        add("com.tencent.wework")
+        add("cn.wps.moffice_eng")
+        add("com.android.email")
         addAll(BROWSER_PACKAGES)
     }
+
+    val DEFAULT_L35_GREY_ZONE: Set<String> = setOf(
+        "tv.danmaku.bili",
+        "tv.danmaku.bilibilihd",
+        "com.zhihu.android",
+        "com.xingin.xhs",
+        "com.baidu.tieba",
+    )
+
+    fun isSlipperyGreyPackage(pkg: String?): Boolean = pkg?.trim().orEmpty() in DEFAULT_L35_GREY_ZONE
+
+    fun isUtilityGentlePackage(pkg: String?): Boolean = pkg?.trim().orEmpty() in UTILITY_GENTLE_PACKAGES
 
     fun isConstitutionalProtected(
         pkg: String?,

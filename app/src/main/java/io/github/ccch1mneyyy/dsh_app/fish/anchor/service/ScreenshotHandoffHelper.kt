@@ -6,8 +6,12 @@ import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.util.Base64
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HardVerificationEngine
+import java.io.ByteArrayOutputStream
+import java.io.File
 import java.security.MessageDigest
+import kotlin.math.max
 
 data class ScreenshotFingerprint(
     val uri: String,
@@ -15,13 +19,17 @@ data class ScreenshotFingerprint(
     val sha256: String,
     val aHash64: String,
     val modifiedWallMs: Long,
+    val jpegBytes: ByteArray? = null,
+    val thumbBase64: String = "",
 )
 
 /**
- * Distilled screenshot freshness & perceptual hash extractor (reuses HardVerificationEngine).
+ * Screenshot freshness, perceptual hash extractor, and independent diary photo compressor.
  */
 object ScreenshotHandoffHelper {
-    fun inspectUri(context: Context, uri: Uri): ScreenshotFingerprint? {
+    private const val DIARY_DIR = "diary_photos"
+
+    fun inspectUri(context: Context, uri: Uri, includeCompressed: Boolean = false): ScreenshotFingerprint? {
         val app = context.applicationContext ?: context
         val cr = app.contentResolver
         val bytes = runCatching {
@@ -46,13 +54,66 @@ object ScreenshotHandoffHelper {
                 }
             }
         }
+        val compressed = if (includeCompressed) compressBytesToJpeg(bytes, 1280, 350_000) else null
+        val thumb = if (compressed != null) makeThumbnailBase64(compressed, 320) else makeThumbnailBase64(bytes, 240)
         return ScreenshotFingerprint(
             uri = uri.toString(),
             displayName = name,
             sha256 = sha,
             aHash64 = aHash,
             modifiedWallMs = modifiedMs,
+            jpegBytes = compressed,
+            thumbBase64 = thumb,
         )
+    }
+
+    fun compressBytesToJpeg(raw: ByteArray, maxDim: Int = 1280, maxBytes: Int = 350_000): ByteArray? = runCatching {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(raw, 0, raw.size, bounds)
+        var sample = 1
+        while (max(bounds.outWidth, bounds.outHeight) / sample > maxDim * 2) sample *= 2
+        val bmp = BitmapFactory.decodeByteArray(raw, 0, raw.size, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return null
+        val ratio = maxDim.toFloat() / max(bmp.width, bmp.height).coerceAtLeast(1)
+        val scaled = if (ratio < 1f) {
+            Bitmap.createScaledBitmap(bmp, (bmp.width * ratio).toInt().coerceAtLeast(1), (bmp.height * ratio).toInt().coerceAtLeast(1), true)
+        } else {
+            bmp
+        }
+        var quality = 82
+        var outBytes: ByteArray
+        do {
+            val out = ByteArrayOutputStream()
+            scaled.compress(Bitmap.CompressFormat.JPEG, quality, out)
+            outBytes = out.toByteArray()
+            quality -= 12
+        } while (outBytes.size > maxBytes && quality >= 34)
+        if (scaled !== bmp) scaled.recycle()
+        bmp.recycle()
+        outBytes
+    }.getOrNull()
+
+    fun makeThumbnailBase64(raw: ByteArray, maxDim: Int = 320): String = runCatching {
+        val small = compressBytesToJpeg(raw, maxDim, 45_000) ?: return ""
+        "data:image/jpeg;base64," + Base64.encodeToString(small, Base64.NO_WRAP)
+    }.getOrDefault("")
+
+    fun savePrivateDiaryPhoto(context: Context, fileName: String, jpegBytes: ByteArray): String {
+        val dir = File((context.applicationContext ?: context).filesDir, DIARY_DIR).apply { mkdirs() }
+        val safeName = fileName.replace(Regex("[\\\\/:*?\"<>|]"), "_")
+        val file = File(dir, safeName)
+        file.writeBytes(jpegBytes)
+        return file.absolutePath
+    }
+
+    fun readPrivateDiaryPhotoThumb(context: Context, fileName: String): String {
+        val f = File(File((context.applicationContext ?: context).filesDir, DIARY_DIR), fileName)
+        if (!f.exists()) return ""
+        return runCatching { makeThumbnailBase64(f.readBytes(), 420) }.getOrDefault("")
+    }
+
+    fun readPrivateDiaryPhotoBytes(context: Context, fileName: String): ByteArray? {
+        val f = File(File((context.applicationContext ?: context).filesDir, DIARY_DIR), fileName)
+        return if (f.exists()) runCatching { f.readBytes() }.getOrNull() else null
     }
 
     private fun sha256Hex(data: ByteArray): String {

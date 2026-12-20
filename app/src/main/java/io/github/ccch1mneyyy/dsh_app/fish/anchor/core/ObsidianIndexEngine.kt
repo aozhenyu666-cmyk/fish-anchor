@@ -161,4 +161,66 @@ object ObsidianIndexEngine {
             appendLine(body.trim())
         }
     }
+
+    /** Builds a strictly capped <= 30-line silent living_memory.md ledger (zero manual upkeep). */
+    fun buildLivingMemoryMarkdown(
+        dayIso: String,
+        mainlineLines: List<String>,
+        dueFsrsLines: List<String>,
+        recentFlawLines: List<String>,
+        northStarLines: List<String> = listOf("未来30天唯一1号主线：找工作（JD/简历证据/笔面试/投递）"),
+    ): String {
+        val lines = ArrayList<String>(30)
+        lines.add("# living_memory ($dayIso)")
+        lines.add("## 北极星")
+        northStarLines.take(3).forEach { lines.add("- ${it.take(60)}") }
+        lines.add("## 活跃主线")
+        if (mainlineLines.isEmpty()) lines.add("- 找工作（待补首步书签）")
+        else mainlineLines.take(3).forEach { lines.add("- ${it.take(72)}") }
+        lines.add("## 到期错因追杀")
+        if (dueFsrsLines.isEmpty()) lines.add("- 暂无到期项")
+        else dueFsrsLines.take(5).forEach { lines.add("- ${it.take(68)}") }
+        lines.add("## 高频翻车提醒")
+        val flaws = recentFlawLines.ifEmpty { listOf("半截就开跑→先过3球刹车门", "工具改造封顶≤15%", "22:00独立图文日记收口") }
+        flaws.take(3).forEach { lines.add("- ${it.take(68)}") }
+        return lines.take(30).joinToString("\n")
+    }
+
+    /** Builds Obsidian-native daily photo+text diary note embedding `![[Yumao_Inbox/assets/...jpg]]`. */
+    fun buildDiaryNoteMarkdown(
+        dayIso: String,
+        timeLabel: String,
+        diaryText: String,
+        imageAssetRelPath: String,
+        achievements: List<String>,
+        usageSummary: String,
+    ): String {
+        val safeSummary = diaryText.replace('\n', ' ').replace("\"", "'").take(90)
+        return buildString {
+            appendLine("---")
+            appendLine("title: \"$dayIso 今朝日记\"")
+            appendLine("category: daily_diary")
+            appendLine("status: pending_overseer")
+            appendLine("created: $dayIso")
+            appendLine("updated: $dayIso")
+            appendLine("tags: [daily-diary, companion-next]")
+            appendLine("sources: [companion-next-v27.2]")
+            appendLine("summary: \"$safeSummary\"")
+            appendLine("---")
+            appendLine()
+            appendLine("# $dayIso · 今朝日记（$timeLabel）")
+            appendLine()
+            if (imageAssetRelPath.isNotBlank()) {
+                appendLine("![[$imageAssetRelPath]]")
+                appendLine()
+            }
+            appendLine("## 今日一记")
+            appendLine(diaryText.trim())
+            appendLine()
+            appendLine("## 今日实绩与用时")
+            if (achievements.isEmpty()) appendLine("- 暂无 Boss 验收实绩")
+            else achievements.take(15).forEach { appendLine("- $it") }
+            if (usageSummary.isNotBlank()) appendLine("- $usageSummary")
+        }
+    }
 }

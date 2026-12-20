@@ -105,18 +105,21 @@ object DayModeTruthEngine {
  */
 enum class LockTier(val code: String, val label: String) {
     ABSOLUTE_WHITELIST("whitelist", "绝对白名单"),
-    BUFFER_TIMED("buffer", "限额缓冲档"),
+    UTILITY_GENTLE("utility", "办事通讯档"),
+    BUFFER_TIMED("buffer", "滑坡灰区档"),
     ENTERTAINMENT_BLACKLIST("entertainment", "娱乐黑名单"),
 }
 
 enum class ThreeTierDecisionKind {
     ALLOW,
     ALLOW_PASS_ACTIVE,
+    ALLOW_UTILITY_GENTLE,
     PROMPT_BUFFER_PASS,
     HARD_BLOCK_BLACKLIST,
     HARD_BLOCK_CAP_EXCEEDED,
     HARD_BLOCK_HOP_BYPASS,
     HARD_BLOCK_COOLDOWN,
+    HARD_BLOCK_DIARY_PENDING,
 }
 
 data class ThreeTierLockInput(
@@ -127,8 +130,10 @@ data class ThreeTierLockInput(
     val isImeOrSystemEssential: Boolean = false,
     val isHomeLauncher: Boolean = false,
     val isStudyOrExtraSafe: Boolean = false,
+    val isUtilityGentle: Boolean = false,
     val isBufferUtility: Boolean = false,
     val isEntertainmentBlacklist: Boolean = false,
+    val diaryCheckinBlocked: Boolean = false,
     val dayMode: DayModeSnapshot,
     val policy: RuntimePolicyConfig,
     /** Real cumulative foreground seconds today for `frontPackage` (max of UsageStats & A11yStopwatch). */
@@ -167,9 +172,9 @@ object ThreeTierLockEngine {
             input.isHomeLauncher -> LockTier.ABSOLUTE_WHITELIST
         input.isEntertainmentBlacklist -> LockTier.ENTERTAINMENT_BLACKLIST
         input.isBufferUtility -> LockTier.BUFFER_TIMED
-        // V26.13.1: Unclassified general apps (WeChat, browser, office tools, etc.) MUST NOT be
-        // hard-kicked by the 25m buffer cap; delegate them to UnifiedPopupPolicyEngine's gentle friction.
-        else -> LockTier.ABSOLUTE_WHITELIST
+        input.isUtilityGentle -> LockTier.UTILITY_GENTLE
+        // Unclassified general apps (WeChat, browsers, office tools, etc.) route to gentle utility tier (never 5m hard-kick).
+        else -> LockTier.UTILITY_GENTLE
     }
 
     fun evaluate(input: ThreeTierLockInput): ThreeTierLockDecision {
@@ -192,10 +197,28 @@ object ThreeTierLockEngine {
             )
         }
 
+        if (tier == LockTier.UTILITY_GENTLE) {
+            return ThreeTierLockDecision(
+                kind = ThreeTierDecisionKind.ALLOW_UTILITY_GENTLE,
+                tier = LockTier.UTILITY_GENTLE,
+                reason = "办事/通讯/浏览器放行（连续停留 ≥15m 仅轻提醒）",
+            )
+        }
+
         val hasActivePass = input.activePassPkg == input.frontPackage && input.nowMs < input.activePassUntilMs
 
-        // Tier 2: Entertainment Blacklist — real UsageStats cumulative hard cap + hop-bypass defense
+        // Tier 2: Entertainment Blacklist — real UsageStats cumulative hard cap + hop-bypass defense + 22:00 diary gate
         if (tier == LockTier.ENTERTAINMENT_BLACKLIST) {
+            if (input.diaryCheckinBlocked && !hasActivePass) {
+                return ThreeTierLockDecision(
+                    kind = ThreeTierDecisionKind.HARD_BLOCK_DIARY_PENDING,
+                    tier = LockTier.ENTERTAINMENT_BLACKLIST,
+                    reason = "22:00 今朝独立图文日记尚未完成，先拍新图写 ≥15 字再娱乐",
+                    shouldKickHome = true,
+                    bypassCircuitBreaker = true,
+                    remainingCapSec = 0,
+                )
+            }
             val dailyCapSec = (if (input.dayMode.isWeekend) cfg.weekendEntDailyHardCapMin else cfg.workdayEntDailyHardCapMin) * 60
             val entRemain = (dailyCapSec - input.entTotalTodaySec).coerceAtLeast(0)
 
@@ -340,6 +363,7 @@ object RewardRedemptionEngine {
         entTotalTodaySec: Int,
         globalRedeemCooldownUntilMs: Long,
         nowMs: Long = System.currentTimeMillis(),
+        diaryRequiredPending: Boolean = false,
     ): RedemptionQuote {
         val rCfg = policy.redemption.normalized()
         val gCfg = policy.threeTier.normalized()
@@ -353,8 +377,20 @@ object RewardRedemptionEngine {
         val cooldownMin = if (isBusy) rCfg.busyGlobalCooldownMin else rCfg.idleGlobalCooldownMin
         val rateLabel = when {
             dayMode.isWeekend -> "周末闲时 ${fmtRatio(mult)}:1（单次≤${singleMax}m · 冷却${cooldownMin}m）"
-            isBusy -> "忙时 ${fmtRatio(mult)}:1（单次≤${singleMax}m · 冷却${cooldownMin}m）"
-            else -> "闲时 ${fmtRatio(mult)}:1（单次≤${singleMax}m · 冷却${cooldownMin}m）"
+            isBusy -> "学习段 ${fmtRatio(mult)}:1（单次≤${singleMax}m · 冷却${cooldownMin}m）"
+            else -> "放松段 ${fmtRatio(mult)}:1（单次≤${singleMax}m · 冷却${cooldownMin}m）"
+        }
+
+        if (diaryRequiredPending) {
+            return RedemptionQuote(
+                allowed = false,
+                grantedPassMin = 0,
+                bankCostMin = 0,
+                costMultiplier = mult,
+                cooldownAfterMin = cooldownMin,
+                rateLabel = rateLabel,
+                rejectReason = "先完成 22:00 今朝独立图文日记打卡再兑换娱乐",
+            )
         }
 
         if (rCfg.antiStackingEnabled && nowMs < globalRedeemCooldownUntilMs) {

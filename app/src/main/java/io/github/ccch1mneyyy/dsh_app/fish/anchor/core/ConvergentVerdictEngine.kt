@@ -18,6 +18,7 @@ data class ConvergentVerdict(
     val tip: String = "",
     val bankDeltaMin: Int = 0,
     val autoEscalatedFromRetry: Boolean = false,
+    val bossQuestion: String = "",
 ) {
     fun toMap(): Map<String, Any?> = linkedMapOf(
         "tier" to tier.name,
@@ -28,19 +29,24 @@ data class ConvergentVerdict(
         "tip" to tip,
         "bankDeltaMin" to bankDeltaMin,
         "autoEscalatedFromRetry" to autoEscalatedFromRetry,
+        "bossQuestion" to bossQuestion,
     )
 }
 
 /**
- * v27.1 Graded Verification & Single-Wallet Engine:
- * - Only FULL_10M + PASS awards bank bonus (+4m, capped at 120m).
- * - MICRO_3M (MICRO_SAVED), CONVERGE_5M, CHAT_ONLY, RETRY all award 0m.
- * - retry_count hard-locked <= 1; 2nd stall forcibly converts to CONVERGE (5m single-point fix).
+ * v27.2 Strict Boss Verification & Single-Wallet Engine:
+ * - FULL_10M + Boss PASS awards +15 pts (10..44m) or +45 pts (>=45m), wallet capped at 120m (100% persistent).
+ * - MICRO_3M (MICRO_SAVED), CONVERGE_5M, CHAT_ONLY, RETRY, post-22:30 all award 0 pts.
+ * - retry_count hard-locked <= 1; 2nd stall converts to CONVERGE (5m fix) + queues FSRS follow-up for tomorrow.
  */
 object ConvergentVerdictEngine {
-    const val PASS_BANK_BONUS_MIN = 4
+    const val PASS_POINTS_STANDARD = 15
+    const val PASS_POINTS_DEEP_45M = 45
     const val CONVERGE_BANK_BONUS_MIN = 0
     const val DAY_MS = 86_400_000L
+
+    fun passBonusForDuration(durationMin: Int): Int =
+        if (durationMin >= 45) PASS_POINTS_DEEP_45M else PASS_POINTS_STANDARD
 
     private val VERDICT_RE = Regex(
         """\[YUMAO_VERDICT\|TIER=(PASS|CONVERGE|RETRY|CHAT_ONLY)(?:\|([^\]]+))?\]""",
@@ -63,7 +69,7 @@ object ConvergentVerdictEngine {
                 tier = VerdictTier.PASS,
                 rule = kv["RULE"].orEmpty().ifBlank { "已完成本轮物理推进" },
                 nextStep = kv["NEXT"].orEmpty(),
-                bankDeltaMin = PASS_BANK_BONUS_MIN,
+                bankDeltaMin = PASS_POINTS_STANDARD,
             )
             "CONVERGE" -> ConvergentVerdict(
                 tier = VerdictTier.CONVERGE,
@@ -85,23 +91,24 @@ object ConvergentVerdictEngine {
         }
     }
 
-    /** Hard anti-deadlock invariant: retryCount >= 1 converts RETRY into CONVERGE; only FULL_10M PASS pays bank. */
+    /** Hard anti-deadlock invariant: retryCount >= 1 converts RETRY into CONVERGE; only FULL_10M PASS pays +15/+45 pts. */
     fun reconcile(
         raw: ConvergentVerdict,
         currentRetryCount: Int,
         isFullSlot: Boolean = true,
         isNightNoReward: Boolean = false,
+        durationMin: Int = 15,
     ): ConvergentVerdict {
         if (raw.tier == VerdictTier.RETRY && currentRetryCount >= 1) {
             return ConvergentVerdict(
                 tier = VerdictTier.CONVERGE,
-                gap = raw.tip.ifBlank { "连续两轮卡在同一处，先降难缩小切口" },
-                fix5m = "只用 5 分钟完成最小可检查动作，或唤起 Live 带着过这一步",
+                gap = raw.tip.ifBlank { "连续两轮卡在同一处，强制转入次日错因追杀表" },
+                fix5m = "只用 5 分钟完成最小可检查动作，或开 Live 拆弹",
                 bankDeltaMin = 0,
                 autoEscalatedFromRetry = true,
             )
         }
-        val bonus = if (raw.tier == VerdictTier.PASS && isFullSlot && !isNightNoReward) PASS_BANK_BONUS_MIN else 0
+        val bonus = if (raw.tier == VerdictTier.PASS && isFullSlot && !isNightNoReward) passBonusForDuration(durationMin) else 0
         return raw.copy(bankDeltaMin = bonus)
     }
 
@@ -113,6 +120,7 @@ object ConvergentVerdictEngine {
         hasFreshScreenshot: Boolean,
         currentRetryCount: Int,
         targetTitle: String = "",
+        durationMin: Int = 15,
     ): ConvergentVerdict {
         val check = Stage2RubricNormalizer.validateOfflineSubstantiveEvidence(targetTitle, userText, hasFreshScreenshot)
         val clean = userText.trim()
@@ -132,7 +140,7 @@ object ConvergentVerdictEngine {
                 rule = clean.take(40).ifBlank { "新鲜截图核验通过" },
             )
         }
-        return reconcile(raw, currentRetryCount, isFullSlot = true)
+        return reconcile(raw, currentRetryCount, isFullSlot = true, durationMin = durationMin)
     }
 
     /** FSRS lightweight scheduler progressing 1 -> 3 -> 7 -> 14 days. */

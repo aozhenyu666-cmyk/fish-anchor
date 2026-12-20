@@ -172,6 +172,7 @@
                 <action android:name="io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_NIGHT_CURFEW_LOCK" />
                 <action android:name="io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_PENDING_AI_BATCH" />
                 <action android:name="io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_HYBRID_RESEARCH_END" />
+                <action android:name="io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_DIARY_CHECKIN_2200" />
             </intent-filter>
         </receiver>
 

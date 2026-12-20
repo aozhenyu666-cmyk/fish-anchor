@@ -3,8 +3,11 @@ package io.github.ccch1mneyyy.dsh_app.fish.anchor.ui
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.admin.DevicePolicyManager
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ComponentName
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
@@ -14,6 +17,10 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+import android.provider.MediaStore
 import android.provider.Settings
 import android.util.Log
 import android.view.View
@@ -29,8 +36,12 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.YumaoApplication
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorJson
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ConvergentVerdictEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchGovernor
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DualModeStrategistEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HardVerificationEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LiveCompanionEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MatterSchedulerEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MicroPingCheckinEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MicroPingVerifyInput
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PhysicalProofInput
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.QuizSprintEngine
@@ -48,6 +59,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorA11yService
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorGuardianService
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorLiveNotifListener
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.EntertainmentFreezeController
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.GeminiLiveProbe
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.HomeWifiHookMonitor
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.LiveHardwareSensor
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.MicroBlockService
@@ -58,6 +70,12 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.ScreenshotHandoffHelper
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.ServiceRevivalCoordinator
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.ShizukuProbeClient
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.UsageStatsCollector
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoDeviceAdminReceiver
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 import java.util.UUID
 import java.util.concurrent.Executors
 
@@ -69,6 +87,9 @@ class MainActivity : Activity() {
     private lateinit var webView: WebView
     private val bgExec = Executors.newFixedThreadPool(3)
     @Volatile private var selectedShot: ScreenshotFingerprint? = null
+    @Volatile private var selectedDiaryPhoto: ScreenshotFingerprint? = null
+    @Volatile private var pendingCameraUri: Uri? = null
+    private var lastHapticMs = 0L
 
     private fun runBg(tag: String, block: () -> Unit) {
         if (bgExec.isShutdown) return
@@ -86,7 +107,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         requestNotificationPermissionIfNeeded()
         webView = WebView(this).apply {
-            setBackgroundColor(Color.parseColor("#F5F6F8"))
+            setBackgroundColor(Color.parseColor("#FBF9F6"))
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.allowFileAccess = false
@@ -117,6 +138,10 @@ class MainActivity : Activity() {
         setupLightSystemBars()
         runCatching { webView.loadUrl("file:///android_asset/next/index.html") }
             .onFailure { YumaoApplication.recordThrowable(applicationContext, "webview_load", it) }
+        runBg("seed_default_mainline") {
+            runCatching { NextDb.get(applicationContext).seedDefaultMainlineIfEmpty() }
+            runCatching { ObsidianSafSyncService.syncLivingMemoryMirror(applicationContext) }
+        }
         runCatching { AnchorGuardianService.startIfEnabled(this) }
         runCatching { ServiceRevivalCoordinator.reviveAllBackgroundMonitors(this, "launch") }
     }
@@ -157,10 +182,11 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (resultCode != RESULT_OK) return
-        val uri: Uri = data?.data ?: return
+        val uri: Uri? = if (requestCode == REQ_DIARY_CAMERA) pendingCameraUri ?: data?.data else data?.data
+        if (uri == null) return
         when (requestCode) {
             REQ_PICK_IMAGE -> runBg("pick_image") {
-                val fp = ScreenshotHandoffHelper.inspectUri(applicationContext, uri)
+                val fp = ScreenshotHandoffHelper.inspectUri(applicationContext, uri, includeCompressed = false)
                 if (fp == null) {
                     emitAsync("screenshot", mapOf("ok" to false, "reason" to "无法读取所选图片"))
                     return@runBg
@@ -180,14 +206,31 @@ class MainActivity : Activity() {
                 )
                 if (proof.passed) {
                     selectedShot = fp
-                    emitAsync("screenshot", mapOf("ok" to true, "name" to fp.displayName, "reason" to proof.reason))
+                    emitAsync("screenshot", mapOf("ok" to true, "name" to fp.displayName, "thumb" to fp.thumbBase64, "reason" to proof.reason))
                 } else {
                     selectedShot = null
                     emitAsync("screenshot", mapOf("ok" to false, "reason" to proof.reason))
                 }
             }
+            REQ_DIARY_PICK, REQ_DIARY_CAMERA -> runBg("pick_diary_photo") {
+                val fp = ScreenshotHandoffHelper.inspectUri(applicationContext, uri, includeCompressed = true)
+                if (fp == null || fp.jpegBytes == null) {
+                    emitAsync("diaryPhoto", mapOf("ok" to false, "reason" to "无法读取照片"))
+                    return@runBg
+                }
+                val dayKey = NextDb.todayKey()
+                val verifyShas = NextPrefs.todayVerifySha256s(applicationContext, dayKey)
+                val recentShas = NextPrefs.recentSha256s(applicationContext)
+                if (fp.sha256 in verifyShas || fp.sha256 in recentShas) {
+                    selectedDiaryPhoto = null
+                    emitAsync("diaryPhoto", mapOf("ok" to false, "reason" to "日记图须为独立新图，不能复用白天验收图或历史图"))
+                    return@runBg
+                }
+                selectedDiaryPhoto = fp
+                emitAsync("diaryPhoto", mapOf("ok" to true, "name" to fp.displayName, "thumb" to fp.thumbBase64))
+            }
             REQ_PICK_OBSIDIAN_TREE -> runBg("bind_obsidian") {
-                val (ok, msg) = ObsidianSafSyncService.bindTreeUri(applicationContext, uri, data.flags)
+                val (ok, msg) = ObsidianSafSyncService.bindTreeUri(applicationContext, uri, data?.flags ?: 0)
                 emitAsync("toast", mapOf("message" to msg, "ok" to ok))
                 emitAsync("refresh", buildFullStateMap())
             }
@@ -198,8 +241,10 @@ class MainActivity : Activity() {
         if (isFinishing || isDestroyed) return
         runCatching {
             val w = window ?: return
-            @Suppress("DEPRECATION") w.statusBarColor = Color.parseColor("#C7DDF2")
-            @Suppress("DEPRECATION") w.navigationBarColor = Color.parseColor("#F5F6F8")
+            @Suppress("DEPRECATION")
+            w.statusBarColor = Color.parseColor("#6B9AC8")
+            @Suppress("DEPRECATION")
+            w.navigationBarColor = Color.parseColor("#FBF9F6")
             @Suppress("DEPRECATION")
             w.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -283,9 +328,18 @@ class MainActivity : Activity() {
         }
         val sessions = runCatching { db?.listChatSessions(limit = 20).orEmpty() }.getOrDefault(emptyList())
         val activeMsgs = runCatching { db?.listSessionMessages(activeSid, 24).orEmpty() }.getOrDefault(emptyList())
+        val todayKey = NextDb.todayKey(now)
+        val diaryDoneToday = NextPrefs.diaryDoneDay(ctx) == todayKey
+        val diaryPendingNow = DispatchGovernor.isDiaryCheckinRequiredNow(now, diaryDoneToday, policy.diaryCheckinMinute)
+        val liveSec = NextPrefs.todayLiveSec(ctx, todayKey)
+        val textSec = NextPrefs.todayGeminiTextSec(ctx, todayKey)
+        val quota = LiveCompanionEngine.computeTextQuota(liveSec, textSec, verifiedSlotsToday = achievements.size)
+        val dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
+        val adminOn = runCatching { dpm?.isAdminActive(ComponentName(ctx, YumaoDeviceAdminReceiver::class.java)) == true }.getOrDefault(false)
 
         return linkedMapOf(
             "nowMs" to now,
+            "todayKey" to todayKey,
             "timeModality" to modality.code,
             "timeModalityLabel" to modality.label,
             "dayModeLabel" to if (dayMode != null) "${dayMode.modeLabel} · ${dayMode.windowLabel}" else "工作日模式",
@@ -294,6 +348,10 @@ class MainActivity : Activity() {
             "liveOnline" to liveSnap.liveOnline,
             "liveGhostSuspected" to liveSnap.ghostNotifSuspected,
             "liveReason" to liveSnap.reason,
+            "liveQuota" to quota.toMap(),
+            "diaryDoneToday" to diaryDoneToday,
+            "diaryPendingNow" to diaryPendingNow,
+            "dailyPlanDoneToday" to (NextPrefs.dailyPlanDoneDay(ctx) == todayKey),
             "ultraCleanHints" to NextPrefs.ultraCleanHintsEnabled(ctx),
             "homeHookActive" to (now < NextPrefs.homeHookUntilMs(ctx)),
             "outdoorBookmark" to NextPrefs.outdoorBookmark(ctx),
@@ -320,6 +378,8 @@ class MainActivity : Activity() {
             "usage" to runCatching { UsageStatsCollector.resolveSplitUsageMap(ctx, now) }.getOrDefault(emptyMap<String, Any?>()),
             "guard" to linkedMapOf(
                 "shizukuFreezeEnabled" to NextPrefs.shizukuFreezeEnabled(ctx),
+                "studyCount" to NextPrefs.studyToolPackages(ctx).size,
+                "greyCount" to NextPrefs.bufferHybridPackages(ctx).size,
                 "freezeTargetCount" to runCatching { EntertainmentFreezeController.getFreezeTargets(ctx).size }.getOrDefault(0),
                 "freezeStatus" to EntertainmentFreezeController.lastStatus,
                 "bufferUsed" to NextPrefs.bufferPassesUsedToday(ctx, NextDb.todayKey(now)),
@@ -340,6 +400,8 @@ class MainActivity : Activity() {
                 "obsidianStatus" to NextPrefs.obsidianLastWriteStatus(ctx),
                 "policyVersion" to policy.version,
                 "policyVersions" to RuntimePolicyStore.listHistoryVersions(ctx).take(20),
+                "deviceAdminActive" to adminOn,
+                "entDailyCapMin" to policy.threeTier.workdayEntDailyHardCapMin,
             ),
             "health" to linkedMapOf(
                 "a11y" to runCatching { AnchorA11yService.isEnabledInSettings(ctx) }.getOrDefault(false),
@@ -394,7 +456,7 @@ class MainActivity : Activity() {
 
         @JavascriptInterface
         fun startSliceWithPosture(matterId: String, title: String, durationMin: Int, postureMode: String, tierKind: String, boundPkg: String) = safe("startSlice") {
-            val safeDur = durationMin.coerceIn(2, 30)
+            val safeDur = durationMin.coerceIn(2, 60)
             val safeTier = if (safeDur < 5 && tierKind == "FULL_10M") "MICRO_3M" else tierKind.ifBlank { if (safeDur >= 10) "FULL_10M" else "MICRO_3M" }
             val safePosture = postureMode.takeIf { it in setOf("LIVE_DESK", "OUTDOOR_VOICE", "SILENT_SINGLE_APP", "CHORE_BATCH") } ?: "LIVE_DESK"
             val db = NextDb.get(applicationContext)
@@ -494,17 +556,21 @@ class MainActivity : Activity() {
                 val newBank = ConvergentVerdictEngine.applyToDb(applicationContext, slot, verdict, bm)
                 if (shot != null && verdict.tier.name != "RETRY") {
                     NextPrefs.appendScreenshotFingerprint(applicationContext, shot.sha256, shot.aHash64)
+                    NextPrefs.appendTodayVerifySha256(applicationContext, NextDb.todayKey(), shot.sha256)
                     selectedShot = null
                 }
-                if (verdict.tier.name == "PASS" && RuntimePolicyStore.load(applicationContext).obsidianSync.autoWriteOnPass) {
-                    ObsidianSafSyncService.writeToInbox(
-                        applicationContext,
-                        "PASS_${slot.title.take(10)}",
-                        slot.title.ifBlank { "主线推进" },
-                        listOf("pass-receipt"),
-                        "口诀：${verdict.rule}\n\n下一棒书签：$bm\n\n汇报：$userText",
-                        slot.matterId,
-                    )
+                if (verdict.tier.name == "PASS") {
+                    ObsidianSafSyncService.syncLivingMemoryMirror(applicationContext)
+                    if (RuntimePolicyStore.load(applicationContext).obsidianSync.autoWriteOnPass) {
+                        ObsidianSafSyncService.writeToInbox(
+                            applicationContext,
+                            "PASS_${slot.title.take(10)}",
+                            slot.title.ifBlank { "主线推进" },
+                            listOf("pass-receipt"),
+                            "口诀：${verdict.rule}\n\n下一棒书签：$bm\n\n汇报：$userText",
+                            slot.matterId,
+                        )
+                    }
                 }
                 val payload = verdict.toMap().toMutableMap()
                 payload["breakBankMin"] = newBank
@@ -837,12 +903,260 @@ class MainActivity : Activity() {
 
         @JavascriptInterface fun redeemHybridPass(minutes: Int) = safe("redeem") {
             val pkg = NextPrefs.bufferHybridPackages(applicationContext).firstOrNull() ?: return@safe
-            val q = RewardRedemptionEngine.quote(minutes.coerceIn(2, 8), NextPrefs.breakBankMin(applicationContext), RuntimePolicyStore.currentDayMode(applicationContext), RuntimePolicyStore.load(applicationContext), UsageStatsCollector.getTodayTotalEntertainmentSec(applicationContext), NextPrefs.globalRedeemCooldownUntilMs(applicationContext))
+            val policy = RuntimePolicyStore.load(applicationContext)
+            val now = System.currentTimeMillis()
+            val diaryPending = DispatchGovernor.isDiaryCheckinRequiredNow(now, NextPrefs.diaryDoneDay(applicationContext) == NextDb.todayKey(now), policy.diaryCheckinMinute)
+            val q = RewardRedemptionEngine.quote(minutes.coerceIn(2, 10), NextPrefs.breakBankMin(applicationContext), RuntimePolicyStore.currentDayMode(applicationContext), policy, UsageStatsCollector.getTodayTotalEntertainmentSec(applicationContext), NextPrefs.globalRedeemCooldownUntilMs(applicationContext), now, diaryPending)
             if (!q.allowed) { emitAsync("toast", mapOf("message" to q.rejectReason, "ok" to false)); return@safe }
             NextPrefs.addBreakBankMin(applicationContext, -q.bankCostMin)
             EntertainmentFreezeController.grantSingleAppPass(applicationContext, pkg, q.grantedPassMin, q.cooldownAfterMin)
             emitAsync("refresh", buildFullStateMap())
             emitAsync("toast", mapOf("message" to "已兑换 ${q.grantedPassMin}m"))
+        }
+
+        @JavascriptInterface fun haptic(kind: String) {
+            val now = System.currentTimeMillis()
+            if (kind == "tick" && now - lastHapticMs < 35L) return
+            lastHapticMs = now
+            runCatching {
+                val vib = if (Build.VERSION.SDK_INT >= 31) {
+                    (getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
+                } else {
+                    @Suppress("DEPRECATION")
+                    getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+                }
+                val (ms, amp) = when (kind) {
+                    "stamp" -> 42L to 220
+                    "tap" -> 16L to 120
+                    else -> 8L to 70
+                }
+                vib?.vibrate(VibrationEffect.createOneShot(ms, amp))
+            }
+        }
+
+        @JavascriptInterface fun pickDiaryPhoto(useCamera: Boolean) = safe("pickDiary") {
+            runOnUiThread {
+                if (useCamera) {
+                    val cv = ContentValues().apply {
+                        put(MediaStore.Images.Media.DISPLAY_NAME, "yumao_diary_${System.currentTimeMillis()}.jpg")
+                        put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                    }
+                    val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv)
+                    pendingCameraUri = uri
+                    val i = Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
+                        if (uri != null) putExtra(MediaStore.EXTRA_OUTPUT, uri)
+                    }
+                    runCatching { startActivityForResult(i, REQ_DIARY_CAMERA) }
+                } else {
+                    runCatching { startActivityForResult(Intent(Intent.ACTION_PICK).apply { type = "image/*" }, REQ_DIARY_PICK) }
+                }
+            }
+        }
+
+        @JavascriptInterface fun submitDailyDiary(text: String) {
+            runBg("submitDiary") {
+                val clean = text.trim()
+                val nonWsLen = clean.replace(Regex("\\s+"), "").length
+                val photo = selectedDiaryPhoto
+                if (photo == null || photo.jpegBytes == null) {
+                    emitAsync("diaryResult", mapOf("ok" to false, "message" to "请先拍 1 张或选 1 张独立新图"))
+                    return@runBg
+                }
+                if (nonWsLen < 15) {
+                    emitAsync("diaryResult", mapOf("ok" to false, "message" to "文字至少 15 字（当前 ${nonWsLen} 字）"))
+                    return@runBg
+                }
+                val now = System.currentTimeMillis()
+                val dayKey = NextDb.todayKey(now)
+                val timeLbl = SimpleDateFormat("HHmm", Locale.US).apply { timeZone = TimeZone.getTimeZone("Asia/Shanghai") }.format(Date(now))
+                val photoName = "${dayKey}_${timeLbl}.jpg"
+                val (syncState, relPath, syncMsg) = ObsidianSafSyncService.syncDiaryEntryDualPath(applicationContext, dayKey, "${timeLbl.take(2)}:${timeLbl.takeLast(2)}", clean, photo.jpegBytes, photoName)
+                val metaJson = AnchorJson.encode(linkedMapOf("photoFileName" to photoName, "text" to clean, "sha256" to photo.sha256))
+                NextDb.get(applicationContext).insertFragmentIgnoreDup(
+                    FragmentRow(
+                        id = "dr_${UUID.randomUUID().toString().take(8)}",
+                        matterId = null,
+                        source = "diary_entry",
+                        externalUid = "diary_$dayKey",
+                        summary = clean.take(110),
+                        rawContent = metaJson,
+                        isResolved = true,
+                        syncState = syncState,
+                        obsidianPath = relPath,
+                        createdMs = now,
+                    ),
+                )
+                NextPrefs.appendScreenshotFingerprint(applicationContext, photo.sha256, photo.aHash64)
+                NextPrefs.setDiaryDoneDay(applicationContext, dayKey)
+                selectedDiaryPhoto = null
+                emitAsync("diaryResult", mapOf("ok" to true, "message" to "已打卡 · $syncMsg"))
+                emitAsync("refresh", buildFullStateMap())
+            }
+        }
+
+        @JavascriptInterface fun getCalendarMonthJson(yearMonth: String): String = runCatching {
+            val db = NextDb.get(applicationContext)
+            val ym = yearMonth.takeIf { Regex("^\\d{4}-\\d{2}$").matches(it) } ?: NextDb.todayKey().take(7)
+            val counts = db.listAchievementCountsByDay(ym)
+            val diaries = db.listDiaryEntriesForMonth(ym).mapNotNull { it.externalUid?.removePrefix("diary_") }.toSet()
+            val today = NextDb.todayKey()
+            val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai"))
+            val y = ym.take(4).toInt()
+            val mo = ym.substring(5, 7).toInt()
+            cal.set(y, mo - 1, 1, 12, 0, 0)
+            val daysInMonth = cal.getActualMaximum(Calendar.DAY_OF_MONTH)
+            val firstDow = ((cal.get(Calendar.DAY_OF_WEEK) + 5) % 7)
+            var qualified = 0
+            var streak = 0
+            var countingStreak = true
+            val days = ArrayList<Map<String, Any?>>()
+            for (d in 1..daysInMonth) {
+                val dk = "$ym-%02d".format(d)
+                val cnt = counts[dk] ?: 0
+                val hasDiary = dk in diaries
+                if (cnt > 0 || hasDiary) qualified++
+                val level = when { cnt >= 4 -> 3; cnt >= 2 -> 2; cnt >= 1 || hasDiary -> 1; else -> 0 }
+                days.add(linkedMapOf("day" to d, "dayKey" to dk, "count" to cnt, "level" to level, "hasDiary" to hasDiary, "isToday" to (dk == today)))
+            }
+            for (i in days.size - 1 downTo 0) {
+                val dm = days[i]
+                if (dm["dayKey"].toString() > today) continue
+                if (countingStreak && (dm["level"] as Int) > 0) streak++
+                else if (dm["dayKey"].toString() < today) countingStreak = false
+            }
+            val usageMonthMin = counts.values.sum() * 15
+            AnchorJson.encode(linkedMapOf("yearMonth" to ym, "firstDowOffset" to firstDow, "days" to days, "streakDays" to streak, "qualifiedDays" to qualified, "approxHours" to (usageMonthMin / 60)))
+        }.getOrDefault("{}")
+
+        @JavascriptInterface fun getDayDetailJson(dayKey: String): String = runCatching {
+            val db = NextDb.get(applicationContext)
+            val diary = db.getDiaryEntry(dayKey)
+            val meta = diary?.rawContent?.let { runCatching { AnchorJson.parse(it) as? Map<*, *> }.getOrNull() }
+            val photoName = meta?.get("photoFileName")?.toString().orEmpty()
+            val thumb = if (photoName.isNotBlank()) ScreenshotHandoffHelper.readPrivateDiaryPhotoThumb(applicationContext, photoName) else ""
+            val items = db.listDayTimeline(dayKey).map { it.toMap() }
+            AnchorJson.encode(linkedMapOf("dayKey" to dayKey, "hasDiary" to (diary != null), "diaryText" to (meta?.get("text")?.toString() ?: diary?.summary.orEmpty()), "diaryThumb" to thumb, "syncState" to diary?.syncState.orEmpty(), "items" to items))
+        }.getOrDefault("{}")
+
+        @JavascriptInterface fun checkThreeBallBrake(matterId: String, durationMin: Int): String = runCatching {
+            val m = matterId.takeIf { it.isNotBlank() }?.let { NextDb.get(applicationContext).getMatter(it) }
+                ?: NextDb.get(applicationContext).listMatters(lane = "MAINLINE").firstOrNull()
+            val need = DualModeStrategistEngine.shouldRequireThreeBallBrake(durationMin, m?.nextStep.orEmpty(), m?.failStreak ?: 0)
+            val card = DualModeStrategistEngine.drawSixThinkingCard(m?.title ?: "找工作", m?.nextStep.orEmpty())
+            AnchorJson.encode(linkedMapOf("required" to need, "matterId" to m?.id.orEmpty(), "matterTitle" to (m?.title ?: "找工作"), "nextStep" to m?.nextStep.orEmpty(), "card" to card.toMap()))
+        }.getOrDefault("{\"required\":false}")
+
+        @JavascriptInterface fun requestBossFollowUp(initialReport: String) {
+            runBg("bossFollowUp") {
+                val slot = NextDb.get(applicationContext).getActiveSlot()
+                val q = Agent2ApiClient.generateBossFollowUp(applicationContext, slot, initialReport, selectedShot != null)
+                emitAsync("bossChallenge", mapOf("question" to q))
+            }
+        }
+
+        @JavascriptInterface fun submitBossDefenseVerdict(initialReport: String, bossQuestion: String, defenseAnswer: String, endBookmark: String) {
+            runBg("bossDefense") {
+                val db = NextDb.get(applicationContext)
+                val slot = db.getActiveSlot()
+                val bm = endBookmark.trim()
+                if (slot.tierKind == "FULL_10M" && bm.length < 3) {
+                    emitAsync("verdictResult", mapOf("tier" to "RETRY", "tip" to "整块交割必留下一棒书签（至少 3 字）"))
+                    return@runBg
+                }
+                if (slot.tierKind != "CONVERGE_5M") {
+                    val cdCheck = HardVerificationEngine.validatePhysicalProof(PhysicalProofInput(hasScreenshot = false, lastVerifyWallMs = NextPrefs.lastVerifyWallMs(applicationContext), enforceCooldownWall = true))
+                    if (!cdCheck.passed) {
+                        emitAsync("verdictResult", mapOf("tier" to "RETRY", "tip" to cdCheck.reason))
+                        return@runBg
+                    }
+                }
+                val verdict = Agent2ApiClient.evaluateBossFinalVerdict(applicationContext, slot, initialReport, bossQuestion, defenseAnswer, selectedShot != null)
+                val newBank = ConvergentVerdictEngine.applyToDb(applicationContext, slot, verdict, bm)
+                if (selectedShot != null && verdict.tier.name != "RETRY") {
+                    NextPrefs.appendScreenshotFingerprint(applicationContext, selectedShot!!.sha256, selectedShot!!.aHash64)
+                    NextPrefs.appendTodayVerifySha256(applicationContext, NextDb.todayKey(), selectedShot!!.sha256)
+                    selectedShot = null
+                }
+                if (verdict.tier.name == "PASS") {
+                    ObsidianSafSyncService.syncLivingMemoryMirror(applicationContext)
+                    if (RuntimePolicyStore.load(applicationContext).obsidianSync.autoWriteOnPass) {
+                        ObsidianSafSyncService.writeToInbox(applicationContext, "PASS_${slot.title.take(10)}", slot.title.ifBlank { "主线推进" }, listOf("boss-pass"), "口诀：${verdict.rule}\n\n追问：$bossQuestion\n\n答辩：$defenseAnswer\n\n下一棒：$bm", slot.matterId)
+                    }
+                }
+                val payload = verdict.toMap().toMutableMap()
+                payload["breakBankMin"] = newBank
+                emitAsync("verdictResult", payload)
+                emitAsync("refresh", buildFullStateMap())
+            }
+        }
+
+        @JavascriptInterface fun runDailyPlanRound(userText: String) {
+            runBg("dailyPlan") {
+                val res = Agent2ApiClient.runDailyPlanRound(applicationContext, userText)
+                NextPrefs.setDailyPlanDoneDay(applicationContext, NextDb.todayKey())
+                emitAsync("planRoundResult", res)
+                emitAsync("refresh", buildFullStateMap())
+            }
+        }
+
+        @JavascriptInterface fun submitMicroPing(reply: String) = safe("microPing") {
+            val now = System.currentTimeMillis()
+            val hk = MicroPingCheckinEngine.hourBucketKey(now)
+            val v = MicroPingCheckinEngine.verifyAndCredit(
+                MicroPingVerifyInput(
+                    rawReply = reply,
+                    recentReplies = NextPrefs.recentMicroPingReplies(applicationContext),
+                    hourlyEarnedCount = NextPrefs.microPingHourlyEarned(applicationContext, hk),
+                    lastEarnedWallMs = NextPrefs.microPingLastEarnedMs(applicationContext),
+                    nowWallMs = now,
+                ),
+            )
+            if (v.passed) {
+                NextPrefs.appendMicroPingReply(applicationContext, v.normalizedReply)
+                if (v.earnedPoints > 0) {
+                    NextPrefs.addBreakBankMin(applicationContext, v.earnedPoints)
+                    NextPrefs.setMicroPingHourlyEarned(applicationContext, hk, v.hourlyEarnedAfter, now)
+                }
+                NextDb.get(applicationContext).insertFragmentIgnoreDup(
+                    FragmentRow("mp_${UUID.randomUUID().toString().take(8)}", null, "micro_ping", summary = "[汇报] ${v.normalizedReply}".take(120), rawContent = v.normalizedReply, isResolved = true, createdMs = now),
+                )
+            }
+            emitAsync("toast", mapOf("message" to v.reason, "ok" to v.passed))
+            emitAsync("refresh", buildFullStateMap())
+        }
+
+        @JavascriptInterface fun triggerScreenShareNow() {
+            runBg("screenShare") {
+                val (ok, msg) = AnchorA11yService.triggerScreenShareNow(applicationContext)
+                emitAsync("toast", mapOf("message" to msg, "ok" to ok))
+            }
+        }
+
+        @JavascriptInterface fun runGeminiProbe() {
+            GeminiLiveProbe.probeAsync(applicationContext) { rep ->
+                emitAsync("geminiProbe", rep.toMap())
+            }
+        }
+
+        @JavascriptInterface fun getLivingMemoryText(): String =
+            runCatching { ObsidianSafSyncService.buildCurrentLivingMemory(applicationContext) }.getOrDefault("")
+
+        @JavascriptInterface fun toggleDeviceAdmin(enable: Boolean) = safe("devAdmin") {
+            runOnUiThread {
+                val cn = ComponentName(this@MainActivity, YumaoDeviceAdminReceiver::class.java)
+                if (enable) {
+                    val i = Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
+                        putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, cn)
+                        putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION, "确认相机/扫码/输入法零误杀后，启用防误删保护。")
+                    }
+                    runCatching { startActivity(i) }
+                } else {
+                    val dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
+                    runCatching { dpm?.removeActiveAdmin(cn) }
+                    NextPrefs.setAntiUninstallConfirmed(applicationContext, false)
+                    emitAsync("refresh", buildFullStateMap())
+                }
+            }
         }
 
         @JavascriptInterface fun openPermissionSetting(kind: String) = safe("openPerm") {
@@ -864,5 +1178,7 @@ class MainActivity : Activity() {
         private const val REQ_PICK_IMAGE = 9201
         private const val REQ_NOTIF_PERM = 9202
         private const val REQ_PICK_OBSIDIAN_TREE = 9203
+        private const val REQ_DIARY_PICK = 9204
+        private const val REQ_DIARY_CAMERA = 9205
     }
 }

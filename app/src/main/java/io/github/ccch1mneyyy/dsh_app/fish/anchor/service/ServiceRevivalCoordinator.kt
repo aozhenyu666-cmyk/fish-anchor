@@ -28,6 +28,7 @@ object ServiceRevivalCoordinator {
             }
             runCatching {
                 RefreezeAlarmReceiver.scheduleDailyChoreSlotAlarm(app, now)
+                RefreezeAlarmReceiver.scheduleDiaryCheckinAlarm(app, now)
                 RefreezeAlarmReceiver.scheduleNightCurfewAlarms(app, now)
                 RefreezeAlarmReceiver.schedulePendingAiBatchAlarm(app, now)
                 ok.add("闹钟与批处理")
