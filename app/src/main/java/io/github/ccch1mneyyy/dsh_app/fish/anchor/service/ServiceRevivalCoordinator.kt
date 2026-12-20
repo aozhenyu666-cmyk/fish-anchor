@@ -28,8 +28,9 @@ object ServiceRevivalCoordinator {
             }
             runCatching {
                 RefreezeAlarmReceiver.scheduleDailyChoreSlotAlarm(app, now)
-                RefreezeAlarmReceiver.scheduleAgentRSyncAlarm(app, now)
-                ok.add("清淤与同步闹钟")
+                RefreezeAlarmReceiver.scheduleNightCurfewAlarms(app, now)
+                RefreezeAlarmReceiver.schedulePendingAiBatchAlarm(app, now)
+                ok.add("闹钟与批处理")
             }
             runCatching {
                 YumaoKeepAliveJobService.schedulePersistedWatchdog(app)

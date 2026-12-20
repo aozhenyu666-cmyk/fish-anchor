@@ -1,5 +1,6 @@
 package io.github.ccch1mneyyy.dsh_app.fish.anchor.service
 
+import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
@@ -10,15 +11,37 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UsageBucket
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UsageModels
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.NextDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.NextPrefs
-import android.app.usage.UsageStatsManager
 import java.util.Calendar
 import java.util.TimeZone
 
 /**
- * Companion Next usage collector: merges Android UsageStatsManager with A11yUsageStopwatch
- * taking per-package maximum so OriginOS restrictions never freeze counts at 0m.
+ * Dual-source foreground usage collector with explicit `meta_tool` & `ai_chat` split buckets (N04)
+ * so modifying tools or chatting with AI never masquerades as real study/output time.
  */
 object UsageStatsCollector {
+    private val META_TOOL_PACKAGES = setOf(
+        "com.termux",
+        "com.github.android",
+        "moe.shizuku.privileged.api",
+        "com.fooview.android.fooview",
+        "com.rhmsoft.code",
+    )
+
+    private val AI_CHAT_PACKAGES = setOf(
+        "com.openai.chatgpt",
+        "com.deepseek.chat",
+        "com.anthropic.claude",
+        "com.larus.nova",
+        "com.google.android.apps.bard",
+        "com.moonshot.kimichat",
+    )
+
+    fun isMetaTool(pkg: String, ownPkg: String): Boolean =
+        pkg == ownPkg || pkg in META_TOOL_PACKAGES || pkg.contains("vscode", true) || pkg.contains("cursor", true)
+
+    fun isAiChat(pkg: String): Boolean =
+        pkg in AI_CHAT_PACKAGES
+
     fun hasPermission(context: Context): Boolean = runCatching {
         val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager ?: return false
         val end = System.currentTimeMillis()
@@ -38,18 +61,13 @@ object UsageStatsCollector {
             if (usm != null) {
                 val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai")).apply {
                     timeInMillis = nowMs
-                    set(Calendar.HOUR_OF_DAY, 0)
-                    set(Calendar.MINUTE, 0)
-                    set(Calendar.SECOND, 0)
-                    set(Calendar.MILLISECOND, 0)
+                    set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
                 }
                 val stats = usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, cal.timeInMillis, nowMs)
                 stats?.forEach { st ->
                     val pkg = st.packageName?.trim().orEmpty()
                     val sec = (st.totalTimeInForeground / 1000L).coerceAtLeast(0L)
-                    if (pkg.isNotEmpty() && sec > 0L) {
-                        mergedSec[pkg] = maxOf(mergedSec[pkg] ?: 0L, sec)
-                    }
+                    if (pkg.isNotEmpty() && sec > 0L) mergedSec[pkg] = maxOf(mergedSec[pkg] ?: 0L, sec)
                 }
             }
         }
@@ -70,32 +88,28 @@ object UsageStatsCollector {
             val bucket = when {
                 pkg in blacklist -> UsageBucket.L4_ENTERTAINMENT
                 pkg in hybrid -> UsageBucket.L35_GREY_ZONE
+                isAiChat(pkg) -> UsageBucket.L2_AI
+                isMetaTool(pkg, app.packageName) -> UsageBucket.OTHER
                 else -> UsageModels.classifyPackage(pkg, blacklist, studyTools, app.packageName)
             }
             when (bucket) {
                 UsageBucket.L1_STUDY -> studySec += sec
-                UsageBucket.L2_AI -> {
-                    studySec += sec
-                    aiSec += sec
-                }
+                UsageBucket.L2_AI -> aiSec += sec
                 UsageBucket.L35_GREY_ZONE -> greySec += sec
                 UsageBucket.L4_ENTERTAINMENT -> entSec += sec
                 else -> Unit
             }
-            val label = resolveLabel(pm, pkg)
             apps.add(
                 AppDailyUsage(
                     day = dayKey,
                     pkg = pkg,
-                    appLabel = label,
+                    appLabel = resolveLabel(pm, pkg),
                     bucket = bucket,
                     foregroundMin = ((sec + 29L) / 60L).toInt().coerceAtLeast(1),
                     foregroundSec = sec.toInt().coerceAtLeast(1),
-                    launchesOrHits = 0,
                 ),
             )
         }
-        val sorted = apps.sortedByDescending { it.foregroundSec }.take(16)
         return DailyUsageSummary(
             day = dayKey,
             studyMin = ((studySec + 29L) / 60L).toInt(),
@@ -104,14 +118,48 @@ object UsageStatsCollector {
             exemptedWorkdayGreyMin = 0,
             entertainmentMin = ((entSec + 29L) / 60L).toInt(),
             blacklistAttempts = NextPrefs.blacklistAttemptsToday(app, dayKey),
-            topApps = sorted,
-            unlockCount = 0,
-            appSwitchCount = 0,
+            topApps = apps.sortedByDescending { it.foregroundSec }.take(16),
             hourlyStudyMin = fallback?.hourlyStudyMin ?: List(24) { 0 },
             hourlyGreyMin = fallback?.hourlyGreyMin ?: List(24) { 0 },
             hourlyTotalMin = fallback?.hourlyTotalMin ?: List(24) { 0 },
             hourlyAiMin = fallback?.hourlyAiMin ?: List(24) { 0 },
             hourlyEntMin = fallback?.hourlyEntMin ?: List(24) { 0 },
+        )
+    }
+
+    fun resolveSplitUsageMap(context: Context, nowMs: Long = System.currentTimeMillis()): Map<String, Any?> {
+        val summary = collectToday(context, nowMs)
+        val own = context.packageName
+        val metaMin = summary.topApps.filter { isMetaTool(it.pkg, own) }.sumOf { it.foregroundMin }
+        val commMin = summary.topApps.filter { it.pkg in setOf("com.tencent.mm", "com.tencent.mobileqq") }.sumOf { it.foregroundMin }
+        val hybridMin = summary.topApps.filter { it.bucket == UsageBucket.L35_GREY_ZONE && it.pkg !in setOf("com.tencent.mm", "com.tencent.mobileqq") }.sumOf { it.foregroundMin }
+        val realStudy = summary.studyMin
+        val aiChat = summary.aiMin
+        val ent = summary.entertainmentMin
+        val avoidancePct = if (realStudy <= 0 && (metaMin + aiChat) > 0) 100
+        else if (realStudy <= 0) 0
+        else (((metaMin + aiChat) * 100) / realStudy).coerceIn(0, 300)
+
+        return linkedMapOf(
+            "studyMin" to realStudy,
+            "metaToolMin" to metaMin,
+            "aiChatMin" to aiChat,
+            "commMin" to commMin,
+            "hybridMin" to hybridMin,
+            "entMin" to ent,
+            "avoidancePct" to avoidancePct,
+            "totalMin" to (realStudy + metaMin + aiChat + commMin + hybridMin + ent),
+            "topApps" to summary.topApps.take(8).map {
+                val tag = when {
+                    isMetaTool(it.pkg, own) -> "造工具"
+                    isAiChat(it.pkg) -> "聊AI"
+                    it.bucket == UsageBucket.L1_STUDY -> "学习"
+                    it.bucket == UsageBucket.L4_ENTERTAINMENT -> "娱乐"
+                    it.bucket == UsageBucket.L35_GREY_ZONE -> "混合/通讯"
+                    else -> "其他"
+                }
+                linkedMapOf("pkg" to it.pkg, "label" to it.appLabel, "min" to it.foregroundMin, "tag" to tag)
+            },
         )
     }
 
@@ -124,9 +172,6 @@ object UsageStatsCollector {
         }
         pm.getApplicationLabel(ai).toString()
     }.getOrDefault(pkg.substringAfterLast('.'))
-
-    fun getTodayTopApps(context: Context, limit: Int = 8): List<AppDailyUsage> =
-        collectToday(context).topApps.take(limit.coerceIn(1, 20))
 
     fun getTodayPkgSeconds(context: Context, pkg: String): Int {
         val a11ySec = A11yUsageStopwatch.getTodaySecondsForPkg(context, pkg)

@@ -76,16 +76,26 @@ class MatterSchedulerAndVerdictTest {
     }
 
     @Test
-    fun verdictForcesConvergeOnSecondRetry() {
+    fun verdictForcesConvergeOnSecondRetryAndSingleWalletAwardsOnlyFullPass() {
         val pass = ConvergentVerdictEngine.parseTag("[YUMAO_VERDICT|TIER=PASS|RULE=先看分母|NEXT=刷2道]")!!
         assertEquals(VerdictTier.PASS, pass.tier)
         assertEquals("先看分母", pass.rule)
+
+        val fullPass = ConvergentVerdictEngine.reconcile(pass, currentRetryCount = 0, isFullSlot = true, isNightNoReward = false)
+        assertEquals(4, fullPass.bankDeltaMin)
+
+        val microPass = ConvergentVerdictEngine.reconcile(pass, currentRetryCount = 0, isFullSlot = false, isNightNoReward = false)
+        assertEquals(0, microPass.bankDeltaMin)
+
+        val curfewPass = ConvergentVerdictEngine.reconcile(pass, currentRetryCount = 0, isFullSlot = true, isNightNoReward = true)
+        assertEquals(0, curfewPass.bankDeltaMin)
 
         val firstRetry = ConvergentVerdictEngine.reconcile(
             ConvergentVerdictEngine.parseTag("[YUMAO_VERDICT|TIER=RETRY|TIP=补截图]")!!,
             currentRetryCount = 0,
         )
         assertEquals(VerdictTier.RETRY, firstRetry.tier)
+        assertEquals(0, firstRetry.bankDeltaMin)
 
         val secondRetry = ConvergentVerdictEngine.reconcile(
             ConvergentVerdictEngine.parseTag("[YUMAO_VERDICT|TIER=RETRY|TIP=仍缺痕迹]")!!,
@@ -93,18 +103,35 @@ class MatterSchedulerAndVerdictTest {
         )
         assertEquals(VerdictTier.CONVERGE, secondRetry.tier)
         assertTrue(secondRetry.autoEscalatedFromRetry)
-        assertEquals(2, secondRetry.bankDeltaMin)
+        assertEquals(0, secondRetry.bankDeltaMin)
     }
 
     @Test
-    fun fallbackVerdictEscalatesOnSecondRetry() {
-        val v1 = ConvergentVerdictEngine.fallbackEvaluate("做了一点", hasFreshScreenshot = false, currentRetryCount = 0)
-        assertEquals(VerdictTier.RETRY, v1.tier)
+    fun fallbackVerdictEscalatesOnSecondRetryAndRejectsBluff() {
+        val vBluff = ConvergentVerdictEngine.fallbackEvaluate("今天做了一点很努力哦哦", hasFreshScreenshot = false, currentRetryCount = 0)
+        assertEquals(VerdictTier.RETRY, vBluff.tier)
         val v2 = ConvergentVerdictEngine.fallbackEvaluate("做了一点", hasFreshScreenshot = false, currentRetryCount = 1)
         assertEquals(VerdictTier.CONVERGE, v2.tier)
         assertTrue(v2.autoEscalatedFromRetry)
-        val vPass = ConvergentVerdictEngine.fallbackEvaluate("完成了资料分析第14页全部两组计时材料并记录了误差", hasFreshScreenshot = false, currentRetryCount = 0)
+        assertEquals(0, v2.bankDeltaMin)
+        val vPass = ConvergentVerdictEngine.fallbackEvaluate("完成了资料分析第14页全部两组计时材料并记录了误差", hasFreshScreenshot = false, currentRetryCount = 0, targetTitle = "资料分析")
         assertEquals(VerdictTier.PASS, vPass.tier)
         assertEquals(4, vPass.bankDeltaMin)
+    }
+
+    @Test
+    fun fsrsScheduleFollowsOneThreeSevenFourteenLadder() {
+        val now = 1_734_662_400_000L
+        val (_, d1, r1) = ConvergentVerdictEngine.nextFsrsSchedule(1, 0, "GOOD", now)
+        assertEquals(3, d1)
+        assertEquals(1, r1)
+        val (_, d2, r2) = ConvergentVerdictEngine.nextFsrsSchedule(d1, r1, "GOOD", now)
+        assertEquals(7, d2)
+        assertEquals(2, r2)
+        val (_, d3, _) = ConvergentVerdictEngine.nextFsrsSchedule(d2, r2, "EASY", now)
+        assertEquals(14, d3)
+        val (_, df, rf) = ConvergentVerdictEngine.nextFsrsSchedule(14, 3, "FORGOT", now)
+        assertEquals(1, df)
+        assertEquals(0, rf)
     }
 }

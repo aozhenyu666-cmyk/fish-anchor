@@ -14,40 +14,48 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.R
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.YumaoApplication
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchGovernor
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MatterSchedulerEngine
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.NextDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.NextPrefs
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.RuntimePolicyStore
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.TimeModality
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.overlay.LiveSoftKeepaliveBanner
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.EnforcerGateActivity
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.MainActivity
 
 /**
- * Companion Next lightweight foreground guardian:
- * - Recomputes matter decay scores on unlock (`ACTION_USER_PRESENT`).
- * - Gentle Live keepalive during active work slices:
- *   > 30s offline -> non-blocking top banner; > 90s -> soft return to recovery view.
- *   ZERO bank penalty, ZERO cooldown lock.
+ * Companion Next v27.1 foreground guardian:
+ * - Polls `LiveHardwareSensor` every 3s during active LIVE_DESK slices.
+ * - 0..thresholdSec (15s default / 30s): shows countdown banner; >= thresholdSec: launches `EnforcerGateActivity(MODE_LIVE_REQUIRED)`.
+ * - Monitors 15m idle icebreaker (MAINLINE decay >= 50), night curfew, and A11y disconnect repair.
  */
 class AnchorGuardianService : Service() {
     private val main = Handler(Looper.getMainLooper())
-    private var softRecoveryFiredForDropMs = 0L
     private var receiverRegistered = false
+    private var lastGateMs = 0L
 
     private val unlockReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == Intent.ACTION_USER_PRESENT) {
-                runCatching { MatterSchedulerEngine.recomputeAllDecay(applicationContext) }
+                runCatching {
+                    val now = System.currentTimeMillis()
+                    NextPrefs.setLastUserActivityMs(applicationContext, now)
+                    MatterSchedulerEngine.recomputeAllDecay(applicationContext, now)
+                }
             }
         }
     }
 
-    private val liveMonitor = object : Runnable {
+    private val guardianLoop = object : Runnable {
         override fun run() {
-            runCatching { checkGentleLiveKeepalive() }
+            runCatching { runGuardianTick() }
                 .onFailure { YumaoApplication.recordThrowable(applicationContext, "guardian_tick", it) }
-            main.postDelayed(this, 5_000L)
+            main.postDelayed(this, 3_000L)
         }
     }
 
@@ -65,6 +73,7 @@ class AnchorGuardianService : Service() {
         }.onFailure {
             YumaoApplication.recordThrowable(applicationContext, "guardian_register", it)
         }
+        runCatching { HomeWifiHookMonitor.register(this) }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -83,13 +92,13 @@ class AnchorGuardianService : Service() {
             runCatching { stopSelf() }
             return START_NOT_STICKY
         }
-        main.removeCallbacks(liveMonitor)
-        main.post(liveMonitor)
+        main.removeCallbacks(guardianLoop)
+        main.post(guardianLoop)
         return START_STICKY
     }
 
     override fun onDestroy() {
-        main.removeCallbacks(liveMonitor)
+        main.removeCallbacks(guardianLoop)
         if (receiverRegistered) {
             runCatching { unregisterReceiver(unlockReceiver) }
             receiverRegistered = false
@@ -100,59 +109,119 @@ class AnchorGuardianService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    private fun checkGentleLiveKeepalive() {
+    private fun runGuardianTick() {
+        val app = applicationContext
         val now = System.currentTimeMillis()
-        val modality = NextPrefs.timeModality(this)
-        val slot = NextDb.get(this).getActiveSlot()
-        val shouldWatch = modality == TimeModality.WORK && slot.status == "RUNNING" && !AnchorA11yService.ownUiResumed
-        if (!shouldWatch) {
-            NextPrefs.setLiveOfflineSinceMs(this, 0L)
-            softRecoveryFiredForDropMs = 0L
-            LiveSoftKeepaliveBanner.dismiss(this)
-            return
-        }
-        if (AnchorLiveNotifListener.liveNotificationActive) {
-            NextPrefs.setLiveOfflineSinceMs(this, 0L)
-            softRecoveryFiredForDropMs = 0L
-            LiveSoftKeepaliveBanner.dismiss(this)
-            return
-        }
-        val since = NextPrefs.liveOfflineSinceMs(this)
-        if (since <= 0L) {
-            NextPrefs.setLiveOfflineSinceMs(this, now)
-            return
-        }
-        val offSec = (now - since) / 1000L
-        if (offSec in 30L..89L) {
-            LiveSoftKeepaliveBanner.show(
-                this,
-                "Live 暂时离线（${offSec}s）",
-                "不影响计时与银行余额，可随时点重连",
-            )
-        } else if (offSec >= 90L && softRecoveryFiredForDropMs != since) {
-            softRecoveryFiredForDropMs = since
-            LiveSoftKeepaliveBanner.dismiss(this)
-            val recover = Intent(this, MainActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                putExtra("open_tab", "p04")
-                putExtra("live_soft_recover", true)
-            }
-            runCatching { startActivity(recover) }
-        }
-    }
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val screenOff = pm?.isInteractive == false
+        val policy = RuntimePolicyStore.load(app)
+        val dayMode = RuntimePolicyStore.currentDayMode(app, now)
+        val modality = NextPrefs.timeModality(app)
+        val db = NextDb.get(app)
+        val slot = db.getActiveSlot()
 
-    private fun ensureChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val nm = getSystemService(NotificationManager::class.java) ?: return
-            if (nm.getNotificationChannel(CHANNEL_ID) == null) {
-                nm.createNotificationChannel(
-                    NotificationChannel(CHANNEL_ID, "伴生后台守护", NotificationManager.IMPORTANCE_LOW),
+        if (slot.status != "RUNNING") {
+            AnchorLiveNotifListener.flushSnoozedIntoChores(app)
+        }
+
+        // 1. Check A11y broken -> MODE_A11Y_REPAIR
+        if (!screenOff && NextPrefs.a11yGuardEnabled(app) && !AnchorA11yService.isEnabledInSettings(app)) {
+            if (!A11ySelfHealer.attemptAutoHealIfCooledDown(app, now) && now - lastGateMs > 60_000L && !EnforcerGateActivity.isShowing) {
+                lastGateMs = now
+                EnforcerGateActivity.launchMode(app, EnforcerGateActivity.MODE_A11Y_REPAIR, reason = "无障碍守卫已断开且 Shizuku 未能自愈")
+            }
+            return
+        }
+
+        // 2. Hard Night Curfew (23:30-06:30 Sun-Thu)
+        if (!screenOff && DispatchGovernor.isHardCurfewLock(dayMode, now, policy.nightCurfewEnabled) &&
+            modality != TimeModality.LEISURE && !AnchorA11yService.ownUiResumed && !EnforcerGateActivity.isShowing
+        ) {
+            if (now - lastGateMs > 20_000L) {
+                lastGateMs = now
+                EnforcerGateActivity.launchMode(app, EnforcerGateActivity.MODE_NIGHT_CURFEW, reason = "深夜护眠锁已生效，写 1 句明早首步书签并息屏。")
+            }
+            return
+        }
+
+        // 3. Hardware-verified Live drop enforcement during LIVE_DESK RUNNING slices
+        val watchLive = modality == TimeModality.WORK && slot.status == "RUNNING" && slot.postureMode == "LIVE_DESK"
+        if (watchLive && !screenOff) {
+            val snap = LiveHardwareSensor.sample(app, now)
+            if (snap.liveOnline) {
+                NextPrefs.setLiveOfflineSinceMs(app, 0L)
+                LiveSoftKeepaliveBanner.dismiss(app)
+            } else if (!AnchorA11yService.ownUiResumed) {
+                val since = NextPrefs.liveOfflineSinceMs(app).let {
+                    if (it <= 0L) { NextPrefs.setLiveOfflineSinceMs(app, now); now } else it
+                }
+                val offSec = ((now - since) / 1000L).toInt()
+                val elapsedStart = if (slot.startedMs > 0L) ((now - slot.startedMs) / 1000L).toInt() else 999
+                val netDropElapsed = NextPrefs.lastNetDropMs(app).let { if (it > 0L) ((now - it) / 1000L).toInt() else 999 }
+                val cameraBusy = ProtectedAppPolicy.isCameraQrOrPermissionPackage(AnchorA11yService.latestFrontPackage)
+                val dec = DispatchGovernor.shouldTriggerLiveGate(
+                    offlineSec = offSec,
+                    thresholdSec = policy.liveDropThresholdSec,
+                    inPhoneCall = snap.inPhoneCall,
+                    cameraInUse = cameraBusy,
+                    screenOff = screenOff,
+                    elapsedSinceStartSec = elapsedStart,
+                    elapsedSinceNetDropSec = netDropElapsed,
+                )
+                if (dec.allowed && !EnforcerGateActivity.isShowing) {
+                    LiveSoftKeepaliveBanner.dismiss(app)
+                    lastGateMs = now
+                    EnforcerGateActivity.launchMode(
+                        app,
+                        mode = EnforcerGateActivity.MODE_LIVE_REQUIRED,
+                        label = slot.title.ifBlank { "当前主线" },
+                        reason = "${if (snap.ghostNotifSuspected) "检测到状态栏幽灵残留 · " else ""}硬件确认 Live 离线 ${offSec}s（阈值 ${policy.liveDropThresholdSec}s）",
+                    )
+                } else if (!dec.allowed && offSec in 1 until policy.liveDropThresholdSec) {
+                    val rem = (policy.liveDropThresholdSec - offSec).coerceAtLeast(1)
+                    LiveSoftKeepaliveBanner.show(app, "Live 离线倒数 ${rem}s", if (snap.ghostNotifSuspected) "硬件未检测到语音/投屏，请重连" else "点重连立即消警，0 罚扣")
+                }
+            }
+            return
+        } else {
+            NextPrefs.setLiveOfflineSinceMs(app, 0L)
+            LiveSoftKeepaliveBanner.dismiss(app)
+        }
+
+        // 4. 15m idle icebreaker for high-decay MAINLINE (>= 50)
+        if (modality == TimeModality.WORK && dayMode.isBusyWindow && !AnchorA11yService.ownUiResumed && !EnforcerGateActivity.isShowing) {
+            val top = db.listMatters(lane = "MAINLINE").maxByOrNull { it.decayScore }
+            val dec = DispatchGovernor.shouldTriggerIdleIcebreaker(
+                nowMs = now,
+                lastActivityMs = NextPrefs.lastUserActivityMs(app),
+                slotRunning = slot.status == "RUNNING",
+                inWorkWindow = true,
+                topMainlineDecayScore = top?.decayScore ?: 0.0,
+                lastIcebreakerMs = NextPrefs.lastIcebreakerMs(app),
+                screenOff = screenOff,
+            )
+            if (dec.allowed && top != null) {
+                NextPrefs.setLastIcebreakerMs(app, now)
+                lastGateMs = now
+                val note = ObsidianSafSyncService.findRelatedNotes(app, top.title, 1).firstOrNull()?.title.orEmpty()
+                EnforcerGateActivity.launchMode(
+                    app,
+                    mode = EnforcerGateActivity.MODE_IDLE_ICEBREAKER,
+                    matterId = top.id,
+                    label = top.title,
+                    reason = "主线衰减 ${top.decayScore} · 停手书签：${top.nextStep.ifBlank { top.stage.ifBlank { "推进 1 步" } }}${if (note.isNotBlank()) " · 关联笔记：$note" else ""}",
                 )
             }
         }
     }
 
-    @Suppress("DEPRECATION")
+    private fun ensureChannel() {
+        val nm = getSystemService(NotificationManager::class.java) ?: return
+        if (nm.getNotificationChannel(CHANNEL_ID) == null) {
+            nm.createNotificationChannel(NotificationChannel(CHANNEL_ID, "伴生后台守护", NotificationManager.IMPORTANCE_LOW))
+        }
+    }
+
     private fun buildNotification(): Notification {
         val pi = PendingIntent.getActivity(
             this,
@@ -160,10 +229,10 @@ class AnchorGuardianService : Service() {
             Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val b = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) Notification.Builder(this, CHANNEL_ID) else Notification.Builder(this)
-        return b.setSmallIcon(R.drawable.ic_stat_live)
-            .setContentTitle("伴生 · Next 守护中")
-            .setContentText("后台多维并行，前台单点显露")
+        return Notification.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_live)
+            .setContentTitle("伴生 · Next v27.1 守护中")
+            .setContentText("硬件 Live 判真 · 三姿态围栏 · 衰减破冰")
             .setOngoing(true)
             .setContentIntent(pi)
             .build()
@@ -175,10 +244,7 @@ class AnchorGuardianService : Service() {
 
         fun startIfEnabled(context: Context) {
             val app = context.applicationContext ?: context
-            val i = Intent(app, AnchorGuardianService::class.java)
-            runCatching {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) app.startForegroundService(i) else app.startService(i)
-            }
+            runCatching { app.startForegroundService(Intent(app, AnchorGuardianService::class.java)) }
         }
     }
 }

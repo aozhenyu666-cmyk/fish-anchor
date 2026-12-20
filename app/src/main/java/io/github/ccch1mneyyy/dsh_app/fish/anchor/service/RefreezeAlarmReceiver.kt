@@ -14,18 +14,19 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.R
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchGovernor
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MatterSchedulerEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.NextDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.NextPrefs
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.RuntimePolicyStore
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.TimeModality
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.EnforcerGateActivity
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.MainActivity
 import java.util.Calendar
 import java.util.TimeZone
 
 /**
- * Companion Next distilled alarm receiver: ONLY 5 clean actions.
- * BOOT/MY_PACKAGE_REPLACED, REFREEZE, MICRO_BLOCK_DONE, CHORE_SLOT, AGENT_R_SYNC.
+ * Companion Next v27.1 distilled alarm receiver (removed ACTION_AGENT_R_SYNC).
  */
 class RefreezeAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
@@ -38,24 +39,30 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
             Intent.ACTION_USER_UNLOCKED -> {
                 ServiceRevivalCoordinator.reviveAllBackgroundMonitors(app, "boot", force = true)
             }
+            Intent.ACTION_USER_PRESENT -> {
+                NextPrefs.setLastUserActivityMs(app, System.currentTimeMillis())
+                runCatching { MatterSchedulerEngine.recomputeAllDecay(app) }
+            }
             ACTION_REFREEZE_ALARM -> {
                 NextPrefs.clearActivePass(app)
                 if (NextPrefs.timeModality(app) != TimeModality.LEISURE) {
                     EntertainmentFreezeController.freezeBlacklist(app, "pass_expired")
                 }
             }
+            ACTION_HYBRID_RESEARCH_END -> {
+                val query = NextPrefs.hybridResearchQuery(app)
+                NextPrefs.clearHybridResearchPass(app)
+                triggerGentleChimeAndVibrate(app)
+                postNotification(app, 7206, "6m 定向调研到点", "搜索词「${query.ifBlank { "查资料" }}」已结束，回「事务」补 1 句所得。", openTab = "p02")
+            }
             ACTION_MICRO_BLOCK_DONE -> {
                 val db = NextDb.get(app)
                 val slot = db.getActiveSlot()
                 if (slot.status == "RUNNING") {
                     db.upsertActiveSlot(slot.copy(status = "VERIFYING"))
+                    AnchorLiveNotifListener.flushSnoozedIntoChores(app)
                     triggerGentleChimeAndVibrate(app)
-                    postNotification(
-                        app,
-                        7203,
-                        "切片到点：${slot.title.ifBlank { "当前主线" }}",
-                        "点击返回交卷结算（三档收敛 · 最多打回 1 次）",
-                    )
+                    postNotification(app, 7203, "切片到点：${slot.title.ifBlank { "当前主线" }}", "点开留书签存盘或整块交卷验收。", openTab = "p04")
                 }
             }
             ACTION_CHORE_SLOT_ALARM -> {
@@ -64,28 +71,36 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                     NextPrefs.setLastChoreSlotAlarmDay(app, dayKey)
                     val choreCount = NextDb.get(app).listMatters(lane = "CHORE").size
                     if (choreCount > 0 && NextPrefs.timeModality(app) != TimeModality.LEISURE) {
-                        postNotification(
-                            app,
-                            7204,
-                            "15 分钟杂事清淤槽",
-                            "杂事池现有 $choreCount 件待清空，点开一口气连刷。",
-                            openTab = "p06",
-                        )
+                        postNotification(app, 7204, "15 分钟杂事清淤槽", "杂事池现有 $choreCount 件待清空。", openTab = "p06")
                     }
                 }
                 scheduleDailyChoreSlotAlarm(app)
             }
-            ACTION_AGENT_R_SYNC -> {
+            ACTION_NIGHT_CURFEW_WARN -> {
+                val dayMode = RuntimePolicyStore.currentDayMode(app)
+                if (!dayMode.isCurfewExemptNight && RuntimePolicyStore.load(app).nightCurfewEnabled) {
+                    postNotification(app, 7205, "22:30 夜间收敛提醒", "此后不发娱乐银行存款，收尾写明早首步书签。")
+                }
+                scheduleNightCurfewAlarms(app)
+            }
+            ACTION_NIGHT_CURFEW_LOCK -> {
+                val dayMode = RuntimePolicyStore.currentDayMode(app)
+                if (DispatchGovernor.isHardCurfewLock(dayMode, System.currentTimeMillis(), RuntimePolicyStore.load(app).nightCurfewEnabled)) {
+                    EnforcerGateActivity.launchMode(app, EnforcerGateActivity.MODE_NIGHT_CURFEW, reason = "23:30 深夜硬锁生效，留 1 句明早首步书签后息屏。")
+                }
+                scheduleNightCurfewAlarms(app)
+            }
+            ACTION_PENDING_AI_BATCH -> {
                 val pending = goAsync()
                 Thread({
                     try {
-                        AgentRApiClient.syncNow(app, manual = false)
-                        MatterSchedulerEngine.recomputeAllDecay(app)
+                        Agent2ApiClient.processPendingAiBatchIfWifi(app)
+                        Agent2ApiClient.pullPcVaultBrief(app)
                     } finally {
-                        scheduleAgentRSyncAlarm(app)
+                        schedulePendingAiBatchAlarm(app)
                         runCatching { pending.finish() }
                     }
-                }, "AgentRSyncAlarm").start()
+                }, "PendingAiBatch").start()
             }
         }
     }
@@ -94,7 +109,10 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
         const val ACTION_REFREEZE_ALARM = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_REFREEZE_ALARM"
         const val ACTION_MICRO_BLOCK_DONE = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_MICRO_BLOCK_DONE"
         const val ACTION_CHORE_SLOT_ALARM = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_CHORE_SLOT_ALARM"
-        const val ACTION_AGENT_R_SYNC = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_AGENT_R_SYNC"
+        const val ACTION_NIGHT_CURFEW_WARN = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_NIGHT_CURFEW_WARN"
+        const val ACTION_NIGHT_CURFEW_LOCK = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_NIGHT_CURFEW_LOCK"
+        const val ACTION_PENDING_AI_BATCH = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_PENDING_AI_BATCH"
+        const val ACTION_HYBRID_RESEARCH_END = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_HYBRID_RESEARCH_END"
 
         private const val ALERT_CHANNEL_ID = "companion_next_alerts"
 
@@ -102,9 +120,7 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
 
         private fun pending(ctx: Context, req: Int, action: String): PendingIntent =
             PendingIntent.getBroadcast(
-                ctx,
-                req,
-                Intent(ctx, RefreezeAlarmReceiver::class.java).setAction(action),
+                ctx, req, Intent(ctx, RefreezeAlarmReceiver::class.java).setAction(action),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
 
@@ -119,45 +135,37 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
             }
         }
 
-        fun scheduleRefreezeAlarm(ctx: Context, triggerMs: Long) {
-            setExactCompat(ctx, triggerMs, pending(ctx, 8101, ACTION_REFREEZE_ALARM))
-        }
+        fun scheduleRefreezeAlarm(ctx: Context, triggerMs: Long) = setExactCompat(ctx, triggerMs, pending(ctx, 8101, ACTION_REFREEZE_ALARM))
+        fun scheduleMicroBlockAlarm(ctx: Context, triggerMs: Long) = setExactCompat(ctx, triggerMs, pending(ctx, 8102, ACTION_MICRO_BLOCK_DONE))
+        fun cancelMicroBlockAlarm(ctx: Context) { am(ctx)?.cancel(pending(ctx, 8102, ACTION_MICRO_BLOCK_DONE)) }
+        fun scheduleHybridResearchEnd(ctx: Context, triggerMs: Long) = setExactCompat(ctx, triggerMs, pending(ctx, 8107, ACTION_HYBRID_RESEARCH_END))
 
-        fun scheduleMicroBlockAlarm(ctx: Context, triggerMs: Long) {
-            setExactCompat(ctx, triggerMs, pending(ctx, 8102, ACTION_MICRO_BLOCK_DONE))
-        }
-
-        fun cancelMicroBlockAlarm(ctx: Context) {
-            am(ctx)?.cancel(pending(ctx, 8102, ACTION_MICRO_BLOCK_DONE))
-        }
-
-        fun scheduleDailyChoreSlotAlarm(ctx: Context, nowMs: Long = System.currentTimeMillis()) {
-            val choreMin = RuntimePolicyStore.load(ctx).choreSlotMinute
+        private fun nextClockMs(nowMs: Long, minuteOfDay: Int): Long {
             val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai")).apply {
                 timeInMillis = nowMs
-                set(Calendar.HOUR_OF_DAY, choreMin / 60)
-                set(Calendar.MINUTE, choreMin % 60)
+                set(Calendar.HOUR_OF_DAY, minuteOfDay / 60)
+                set(Calendar.MINUTE, minuteOfDay % 60)
                 set(Calendar.SECOND, 0)
                 set(Calendar.MILLISECOND, 0)
                 if (timeInMillis <= nowMs + 10_000L) add(Calendar.DAY_OF_YEAR, 1)
             }
-            setExactCompat(ctx, cal.timeInMillis, pending(ctx, 8103, ACTION_CHORE_SLOT_ALARM))
+            return cal.timeInMillis
         }
 
-        fun scheduleAgentRSyncAlarm(ctx: Context, nowMs: Long = System.currentTimeMillis()) {
-            val cfg = RuntimePolicyStore.load(ctx).externalIngest
-            if (!cfg.enabled || cfg.pollIntervalMin <= 0) {
-                am(ctx)?.cancel(pending(ctx, 8104, ACTION_AGENT_R_SYNC))
-                return
-            }
-            val nextMs = nowMs + cfg.pollIntervalMin.coerceAtLeast(5) * 60_000L
-            setExactCompat(ctx, nextMs, pending(ctx, 8104, ACTION_AGENT_R_SYNC))
+        fun scheduleDailyChoreSlotAlarm(ctx: Context, nowMs: Long = System.currentTimeMillis()) =
+            setExactCompat(ctx, nextClockMs(nowMs, RuntimePolicyStore.load(ctx).choreSlotMinute), pending(ctx, 8103, ACTION_CHORE_SLOT_ALARM))
+
+        fun scheduleNightCurfewAlarms(ctx: Context, nowMs: Long = System.currentTimeMillis()) {
+            setExactCompat(ctx, nextClockMs(nowMs, 22 * 60 + 30), pending(ctx, 8105, ACTION_NIGHT_CURFEW_WARN))
+            setExactCompat(ctx, nextClockMs(nowMs, 23 * 60 + 30), pending(ctx, 8106, ACTION_NIGHT_CURFEW_LOCK))
         }
+
+        fun schedulePendingAiBatchAlarm(ctx: Context, nowMs: Long = System.currentTimeMillis()) =
+            setExactCompat(ctx, nowMs + 5 * 60_000L, pending(ctx, 8108, ACTION_PENDING_AI_BATCH))
 
         fun triggerGentleChimeAndVibrate(ctx: Context) {
             runCatching {
-                val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-                RingtoneManager.getRingtone(ctx, uri)?.play()
+                RingtoneManager.getRingtone(ctx, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION))?.play()
             }
             runCatching {
                 val vib = if (Build.VERSION.SDK_INT >= 31) {
@@ -166,35 +174,24 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                     @Suppress("DEPRECATION")
                     ctx.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
                 }
-                if (Build.VERSION.SDK_INT >= 26) {
-                    vib?.vibrate(VibrationEffect.createOneShot(180L, VibrationEffect.DEFAULT_AMPLITUDE))
-                } else {
-                    @Suppress("DEPRECATION")
-                    vib?.vibrate(180L)
-                }
+                vib?.vibrate(VibrationEffect.createOneShot(180L, VibrationEffect.DEFAULT_AMPLITUDE))
             }
         }
 
-        @Suppress("DEPRECATION")
         fun postNotification(ctx: Context, id: Int, title: String, text: String, openTab: String = "p01") {
             val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm.getNotificationChannel(ALERT_CHANNEL_ID) == null) {
-                nm.createNotificationChannel(
-                    NotificationChannel(ALERT_CHANNEL_ID, "伴生提醒", NotificationManager.IMPORTANCE_HIGH),
-                )
+            if (nm.getNotificationChannel(ALERT_CHANNEL_ID) == null) {
+                nm.createNotificationChannel(NotificationChannel(ALERT_CHANNEL_ID, "伴生提醒", NotificationManager.IMPORTANCE_HIGH))
             }
             val pi = PendingIntent.getActivity(
-                ctx,
-                id,
-                Intent(ctx, MainActivity::class.java)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                    .putExtra("open_tab", openTab),
+                ctx, id,
+                Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra("open_tab", openTab),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
-            val b = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) Notification.Builder(ctx, ALERT_CHANNEL_ID) else Notification.Builder(ctx)
             nm.notify(
                 id,
-                b.setSmallIcon(R.drawable.ic_stat_live)
+                Notification.Builder(ctx, ALERT_CHANNEL_ID)
+                    .setSmallIcon(R.drawable.ic_stat_live)
                     .setContentTitle(title)
                     .setContentText(text)
                     .setAutoCancel(true)

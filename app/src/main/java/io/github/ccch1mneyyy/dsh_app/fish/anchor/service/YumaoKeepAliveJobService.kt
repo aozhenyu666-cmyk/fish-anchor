@@ -12,7 +12,8 @@ class YumaoKeepAliveJobService : JobService() {
         runCatching {
             AnchorGuardianService.startIfEnabled(applicationContext)
             RefreezeAlarmReceiver.scheduleDailyChoreSlotAlarm(applicationContext)
-            RefreezeAlarmReceiver.scheduleAgentRSyncAlarm(applicationContext)
+            RefreezeAlarmReceiver.scheduleNightCurfewAlarms(applicationContext)
+            RefreezeAlarmReceiver.schedulePendingAiBatchAlarm(applicationContext)
         }
         jobFinished(params, false)
         return false

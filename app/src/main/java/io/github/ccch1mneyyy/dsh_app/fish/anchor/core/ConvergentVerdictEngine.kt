@@ -7,7 +7,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.NextDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.NextPrefs
 import java.util.UUID
 
-enum class VerdictTier { PASS, CONVERGE, RETRY }
+enum class VerdictTier { PASS, CONVERGE, RETRY, CHAT_ONLY, MICRO_SAVED }
 
 data class ConvergentVerdict(
     val tier: VerdictTier,
@@ -32,14 +32,20 @@ data class ConvergentVerdict(
 }
 
 /**
- * Balanced 3-tier convergent verdict parser & anti-deadlock state machine.
- * Enforces: at most 1 RETRY per slot; the 2nd stall ALWAYS converts to CONVERGE (5m single-point fix).
+ * v27.1 Graded Verification & Single-Wallet Engine:
+ * - Only FULL_10M + PASS awards bank bonus (+4m, capped at 120m).
+ * - MICRO_3M (MICRO_SAVED), CONVERGE_5M, CHAT_ONLY, RETRY all award 0m.
+ * - retry_count hard-locked <= 1; 2nd stall forcibly converts to CONVERGE (5m single-point fix).
  */
 object ConvergentVerdictEngine {
     const val PASS_BANK_BONUS_MIN = 4
-    const val CONVERGE_BANK_BONUS_MIN = 2
+    const val CONVERGE_BANK_BONUS_MIN = 0
+    const val DAY_MS = 86_400_000L
 
-    private val VERDICT_RE = Regex("""\[YUMAO_VERDICT\|TIER=(PASS|CONVERGE|RETRY)(?:\|([^\]]+))?\]""", RegexOption.IGNORE_CASE)
+    private val VERDICT_RE = Regex(
+        """\[YUMAO_VERDICT\|TIER=(PASS|CONVERGE|RETRY|CHAT_ONLY)(?:\|([^\]]+))?\]""",
+        RegexOption.IGNORE_CASE,
+    )
 
     fun parseTag(rawText: String): ConvergentVerdict? {
         val m = VERDICT_RE.find(rawText) ?: return null
@@ -63,78 +69,169 @@ object ConvergentVerdictEngine {
                 tier = VerdictTier.CONVERGE,
                 gap = kv["GAP"].orEmpty().ifBlank { "局部细节仍需单点巩固" },
                 fix5m = kv["FIX_5M"].orEmpty().ifBlank { "用 5 分钟补齐刚才卡住的那 1 步" },
-                bankDeltaMin = CONVERGE_BANK_BONUS_MIN,
+                bankDeltaMin = 0,
+            )
+            "CHAT_ONLY" -> ConvergentVerdict(
+                tier = VerdictTier.CHAT_ONLY,
+                tip = kv["TIP"].orEmpty().ifBlank { "刚才只是在聊思路，未落到实操" },
+                nextStep = kv["NEXT"].orEmpty().ifBlank { "把刚才聊到的第 1 步直接打开软件做 10 分钟" },
+                bankDeltaMin = 0,
             )
             else -> ConvergentVerdict(
                 tier = VerdictTier.RETRY,
-                tip = kv["TIP"].orEmpty().ifBlank { "还缺一点具体推进痕迹，补 1 句做了哪一步或近 20m 截图" },
+                tip = kv["TIP"].orEmpty().ifBlank { "还缺具体推进痕迹，补 1 句做了哪一步或近 20m 新图" },
                 bankDeltaMin = 0,
             )
         }
     }
 
-    /**
-     * Hard anti-deadlock invariant: if retryCount >= 1, a RETRY verdict is forcibly converted into CONVERGE.
-     */
-    fun reconcile(raw: ConvergentVerdict, currentRetryCount: Int): ConvergentVerdict {
+    /** Hard anti-deadlock invariant: retryCount >= 1 converts RETRY into CONVERGE; only FULL_10M PASS pays bank. */
+    fun reconcile(
+        raw: ConvergentVerdict,
+        currentRetryCount: Int,
+        isFullSlot: Boolean = true,
+        isNightNoReward: Boolean = false,
+    ): ConvergentVerdict {
         if (raw.tier == VerdictTier.RETRY && currentRetryCount >= 1) {
             return ConvergentVerdict(
                 tier = VerdictTier.CONVERGE,
                 gap = raw.tip.ifBlank { "连续两轮卡在同一处，先降难缩小切口" },
                 fix5m = "只用 5 分钟完成最小可检查动作，或唤起 Live 带着过这一步",
-                bankDeltaMin = CONVERGE_BANK_BONUS_MIN,
+                bankDeltaMin = 0,
                 autoEscalatedFromRetry = true,
             )
         }
-        return when (raw.tier) {
-            VerdictTier.PASS -> raw.copy(bankDeltaMin = PASS_BANK_BONUS_MIN)
-            VerdictTier.CONVERGE -> raw.copy(bankDeltaMin = CONVERGE_BANK_BONUS_MIN)
-            VerdictTier.RETRY -> raw.copy(bankDeltaMin = 0)
-        }
+        val bonus = if (raw.tier == VerdictTier.PASS && isFullSlot && !isNightNoReward) PASS_BANK_BONUS_MIN else 0
+        return raw.copy(bankDeltaMin = bonus)
     }
 
-    fun fallbackEvaluate(userText: String, hasFreshScreenshot: Boolean, currentRetryCount: Int): ConvergentVerdict {
+    /**
+     * Strict offline fallback: refuses 12-char bluff PASS; requires fresh screenshot OR substantive anchored evidence.
+     */
+    fun fallbackEvaluate(
+        userText: String,
+        hasFreshScreenshot: Boolean,
+        currentRetryCount: Int,
+        targetTitle: String = "",
+    ): ConvergentVerdict {
+        val check = Stage2RubricNormalizer.validateOfflineSubstantiveEvidence(targetTitle, userText, hasFreshScreenshot)
         val clean = userText.trim()
-        val hasProgress = hasFreshScreenshot || clean.length >= 12
         val raw = when {
-            hasProgress && (clean.contains("卡") || clean.contains("错") || clean.contains("混") || clean.contains("忘了")) ->
+            !check.ok -> ConvergentVerdict(
+                tier = VerdictTier.RETRY,
+                tip = check.reason,
+            )
+            clean.contains("卡") || clean.contains("错") || clean.contains("混") || clean.contains("忘了") ->
                 ConvergentVerdict(
                     tier = VerdictTier.CONVERGE,
                     gap = clean.take(60),
-                    fix5m = "针对刚才提到的卡点做 5 分钟单点修补",
+                    fix5m = "针对刚才卡住的点做 5 分钟单点修补",
                 )
-            hasProgress ->
-                ConvergentVerdict(
-                    tier = VerdictTier.PASS,
-                    rule = clean.take(40).ifBlank { "截图核验已留档" },
-                    nextStep = "",
-                )
-            else ->
-                ConvergentVerdict(
-                    tier = VerdictTier.RETRY,
-                    tip = "请补充具体推进痕迹（如页码/修改段落/近 20m 截图）",
-                )
+            else -> ConvergentVerdict(
+                tier = VerdictTier.PASS,
+                rule = clean.take(40).ifBlank { "新鲜截图核验通过" },
+            )
         }
-        return reconcile(raw, currentRetryCount)
+        return reconcile(raw, currentRetryCount, isFullSlot = true)
+    }
+
+    /** FSRS lightweight scheduler progressing 1 -> 3 -> 7 -> 14 days. */
+    fun nextFsrsSchedule(
+        currentIntervalDays: Int,
+        currentReps: Int,
+        rating: String,
+        nowMs: Long = System.currentTimeMillis(),
+    ): Triple<Long, Int, Int> {
+        val ladder = listOf(1, 3, 7, 14)
+        val idx = ladder.indexOfFirst { it >= currentIntervalDays.coerceAtLeast(1) }.let { if (it < 0) 0 else it }
+        return when (rating.uppercase()) {
+            "FORGOT" -> Triple(nowMs + DAY_MS, 1, 0)
+            "HARD" -> {
+                val d = ladder[idx]
+                Triple(nowMs + d * DAY_MS, d, currentReps + 1)
+            }
+            "EASY" -> {
+                val nextIdx = (idx + 2).coerceAtMost(ladder.lastIndex)
+                val d = ladder[nextIdx]
+                Triple(nowMs + d * DAY_MS, d, currentReps + 1)
+            }
+            else -> { // GOOD
+                val nextIdx = (idx + 1).coerceAtMost(ladder.lastIndex)
+                val d = ladder[nextIdx]
+                Triple(nowMs + d * DAY_MS, d, currentReps + 1)
+            }
+        }
+    }
+
+    fun applyMicroSaveToDb(
+        context: Context,
+        slot: ActiveSlotRow,
+        endBookmark: String,
+        nowMs: Long = System.currentTimeMillis(),
+    ): Pair<Boolean, String> {
+        val clean = endBookmark.trim()
+        if (clean.length < 3) return false to "请先留 1 句至少 3 字的停手书签"
+        val elapsedMin = if (slot.startedMs > 0L) ((nowMs - slot.startedMs) / 60_000L).toInt() else 0
+        if (slot.status != "VERIFYING" && elapsedMin < 3) {
+            return false to "未满 3 分钟（当前 ${elapsedMin}m），再坚持一下留书签存盘"
+        }
+        val db = NextDb.get(context)
+        if (!slot.matterId.isNullOrBlank()) {
+            db.touchMatterProgress(slot.matterId, nextStepOverride = clean, addSlot = 0, nowMs = nowMs)
+            db.resetMatterFailStreak(slot.matterId, nowMs)
+        }
+        db.insertFragmentIgnoreDup(
+            FragmentRow(
+                id = "sr_${UUID.randomUUID().toString().take(8)}",
+                matterId = slot.matterId,
+                source = "slot_receipt",
+                summary = "[MICRO_3M] ${slot.title.ifBlank { "短段" }} · 书签：$clean".take(160),
+                rawContent = clean,
+                isResolved = true,
+                syncState = "LOCAL",
+                createdMs = nowMs,
+            ),
+        )
+        db.upsertActiveSlot(
+            slot.copy(
+                tierKind = "MICRO_3M",
+                endBookmark = clean.take(120),
+                status = "IDLE",
+                verdictTier = "MICRO_SAVED",
+                retryCount = 0,
+                startedMs = 0L,
+                endsMs = 0L,
+            ),
+        )
+        MatterSchedulerEngine.recomputeAllDecay(context, nowMs)
+        return true to "3 分钟短段已存盘（记实绩，0m 银行）"
     }
 
     fun applyToDb(
         context: Context,
         slot: ActiveSlotRow,
         verdict: ConvergentVerdict,
+        endBookmark: String = "",
         nowMs: Long = System.currentTimeMillis(),
     ): Int {
         val db = NextDb.get(context)
-        val newBank = if (verdict.bankDeltaMin > 0) NextPrefs.addBreakBankMin(context, verdict.bankDeltaMin) else NextPrefs.breakBankMin(context)
+        val isFull = slot.tierKind == "FULL_10M" && slot.slotMode == "MAINLINE_SLICE"
+        val dayMode = io.github.ccch1mneyyy.dsh_app.fish.anchor.data.RuntimePolicyStore.currentDayMode(context, nowMs)
+        val noReward = DispatchGovernor.isWindDownOrCurfew(dayMode, nowMs)
+        val effectiveDelta = if (verdict.tier == VerdictTier.PASS && isFull && !noReward) verdict.bankDeltaMin else 0
+        val newBank = if (effectiveDelta > 0) NextPrefs.addBreakBankMin(context, effectiveDelta) else NextPrefs.breakBankMin(context)
+        val nextBookmark = endBookmark.trim().ifBlank { verdict.nextStep }
+
         when (verdict.tier) {
             VerdictTier.PASS -> {
                 if (!slot.matterId.isNullOrBlank()) {
                     db.touchMatterProgress(
                         id = slot.matterId,
-                        nextStepOverride = verdict.nextStep.ifBlank { null },
-                        addSlot = 1,
+                        nextStepOverride = nextBookmark.ifBlank { null },
+                        addSlot = if (isFull) 1 else 0,
                         nowMs = nowMs,
                     )
+                    db.resetMatterFailStreak(slot.matterId, nowMs)
                 }
                 if (verdict.rule.isNotBlank()) {
                     db.insertFragmentIgnoreDup(
@@ -145,18 +242,40 @@ object ConvergentVerdictEngine {
                             summary = verdict.rule,
                             rawContent = "PASS 固化口诀",
                             isResolved = true,
+                            dueMs = nowMs + 3 * DAY_MS,
+                            intervalDays = 3,
+                            reps = 1,
                             createdMs = nowMs,
                         ),
                     )
                 }
+                db.insertFragmentIgnoreDup(
+                    FragmentRow(
+                        id = "sr_${UUID.randomUUID().toString().take(8)}",
+                        matterId = slot.matterId,
+                        source = "slot_receipt",
+                        summary = "[FULL_10M PASS] ${slot.title.ifBlank { "整块切片" }} · ${nextBookmark.ifBlank { verdict.rule }}".take(160),
+                        rawContent = "BANK:+${effectiveDelta}m\nRULE:${verdict.rule}\nBOOKMARK:$nextBookmark",
+                        isResolved = true,
+                        createdMs = nowMs,
+                    ),
+                )
                 NextPrefs.setLastVerifyWallMs(context, nowMs)
-                db.upsertActiveSlot(slot.copy(status = "DONE", verdictTier = "PASS", retryCount = 0, endsMs = 0L))
+                db.upsertActiveSlot(
+                    slot.copy(
+                        endBookmark = nextBookmark.take(120),
+                        status = "DONE",
+                        verdictTier = "PASS",
+                        retryCount = 0,
+                        endsMs = 0L,
+                    ),
+                )
             }
             VerdictTier.CONVERGE -> {
                 if (!slot.matterId.isNullOrBlank()) {
                     db.touchMatterProgress(
                         id = slot.matterId,
-                        nextStepOverride = verdict.fix5m.ifBlank { null },
+                        nextStepOverride = verdict.fix5m.ifBlank { nextBookmark.ifBlank { null } },
                         addSlot = 0,
                         nowMs = nowMs,
                     )
@@ -169,6 +288,20 @@ object ConvergentVerdictEngine {
                         summary = verdict.gap.ifBlank { "待 5 分钟单点修补" },
                         rawContent = "FIX_5M: ${verdict.fix5m}",
                         isResolved = false,
+                        dueMs = nowMs + DAY_MS,
+                        intervalDays = 1,
+                        reps = 0,
+                        createdMs = nowMs,
+                    ),
+                )
+                db.insertFragmentIgnoreDup(
+                    FragmentRow(
+                        id = "sr_${UUID.randomUUID().toString().take(8)}",
+                        matterId = slot.matterId,
+                        source = "slot_receipt",
+                        summary = "[CONVERGE_5M] ${slot.title} · 盲区：${verdict.gap}".take(160),
+                        rawContent = verdict.fix5m,
+                        isResolved = true,
                         createdMs = nowMs,
                     ),
                 )
@@ -176,11 +309,39 @@ object ConvergentVerdictEngine {
                 db.upsertActiveSlot(
                     slot.copy(
                         slotMode = "FIX_5M",
+                        tierKind = "CONVERGE_5M",
                         title = verdict.fix5m.ifBlank { "5 分钟单点修补" }.take(60),
                         durationMin = 5,
+                        endBookmark = nextBookmark.take(120),
                         status = "IDLE",
                         verdictTier = "CONVERGE",
                         retryCount = 0,
+                        startedMs = 0L,
+                        endsMs = 0L,
+                    ),
+                )
+            }
+            VerdictTier.CHAT_ONLY -> {
+                if (!slot.matterId.isNullOrBlank()) {
+                    db.touchMatterProgress(slot.matterId, nextStepOverride = nextBookmark.ifBlank { null }, addSlot = 0, nowMs = nowMs)
+                }
+                db.insertFragmentIgnoreDup(
+                    FragmentRow(
+                        id = "sr_${UUID.randomUUID().toString().take(8)}",
+                        matterId = slot.matterId,
+                        source = "slot_receipt",
+                        summary = "[CHAT_ONLY] 仅讨论未实操：${nextBookmark.ifBlank { slot.title }}".take(160),
+                        rawContent = verdict.tip,
+                        isResolved = true,
+                        createdMs = nowMs,
+                    ),
+                )
+                db.upsertActiveSlot(
+                    slot.copy(
+                        status = "IDLE",
+                        verdictTier = "CHAT_ONLY",
+                        retryCount = 0,
+                        endBookmark = nextBookmark.take(120),
                         startedMs = 0L,
                         endsMs = 0L,
                     ),
@@ -194,6 +355,9 @@ object ConvergentVerdictEngine {
                         retryCount = (slot.retryCount + 1).coerceAtMost(1),
                     ),
                 )
+            }
+            VerdictTier.MICRO_SAVED -> {
+                db.upsertActiveSlot(slot.copy(status = "IDLE", verdictTier = "MICRO_SAVED", retryCount = 0, endsMs = 0L))
             }
         }
         MatterSchedulerEngine.recomputeAllDecay(context, nowMs)

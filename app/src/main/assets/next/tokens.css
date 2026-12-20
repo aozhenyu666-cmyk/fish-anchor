@@ -16,6 +16,11 @@
   --ym-accent-terra-soft: #FBECE6;
   --ym-accent-green: #15803D;
   --ym-accent-green-soft: #E8F7EE;
+  --ym-accent-amber: #B45309;
+  --ym-accent-amber-soft: #FEF3C7;
+  --ym-glass-bg: rgba(255, 255, 255, 0.78);
+  --ym-glass-strong: rgba(255, 255, 255, 0.88);
+  --ym-glass-edge: rgba(255, 255, 255, 0.94);
   --ym-r-sheet: 28px;
   --ym-r-card: 22px;
   --ym-r-tile: 14px;

@@ -18,13 +18,14 @@ enum class TimeModality(val code: String, val label: String) {
 }
 
 /**
- * Clean Companion Next preference store (replaces legacy 2,503-line YumaoPrefs).
- * API secrets (`agentRApiKey`, `deepSeekApiKey`) stay local-only and are never written to policy snapshots.
+ * Companion Next v27.1 preference store.
+ * Single-wallet time bank strictly locked to MAX 120m (default 10m).
+ * Local-only secrets (`agent2ApiKey`, `backupApiKey`, `pcHubToken`) never enter policy snapshots.
  */
 object NextPrefs {
     private const val PREF_NAME = "companion_next_prefs"
-    private const val DEFAULT_DS_BASE = "https://api.deepseek.com/v1"
-    private const val DEFAULT_DS_MODEL = "deepseek-chat"
+    const val BANK_MAX_MIN = 120
+    const val BANK_DEFAULT_MIN = 10
 
     val DEFAULT_HYBRID_BUFFER_PACKAGES: List<String> = listOf(
         "tv.danmaku.bili",
@@ -35,6 +36,23 @@ object NextPrefs {
 
     val DEFAULT_PURE_ENTERTAINMENT_PACKAGES: List<String> =
         ProtectedAppPolicy.DEFAULT_L4_BLACKLIST.filterNot { it in DEFAULT_HYBRID_BUFFER_PACKAGES }
+
+    val DEFAULT_OUTDOOR_ALLOW_PACKAGES: Set<String> = setOf(
+        "com.autonavi.minimap",
+        "com.baidu.BaiduMap",
+        "com.eg.android.AlipayGphone",
+        "com.tencent.mm",
+        "com.tencent.mobileqq",
+        "com.sankuai.meituan",
+        "com.android.phone",
+        "com.android.dialer",
+        "com.vivo.dialer",
+        "com.android.incallui",
+        "com.google.android.apps.bard",
+        "com.google.android.googlequicksearchbox",
+        "com.netease.cloudmusic",
+        "com.tencent.qqmusic",
+    )
 
     private fun sp(ctx: Context): SharedPreferences =
         (ctx.applicationContext ?: ctx).getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
@@ -49,67 +67,49 @@ object NextPrefs {
 
     // ── App tier lists ─────────────────────────────────────────────────────────
     fun blacklistPackages(ctx: Context): List<String> =
-        decodeStringList(sp(ctx).getString("blacklist_pkgs", null))
-            ?: DEFAULT_PURE_ENTERTAINMENT_PACKAGES
+        decodeStringList(sp(ctx).getString("blacklist_pkgs", null)) ?: DEFAULT_PURE_ENTERTAINMENT_PACKAGES
 
     fun setBlacklistPackages(ctx: Context, list: Collection<String>) {
         sp(ctx).edit().putString("blacklist_pkgs", AnchorJson.encode(ProtectedAppPolicy.sanitizePackageList(list))).apply()
     }
 
     fun bufferHybridPackages(ctx: Context): List<String> =
-        decodeStringList(sp(ctx).getString("buffer_hybrid_pkgs", null))
-            ?: DEFAULT_HYBRID_BUFFER_PACKAGES
+        decodeStringList(sp(ctx).getString("buffer_hybrid_pkgs", null)) ?: DEFAULT_HYBRID_BUFFER_PACKAGES
 
     fun setBufferHybridPackages(ctx: Context, list: Collection<String>) {
         sp(ctx).edit().putString("buffer_hybrid_pkgs", AnchorJson.encode(ProtectedAppPolicy.sanitizePackageList(list))).apply()
     }
 
     fun studyToolPackages(ctx: Context): List<String> =
-        decodeStringList(sp(ctx).getString("study_pkgs", null))
-            ?: ProtectedAppPolicy.DEFAULT_L1_STUDY_TOOLS
+        decodeStringList(sp(ctx).getString("study_pkgs", null)) ?: ProtectedAppPolicy.DEFAULT_L1_STUDY_TOOLS
 
     fun setStudyToolPackages(ctx: Context, list: Collection<String>) {
         sp(ctx).edit().putString("study_pkgs", AnchorJson.encode(ProtectedAppPolicy.sanitizePackageList(list))).apply()
     }
 
-    fun lifeUtilityPackages(ctx: Context): List<String> =
-        ProtectedAppPolicy.DEFAULT_CONTROLLED_UTILITIES
+    fun lifeUtilityPackages(ctx: Context): List<String> = ProtectedAppPolicy.DEFAULT_CONTROLLED_UTILITIES
 
     fun extraSafePackages(ctx: Context): List<String> =
         decodeStringList(sp(ctx).getString("extra_safe_pkgs", null)) ?: emptyList()
 
-    fun setExtraSafePackages(ctx: Context, list: Collection<String>) {
-        sp(ctx).edit().putString("extra_safe_pkgs", AnchorJson.encode(ProtectedAppPolicy.sanitizePackageList(list))).apply()
-    }
-
     // ── Guard & Shizuku flags ──────────────────────────────────────────────────
     fun shizukuFreezeEnabled(ctx: Context): Boolean = sp(ctx).getBoolean("shizuku_freeze_enabled", true)
-    fun setShizukuFreezeEnabled(ctx: Context, on: Boolean) {
-        sp(ctx).edit().putBoolean("shizuku_freeze_enabled", on).apply()
-    }
+    fun setShizukuFreezeEnabled(ctx: Context, on: Boolean) { sp(ctx).edit().putBoolean("shizuku_freeze_enabled", on).apply() }
 
     fun a11yGuardEnabled(ctx: Context): Boolean = sp(ctx).getBoolean("a11y_guard_enabled", true)
-    fun setA11yGuardEnabled(ctx: Context, on: Boolean) {
-        sp(ctx).edit().putBoolean("a11y_guard_enabled", on).apply()
-    }
+    fun setA11yGuardEnabled(ctx: Context, on: Boolean) { sp(ctx).edit().putBoolean("a11y_guard_enabled", on).apply() }
 
     fun deviceAdminWarnDisabled(ctx: Context): Boolean = sp(ctx).getBoolean("device_admin_warn_off", false)
-    fun setDeviceAdminWarnDisabled(ctx: Context, off: Boolean) {
-        sp(ctx).edit().putBoolean("device_admin_warn_off", off).apply()
-    }
+    fun setDeviceAdminWarnDisabled(ctx: Context, off: Boolean) { sp(ctx).edit().putBoolean("device_admin_warn_off", off).apply() }
 
     fun lastA11yHealWallMs(ctx: Context): Long = sp(ctx).getLong("last_a11y_heal_ms", 0L)
-    fun setLastA11yHealWallMs(ctx: Context, ms: Long) {
-        sp(ctx).edit().putLong("last_a11y_heal_ms", ms).apply()
-    }
+    fun setLastA11yHealWallMs(ctx: Context, ms: Long) { sp(ctx).edit().putLong("last_a11y_heal_ms", ms).apply() }
 
-    // ── Time Bank & Pass / Cooldown state ──────────────────────────────────────
-    fun breakBankMin(ctx: Context): Int = sp(ctx).getInt("break_bank_min", 12).coerceIn(0, 180)
-    fun setBreakBankMin(ctx: Context, value: Int) {
-        sp(ctx).edit().putInt("break_bank_min", value.coerceIn(0, 180)).apply()
-    }
+    // ── Single-Wallet Time Bank (strictly 0..120m, default 10m) ────────────────
+    fun breakBankMin(ctx: Context): Int = sp(ctx).getInt("break_bank_min", BANK_DEFAULT_MIN).coerceIn(0, BANK_MAX_MIN)
+    fun setBreakBankMin(ctx: Context, value: Int) { sp(ctx).edit().putInt("break_bank_min", value.coerceIn(0, BANK_MAX_MIN)).apply() }
     fun addBreakBankMin(ctx: Context, delta: Int): Int {
-        val next = (breakBankMin(ctx) + delta).coerceIn(0, 180)
+        val next = (breakBankMin(ctx) + delta).coerceIn(0, BANK_MAX_MIN)
         setBreakBankMin(ctx, next)
         return next
     }
@@ -117,19 +117,27 @@ object NextPrefs {
     fun activePassPkg(ctx: Context): String = sp(ctx).getString("active_pass_pkg", "").orEmpty()
     fun activePassUntilMs(ctx: Context): Long = sp(ctx).getLong("active_pass_until_ms", 0L)
     fun setActivePass(ctx: Context, pkg: String, untilMs: Long) {
+        sp(ctx).edit().putString("active_pass_pkg", pkg.trim()).putLong("active_pass_until_ms", untilMs).apply()
+    }
+    fun clearActivePass(ctx: Context) { sp(ctx).edit().putString("active_pass_pkg", "").putLong("active_pass_until_ms", 0L).apply() }
+
+    // Hybrid 6m research pass
+    fun hybridResearchPkg(ctx: Context): String = sp(ctx).getString("hyb_res_pkg", "").orEmpty()
+    fun hybridResearchQuery(ctx: Context): String = sp(ctx).getString("hyb_res_query", "").orEmpty()
+    fun hybridResearchUntilMs(ctx: Context): Long = sp(ctx).getLong("hyb_res_until_ms", 0L)
+    fun setHybridResearchPass(ctx: Context, pkg: String, query: String, untilMs: Long) {
         sp(ctx).edit()
-            .putString("active_pass_pkg", pkg.trim())
-            .putLong("active_pass_until_ms", untilMs)
+            .putString("hyb_res_pkg", pkg.trim())
+            .putString("hyb_res_query", query.trim().take(120))
+            .putLong("hyb_res_until_ms", untilMs)
             .apply()
     }
-    fun clearActivePass(ctx: Context) {
-        sp(ctx).edit().putString("active_pass_pkg", "").putLong("active_pass_until_ms", 0L).apply()
+    fun clearHybridResearchPass(ctx: Context) {
+        sp(ctx).edit().putString("hyb_res_pkg", "").putString("hyb_res_query", "").putLong("hyb_res_until_ms", 0L).apply()
     }
 
     fun globalRedeemCooldownUntilMs(ctx: Context): Long = sp(ctx).getLong("global_redeem_cd_until_ms", 0L)
-    fun setGlobalRedeemCooldownUntilMs(ctx: Context, ms: Long) {
-        sp(ctx).edit().putLong("global_redeem_cd_until_ms", ms).apply()
-    }
+    fun setGlobalRedeemCooldownUntilMs(ctx: Context, ms: Long) { sp(ctx).edit().putLong("global_redeem_cd_until_ms", ms).apply() }
 
     fun bufferPassesUsedToday(ctx: Context, dayKey: String): Int {
         val p = sp(ctx)
@@ -138,108 +146,101 @@ object NextPrefs {
 
     fun incrementBufferPassToday(ctx: Context, dayKey: String, pkg: String, endMs: Long) {
         val cur = bufferPassesUsedToday(ctx, dayKey)
-        sp(ctx).edit()
-            .putString("buf_pass_day", dayKey)
-            .putInt("buf_pass_count", cur + 1)
-            .putLong("buf_last_end_$pkg", endMs)
-            .apply()
+        sp(ctx).edit().putString("buf_pass_day", dayKey).putInt("buf_pass_count", cur + 1).putLong("buf_last_end_$pkg", endMs).apply()
     }
 
-    fun sameAppLastPassEndMs(ctx: Context, pkg: String): Long =
-        sp(ctx).getLong("buf_last_end_$pkg", 0L)
+    fun sameAppLastPassEndMs(ctx: Context, pkg: String): Long = sp(ctx).getLong("buf_last_end_$pkg", 0L)
 
-    // ── DeepSeek & Agent R API credentials (local-only) ────────────────────────
-    fun deepSeekBaseUrl(ctx: Context): String =
-        sp(ctx).getString("ds_base_url", DEFAULT_DS_BASE).orEmpty().ifBlank { DEFAULT_DS_BASE }
+    // ── Agent2API, Heterogeneous Backup & Optional PC Hub (local-only secrets) ─
+    fun agent2ApiKey(ctx: Context): String = sp(ctx).getString("a2_api_key", "").orEmpty().trim()
+    fun setAgent2ApiKey(ctx: Context, key: String) { sp(ctx).edit().putString("a2_api_key", key.trim()).apply() }
 
-    fun deepSeekApiKey(ctx: Context): String =
-        sp(ctx).getString("ds_api_key", "").orEmpty().trim()
+    fun backupApiKey(ctx: Context): String = sp(ctx).getString("backup_api_key", "").orEmpty().trim()
+    fun setBackupApiKey(ctx: Context, key: String) { sp(ctx).edit().putString("backup_api_key", key.trim()).apply() }
 
-    fun deepSeekModel(ctx: Context): String =
-        sp(ctx).getString("ds_model", DEFAULT_DS_MODEL).orEmpty().ifBlank { DEFAULT_DS_MODEL }
+    fun pcHubToken(ctx: Context): String = sp(ctx).getString("pc_hub_token", "").orEmpty().trim()
+    fun setPcHubToken(ctx: Context, token: String) { sp(ctx).edit().putString("pc_hub_token", token.trim()).apply() }
 
+    fun agent2ApiChannelStatus(ctx: Context): String = sp(ctx).getString("a2_channel_status", "idle").orEmpty()
+    fun agent2ApiLastMsg(ctx: Context): String = sp(ctx).getString("a2_last_msg", "未测通").orEmpty()
+    fun setAgent2ApiHealth(ctx: Context, status: String, msg: String) {
+        sp(ctx).edit().putString("a2_channel_status", status).putString("a2_last_msg", msg.take(180)).apply()
+    }
+
+    // Legacy alias kept solely for YumaoApplication preset hydration compatibility
+    fun deepSeekApiKey(ctx: Context): String = backupApiKey(ctx).ifBlank { agent2ApiKey(ctx) }
     fun saveDeepSeekConfig(ctx: Context, baseUrl: String, apiKey: String?, model: String) {
-        val ed = sp(ctx).edit()
-            .putString("ds_base_url", baseUrl.trim().ifBlank { DEFAULT_DS_BASE })
-            .putString("ds_model", model.trim().ifBlank { DEFAULT_DS_MODEL })
-        if (apiKey != null) {
-            ed.putString("ds_api_key", apiKey.trim())
-        }
-        ed.apply()
+        if (!apiKey.isNullOrBlank()) setBackupApiKey(ctx, apiKey)
+        val p = RuntimePolicyStore.load(ctx)
+        RuntimePolicyStore.save(
+            ctx,
+            p.copy(backupApi = p.backupApi.copy(enabled = !apiKey.isNullOrBlank(), baseUrl = baseUrl, model = model)),
+            "preset",
+            "Preset API hydration",
+        )
     }
 
-    fun agentRApiKey(ctx: Context): String =
-        sp(ctx).getString("agent_r_api_key", "").orEmpty().trim()
+    // ── Obsidian SAF & UI preferences ──────────────────────────────────────────
+    fun obsidianTreeUri(ctx: Context): String = sp(ctx).getString("obsidian_tree_uri", "").orEmpty()
+    fun setObsidianTreeUri(ctx: Context, uri: String) { sp(ctx).edit().putString("obsidian_tree_uri", uri.trim()).apply() }
 
-    fun setAgentRApiKey(ctx: Context, key: String) {
-        sp(ctx).edit().putString("agent_r_api_key", key.trim()).apply()
-    }
+    fun obsidianLastWriteStatus(ctx: Context): String = sp(ctx).getString("obsidian_last_write", "未绑定").orEmpty()
+    fun setObsidianLastWriteStatus(ctx: Context, msg: String) { sp(ctx).edit().putString("obsidian_last_write", msg.take(120)).apply() }
 
-    fun agentRRateWindowTimestamps(ctx: Context): List<Long> {
-        val raw = sp(ctx).getString("agent_r_rate_ts", "[]").orEmpty()
-        val arr = runCatching { AnchorJson.parse(raw) as? List<*> }.getOrNull().orEmpty()
-        return arr.mapNotNull { (it as? Number)?.toLong() }
-    }
+    fun ultraCleanHintsEnabled(ctx: Context): Boolean = sp(ctx).getBoolean("ultra_clean_hints", false)
+    fun setUltraCleanHintsEnabled(ctx: Context, on: Boolean) { sp(ctx).edit().putBoolean("ultra_clean_hints", on).apply() }
 
-    fun recordAgentRRequest(ctx: Context, nowMs: Long) {
-        val keep = (agentRRateWindowTimestamps(ctx) + nowMs)
-            .filter { nowMs - it <= 3_600_000L }
-            .takeLast(300)
-        sp(ctx).edit().putString("agent_r_rate_ts", AnchorJson.encode(keep)).apply()
-    }
+    fun lastActiveSessionId(ctx: Context): String = sp(ctx).getString("last_chat_session_id", "").orEmpty()
+    fun setLastActiveSessionId(ctx: Context, sid: String) { sp(ctx).edit().putString("last_chat_session_id", sid.trim()).apply() }
 
-    fun agentRFailureCount(ctx: Context): Int = sp(ctx).getInt("agent_r_fail_cnt", 0)
-    fun setAgentRFailureCount(ctx: Context, cnt: Int) {
-        sp(ctx).edit().putInt("agent_r_fail_cnt", cnt.coerceAtLeast(0)).apply()
-    }
+    // ── Outdoor hook, Live tracking, Idle icebreaker, Quiz sync ────────────────
+    fun outdoorBookmark(ctx: Context): String = sp(ctx).getString("outdoor_bookmark", "").orEmpty()
+    fun setOutdoorBookmark(ctx: Context, text: String) { sp(ctx).edit().putString("outdoor_bookmark", text.trim().take(120)).apply() }
 
-    // ── Gemini Live handoff & receipt state ────────────────────────────────────
+    fun homeHookUntilMs(ctx: Context): Long = sp(ctx).getLong("home_hook_until_ms", 0L)
+    fun setHomeHookUntilMs(ctx: Context, ms: Long) { sp(ctx).edit().putLong("home_hook_until_ms", ms).apply() }
+
+    fun lastUserActivityMs(ctx: Context): Long = sp(ctx).getLong("last_user_activity_ms", System.currentTimeMillis())
+    fun setLastUserActivityMs(ctx: Context, ms: Long) { sp(ctx).edit().putLong("last_user_activity_ms", ms).apply() }
+
+    fun lastIcebreakerMs(ctx: Context): Long = sp(ctx).getLong("last_icebreaker_ms", 0L)
+    fun setLastIcebreakerMs(ctx: Context, ms: Long) { sp(ctx).edit().putLong("last_icebreaker_ms", ms).apply() }
+
+    fun lastNetDropMs(ctx: Context): Long = sp(ctx).getLong("last_net_drop_ms", 0L)
+    fun setLastNetDropMs(ctx: Context, ms: Long) { sp(ctx).edit().putLong("last_net_drop_ms", ms).apply() }
+
+    fun lastQuizSyncMs(ctx: Context): Long = sp(ctx).getLong("last_quiz_sync_ms", 0L)
+    fun setLastQuizSyncMs(ctx: Context, ms: Long) { sp(ctx).edit().putLong("last_quiz_sync_ms", ms).apply() }
+
     fun pendingGeminiBrief(ctx: Context): String = sp(ctx).getString("pending_gemini_brief", "").orEmpty()
-    fun setPendingGeminiBrief(ctx: Context, brief: String) {
-        sp(ctx).edit().putString("pending_gemini_brief", brief).apply()
-    }
+    fun setPendingGeminiBrief(ctx: Context, brief: String) { sp(ctx).edit().putString("pending_gemini_brief", brief).apply() }
 
     fun lastGeminiReply(ctx: Context): String = sp(ctx).getString("last_gemini_reply", "").orEmpty()
     fun lastGeminiReplyAtMs(ctx: Context): Long = sp(ctx).getLong("last_gemini_reply_ms", 0L)
     fun setLastGeminiReply(ctx: Context, text: String, nowMs: Long = System.currentTimeMillis()) {
-        sp(ctx).edit()
-            .putString("last_gemini_reply", text.take(4000))
-            .putLong("last_gemini_reply_ms", nowMs)
-            .apply()
+        sp(ctx).edit().putString("last_gemini_reply", text.take(12_000)).putLong("last_gemini_reply_ms", nowMs).apply()
     }
 
     fun liveOfflineSinceMs(ctx: Context): Long = sp(ctx).getLong("live_offline_since_ms", 0L)
-    fun setLiveOfflineSinceMs(ctx: Context, ms: Long) {
-        sp(ctx).edit().putLong("live_offline_since_ms", ms).apply()
-    }
+    fun setLiveOfflineSinceMs(ctx: Context, ms: Long) { sp(ctx).edit().putLong("live_offline_since_ms", ms).apply() }
+
+    fun silentFenceSinceMs(ctx: Context): Long = sp(ctx).getLong("silent_fence_since_ms", 0L)
+    fun setSilentFenceSinceMs(ctx: Context, ms: Long) { sp(ctx).edit().putLong("silent_fence_since_ms", ms).apply() }
 
     fun lastChoreSlotAlarmDay(ctx: Context): String = sp(ctx).getString("last_chore_slot_day", "").orEmpty()
-    fun setLastChoreSlotAlarmDay(ctx: Context, dayKey: String) {
-        sp(ctx).edit().putString("last_chore_slot_day", dayKey).apply()
-    }
+    fun setLastChoreSlotAlarmDay(ctx: Context, dayKey: String) { sp(ctx).edit().putString("last_chore_slot_day", dayKey).apply() }
 
-    // ── Verification freshness history ─────────────────────────────────────────
     fun lastVerifyWallMs(ctx: Context): Long = sp(ctx).getLong("last_verify_wall_ms", 0L)
-    fun setLastVerifyWallMs(ctx: Context, ms: Long) {
-        sp(ctx).edit().putLong("last_verify_wall_ms", ms).apply()
-    }
+    fun setLastVerifyWallMs(ctx: Context, ms: Long) { sp(ctx).edit().putLong("last_verify_wall_ms", ms).apply() }
 
-    fun recentSha256s(ctx: Context): List<String> =
-        decodeStringList(sp(ctx).getString("recent_sha256s", null)) ?: emptyList()
-
-    fun recentAHashes(ctx: Context): List<String> =
-        decodeStringList(sp(ctx).getString("recent_ahashes", null)) ?: emptyList()
-
+    fun recentSha256s(ctx: Context): List<String> = decodeStringList(sp(ctx).getString("recent_sha256s", null)) ?: emptyList()
+    fun recentAHashes(ctx: Context): List<String> = decodeStringList(sp(ctx).getString("recent_ahashes", null)) ?: emptyList()
     fun appendScreenshotFingerprint(ctx: Context, sha256: String, aHash: String) {
         val shas = (recentSha256s(ctx) + sha256).filter { it.isNotBlank() }.distinct().takeLast(20)
         val hashes = (recentAHashes(ctx) + aHash).filter { it.isNotBlank() }.distinct().takeLast(20)
-        sp(ctx).edit()
-            .putString("recent_sha256s", AnchorJson.encode(shas))
-            .putString("recent_ahashes", AnchorJson.encode(hashes))
-            .apply()
+        sp(ctx).edit().putString("recent_sha256s", AnchorJson.encode(shas)).putString("recent_ahashes", AnchorJson.encode(hashes)).apply()
     }
 
-    // ── Helper: screen-time / blacklist attempts counters ─────────────────────
     fun bumpBlacklistAttempt(ctx: Context, dayKey: String): Int {
         val p = sp(ctx)
         val cur = if (p.getString("blk_att_day", "") == dayKey) p.getInt("blk_att_cnt", 0) else 0

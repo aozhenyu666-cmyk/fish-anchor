@@ -28,12 +28,18 @@ class YumaoApplication : Application() {
             prevHandler?.uncaughtException(thread, throwable)
         }
         runCatching {
-            if (NextPrefs.deepSeekApiKey(this).isBlank() && BuildConfig.PRESET_API_KEY.isNotBlank()) {
-                NextPrefs.saveDeepSeekConfig(
+            if (NextPrefs.agent2ApiKey(this).isBlank() && BuildConfig.PRESET_API_KEY.isNotBlank()) {
+                val cur = io.github.ccch1mneyyy.dsh_app.fish.anchor.data.RuntimePolicyStore.load(this)
+                val nextA2 = cur.agent2Api.copy(
+                    baseUrl = BuildConfig.PRESET_API_BASE_URL.ifBlank { cur.agent2Api.baseUrl },
+                    activeModel = BuildConfig.PRESET_API_MODEL.ifBlank { cur.agent2Api.activeModel },
+                )
+                NextPrefs.setAgent2ApiKey(this, BuildConfig.PRESET_API_KEY)
+                io.github.ccch1mneyyy.dsh_app.fish.anchor.data.RuntimePolicyStore.save(
                     this,
-                    baseUrl = BuildConfig.PRESET_API_BASE_URL.ifBlank { NextPrefs.deepSeekBaseUrl(this) },
-                    apiKey = BuildConfig.PRESET_API_KEY,
-                    model = BuildConfig.PRESET_API_MODEL.ifBlank { NextPrefs.deepSeekModel(this) },
+                    cur.copy(agent2Api = nextA2),
+                    "preset",
+                    "初始化预置网关",
                 )
             }
         }
