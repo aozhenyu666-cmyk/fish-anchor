@@ -15,6 +15,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.R
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.YumaoApplication
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MatterSchedulerEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.NextDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.NextPrefs
@@ -32,6 +33,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.MainActivity
 class AnchorGuardianService : Service() {
     private val main = Handler(Looper.getMainLooper())
     private var softRecoveryFiredForDropMs = 0L
+    private var receiverRegistered = false
 
     private val unlockReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -43,7 +45,8 @@ class AnchorGuardianService : Service() {
 
     private val liveMonitor = object : Runnable {
         override fun run() {
-            checkGentleLiveKeepalive()
+            runCatching { checkGentleLiveKeepalive() }
+                .onFailure { YumaoApplication.recordThrowable(applicationContext, "guardian_tick", it) }
             main.postDelayed(this, 5_000L)
         }
     }
@@ -51,17 +54,34 @@ class AnchorGuardianService : Service() {
     override fun onCreate() {
         super.onCreate()
         runCatching {
-            registerReceiver(unlockReceiver, IntentFilter(Intent.ACTION_USER_PRESENT))
+            val filter = IntentFilter(Intent.ACTION_USER_PRESENT)
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(unlockReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                @Suppress("DEPRECATION")
+                registerReceiver(unlockReceiver, filter)
+            }
+            receiverRegistered = true
+        }.onFailure {
+            YumaoApplication.recordThrowable(applicationContext, "guardian_register", it)
         }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        ensureChannel()
-        val notif = buildNotification()
-        if (Build.VERSION.SDK_INT >= 34) {
-            startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        } else {
-            startForeground(NOTIF_ID, notif)
+        val started = runCatching {
+            ensureChannel()
+            val notif = buildNotification()
+            if (Build.VERSION.SDK_INT >= 34) {
+                startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            } else {
+                startForeground(NOTIF_ID, notif)
+            }
+        }.onFailure {
+            YumaoApplication.recordThrowable(applicationContext, "guardian_fgs", it)
+        }.isSuccess
+        if (!started) {
+            runCatching { stopSelf() }
+            return START_NOT_STICKY
         }
         main.removeCallbacks(liveMonitor)
         main.post(liveMonitor)
@@ -70,7 +90,10 @@ class AnchorGuardianService : Service() {
 
     override fun onDestroy() {
         main.removeCallbacks(liveMonitor)
-        runCatching { unregisterReceiver(unlockReceiver) }
+        if (receiverRegistered) {
+            runCatching { unregisterReceiver(unlockReceiver) }
+            receiverRegistered = false
+        }
         LiveSoftKeepaliveBanner.dismiss(this)
         super.onDestroy()
     }

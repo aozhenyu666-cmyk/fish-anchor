@@ -4,9 +4,12 @@ import android.app.Activity
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Bundle
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.View
+import android.view.WindowInsetsController
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -25,8 +28,6 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.UsageStatsCollector
 class BlockGateActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = Color.parseColor("#C7DDF2")
-        window.navigationBarColor = Color.parseColor("#F5F6F8")
 
         val pkg = intent.getStringExtra(EXTRA_PKG).orEmpty()
         val label = intent.getStringExtra(EXTRA_LABEL).orEmpty().ifBlank { pkg.substringAfterLast('.') }
@@ -121,6 +122,33 @@ class BlockGateActivity : Activity() {
         card.addView(redeemLink)
         root.addView(card)
         setContentView(root)
+        setupLightSystemBars()
+    }
+
+    private fun setupLightSystemBars() {
+        if (isFinishing || isDestroyed) return
+        runCatching {
+            val w = window ?: return
+            @Suppress("DEPRECATION")
+            w.statusBarColor = Color.parseColor("#C7DDF2")
+            @Suppress("DEPRECATION")
+            w.navigationBarColor = Color.parseColor("#F5F6F8")
+            @Suppress("DEPRECATION")
+            w.decorView.systemUiVisibility =
+                View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                w.decorView.post {
+                    if (isFinishing || isDestroyed) return@post
+                    runCatching {
+                        w.insetsController?.let { ic ->
+                            val mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                                WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                            ic.setSystemBarsAppearance(mask, mask)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private fun attemptRedeem(pkg: String, label: String) {

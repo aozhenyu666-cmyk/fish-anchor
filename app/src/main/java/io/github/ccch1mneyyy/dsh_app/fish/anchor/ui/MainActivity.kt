@@ -1,21 +1,27 @@
 package io.github.ccch1mneyyy.dsh_app.fish.anchor.ui
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
+import android.util.Log
 import android.view.View
 import android.view.WindowInsetsController
+import android.webkit.ConsoleMessage
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.YumaoApplication
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorJson
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ConvergentVerdictEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HardVerificationEngine
@@ -32,6 +38,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.TimeModality
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.overlay.LiveSoftKeepaliveBanner
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AgentRApiClient
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorA11yService
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorGuardianService
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorLiveNotifListener
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.DeepSeekPingPongEngine
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.EntertainmentFreezeController
@@ -54,28 +61,68 @@ class MainActivity : Activity() {
     private val bgExec = Executors.newFixedThreadPool(3)
     @Volatile private var selectedShot: ScreenshotFingerprint? = null
 
+    private fun runBg(tag: String, block: () -> Unit) {
+        if (bgExec.isShutdown) return
+        runCatching {
+            bgExec.execute {
+                runCatching(block).onFailure { t ->
+                    YumaoApplication.recordThrowable(applicationContext, tag, t)
+                }
+            }
+        }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setupLightSystemBars()
+        requestNotificationPermissionIfNeeded()
         webView = WebView(this).apply {
             setBackgroundColor(Color.parseColor("#F5F6F8"))
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
-            settings.allowFileAccess = true
+            settings.allowFileAccess = false
+            settings.allowContentAccess = false
             settings.cacheMode = WebSettings.LOAD_NO_CACHE
             settings.textZoom = 100
-            webChromeClient = WebChromeClient()
+            webChromeClient = object : WebChromeClient() {
+                override fun onConsoleMessage(cm: ConsoleMessage?): Boolean {
+                    if (cm?.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
+                        Log.e("CompanionNextWeb", "${cm.message()} @${cm.lineNumber()}")
+                    }
+                    return super.onConsoleMessage(cm)
+                }
+            }
             webViewClient = object : WebViewClient() {
                 override fun onPageFinished(view: WebView?, url: String?) {
                     handleIncomingIntent(intent)
+                }
+
+                override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+                    Log.e("CompanionNextWeb", "onRenderProcessGone didCrash=${detail?.didCrash()}")
+                    if (!isFinishing && !isDestroyed) {
+                        runCatching { view?.loadUrl("file:///android_asset/next/index.html") }
+                    }
+                    return true
                 }
             }
             addJavascriptInterface(NextJsBridge(), "NextBridge")
         }
         setContentView(webView)
-        webView.loadUrl("file:///android_asset/next/index.html")
-        ServiceRevivalCoordinator.reviveAllBackgroundMonitors(this, "launch")
+        setupLightSystemBars()
+        runCatching { webView.loadUrl("file:///android_asset/next/index.html") }
+            .onFailure { YumaoApplication.recordThrowable(applicationContext, "webview_load", it) }
+        runCatching { AnchorGuardianService.startIfEnabled(this) }
+        runCatching { ServiceRevivalCoordinator.reviveAllBackgroundMonitors(this, "launch") }
+    }
+
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            runCatching {
+                if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                    requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIF_PERM)
+                }
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent?) {
@@ -86,16 +133,18 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        ServiceRevivalCoordinator.reviveAllBackgroundMonitors(this, "resume")
-        bgExec.execute {
-            MatterSchedulerEngine.recomputeAllDecay(applicationContext)
+        runCatching { ServiceRevivalCoordinator.reviveAllBackgroundMonitors(this, "resume") }
+        runBg("resume_refresh") {
+            runCatching { MatterSchedulerEngine.recomputeAllDecay(applicationContext) }
             emitAsync("refresh", buildFullStateMap())
         }
     }
 
     override fun onDestroy() {
-        bgExec.shutdownNow()
-        webView.destroy()
+        runCatching { bgExec.shutdownNow() }
+        if (::webView.isInitialized) {
+            runCatching { webView.destroy() }
+        }
         super.onDestroy()
     }
 
@@ -104,11 +153,11 @@ class MainActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == REQ_PICK_IMAGE && resultCode == RESULT_OK) {
             val uri: Uri = data?.data ?: return
-            bgExec.execute {
+            runBg("pick_image") {
                 val fp = ScreenshotHandoffHelper.inspectUri(applicationContext, uri)
                 if (fp == null) {
                     emitAsync("screenshot", mapOf("ok" to false, "reason" to "无法读取所选图片"))
-                    return@execute
+                    return@runBg
                 }
                 val proof = HardVerificationEngine.validatePhysicalProof(
                     PhysicalProofInput(
@@ -132,20 +181,28 @@ class MainActivity : Activity() {
     }
 
     private fun setupLightSystemBars() {
-        window.statusBarColor = Color.parseColor("#C7DDF2")
-        window.navigationBarColor = Color.parseColor("#F5F6F8")
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            window.insetsController?.setSystemBarsAppearance(
-                WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
-                    WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
-                WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
-                    WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
-            )
-        } else {
+        if (isFinishing || isDestroyed) return
+        runCatching {
+            val w = window ?: return
             @Suppress("DEPRECATION")
-            window.decorView.systemUiVisibility =
-                View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or
-                    (if (Build.VERSION.SDK_INT >= 26) View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR else 0)
+            w.statusBarColor = Color.parseColor("#C7DDF2")
+            @Suppress("DEPRECATION")
+            w.navigationBarColor = Color.parseColor("#F5F6F8")
+            @Suppress("DEPRECATION")
+            w.decorView.systemUiVisibility =
+                View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                w.decorView.post {
+                    if (isFinishing || isDestroyed) return@post
+                    runCatching {
+                        w.insetsController?.let { ic ->
+                            val mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                                WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                            ic.setSystemBarsAppearance(mask, mask)
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -154,7 +211,7 @@ class MainActivity : Activity() {
         if (intent.action == Intent.ACTION_SEND && intent.type == "text/plain") {
             val shared = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
             if (shared.isNotEmpty()) {
-                bgExec.execute {
+                runBg("share_ingest") {
                     NextDb.get(applicationContext).insertFragmentIgnoreDup(
                         FragmentRow(
                             id = "sh_${UUID.randomUUID().toString().take(8)}",
@@ -180,10 +237,13 @@ class MainActivity : Activity() {
     }
 
     private fun emitAsync(event: String, payload: Any?) {
-        val json = AnchorJson.encode(payload)
+        val safeEv = AnchorJson.encode(event)
+        val json = runCatching { AnchorJson.encode(payload) }.getOrDefault("null")
         runOnUiThread {
-            if (!isDestroyed) {
-                webView.evaluateJavascript("window.__onNextAsync && window.__onNextAsync('${event}', $json);", null)
+            if (!isFinishing && !isDestroyed && ::webView.isInitialized) {
+                runCatching {
+                    webView.evaluateJavascript("window.__onNextAsync && window.__onNextAsync($safeEv, $json);", null)
+                }
             }
         }
     }
@@ -191,46 +251,54 @@ class MainActivity : Activity() {
     private fun buildFullStateMap(): Map<String, Any?> {
         val ctx = applicationContext
         val now = System.currentTimeMillis()
-        val db = NextDb.get(ctx)
-        val policy = RuntimePolicyStore.load(ctx)
-        val modality = NextPrefs.timeModality(ctx)
-        val mainlines = db.listMatters(lane = "MAINLINE", includeDone = false)
-        val chores = db.listMatters(lane = "CHORE", includeDone = false)
-        val flaws = db.listFragments(source = "echo_flaw", onlyUnresolved = true, limit = 6)
-        val inbox = db.listFragments(onlyInbox = true, limit = 20)
+        val policy = runCatching { RuntimePolicyStore.load(ctx) }
+            .onFailure { YumaoApplication.recordThrowable(ctx, "state_policy", it) }
+            .getOrDefault(io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RuntimePolicyConfig())
+        val modality = runCatching { NextPrefs.timeModality(ctx) }.getOrDefault(TimeModality.WORK)
+        val db = runCatching { NextDb.get(ctx) }
+            .onFailure { YumaoApplication.recordThrowable(ctx, "state_db", it) }
+            .getOrNull()
+        val mainlines = runCatching { db?.listMatters(lane = "MAINLINE", includeDone = false).orEmpty() }.getOrDefault(emptyList())
+        val chores = runCatching { db?.listMatters(lane = "CHORE", includeDone = false).orEmpty() }.getOrDefault(emptyList())
+        val flaws = runCatching { db?.listFragments(source = "echo_flaw", onlyUnresolved = true, limit = 6).orEmpty() }.getOrDefault(emptyList())
+        val inbox = runCatching { db?.listFragments(onlyInbox = true, limit = 20).orEmpty() }.getOrDefault(emptyList())
         val latestMap = mainlines.associate { m ->
-            m.id to db.listFragments(matterId = m.id, limit = 1).firstOrNull()?.toMap()
+            m.id to runCatching { db?.listFragments(matterId = m.id, limit = 1)?.firstOrNull()?.toMap() }.getOrNull()
         }
-        val usage = UsageStatsCollector.collectToday(ctx, now)
-        val rec = MatterSchedulerEngine.recommendFocus(
-            timeMode = modality,
-            mainlines = mainlines,
-            chores = chores,
-            unresolvedFlaws = flaws,
-            isChoreSlotDue = MatterSchedulerEngine.isChoreSlotDueNow(ctx, now),
-            nowMs = now,
-        )
-        val slot = db.getActiveSlot()
-        val (shizukuOk, shizukuCode) = ShizukuProbeClient.checkStatus()
-        val pm = getSystemService(POWER_SERVICE) as? PowerManager
-        val batteryOk = Build.VERSION.SDK_INT < 23 || pm?.isIgnoringBatteryOptimizations(packageName) == true
-        val dayMode = RuntimePolicyStore.currentDayMode(ctx, now)
+        val usage = runCatching { UsageStatsCollector.collectToday(ctx, now) }
+            .onFailure { YumaoApplication.recordThrowable(ctx, "state_usage", it) }
+            .getOrNull()
+        val rec = runCatching {
+            MatterSchedulerEngine.recommendFocus(
+                timeMode = modality,
+                mainlines = mainlines,
+                chores = chores,
+                unresolvedFlaws = flaws,
+                isChoreSlotDue = MatterSchedulerEngine.isChoreSlotDueNow(ctx, now),
+                nowMs = now,
+            )
+        }.getOrNull()
+        val slot = runCatching { db?.getActiveSlot() }.getOrNull()
+        val (shizukuOk, shizukuCode) = runCatching { ShizukuProbeClient.checkStatus() }.getOrDefault(false to "shizuku_offline")
+        val pm = runCatching { getSystemService(POWER_SERVICE) as? PowerManager }.getOrNull()
+        val batteryOk = runCatching { pm?.isIgnoringBatteryOptimizations(packageName) == true }.getOrDefault(false)
+        val dayMode = runCatching { RuntimePolicyStore.currentDayMode(ctx, now) }.getOrNull()
 
-        val studyMin = usage.studyMin + usage.aiMin
-        val commMin = usage.topApps.filter { it.pkg in setOf("com.tencent.mm", "com.tencent.mobileqq") }.sumOf { it.foregroundMin }
-        val hybridMin = usage.topApps.filter { it.bucket == UsageBucket.L35_GREY_ZONE && it.pkg !in setOf("com.tencent.mm", "com.tencent.mobileqq") }.sumOf { it.foregroundMin }
-        val entMin = usage.entertainmentMin
+        val studyMin = (usage?.studyMin ?: 0) + (usage?.aiMin ?: 0)
+        val commMin = usage?.topApps?.filter { it.pkg in setOf("com.tencent.mm", "com.tencent.mobileqq") }?.sumOf { it.foregroundMin } ?: 0
+        val hybridMin = usage?.topApps?.filter { it.bucket == UsageBucket.L35_GREY_ZONE && it.pkg !in setOf("com.tencent.mm", "com.tencent.mobileqq") }?.sumOf { it.foregroundMin } ?: 0
+        val entMin = usage?.entertainmentMin ?: 0
 
         return linkedMapOf(
             "nowMs" to now,
             "timeModality" to modality.code,
             "timeModalityLabel" to modality.label,
-            "dayModeLabel" to "${dayMode.modeLabel} · ${dayMode.windowLabel}",
-            "breakBankMin" to NextPrefs.breakBankMin(ctx),
+            "dayModeLabel" to if (dayMode != null) "${dayMode.modeLabel} · ${dayMode.windowLabel}" else "工作日模式",
+            "breakBankMin" to runCatching { NextPrefs.breakBankMin(ctx) }.getOrDefault(12),
             "liveOnline" to AnchorLiveNotifListener.liveNotificationActive,
             "liveScreenShare" to AnchorLiveNotifListener.notifScreenShareActive,
-            "recommendation" to rec.toMap(),
-            "activeSlot" to slot.toMap(),
+            "recommendation" to (rec?.toMap() ?: emptyMap<String, Any?>()),
+            "activeSlot" to (slot?.toMap() ?: emptyMap<String, Any?>()),
             "mainlines" to mainlines.map { m ->
                 val map = m.toMap().toMutableMap()
                 map["decayTone"] = MatterSchedulerEngine.decayTone(m.decayScore)
@@ -238,55 +306,74 @@ class MainActivity : Activity() {
                 map["idleDays"] = (((now - m.lastTouchedMs).coerceAtLeast(0L) / MatterSchedulerEngine.DAY_MS) * 10).toInt() / 10.0
                 map
             },
-            "toolModSharePct" to db.countWeeklyToolModSharePct(),
+            "toolModSharePct" to runCatching { db?.countWeeklyToolModSharePct() ?: 0 }.getOrDefault(0),
             "chores" to chores.map { it.toMap() },
             "inboxCount" to inbox.size,
             "inboxFragments" to inbox.map { it.toMap() },
-            "pingpong" to db.listTodayPingPong().map { it.toMap() },
+            "pingpong" to runCatching { db?.listTodayPingPong().orEmpty().map { it.toMap() } }.getOrDefault(emptyList()),
             "usage" to linkedMapOf(
                 "studyMin" to studyMin,
                 "commMin" to commMin,
                 "hybridMin" to hybridMin,
                 "entMin" to entMin,
                 "totalMin" to (studyMin + commMin + hybridMin + entMin),
-                "topApps" to usage.topApps.take(8).map {
+                "topApps" to usage?.topApps.orEmpty().take(8).map {
                     linkedMapOf("pkg" to it.pkg, "label" to it.appLabel, "min" to it.foregroundMin, "bucket" to it.bucket.name)
                 },
             ),
             "guard" to linkedMapOf(
-                "shizukuFreezeEnabled" to NextPrefs.shizukuFreezeEnabled(ctx),
-                "freezeTargetCount" to EntertainmentFreezeController.getFreezeTargets(ctx).size,
+                "shizukuFreezeEnabled" to runCatching { NextPrefs.shizukuFreezeEnabled(ctx) }.getOrDefault(true),
+                "freezeTargetCount" to runCatching { EntertainmentFreezeController.getFreezeTargets(ctx).size }.getOrDefault(0),
                 "freezeStatus" to EntertainmentFreezeController.lastStatus,
-                "hybridCount" to NextPrefs.bufferHybridPackages(ctx).size,
-                "bufferUsed" to NextPrefs.bufferPassesUsedToday(ctx, NextDb.todayKey(now)),
+                "hybridCount" to runCatching { NextPrefs.bufferHybridPackages(ctx).size }.getOrDefault(0),
+                "bufferUsed" to runCatching { NextPrefs.bufferPassesUsedToday(ctx, NextDb.todayKey(now)) }.getOrDefault(0),
                 "bufferCap" to policy.threeTier.bufferDailyMaxPasses,
                 "choreSlotTime" to "%02d:%02d".format(policy.choreSlotMinute / 60, policy.choreSlotMinute % 60),
                 "gmailForwardingEnabled" to policy.gmailForwardingEnabled,
                 "externalIngest" to policy.externalIngest.toMap(),
-                "hasAgentRKey" to NextPrefs.agentRApiKey(ctx).isNotBlank(),
-                "deepSeekBaseUrl" to NextPrefs.deepSeekBaseUrl(ctx),
-                "deepSeekModel" to NextPrefs.deepSeekModel(ctx),
-                "hasDeepSeekKey" to NextPrefs.deepSeekApiKey(ctx).isNotBlank(),
+                "hasAgentRKey" to runCatching { NextPrefs.agentRApiKey(ctx).isNotBlank() }.getOrDefault(false),
+                "deepSeekBaseUrl" to runCatching { NextPrefs.deepSeekBaseUrl(ctx) }.getOrDefault("https://api.deepseek.com/v1"),
+                "deepSeekModel" to runCatching { NextPrefs.deepSeekModel(ctx) }.getOrDefault("deepseek-chat"),
+                "hasDeepSeekKey" to runCatching { NextPrefs.deepSeekApiKey(ctx).isNotBlank() }.getOrDefault(false),
             ),
             "health" to linkedMapOf(
-                "a11y" to AnchorA11yService.isEnabledInSettings(ctx),
-                "notif" to AnchorLiveNotifListener.isPermissionGranted(ctx),
-                "usage" to UsageStatsCollector.hasPermission(ctx),
-                "overlay" to LiveSoftKeepaliveBanner.canRender(ctx),
+                "a11y" to runCatching { AnchorA11yService.isEnabledInSettings(ctx) }.getOrDefault(false),
+                "notif" to runCatching { AnchorLiveNotifListener.isPermissionGranted(ctx) }.getOrDefault(false),
+                "usage" to runCatching { UsageStatsCollector.hasPermission(ctx) }.getOrDefault(false),
+                "overlay" to runCatching { LiveSoftKeepaliveBanner.canRender(ctx) }.getOrDefault(false),
                 "shizuku" to shizukuOk,
                 "shizukuCode" to shizukuCode,
                 "battery" to batteryOk,
             ),
-            "lastGeminiReply" to NextPrefs.lastGeminiReply(ctx),
+            "lastGeminiReply" to runCatching { NextPrefs.lastGeminiReply(ctx) }.getOrDefault(""),
+            "lastCrash" to YumaoApplication.readLastCrash(ctx),
         )
     }
 
     inner class NextJsBridge {
-        @JavascriptInterface
-        fun getStateJson(): String = AnchorJson.encode(buildFullStateMap())
+        private inline fun safeBridge(tag: String, block: () -> Unit) {
+            runCatching(block).onFailure { t ->
+                YumaoApplication.recordThrowable(applicationContext, "bridge_$tag", t)
+                emitAsync("toast", mapOf("message" to "操作异常：${t.javaClass.simpleName}", "ok" to false))
+            }
+        }
 
         @JavascriptInterface
-        fun setTimeModality(code: String) {
+        fun getStateJson(): String = runCatching {
+            AnchorJson.encode(buildFullStateMap())
+        }.onFailure {
+            YumaoApplication.recordThrowable(applicationContext, "bridge_getStateJson", it)
+        }.getOrDefault("{}")
+
+        @JavascriptInterface
+        fun clearLastCrash() = safeBridge("clearLastCrash") {
+            YumaoApplication.clearLastCrash(applicationContext)
+            emitAsync("refresh", buildFullStateMap())
+            emitAsync("toast", mapOf("message" to "已清除崩溃日志"))
+        }
+
+        @JavascriptInterface
+        fun setTimeModality(code: String) = safeBridge("setTimeModality") {
             val mode = TimeModality.fromCode(code)
             NextPrefs.setTimeModality(applicationContext, mode)
             if (mode == TimeModality.LEISURE) {
@@ -299,7 +386,7 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
-        fun startSlice(matterId: String, title: String, durationMin: Int, slotMode: String, boundPkg: String, verifyHint: String) {
+        fun startSlice(matterId: String, title: String, durationMin: Int, slotMode: String, boundPkg: String, verifyHint: String) = safeBridge("startSlice") {
             val ends = MicroBlockService.startOrResume(
                 context = applicationContext,
                 matterId = matterId.takeIf { it.isNotBlank() },
@@ -314,7 +401,7 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
-        fun abortSlice() {
+        fun abortSlice() = safeBridge("abortSlice") {
             MicroBlockService.stopToIdle(applicationContext)
             emitAsync("refresh", buildFullStateMap())
             emitAsync("toast", mapOf("message" to "已收起当前切片"))
@@ -322,17 +409,21 @@ class MainActivity : Activity() {
 
         @JavascriptInterface
         fun launchLive() {
-            bgExec.execute {
+            runBg("launchLive") {
                 val (ok, msg) = DeepSeekPingPongEngine.launchFullAmmoLive(applicationContext)
                 emitAsync("toast", mapOf("message" to msg, "ok" to ok))
             }
         }
 
         @JavascriptInterface
-        fun harvestGeminiReply(): String = AnchorA11yService.harvestNow(applicationContext)
+        fun harvestGeminiReply(): String = runCatching {
+            AnchorA11yService.harvestNow(applicationContext)
+        }.onFailure {
+            YumaoApplication.recordThrowable(applicationContext, "bridge_harvest", it)
+        }.getOrDefault("")
 
         @JavascriptInterface
-        fun pickScreenshot() {
+        fun pickScreenshot() = safeBridge("pickScreenshot") {
             runOnUiThread {
                 val intent = Intent(Intent.ACTION_PICK).apply { type = "image/*" }
                 runCatching { startActivityForResult(intent, REQ_PICK_IMAGE) }
@@ -340,14 +431,14 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
-        fun clearScreenshot() {
+        fun clearScreenshot() = safeBridge("clearScreenshot") {
             selectedShot = null
             emitAsync("screenshot", mapOf("ok" to false, "reason" to "已移除截图"))
         }
 
         @JavascriptInterface
         fun submitVerdict(userText: String) {
-            bgExec.execute {
+            runBg("submitVerdict") {
                 val db = NextDb.get(applicationContext)
                 val slot = db.getActiveSlot()
                 val shot = selectedShot
@@ -371,7 +462,7 @@ class MainActivity : Activity() {
 
         @JavascriptInterface
         fun sendPingPong(userText: String) {
-            bgExec.execute {
+            runBg("sendPingPong") {
                 DeepSeekPingPongEngine.sendPingPong(applicationContext, userText)
                 emitAsync("refresh", buildFullStateMap())
             }
@@ -379,7 +470,7 @@ class MainActivity : Activity() {
 
         @JavascriptInterface
         fun importPlanJson(raw: String) {
-            bgExec.execute {
+            runBg("importPlanJson") {
                 val (ok, msg) = DeepSeekPingPongEngine.importExternalPlan(applicationContext, raw)
                 emitAsync("toast", mapOf("message" to msg, "ok" to ok))
                 emitAsync("refresh", buildFullStateMap())
@@ -397,15 +488,15 @@ class MainActivity : Activity() {
             val cat = m["category"]?.toString()?.uppercase()?.takeIf { it in setOf("CORE_GOAL", "TOOL_MOD", "LIFE") } ?: "CORE_GOAL"
             val id = m["id"]?.toString()?.trim()?.takeIf { it.isNotBlank() }
                 ?: "${if (lane == "CHORE") "c" else "m"}_${UUID.randomUUID().toString().take(8)}"
-            val existing = NextDb.get(applicationContext).getMatter(id)
-            val quota = ((m["weeklyQuotaPct"] as? Number)?.toInt() ?: existing?.weeklyQuotaPct ?: 0)
-            val dueHours = (m["dueInHours"] as? Number)?.toLong() ?: -1L
-            val dueMs = when {
-                dueHours > 0L -> now + dueHours * 3_600_000L
-                dueHours == 0L -> 0L
-                else -> existing?.dueMs ?: 0L
-            }
             return try {
+                val existing = NextDb.get(applicationContext).getMatter(id)
+                val quota = ((m["weeklyQuotaPct"] as? Number)?.toInt() ?: existing?.weeklyQuotaPct ?: 0)
+                val dueHours = (m["dueInHours"] as? Number)?.toLong() ?: -1L
+                val dueMs = when {
+                    dueHours > 0L -> now + dueHours * 3_600_000L
+                    dueHours == 0L -> 0L
+                    else -> existing?.dueMs ?: 0L
+                }
                 NextDb.get(applicationContext).upsertMatter(
                     MatterRow(
                         id = id,
@@ -429,12 +520,13 @@ class MainActivity : Activity() {
                 emitAsync("refresh", buildFullStateMap())
                 AnchorJson.encode(mapOf("ok" to true, "id" to id))
             } catch (e: Throwable) {
+                YumaoApplication.recordThrowable(applicationContext, "bridge_saveMatter", e)
                 AnchorJson.encode(mapOf("ok" to false, "message" to (e.message ?: "已达主线 3 条上限")))
             }
         }
 
         @JavascriptInterface
-        fun completeMatter(id: String) {
+        fun completeMatter(id: String) = safeBridge("completeMatter") {
             NextDb.get(applicationContext).setMatterStatus(id, "DONE")
             MatterSchedulerEngine.recomputeAllDecay(applicationContext)
             emitAsync("refresh", buildFullStateMap())
@@ -442,9 +534,9 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
-        fun quickAddChore(title: String) {
+        fun quickAddChore(title: String) = safeBridge("quickAddChore") {
             val clean = title.trim()
-            if (clean.isEmpty()) return
+            if (clean.isEmpty()) return@safeBridge
             val now = System.currentTimeMillis()
             NextDb.get(applicationContext).upsertMatter(
                 MatterRow(
@@ -464,16 +556,18 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
-        fun getMatterFragmentsJson(matterId: String): String {
+        fun getMatterFragmentsJson(matterId: String): String = runCatching {
             val db = NextDb.get(applicationContext)
             val rows = if (matterId == "INBOX") db.listFragments(onlyInbox = true) else db.listFragments(matterId = matterId)
-            return AnchorJson.encode(rows.map { it.toMap() })
-        }
+            AnchorJson.encode(rows.map { it.toMap() })
+        }.onFailure {
+            YumaoApplication.recordThrowable(applicationContext, "bridge_getMatterFragments", it)
+        }.getOrDefault("[]")
 
         @JavascriptInterface
-        fun addFragmentNote(matterId: String, summary: String) {
+        fun addFragmentNote(matterId: String, summary: String) = safeBridge("addFragmentNote") {
             val clean = summary.trim()
-            if (clean.isEmpty()) return
+            if (clean.isEmpty()) return@safeBridge
             NextDb.get(applicationContext).insertFragmentIgnoreDup(
                 FragmentRow(
                     id = "un_${UUID.randomUUID().toString().take(8)}",
@@ -490,22 +584,22 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
-        fun reassignFragment(fragmentId: String, matterId: String) {
+        fun reassignFragment(fragmentId: String, matterId: String) = safeBridge("reassignFragment") {
             NextDb.get(applicationContext).reassignFragment(fragmentId, matterId.takeIf { it.isNotBlank() && it != "INBOX" })
             MatterSchedulerEngine.recomputeAllDecay(applicationContext)
             emitAsync("refresh", buildFullStateMap())
         }
 
         @JavascriptInterface
-        fun resolveFragment(fragmentId: String) {
+        fun resolveFragment(fragmentId: String) = safeBridge("resolveFragment") {
             NextDb.get(applicationContext).markFragmentResolved(fragmentId, true)
             MatterSchedulerEngine.recomputeAllDecay(applicationContext)
             emitAsync("refresh", buildFullStateMap())
         }
 
         @JavascriptInterface
-        fun saveAgentRConfig(json: String) {
-            val m = runCatching { AnchorJson.parse(json) as? Map<*, *> }.getOrNull() ?: return
+        fun saveAgentRConfig(json: String) = safeBridge("saveAgentRConfig") {
+            val m = runCatching { AnchorJson.parse(json) as? Map<*, *> }.getOrNull() ?: return@safeBridge
             val curPolicy = RuntimePolicyStore.load(applicationContext)
             val cur = curPolicy.externalIngest
             val newKey = m["apiKey"]?.toString()
@@ -538,7 +632,7 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
-        fun toggleGmailForwarding(enabled: Boolean) {
+        fun toggleGmailForwarding(enabled: Boolean) = safeBridge("toggleGmailForwarding") {
             val curPolicy = RuntimePolicyStore.load(applicationContext)
             RuntimePolicyStore.save(
                 applicationContext,
@@ -555,7 +649,7 @@ class MainActivity : Activity() {
 
         @JavascriptInterface
         fun syncAgentRNow() {
-            bgExec.execute {
+            runBg("syncAgentRNow") {
                 val res = AgentRApiClient.syncNow(applicationContext, manual = true)
                 emitAsync("syncResult", res.toMap())
                 emitAsync("toast", mapOf("message" to res.message, "ok" to res.ok))
@@ -564,7 +658,7 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
-        fun saveDeepSeekConfig(baseUrl: String, apiKey: String, model: String) {
+        fun saveDeepSeekConfig(baseUrl: String, apiKey: String, model: String) = safeBridge("saveDeepSeekConfig") {
             NextPrefs.saveDeepSeekConfig(
                 applicationContext,
                 baseUrl = baseUrl,
@@ -577,7 +671,7 @@ class MainActivity : Activity() {
 
         @JavascriptInterface
         fun fetchDeepSeekModels(baseUrl: String, apiKey: String) {
-            bgExec.execute {
+            runBg("fetchDeepSeekModels") {
                 val key = if (apiKey == "***KEEP***" || apiKey.isBlank()) NextPrefs.deepSeekApiKey(applicationContext) else apiKey
                 val (ok, list) = DeepSeekPingPongEngine.fetchModels(applicationContext, baseUrl, key)
                 emitAsync("modelsResult", mapOf("ok" to ok, "models" to list))
@@ -585,9 +679,9 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
-        fun saveChoreSlotTime(hhmm: String) {
+        fun saveChoreSlotTime(hhmm: String) = safeBridge("saveChoreSlotTime") {
             val parts = hhmm.split(':')
-            val h = parts.getOrNull(0)?.toIntOrNull()?.coerceIn(6, 23) ?: return
+            val h = parts.getOrNull(0)?.toIntOrNull()?.coerceIn(6, 23) ?: return@safeBridge
             val min = parts.getOrNull(1)?.toIntOrNull()?.coerceIn(0, 59) ?: 0
             val cur = RuntimePolicyStore.load(applicationContext)
             RuntimePolicyStore.save(applicationContext, cur.copy(choreSlotMinute = h * 60 + min), "user", "修改杂事清淤时段")
@@ -597,7 +691,7 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
-        fun toggleFreeze(enabled: Boolean) {
+        fun toggleFreeze(enabled: Boolean) = safeBridge("toggleFreeze") {
             NextPrefs.setShizukuFreezeEnabled(applicationContext, enabled)
             if (enabled) EntertainmentFreezeController.freezeBlacklist(applicationContext, "user_on")
             else EntertainmentFreezeController.unfreezeAll(applicationContext, "user_off")
@@ -606,8 +700,8 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
-        fun redeemHybridPass(minutes: Int) {
-            val pkg = NextPrefs.bufferHybridPackages(applicationContext).firstOrNull() ?: return
+        fun redeemHybridPass(minutes: Int) = safeBridge("redeemHybridPass") {
+            val pkg = NextPrefs.bufferHybridPackages(applicationContext).firstOrNull() ?: return@safeBridge
             val quote = RewardRedemptionEngine.quote(
                 requestedPassMin = minutes.coerceIn(2, 8),
                 currentBankMin = NextPrefs.breakBankMin(applicationContext),
@@ -618,7 +712,7 @@ class MainActivity : Activity() {
             )
             if (!quote.allowed) {
                 emitAsync("toast", mapOf("message" to quote.rejectReason, "ok" to false))
-                return
+                return@safeBridge
             }
             NextPrefs.addBreakBankMin(applicationContext, -quote.bankCostMin)
             EntertainmentFreezeController.grantSingleAppPass(applicationContext, pkg, quote.grantedPassMin, quote.cooldownAfterMin)
@@ -627,7 +721,7 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
-        fun openPermissionSetting(kind: String) {
+        fun openPermissionSetting(kind: String) = safeBridge("openPermissionSetting") {
             runOnUiThread {
                 val intent = when (kind) {
                     "a11y" -> Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
@@ -649,5 +743,6 @@ class MainActivity : Activity() {
 
     companion object {
         private const val REQ_PICK_IMAGE = 9201
+        private const val REQ_NOTIF_PERM = 9202
     }
 }

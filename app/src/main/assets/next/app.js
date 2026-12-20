@@ -253,6 +253,15 @@
         if (bridge()) bridge().openPermissionSetting(el.getAttribute('data-perm'));
       });
     });
+
+    var crashCard = document.getElementById('crashCard');
+    var crashText = (s.lastCrash || '').trim();
+    if (crashCard) {
+      crashCard.style.display = crashText ? 'block' : 'none';
+      if (crashText) {
+        document.getElementById('crashLogText').textContent = crashText.slice(0, 1200);
+      }
+    }
   }
 
   function renderFocus(s) {
@@ -473,6 +482,12 @@
       var next = !(state && state.guard && state.guard.gmailForwardingEnabled);
       if (bridge()) bridge().toggleGmailForwarding(next);
     });
+    var btnClearCrash = document.getElementById('btnClearCrash');
+    if (btnClearCrash) {
+      btnClearCrash.addEventListener('click', function () {
+        if (bridge()) bridge().clearLastCrash();
+      });
+    }
 
     ['arBaseUrl', 'arEndpoint', 'dsBaseUrl', 'dsApiKey', 'dsModel'].forEach(function (id) {
       document.getElementById(id).addEventListener('input', function () { this.dataset.dirty = '1'; });

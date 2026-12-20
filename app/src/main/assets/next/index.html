@@ -231,6 +231,14 @@
     <div class="card card-compact">
       <div class="health-grid" id="healthGrid"></div>
     </div>
+
+    <div class="card card-compact" id="crashCard" style="display:none;margin-top:12px;">
+      <div class="eyebrow" style="margin-bottom:6px;">
+        <span style="color:var(--ym-accent-terra);">最近崩溃日志</span>
+        <button class="btn-secondary" style="min-height:28px;padding:0 10px;font-size:11px;" id="btnClearCrash">清除日志</button>
+      </div>
+      <pre id="crashLogText" style="margin:0;white-space:pre-wrap;word-break:break-all;font-size:11px;line-height:1.45;color:var(--ym-ink-2);max-height:180px;overflow:auto;"></pre>
+    </div>
   </section>
 
   <!-- P04 专注切片执行态（隐藏底栏） -->

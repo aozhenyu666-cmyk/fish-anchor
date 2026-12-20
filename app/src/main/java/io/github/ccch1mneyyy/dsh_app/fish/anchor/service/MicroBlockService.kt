@@ -13,6 +13,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.R
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.YumaoApplication
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.NextDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.MainActivity
 
@@ -25,30 +26,34 @@ class MicroBlockService : Service() {
     private val main = Handler(Looper.getMainLooper())
     private val ticker = object : Runnable {
         override fun run() {
-            val db = NextDb.get(this@MicroBlockService)
-            val slot = db.getActiveSlot()
-            val now = System.currentTimeMillis()
-            if (slot.status != "RUNNING" || slot.endsMs <= 0L) {
-                stopForegroundCompat()
-                stopSelf()
-                return
+            runCatching {
+                val db = NextDb.get(this@MicroBlockService)
+                val slot = db.getActiveSlot()
+                val now = System.currentTimeMillis()
+                if (slot.status != "RUNNING" || slot.endsMs <= 0L) {
+                    stopForegroundCompat()
+                    stopSelf()
+                    return
+                }
+                if (now >= slot.endsMs) {
+                    db.upsertActiveSlot(slot.copy(status = "VERIFYING"))
+                    RefreezeAlarmReceiver.cancelMicroBlockAlarm(this@MicroBlockService)
+                    RefreezeAlarmReceiver.triggerGentleChimeAndVibrate(this@MicroBlockService)
+                    RefreezeAlarmReceiver.postNotification(
+                        this@MicroBlockService,
+                        7203,
+                        "切片到点：${slot.title.ifBlank { "当前任务" }}",
+                        "点开交 1 张近 20 分钟新图或口述回执，走三档收敛结算。",
+                    )
+                    stopForegroundCompat()
+                    stopSelf()
+                    return
+                }
+                val nm = getSystemService(NotificationManager::class.java)
+                nm?.notify(NOTIF_ID, buildNotification(slot.title, slot.endsMs - now))
+            }.onFailure {
+                YumaoApplication.recordThrowable(applicationContext, "microblock_tick", it)
             }
-            if (now >= slot.endsMs) {
-                db.upsertActiveSlot(slot.copy(status = "VERIFYING"))
-                RefreezeAlarmReceiver.cancelMicroBlockAlarm(this@MicroBlockService)
-                RefreezeAlarmReceiver.triggerGentleChimeAndVibrate(this@MicroBlockService)
-                RefreezeAlarmReceiver.postNotification(
-                    this@MicroBlockService,
-                    7203,
-                    "切片到点：${slot.title.ifBlank { "当前任务" }}",
-                    "点开交 1 张近 20 分钟新图或口述回执，走三档收敛结算。",
-                )
-                stopForegroundCompat()
-                stopSelf()
-                return
-            }
-            val nm = getSystemService(NotificationManager::class.java)
-            nm?.notify(NOTIF_ID, buildNotification(slot.title, slot.endsMs - now))
             main.postDelayed(this, 5_000L)
         }
     }
@@ -56,17 +61,26 @@ class MicroBlockService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        ensureChannel()
-        val slot = NextDb.get(this).getActiveSlot()
-        val notif = buildNotification(slot.title, (slot.endsMs - System.currentTimeMillis()).coerceAtLeast(0L))
-        if (Build.VERSION.SDK_INT >= 34) {
-            startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        } else {
-            startForeground(NOTIF_ID, notif)
+        var slot = io.github.ccch1mneyyy.dsh_app.fish.anchor.data.ActiveSlotRow()
+        val started = runCatching {
+            ensureChannel()
+            slot = NextDb.get(this).getActiveSlot()
+            val notif = buildNotification(slot.title, (slot.endsMs - System.currentTimeMillis()).coerceAtLeast(0L))
+            if (Build.VERSION.SDK_INT >= 34) {
+                startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            } else {
+                startForeground(NOTIF_ID, notif)
+            }
+        }.onFailure {
+            YumaoApplication.recordThrowable(applicationContext, "microblock_fgs", it)
+        }.isSuccess
+        if (!started) {
+            runCatching { stopSelf() }
+            return START_NOT_STICKY
         }
         if (slot.status != "RUNNING" || slot.endsMs <= 0L) {
-            stopForegroundCompat()
-            stopSelf()
+            runCatching { stopForegroundCompat() }
+            runCatching { stopSelf() }
             return START_NOT_STICKY
         }
         main.removeCallbacks(ticker)

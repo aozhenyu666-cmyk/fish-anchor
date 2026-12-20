@@ -123,12 +123,15 @@ data class PingPongRow(
  * Replaces legacy 26-table YumaoDb.kt.
  */
 class NextDb private constructor(context: Context) :
-    SQLiteOpenHelper(context.applicationContext, DB_NAME, null, DB_VERSION) {
+    SQLiteOpenHelper(context.applicationContext ?: context, DB_NAME, null, DB_VERSION) {
+
+    init {
+        runCatching { setWriteAheadLoggingEnabled(true) }
+    }
 
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
-        db.setForeignKeyConstraintsEnabled(true)
-        db.enableWriteAheadLogging()
+        runCatching { db.setForeignKeyConstraintsEnabled(true) }
     }
 
     override fun onCreate(db: SQLiteDatabase) {
