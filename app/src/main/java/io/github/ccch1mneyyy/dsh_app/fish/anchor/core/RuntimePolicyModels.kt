@@ -185,6 +185,80 @@ data class RewardRedemptionConfig(
     }
 }
 
+data class ExternalIngestConfig(
+    val enabled: Boolean = false,
+    val gmailForwardingEnabled: Boolean = false,
+    val providerPreset: String = "agent_r_custom",
+    val baseUrl: String = "",
+    val syncEndpoint: String = "/api/v1/fragments",
+    val httpMethod: String = "GET",
+    val authType: String = "BEARER",
+    val authHeaderName: String = "X-API-Key",
+    val customHeadersJson: String = "{}",
+    val pollIntervalMin: Int = 30,
+    val rateLimitPerHour: Int = 30,
+    val backoffSec: Int = 60,
+    val cursorToken: String = "",
+    val lastSyncMs: Long = 0L,
+    val lastSyncStatus: String = "未同步",
+) {
+    fun normalized(): ExternalIngestConfig = copy(
+        providerPreset = providerPreset.trim().ifBlank { "agent_r_custom" },
+        baseUrl = baseUrl.trim().trimEnd('/'),
+        syncEndpoint = syncEndpoint.trim().ifBlank { "/api/v1/fragments" },
+        httpMethod = if (httpMethod.equals("POST", ignoreCase = true)) "POST" else "GET",
+        authType = authType.trim().uppercase().takeIf { it in setOf("NONE", "BEARER", "API_KEY_HEADER", "CUSTOM") } ?: "BEARER",
+        authHeaderName = authHeaderName.trim().ifBlank { "X-API-Key" },
+        customHeadersJson = customHeadersJson.trim().ifBlank { "{}" },
+        pollIntervalMin = pollIntervalMin.coerceIn(0, 360),
+        rateLimitPerHour = rateLimitPerHour.coerceIn(1, 300),
+        backoffSec = backoffSec.coerceIn(5, 600),
+        cursorToken = cursorToken.trim(),
+        lastSyncStatus = lastSyncStatus.trim().ifBlank { "未同步" }.take(240),
+    )
+
+    fun toMap(): Map<String, Any?> = linkedMapOf(
+        "enabled" to enabled,
+        "gmailForwardingEnabled" to gmailForwardingEnabled,
+        "providerPreset" to providerPreset,
+        "baseUrl" to baseUrl,
+        "syncEndpoint" to syncEndpoint,
+        "httpMethod" to httpMethod,
+        "authType" to authType,
+        "authHeaderName" to authHeaderName,
+        "customHeadersJson" to customHeadersJson,
+        "pollIntervalMin" to pollIntervalMin,
+        "rateLimitPerHour" to rateLimitPerHour,
+        "backoffSec" to backoffSec,
+        "cursorToken" to cursorToken,
+        "lastSyncMs" to lastSyncMs,
+        "lastSyncStatus" to lastSyncStatus,
+    )
+
+    companion object {
+        fun fromMap(m: Map<*, *>?): ExternalIngestConfig {
+            if (m == null) return ExternalIngestConfig()
+            return ExternalIngestConfig(
+                enabled = (m["enabled"] as? Boolean) ?: false,
+                gmailForwardingEnabled = (m["gmailForwardingEnabled"] as? Boolean) ?: false,
+                providerPreset = (m["providerPreset"] as? String).orEmpty().ifBlank { "agent_r_custom" },
+                baseUrl = (m["baseUrl"] as? String).orEmpty(),
+                syncEndpoint = (m["syncEndpoint"] as? String).orEmpty().ifBlank { "/api/v1/fragments" },
+                httpMethod = (m["httpMethod"] as? String).orEmpty().ifBlank { "GET" },
+                authType = (m["authType"] as? String).orEmpty().ifBlank { "BEARER" },
+                authHeaderName = (m["authHeaderName"] as? String).orEmpty().ifBlank { "X-API-Key" },
+                customHeadersJson = (m["customHeadersJson"] as? String).orEmpty().ifBlank { "{}" },
+                pollIntervalMin = (m["pollIntervalMin"] as? Number)?.toInt() ?: 30,
+                rateLimitPerHour = (m["rateLimitPerHour"] as? Number)?.toInt() ?: 30,
+                backoffSec = (m["backoffSec"] as? Number)?.toInt() ?: 60,
+                cursorToken = (m["cursorToken"] as? String).orEmpty(),
+                lastSyncMs = (m["lastSyncMs"] as? Number)?.toLong() ?: 0L,
+                lastSyncStatus = (m["lastSyncStatus"] as? String).orEmpty().ifBlank { "未同步" },
+            ).normalized()
+        }
+    }
+}
+
 data class RuntimePolicyConfig(
     val version: Int = 1,
     val updatedAtMs: Long = 0L,
@@ -193,14 +267,16 @@ data class RuntimePolicyConfig(
     val dayModeTruth: DayModeTruthConfig = DayModeTruthConfig(),
     val threeTier: ThreeTierGuardConfig = ThreeTierGuardConfig(),
     val redemption: RewardRedemptionConfig = RewardRedemptionConfig(),
-    val defaultBlockMin: Int = 25,
+    val defaultBlockMin: Int = 15,
     val lateLaunchGraceMin: Int = 5,
+    val choreSlotMinute: Int = 17 * 60 + 30,
     val morningCheckMinute: Int = 8 * 60 + 30,
     val middayCheckMinute: Int = 13 * 60 + 30,
     val eveningCheckMinute: Int = 21 * 60 + 30,
     val autoTuneEnabled: Boolean = true,
-    /** Reserved optional slots; Gmail background forwarding strictly disabled per scope guardrail. */
+    /** User-controlled Gmail forwarding toggle (hard scope guardrail fully removed in Companion Next). */
     val gmailForwardingEnabled: Boolean = false,
+    val externalIngest: ExternalIngestConfig = ExternalIngestConfig(),
     val githubRepoSlug: String = "",
     val promptInterrogate: String = "你是冷面严谨但支持落地的排期质询官。结合我的历史偏差，对新建排期直接指出 1 个最大漏洞并提出更小可验证动作。",
     val promptCounterfactual: String = "你是苏格拉底式变条件挑刺教练。绝不给现成答案，紧扣我刚锁定的结论抛出 1 个反事实条件变化逼我推演边界。",
@@ -211,12 +287,14 @@ data class RuntimePolicyConfig(
         version = version.coerceAtLeast(1),
         threeTier = threeTier.normalized(),
         redemption = redemption.normalized(),
+        externalIngest = externalIngest.normalized(),
         defaultBlockMin = defaultBlockMin.coerceIn(10, 60),
         lateLaunchGraceMin = lateLaunchGraceMin.coerceIn(2, 20),
+        choreSlotMinute = choreSlotMinute.coerceIn(6 * 60, 23 * 60 + 30),
         morningCheckMinute = morningCheckMinute.coerceIn(5 * 60, 11 * 60),
         middayCheckMinute = middayCheckMinute.coerceIn(11 * 60 + 30, 16 * 60),
         eveningCheckMinute = eveningCheckMinute.coerceIn(19 * 60, 23 * 60 + 30),
-        gmailForwardingEnabled = false, // Hard scope guardrail: never auto-enable Gmail forwarding agent
+        gmailForwardingEnabled = gmailForwardingEnabled,
     )
 
     fun toJson(): String = AnchorJson.encode(
@@ -230,11 +308,13 @@ data class RuntimePolicyConfig(
             "redemption" to redemption.toMap(),
             "defaultBlockMin" to defaultBlockMin,
             "lateLaunchGraceMin" to lateLaunchGraceMin,
+            "choreSlotMinute" to choreSlotMinute,
             "morningCheckMinute" to morningCheckMinute,
             "middayCheckMinute" to middayCheckMinute,
             "eveningCheckMinute" to eveningCheckMinute,
             "autoTuneEnabled" to autoTuneEnabled,
-            "gmailForwardingEnabled" to false,
+            "gmailForwardingEnabled" to gmailForwardingEnabled,
+            "externalIngest" to externalIngest.toMap(),
             "githubRepoSlug" to githubRepoSlug,
             "promptInterrogate" to promptInterrogate,
             "promptCounterfactual" to promptCounterfactual,
@@ -253,11 +333,13 @@ data class RuntimePolicyConfig(
         "redemption" to redemption.toMap(),
         "defaultBlockMin" to defaultBlockMin,
         "lateLaunchGraceMin" to lateLaunchGraceMin,
+        "choreSlotMinute" to choreSlotMinute,
         "morningCheckMinute" to morningCheckMinute,
         "middayCheckMinute" to middayCheckMinute,
         "eveningCheckMinute" to eveningCheckMinute,
         "autoTuneEnabled" to autoTuneEnabled,
-        "gmailForwardingEnabled" to false,
+        "gmailForwardingEnabled" to gmailForwardingEnabled,
+        "externalIngest" to externalIngest.toMap(),
         "githubRepoSlug" to githubRepoSlug,
         "promptInterrogate" to promptInterrogate,
         "promptCounterfactual" to promptCounterfactual,
@@ -269,6 +351,11 @@ data class RuntimePolicyConfig(
         fun fromJson(raw: String?): RuntimePolicyConfig {
             if (raw.isNullOrBlank()) return RuntimePolicyConfig()
             val m = runCatching { AnchorJson.parse(raw) as? Map<*, *> }.getOrNull() ?: return RuntimePolicyConfig()
+            val gmailFlag = (m["gmailForwardingEnabled"] as? Boolean) ?: false
+            val ingestMap = m["externalIngest"] as? Map<*, *>
+            val parsedIngest = ExternalIngestConfig.fromMap(ingestMap).let {
+                if (ingestMap == null) it.copy(gmailForwardingEnabled = gmailFlag) else it
+            }
             return RuntimePolicyConfig(
                 version = (m["version"] as? Number)?.toInt() ?: 1,
                 updatedAtMs = (m["updatedAtMs"] as? Number)?.toLong() ?: 0L,
@@ -277,13 +364,15 @@ data class RuntimePolicyConfig(
                 dayModeTruth = DayModeTruthConfig.fromMap(m["dayModeTruth"] as? Map<*, *>),
                 threeTier = ThreeTierGuardConfig.fromMap(m["threeTier"] as? Map<*, *>),
                 redemption = RewardRedemptionConfig.fromMap(m["redemption"] as? Map<*, *>),
-                defaultBlockMin = (m["defaultBlockMin"] as? Number)?.toInt() ?: 25,
+                defaultBlockMin = (m["defaultBlockMin"] as? Number)?.toInt() ?: 15,
                 lateLaunchGraceMin = (m["lateLaunchGraceMin"] as? Number)?.toInt() ?: 5,
+                choreSlotMinute = (m["choreSlotMinute"] as? Number)?.toInt() ?: (17 * 60 + 30),
                 morningCheckMinute = (m["morningCheckMinute"] as? Number)?.toInt() ?: (8 * 60 + 30),
                 middayCheckMinute = (m["middayCheckMinute"] as? Number)?.toInt() ?: (13 * 60 + 30),
                 eveningCheckMinute = (m["eveningCheckMinute"] as? Number)?.toInt() ?: (21 * 60 + 30),
                 autoTuneEnabled = (m["autoTuneEnabled"] as? Boolean) ?: true,
-                gmailForwardingEnabled = false,
+                gmailForwardingEnabled = gmailFlag,
+                externalIngest = parsedIngest,
                 githubRepoSlug = (m["githubRepoSlug"] as? String).orEmpty(),
                 promptInterrogate = (m["promptInterrogate"] as? String).orEmpty().ifBlank { RuntimePolicyConfig().promptInterrogate },
                 promptCounterfactual = (m["promptCounterfactual"] as? String).orEmpty().ifBlank { RuntimePolicyConfig().promptCounterfactual },

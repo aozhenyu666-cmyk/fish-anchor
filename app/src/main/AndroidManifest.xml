@@ -6,7 +6,6 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
-    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
@@ -14,13 +13,11 @@
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
-    <uses-permission android:name="android.permission.NFC" />
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
     <uses-permission
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
-    <uses-feature android:name="android.hardware.nfc" android:required="false" />
     <uses-permission
         android:name="android.permission.PACKAGE_USAGE_STATS"
         tools:ignore="ProtectedPermissions" />
@@ -34,7 +31,6 @@
     <queries>
         <package android:name="com.google.android.apps.bard" />
         <package android:name="com.google.android.googlequicksearchbox" />
-        <package android:name="com.google.android.gms" />
         <package android:name="moe.shizuku.privileged.api" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
@@ -45,46 +41,19 @@
             <data android:mimeType="image/*" />
         </intent>
         <intent>
-            <action android:name="android.intent.action.GET_CONTENT" />
-            <data android:mimeType="*/*" />
-        </intent>
-        <intent>
-            <action android:name="android.media.action.IMAGE_CAPTURE" />
-        </intent>
-        <intent>
-            <action android:name="android.intent.action.DIAL" />
-        </intent>
-        <intent>
-            <action android:name="android.intent.action.SENDTO" />
-            <data android:scheme="smsto" />
-        </intent>
-        <intent>
             <action android:name="android.intent.action.VOICE_COMMAND" />
-        </intent>
-        <intent>
-            <action android:name="android.intent.action.ASSIST" />
-        </intent>
-        <intent>
-            <action android:name="android.intent.action.MAIN" />
-            <category android:name="android.intent.category.ACCESSIBILITY_SHORTCUT_TARGET" />
-        </intent>
-        <intent>
-            <action android:name="android.service.voice.VoiceInteractionService" />
-        </intent>
-        <intent>
-            <action android:name="android.speech.RecognitionService" />
         </intent>
     </queries>
 
     <application
         android:name=".YumaoApplication"
         android:allowBackup="false"
-        android:usesCleartextTraffic="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher"
         android:supportsRtl="false"
-        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        android:theme="@android:style/Theme.Material.Light.NoActionBar"
+        android:usesCleartextTraffic="true">
 
         <activity
             android:name=".ui.MainActivity"
@@ -100,111 +69,13 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="yumao" android:host="pair" />
-            </intent-filter>
         </activity>
 
         <activity
-            android:name=".ui.ToolHubActivity"
-            android:exported="false"
-            android:windowSoftInputMode="adjustResize" />
-
-        <activity
-            android:name=".ui.QuizGateActivity"
-            android:exported="false"
-            android:launchMode="singleTop" />
-
-        <activity
-            android:name=".ui.ThinkingGraphActivity"
-            android:exported="false"
-            android:launchMode="singleTop"
-            android:windowSoftInputMode="adjustResize" />
-
-        <activity
-            android:name=".ui.PlanBuilderActivity"
-            android:exported="false"
-            android:launchMode="singleTop"
-            android:windowSoftInputMode="adjustResize" />
-
-        <activity
-            android:name=".ui.MorningRitualActivity"
-            android:exported="false"
-            android:launchMode="singleTop"
-            android:windowSoftInputMode="adjustResize" />
-
-        <activity
-            android:name=".ui.PlanningIntelHubActivity"
-            android:exported="false"
-            android:launchMode="singleTop"
-            android:windowSoftInputMode="adjustResize" />
-
-        <activity
-            android:name=".ui.ProactivePopupActivity"
-            android:exported="false"
-            android:launchMode="singleTop"
-            android:windowSoftInputMode="adjustResize" />
-
-        <activity
-            android:name=".ui.FeaturePushActivity"
-            android:exported="false"
-            android:launchMode="singleTop"
-            android:windowSoftInputMode="adjustResize" />
-
-        <activity
-            android:name=".ui.FocusLockActivity"
-            android:exported="false"
-            android:launchMode="singleTop"
-            android:windowSoftInputMode="adjustResize" />
-
-        <activity
-            android:name=".ui.VerificationSubmitActivity"
-            android:exported="false"
-            android:launchMode="singleTop"
-            android:windowSoftInputMode="adjustResize" />
-
-        <activity
-            android:name=".ui.ApiCoachActivity"
-            android:exported="false"
-            android:launchMode="singleTop"
-            android:windowSoftInputMode="adjustResize" />
-
-        <activity
-            android:name=".ui.QuizStudioActivity"
-            android:exported="false"
-            android:launchMode="singleTop"
-            android:windowSoftInputMode="adjustResize" />
-
-        <activity
-            android:name=".ui.LiveEnforcerGateActivity"
+            android:name=".ui.BlockGateActivity"
             android:excludeFromRecents="true"
             android:exported="false"
-            android:launchMode="singleTask"
-            android:showOnLockScreen="true" />
-
-        <activity
-            android:name=".ui.FocusSanctuaryActivity"
-            android:excludeFromRecents="false"
-            android:exported="false"
-            android:launchMode="singleTask"
-            android:showOnLockScreen="true"
-            android:windowSoftInputMode="adjustResize" />
-
-        <activity-alias
-            android:name=".ui.SanctuaryHomeLauncherAlias"
-            android:enabled="false"
-            android:exported="true"
-            android:label="语锚·时之轮专注桌面"
-            android:targetActivity=".ui.FocusSanctuaryActivity">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.HOME" />
-                <category android:name="android.intent.category.DEFAULT" />
-            </intent-filter>
-        </activity-alias>
+            android:launchMode="singleTask" />
 
         <service
             android:name=".service.MicroBlockService"
@@ -212,7 +83,7 @@
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Idempotent 15-20 minute micro-block chime timer without locking the screen" />
+                android:value="Idempotent focus slice countdown timer" />
         </service>
 
         <service
@@ -221,7 +92,7 @@
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Screen unlock catch-up, overdue refreeze enforcement, and Gemini Live companion keepalive" />
+                android:value="Unlock decay refresh and gentle Live keepalive monitoring" />
         </service>
 
         <service
@@ -259,25 +130,11 @@
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
                 <action android:name="android.intent.action.USER_UNLOCKED" />
-                <action android:name="android.intent.action.USER_PRESENT" />
-                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
-                <action android:name="com.htc.intent.action.QUICKBOOT_POWERON" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
-                <action android:name="io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_GUARDIAN_REVIVE" />
                 <action android:name="io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_REFREEZE_ALARM" />
-                <action android:name="io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_NIGHT_REMINDER" />
                 <action android:name="io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_MICRO_BLOCK_DONE" />
-                <action android:name="io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_PROACTIVE_POPUP" />
-                <action android:name="io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_SESSION_CHECKPOINT" />
-                <action android:name="io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_DAY_PHASE_CHECKPOINT" />
-                <action android:name="io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_DAY_WATCHDOG_TICK" />
-                <action android:name="io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_ESCALATION_TICK" />
-                <action android:name="io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_STILL_WORKING_CHECK" />
-                <action android:name="io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_NIGHT_CURFEW_WARN" />
-                <action android:name="io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_NIGHT_CURFEW_LOCK" />
-                <action android:name="io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_MORNING_RITUAL_ALARM" />
-                <action android:name="io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_DAILY_AUTOSTART_REFRESH" />
-                <action android:name="io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_MICRO_PING_10M" />
+                <action android:name="io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_CHORE_SLOT_ALARM" />
+                <action android:name="io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_AGENT_R_SYNC" />
             </intent-filter>
         </receiver>
 

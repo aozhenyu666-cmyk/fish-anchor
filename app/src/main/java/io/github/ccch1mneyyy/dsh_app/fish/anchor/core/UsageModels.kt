@@ -17,6 +17,11 @@ enum class UsageBucket(val label: String) {
     }
 }
 
+enum class EnergyMode {
+    NORMAL_SPRINT,
+    ERRAND_WORKDAY,
+}
+
 data class RawUsageEvent(
     val pkg: String,
     val type: Int,

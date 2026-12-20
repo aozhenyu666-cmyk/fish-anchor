@@ -4,21 +4,20 @@ import android.app.Notification
 import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
-import android.media.MediaMetadata
-import android.media.session.MediaSessionManager
-import android.media.session.PlaybackState
-import android.os.Build
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import android.os.Build
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiNotifSignalParser
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.FragmentRow
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.NextDb
+import java.util.UUID
 
 /**
- * NotificationListenerService powering:
- * 1) Ongoing Gemini / Google Voice Live notifications (`convmode_notification_channel_id` + hidden extras);
- * 2) Direct PendingIntent remote control for Screen Share ("屏幕") & returning to active Live;
- * 3) Zero-extra-permission `MediaSessionManager.getActiveSessions` query for Option A audio mutual exclusion.
+ * Notification listener for:
+ * 1) Real Gemini Live status & PendingIntent remote control (Screen Share / Resume / Return);
+ * 2) Capturing key incoming notifications directly into SQLite `matter_fragments` (`source='notif'`).
  */
 class AnchorLiveNotifListener : NotificationListenerService() {
     override fun onListenerConnected() {
@@ -30,51 +29,46 @@ class AnchorLiveNotifListener : NotificationListenerService() {
     override fun onListenerDisconnected() {
         connected = false
         clearLiveState()
-        activeMediaPkg = ""
-        activeMediaTitle = ""
         super.onListenerDisconnected()
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
-        captureMonitoredIntelNotification(sbn)
+        captureNotificationFragment(sbn)
         refreshFromActive()
-    }
-
-    private fun captureMonitoredIntelNotification(sbn: StatusBarNotification?) {
-        if (sbn == null) return
-        val pkg = sbn.packageName?.trim().orEmpty()
-        if (pkg !in io.github.ccch1mneyyy.dsh_app.fish.anchor.core.WechatNotifAggregatorEngine.MONITORED_PACKAGES) {
-            return
-        }
-        val n = sbn.notification ?: return
-        if (sbn.isOngoing || (n.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
-        val extras = n.extras ?: return
-        val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
-        val body = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
-            ?: extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
-        val app = applicationContext ?: this
-        val vips = io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs.intelVipKeywords(app)
-        val item = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.WechatNotifAggregatorEngine.classifyNotification(
-            pkg = pkg,
-            rawTitle = title,
-            rawText = body,
-            nowWallMs = System.currentTimeMillis(),
-            customVipKeywords = vips,
-        ) ?: return
-        synchronized(inboxLock) {
-            val cur = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.WechatNotifAggregatorEngine.decodeList(
-                io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs.aggregatedNotifInboxJson(app),
-            )
-            val merged = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.WechatNotifAggregatorEngine.mergeIncoming(cur, item)
-            io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs.setAggregatedNotifInboxJson(
-                app,
-                io.github.ccch1mneyyy.dsh_app.fish.anchor.core.WechatNotifAggregatorEngine.encodeList(merged),
-            )
-        }
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
         refreshFromActive()
+    }
+
+    private fun captureNotificationFragment(sbn: StatusBarNotification?) {
+        if (sbn == null) return
+        val pkg = sbn.packageName?.trim().orEmpty()
+        if (pkg !in MONITORED_NOTIF_PACKAGES) return
+        val n = sbn.notification ?: return
+        if (sbn.isOngoing || (n.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
+        val extras = n.extras ?: return
+        val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
+        val body = (extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
+            ?: extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()).orEmpty().trim()
+        if (title.isBlank() && body.isBlank()) return
+        val combined = listOf(title, body).filter { it.isNotBlank() }.joinToString("：")
+        if (combined.length < 4) return
+        val uid = "notif_${pkg}_${sbn.postTime}_${combined.hashCode()}"
+        runCatching {
+            NextDb.get(applicationContext).insertFragmentIgnoreDup(
+                FragmentRow(
+                    id = "nf_${UUID.randomUUID().toString().take(8)}",
+                    matterId = null, // lands in INBOX until triaged
+                    source = "notif",
+                    externalUid = uid,
+                    summary = combined.take(80),
+                    rawContent = "[$pkg] $combined".take(1000),
+                    isResolved = false,
+                    createdMs = System.currentTimeMillis(),
+                ),
+            )
+        }
     }
 
     private fun clearLiveState() {
@@ -85,9 +79,6 @@ class AnchorLiveNotifListener : NotificationListenerService() {
         liveContentIntent = null
         liveScreenShareActionIntent = null
         liveMuteActionIntent = null
-    }
-
-    private fun clearPausedState() {
         pausedResumeAvailable = false
         pausedResumeActionIntent = null
         pausedContentIntent = null
@@ -105,13 +96,10 @@ class AnchorLiveNotifListener : NotificationListenerService() {
         var mutePi: PendingIntent? = null
         var pausedResumePi: PendingIntent? = null
         var pausedContentPi: PendingIntent? = null
-        val rawSnapshot = ArrayList<String>()
 
         for (sbn in list) {
             val pkg = sbn.packageName?.trim().orEmpty()
-            if (pkg !in ProtectedAppPolicy.GEMINI_PACKAGES) {
-                continue
-            }
+            if (pkg !in ProtectedAppPolicy.GEMINI_PACKAGES) continue
             val n = sbn.notification ?: continue
             val isOngoing = sbn.isOngoing ||
                 (n.flags and (Notification.FLAG_ONGOING_EVENT or Notification.FLAG_FOREGROUND_SERVICE)) != 0
@@ -121,9 +109,6 @@ class AnchorLiveNotifListener : NotificationListenerService() {
             val text = extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString()
             val actions = n.actions.orEmpty()
             val actionTitles = actions.mapNotNull { it.title?.toString() }
-            val isScreenShareExtra = extras?.getBoolean(GeminiNotifSignalParser.EXTRA_SCREEN_SHARE_LIVE_UPDATE, false) == true
-            val isVideoExtra = extras?.getBoolean(GeminiNotifSignalParser.EXTRA_CALL_IS_VIDEO, false) == true
-
             val sig = GeminiNotifSignalParser.parse(
                 pkg = pkg,
                 channelId = channelId,
@@ -132,11 +117,8 @@ class AnchorLiveNotifListener : NotificationListenerService() {
                 title = title,
                 text = text,
                 actionTitles = actionTitles,
-                isScreenShareLiveUpdateExtra = isScreenShareExtra,
-                callIsVideoExtra = isVideoExtra,
-            )
-            rawSnapshot.add(
-                "$pkg | ch=${channelId.orEmpty()} | ongoing=$isOngoing | title=${title.orEmpty().take(28)} | text=${text.orEmpty().take(36)} | acts=${actionTitles.joinToString("/")} | parsedLive=${sig.liveActive}",
+                isScreenShareLiveUpdateExtra = extras?.getBoolean(GeminiNotifSignalParser.EXTRA_SCREEN_SHARE_LIVE_UPDATE, false) == true,
+                callIsVideoExtra = extras?.getBoolean(GeminiNotifSignalParser.EXTRA_CALL_IS_VIDEO, false) == true,
             )
             if (sig.liveActive) {
                 foundLive = true
@@ -145,12 +127,11 @@ class AnchorLiveNotifListener : NotificationListenerService() {
                 foundMuted = foundMuted || sig.muted
                 if (contentPi == null) contentPi = n.contentIntent
                 for (act in actions) {
-                    val actTitle = act.title?.toString()?.trim()?.lowercase().orEmpty()
-                    if (actTitle.isEmpty()) continue
-                    if (screenSharePi == null && (actTitle.contains("屏幕") || actTitle.contains("screen") || actTitle.contains("share"))) {
+                    val t = act.title?.toString()?.trim()?.lowercase().orEmpty()
+                    if (screenSharePi == null && (t.contains("屏幕") || t.contains("screen") || t.contains("share"))) {
                         screenSharePi = act.actionIntent
                     }
-                    if (mutePi == null && (actTitle.contains("静音") || actTitle.contains("mute"))) {
+                    if (mutePi == null && (t.contains("静音") || t.contains("mute"))) {
                         mutePi = act.actionIntent
                     }
                 }
@@ -158,22 +139,13 @@ class AnchorLiveNotifListener : NotificationListenerService() {
                 foundPaused = true
                 if (pausedContentPi == null) pausedContentPi = n.contentIntent
                 for (act in actions) {
-                    val actTitle = act.title?.toString()?.trim()?.lowercase().orEmpty()
-                    if (actTitle.isEmpty()) continue
-                    if (pausedResumePi == null && (
-                            actTitle.contains("继续") ||
-                                actTitle.contains("resume") ||
-                                actTitle.contains("重连") ||
-                                actTitle.contains("reconnect")
-                            )
-                    ) {
+                    val t = act.title?.toString()?.trim()?.lowercase().orEmpty()
+                    if (pausedResumePi == null && (t.contains("继续") || t.contains("resume") || t.contains("重连"))) {
                         pausedResumePi = act.actionIntent
                     }
                 }
             }
         }
-
-        lastGeminiNotifRawDetails = rawSnapshot
         if (foundLive) {
             liveNotificationActive = true
             notifScreenShareActive = foundScreenShare
@@ -182,25 +154,29 @@ class AnchorLiveNotifListener : NotificationListenerService() {
             liveContentIntent = contentPi
             liveScreenShareActionIntent = screenSharePi
             liveMuteActionIntent = mutePi
-            clearPausedState()
+            pausedResumeAvailable = false
+            pausedResumeActionIntent = null
+            pausedContentIntent = null
         } else {
             clearLiveState()
             if (foundPaused) {
                 pausedResumeAvailable = true
                 pausedResumeActionIntent = pausedResumePi
                 pausedContentIntent = pausedContentPi
-            } else {
-                clearPausedState()
             }
         }
-
-        val media = queryActivePlayingMedia(this)
-        activeMediaPkg = media?.first.orEmpty()
-        activeMediaTitle = media?.second.orEmpty()
     }
 
     companion object {
-        private val inboxLock = Any()
+        val MONITORED_NOTIF_PACKAGES: Set<String> = setOf(
+            "com.tencent.mm",
+            "com.tencent.mobileqq",
+            "com.google.android.gm",
+            "com.hpbr.bosszhipin",
+            "com.android.mms",
+            "com.vivo.mms",
+        )
+
         @Volatile var connected: Boolean = false
             private set
         @Volatile var liveNotificationActive: Boolean = false
@@ -209,65 +185,15 @@ class AnchorLiveNotifListener : NotificationListenerService() {
             private set
         @Volatile var notifCameraActive: Boolean = false
             private set
-        @Volatile var liveContentIntent: PendingIntent? = null
-            private set
-        @Volatile var liveScreenShareActionIntent: PendingIntent? = null
-            private set
-        @Volatile var liveMuteActionIntent: PendingIntent? = null
-            private set
         @Volatile var liveMuted: Boolean = false
             private set
         @Volatile var pausedResumeAvailable: Boolean = false
             private set
-        @Volatile var pausedResumeActionIntent: PendingIntent? = null
-            private set
-        @Volatile var pausedContentIntent: PendingIntent? = null
-            private set
-        @Volatile var activeMediaPkg: String = ""
-            private set
-        @Volatile var activeMediaTitle: String = ""
-            private set
-        @Volatile var lastGeminiNotifRawDetails: List<String> = emptyList()
-            private set
-
-        fun hasScreenShareAction(): Boolean = liveScreenShareActionIntent != null
-
-        fun triggerNotificationScreenShare(): Boolean {
-            val pi = liveScreenShareActionIntent ?: return false
-            return runCatching {
-                pi.send()
-                true
-            }.getOrDefault(false)
-        }
-
-        fun triggerReturnToActiveLive(): Boolean {
-            val pi = liveContentIntent ?: return false
-            return runCatching {
-                pi.send()
-                true
-            }.getOrDefault(false)
-        }
-
-        fun triggerPausedResume(): Boolean {
-            val resumePi = pausedResumeActionIntent
-            if (resumePi != null && runCatching { resumePi.send(); true }.getOrDefault(false)) {
-                return true
-            }
-            val contentPi = pausedContentIntent ?: return false
-            return runCatching {
-                contentPi.send()
-                true
-            }.getOrDefault(false)
-        }
-
-        fun triggerUnmuteIfMuted(): Boolean {
-            if (!liveMuted) return false
-            val pi = liveMuteActionIntent ?: return false
-            return runCatching {
-                pi.send()
-                true
-            }.getOrDefault(false)
-        }
+        @Volatile private var liveContentIntent: PendingIntent? = null
+        @Volatile private var liveScreenShareActionIntent: PendingIntent? = null
+        @Volatile private var liveMuteActionIntent: PendingIntent? = null
+        @Volatile private var pausedResumeActionIntent: PendingIntent? = null
+        @Volatile private var pausedContentIntent: PendingIntent? = null
 
         fun isPermissionGranted(context: Context): Boolean {
             val flat = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners").orEmpty()
@@ -275,23 +201,15 @@ class AnchorLiveNotifListener : NotificationListenerService() {
             return flat.contains(cn)
         }
 
-        fun queryActivePlayingMedia(context: Context): Pair<String, String>? {
-            if (!isPermissionGranted(context)) return null
-            return runCatching {
-                val msm = context.getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager ?: return null
-                val cn = ComponentName(context, AnchorLiveNotifListener::class.java)
-                val sessions = msm.getActiveSessions(cn)
-                for (ctrl in sessions) {
-                    val pkg = ctrl.packageName?.trim().orEmpty()
-                    if (pkg.isEmpty() || pkg in ProtectedAppPolicy.GEMINI_PACKAGES || pkg == context.packageName) continue
-                    val st = ctrl.playbackState?.state ?: continue
-                    if (st == PlaybackState.STATE_PLAYING || st == PlaybackState.STATE_BUFFERING) {
-                        val title = ctrl.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE)?.trim().orEmpty()
-                        return pkg to title
-                    }
-                }
-                null
-            }.getOrNull()
-        }
+        fun triggerNotificationScreenShare(): Boolean =
+            liveScreenShareActionIntent?.let { runCatching { it.send(); true }.getOrDefault(false) } ?: false
+
+        fun triggerReturnToActiveLive(): Boolean =
+            liveContentIntent?.let { runCatching { it.send(); true }.getOrDefault(false) } ?: false
+
+        fun triggerPausedResume(): Boolean =
+            pausedResumeActionIntent?.let { runCatching { it.send(); true }.getOrDefault(false) }
+                ?: pausedContentIntent?.let { runCatching { it.send(); true }.getOrDefault(false) }
+                ?: false
     }
 }

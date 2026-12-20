@@ -9,8 +9,8 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AppDailyUsage
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DailyUsageSummary
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UsageBucket
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UsageModels
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoDb
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.YumaoPrefs
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.NextDb
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.NextPrefs
 import java.util.Calendar
 import java.util.TimeZone
 
@@ -42,7 +42,7 @@ object A11yUsageStopwatch {
         val cleanPkg = pkg.trim()
         if (cleanPkg.isEmpty()) return
         val app = context.applicationContext ?: context
-        val dayKey = YumaoDb.todayKey(nowWallMs)
+        val dayKey = NextDb.todayKey(nowWallMs)
         val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai")).apply { timeInMillis = nowWallMs }
         val hr = cal.get(Calendar.HOUR_OF_DAY).coerceIn(0, 23)
 
@@ -58,8 +58,8 @@ object A11yUsageStopwatch {
             hourlyTotalSec[hr] += rawDeltaSec
             val bucket = UsageModels.classifyPackage(
                 pkg = cleanPkg,
-                blacklistPkgs = YumaoPrefs.blacklistPackages(app),
-                studyToolPkgs = YumaoPrefs.studyToolPackages(app),
+                blacklistPkgs = NextPrefs.blacklistPackages(app) + NextPrefs.bufferHybridPackages(app),
+                studyToolPkgs = NextPrefs.studyToolPackages(app),
                 ownPackage = app.packageName,
             )
             when (bucket) {
@@ -89,7 +89,7 @@ object A11yUsageStopwatch {
         val clean = pkg.trim()
         if (clean.isEmpty()) return 0
         val app = context.applicationContext ?: context
-        val dayKey = YumaoDb.todayKey(nowWallMs)
+        val dayKey = NextDb.todayKey(nowWallMs)
         synchronized(lock) {
             ensureLoadedLocked(app, dayKey)
             return (secByPkg[clean] ?: 0L).toInt().coerceAtLeast(0)
@@ -103,7 +103,7 @@ object A11yUsageStopwatch {
     ): Int {
         if (blacklistPkgs.isEmpty()) return 0
         val app = context.applicationContext ?: context
-        val dayKey = YumaoDb.todayKey(nowWallMs)
+        val dayKey = NextDb.todayKey(nowWallMs)
         synchronized(lock) {
             ensureLoadedLocked(app, dayKey)
             return blacklistPkgs.sumOf { (secByPkg[it] ?: 0L).toInt() }.coerceAtLeast(0)
@@ -144,8 +144,8 @@ object A11yUsageStopwatch {
             hTot = IntArray(24) { ((hourlyTotalSec[it] + 29L) / 60L).toInt() }
         }
 
-        val blacklist = YumaoPrefs.blacklistPackages(app).toSet()
-        val studyTools = YumaoPrefs.studyToolPackages(app).toSet()
+        val blacklist = (NextPrefs.blacklistPackages(app) + NextPrefs.bufferHybridPackages(app)).toSet()
+        val studyTools = NextPrefs.studyToolPackages(app).toSet()
         val pm = app.packageManager
 
         var studySec = 0L

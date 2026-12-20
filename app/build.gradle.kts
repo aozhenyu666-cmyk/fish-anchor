@@ -49,7 +49,7 @@ android {
         minSdk = 26
         targetSdk = 34
         versionCode = buildMinuteVersionCode()
-        versionName = "26.13.1-fish-anchor"
+        versionName = "27.0.0-companion-next"
 
         buildConfigField("String", "PRESET_PC_PRIMARY_HOST", propOrDefault("YUMAO_PC_PRIMARY_HOST", "laptop-hanac4q6.tailc51dda.ts.net"))
         buildConfigField("String", "PRESET_PC_PRIMARY_PORT", propOrDefault("YUMAO_PC_PRIMARY_PORT", "443"))
@@ -103,6 +103,5 @@ kotlin {
 dependencies {
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
-    implementation("com.tom-roush:pdfbox-android:2.0.27.0")
     testImplementation("junit:junit:4.13.2")
 }

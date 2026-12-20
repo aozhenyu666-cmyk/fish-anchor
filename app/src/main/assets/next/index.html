@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>伴生 · Next</title>
+<link rel="stylesheet" href="tokens.css" />
+<link rel="stylesheet" href="components.css" />
+</head>
+<body>
+<div class="app">
+  <div class="top-toast" id="toast"></div>
+
+  <!-- P01 此刻 -->
+  <section class="screen mood-ice active" id="p01">
+    <header class="topbar">
+      <div>
+        <span class="topbar-title">此刻</span>
+        <span class="topbar-sub" id="nowModeLabel">工作模态</span>
+      </div>
+      <button class="glass-pill" id="btnLiveTop">
+        <span class="dot dot-muted" id="liveDot"></span>
+        <span id="livePillText">唤起 Live</span>
+      </button>
+    </header>
+
+    <div class="card" id="focusCard">
+      <div class="eyebrow">
+        <span style="display:inline-flex;align-items:center;gap:6px;">
+          <span class="dot dot-blue" id="recDot"></span>
+          <span id="recEyebrow">准备推进</span>
+        </span>
+        <span id="recDur">15 min</span>
+      </div>
+      <div class="card-h2" id="recTitle">先建立 1 条主线事务</div>
+      <div class="meta" id="recSub" style="margin:6px 0 18px;">前往「事务」添加核心大事件（最多 3 条）</div>
+      <button class="btn-primary" id="btnStartFocus">
+        <svg class="ico" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+        <span id="btnStartFocusText">开始专注切片</span>
+      </button>
+      <button class="btn-tertiary" id="btnOpenVerifyDirect">交卷或唤起 Live</button>
+    </div>
+
+    <div class="section-label">
+      <span>一对一乒乓</span>
+      <span id="bankBadge">银行 12m</span>
+    </div>
+    <div id="pingpongFeed"></div>
+  </section>
+
+  <!-- P02 事务 -->
+  <section class="screen mood-terra" id="p02">
+    <header class="topbar">
+      <span class="topbar-title">事务</span>
+      <button class="glass-pill" id="btnSyncAgentR">
+        <svg class="ico" style="width:14px;height:14px;" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.6-6.3"/><polyline points="21 3 21 9 15 9"/></svg>
+        <span id="syncPillText">同步</span>
+      </button>
+    </header>
+
+    <div class="section-label" style="margin-top:4px;">
+      <span id="mainlineLabel">主线并行 · 0 / 3</span>
+      <button class="btn-secondary" style="min-height:32px;padding:0 12px;font-size:12px;" id="btnNewMainline">新增主线</button>
+    </div>
+    <div id="mainlineList"></div>
+
+    <div class="card card-compact" id="inboxCard" style="display:none;cursor:pointer;">
+      <div class="eyebrow" style="margin-bottom:0;">
+        <span style="color:var(--ym-accent-blue);">待归类碎片（INBOX）</span>
+        <span id="inboxCountText">0 条</span>
+      </div>
+    </div>
+
+    <div class="card card-compact">
+      <div class="chore-header" id="choreToggle">
+        <div>
+          <div class="card-h3">杂事批处理池</div>
+          <div class="meta" id="choreCountLabel">0 件待清淤 · 工作时段静默隔离</div>
+        </div>
+        <svg class="ico" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>
+      </div>
+      <div class="chore-list" id="choreList"></div>
+      <div class="row-inline" style="margin-top:10px;">
+        <input class="input-field" id="choreInput" placeholder="随手扔一件杂事..." />
+        <button class="btn-primary btn-primary-compact" id="btnChoreAction">添加</button>
+      </div>
+      <button class="btn-tertiary" id="btnOpenChoreBatch" style="margin-top:4px;">开启 15 分钟清淤槽</button>
+    </div>
+
+    <div class="section-label">
+      <span>今日真实 App 用时</span>
+      <span id="usageTotalLabel">0 min</span>
+    </div>
+    <div class="card card-compact">
+      <div class="usage-bar" id="usageBar"></div>
+      <div class="usage-legend" id="usageLegend"></div>
+    </div>
+  </section>
+
+  <!-- P03 守卫 -->
+  <section class="screen mood-lavender" id="p03">
+    <header class="topbar">
+      <span class="topbar-title">守卫</span>
+      <span class="meta" id="dayModeText">工作日模式</span>
+    </header>
+
+    <div class="segmented" id="modeSeg">
+      <button class="seg-btn" data-mode="WORK">工作</button>
+      <button class="seg-btn" data-mode="FRAGMENT">碎片</button>
+      <button class="seg-btn" data-mode="LEISURE">纯娱乐</button>
+    </div>
+
+    <div class="section-label" style="margin-top:0;">时间与 App 守卫</div>
+    <div class="group-card">
+      <div class="list-row" id="rowToggleFreeze">
+        <span class="row-icon"><svg class="ico" viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="9" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></span>
+        <div class="row-main">
+          <div class="row-title">娱乐黑名单冻结</div>
+          <div class="row-sub" id="freezeSubText">Shizuku 保护</div>
+        </div>
+        <span class="row-val" id="freezeValText">开启</span>
+      </div>
+      <div class="list-row" id="rowRedeemHybrid">
+        <span class="row-icon"><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/></svg></span>
+        <div class="row-main">
+          <div class="row-title">混合型 App 限时通行</div>
+          <div class="row-sub" id="hybridSubText">B站 / 知乎 / 小红书</div>
+        </div>
+        <span class="row-val" id="hybridValText">兑 5m</span>
+      </div>
+      <div class="list-row">
+        <span class="row-icon"><svg class="ico" viewBox="0 0 24 24"><path d="M12 2v20"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg></span>
+        <div class="row-main">
+          <div class="row-title">放风银行余额</div>
+          <div class="row-sub">仅 PASS 与 CONVERGE 入账</div>
+        </div>
+        <span class="row-val" id="guardBankText">12 min</span>
+      </div>
+      <div class="list-row" id="rowToggleChoreSlot">
+        <span class="row-icon"><svg class="ico" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><line x1="3" y1="10" x2="21" y2="10"/></svg></span>
+        <div class="row-main">
+          <div class="row-title">每日杂事清淤槽</div>
+          <div class="row-sub">工作时段严禁杂事弹窗</div>
+        </div>
+        <span class="row-val" id="choreSlotText">17:30</span>
+      </div>
+      <div class="drawer-form" id="choreSlotDrawer">
+        <div class="row-inline">
+          <input class="input-field" id="choreTimeInput" placeholder="17:30" />
+          <button class="btn-secondary" id="btnSaveChoreTime">保存</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="section-label">外部接口直连</div>
+    <div class="group-card">
+      <div class="list-row" id="rowToggleAgentR">
+        <span class="row-icon"><svg class="ico" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg></span>
+        <div class="row-main">
+          <div class="row-title">Agent R API 直连</div>
+          <div class="row-sub" id="agentRSubText">未同步</div>
+        </div>
+        <span class="row-val" id="agentRStateText">配置</span>
+      </div>
+      <div class="drawer-form" id="agentRDrawer">
+        <label class="form-label">Base URL</label>
+        <input class="input-field" id="arBaseUrl" placeholder="https://your-host:port" />
+        <label class="form-label">Sync Endpoint</label>
+        <input class="input-field" id="arEndpoint" placeholder="/api/v1/fragments" />
+        <div class="row-inline" style="margin-top:8px;">
+          <select class="select-field" id="arMethod" style="flex:1;">
+            <option value="GET">GET</option>
+            <option value="POST">POST</option>
+          </select>
+          <select class="select-field" id="arAuthType" style="flex:1;">
+            <option value="BEARER">Bearer</option>
+            <option value="API_KEY_HEADER">Header Key</option>
+            <option value="NONE">无鉴权</option>
+          </select>
+        </div>
+        <label class="form-label">API Key / Token</label>
+        <input class="input-field" id="arApiKey" type="password" placeholder="仅本机存储" />
+        <label class="form-label">自定义 Headers JSON</label>
+        <input class="input-field" id="arHeaders" placeholder="{}" />
+        <div class="row-inline" style="margin-top:8px;">
+          <input class="input-field" id="arPoll" type="number" placeholder="轮询分(0手动)" />
+          <input class="input-field" id="arRate" type="number" placeholder="限频/小时" />
+        </div>
+        <label style="display:flex;align-items:center;gap:8px;margin-top:10px;font-size:13px;color:var(--ym-ink-2);">
+          <input type="checkbox" id="arEnabled" /> 启用后台定时同步
+        </label>
+        <div class="row-inline" style="margin-top:12px;">
+          <button class="btn-secondary" style="flex:1;" id="btnSaveAgentR">保存配置</button>
+          <button class="btn-secondary blue" style="flex:1;" id="btnSyncAgentRForm">立即同步</button>
+        </div>
+      </div>
+
+      <div class="list-row" id="rowToggleGmail">
+        <span class="row-icon"><svg class="ico" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><polyline points="3 7 12 13 21 7"/></svg></span>
+        <div class="row-main">
+          <div class="row-title">Gmail 转发通道</div>
+          <div class="row-sub">已解除硬编码拦截，由你开关</div>
+        </div>
+        <span class="row-val" id="gmailValText">已关闭</span>
+      </div>
+
+      <div class="list-row" id="rowToggleDeepSeek">
+        <span class="row-icon"><svg class="ico" viewBox="0 0 24 24"><path d="M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9L12 3z"/></svg></span>
+        <div class="row-main">
+          <div class="row-title">DeepSeek 乒乓 API</div>
+          <div class="row-sub" id="dsSubText">deepseek-chat</div>
+        </div>
+        <span class="row-val" id="dsStateText">未填 Key</span>
+      </div>
+      <div class="drawer-form" id="dsDrawer">
+        <label class="form-label">Base URL</label>
+        <input class="input-field" id="dsBaseUrl" placeholder="https://api.deepseek.com/v1" />
+        <label class="form-label">API Key</label>
+        <input class="input-field" id="dsApiKey" type="password" placeholder="仅本机存储" />
+        <label class="form-label">模型名称</label>
+        <input class="input-field" id="dsModel" placeholder="deepseek-chat" />
+        <div class="row-inline" style="margin-top:12px;">
+          <button class="btn-secondary" style="flex:1;" id="btnSaveDS">保存</button>
+          <button class="btn-secondary blue" style="flex:1;" id="btnFetchModels">拉取模型</button>
+        </div>
+        <div class="meta" id="dsModelsOut" style="margin-top:8px;"></div>
+      </div>
+    </div>
+
+    <div class="section-label">5 项权限红绿灯</div>
+    <div class="card card-compact">
+      <div class="health-grid" id="healthGrid"></div>
+    </div>
+  </section>
+
+  <!-- P04 专注切片执行态（隐藏底栏） -->
+  <section class="screen mood-ice focus-mode" id="p04">
+    <header class="topbar">
+      <button class="glass-circle" id="btnExitFocus" aria-label="返回">
+        <svg class="ico" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+      <span class="topbar-title">专注切片</span>
+      <button class="glass-pill" id="btnFocusLivePill">
+        <span class="dot dot-muted" id="focusLiveDot"></span>
+        <span>Live</span>
+      </button>
+    </header>
+
+    <div class="ring-wrap">
+      <div class="glass-ring">
+        <svg viewBox="0 0 232 232">
+          <circle cx="116" cy="116" r="110" stroke="rgba(20,23,31,0.06)" stroke-width="5" fill="none"/>
+          <circle id="ringArc" cx="116" cy="116" r="110" stroke="#2563EB" stroke-width="5" stroke-linecap="round" fill="none" stroke-dasharray="691" stroke-dashoffset="0"/>
+        </svg>
+        <div class="hero-num" id="focusClock">15:00</div>
+        <div class="meta" id="focusSlotTitle" style="margin-top:4px;max-width:170px;text-align:center;">推进中</div>
+      </div>
+      <div class="meta" id="focusHintText" style="margin-top:18px;text-align:center;">掉线超 30s 仅顶部温和提醒，零扣分</div>
+    </div>
+
+    <div style="margin-top:20px;">
+      <button class="btn-primary" id="btnFinishSlice">交卷结算</button>
+      <button class="btn-tertiary" id="btnLiveBriefInFocus">唤起 Live 满弹药陪练</button>
+    </div>
+  </section>
+
+  <!-- P01 悬浮输入条 -->
+  <div class="floating-input" id="floatingInput">
+    <input id="pingpongInput" placeholder="说一句进展，或贴入线索..." />
+    <button class="send-btn" id="btnSendPingpong" aria-label="发送">
+      <svg class="ico" style="width:16px;height:16px;" viewBox="0 0 24 24"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
+    </button>
+  </div>
+
+  <!-- 液态玻璃 3-Tab 浮层底栏 -->
+  <nav class="dock" id="dock">
+    <button class="dock-tab active" data-tab="p01">
+      <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/></svg>
+      <span>此刻</span>
+    </button>
+    <button class="dock-tab" data-tab="p02">
+      <svg class="ico" viewBox="0 0 24 24"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg>
+      <span>事务</span>
+    </button>
+    <button class="dock-tab" data-tab="p03">
+      <svg class="ico" viewBox="0 0 24 24"><path d="M12 3l8 4v5c0 5-3.4 8.5-8 10-4.6-1.5-8-5-8-10V7l8-4z"/></svg>
+      <span>守卫</span>
+    </button>
+  </nav>
+
+  <!-- P05 事务脉络与碎片详情抽屉 -->
+  <div class="sheet-backdrop" id="sheetP05">
+    <div class="sheet">
+      <div class="sheet-handle"></div>
+      <div class="topbar" style="height:44px;margin-bottom:4px;">
+        <span class="topbar-title" id="p05Title">事务脉络</span>
+        <button class="glass-circle" style="width:36px;height:36px;" data-close="sheetP05">
+          <svg class="ico" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="meta" id="p05Meta"></div>
+      <div class="row-inline" id="p05Actions" style="margin-top:10px;">
+        <button class="btn-secondary blue" style="flex:1;" id="btnP05StartSlice">切入 15m 切片</button>
+        <button class="btn-secondary" id="btnP05Done">归档完成</button>
+      </div>
+      <div class="timeline" id="p05Timeline"></div>
+      <div class="row-inline">
+        <input class="input-field" id="fragInput" placeholder="追加一条碎片线索..." />
+        <button class="btn-primary btn-primary-compact" id="btnAddFrag">挂载</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- P06 15 分钟杂事清淤批处理槽 -->
+  <div class="sheet-backdrop" id="sheetP06">
+    <div class="sheet">
+      <div class="sheet-handle"></div>
+      <div class="topbar" style="height:44px;margin-bottom:4px;">
+        <span class="topbar-title">杂事清淤槽</span>
+        <span class="meta" id="choreProgressText">0 / 0</span>
+      </div>
+      <div class="progress-track"><div class="progress-fill" id="choreProgressBar" style="width:0%;background:var(--ym-ink-1);"></div></div>
+      <div class="card" style="text-align:center;padding:30px 20px;">
+        <div class="meta" style="margin-bottom:8px;">预计 2 分钟了结</div>
+        <div class="card-h2" id="currentChoreTitle">暂无杂事</div>
+      </div>
+      <button class="btn-primary" id="btnCompleteChore">办完，下一件</button>
+      <button class="btn-tertiary" data-close="sheetP06">先收起</button>
+    </div>
+  </div>
+
+  <!-- P07 三档收敛交卷抽屉 -->
+  <div class="sheet-backdrop" id="sheetP07">
+    <div class="sheet">
+      <div class="sheet-handle"></div>
+      <div class="topbar" style="height:44px;margin-bottom:4px;">
+        <span class="topbar-title">三档收敛交卷</span>
+        <button class="glass-circle" style="width:36px;height:36px;" data-close="sheetP07">
+          <svg class="ico" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="meta" style="margin-bottom:10px;">交 1 张近 20m 新图或口述/Live 回执（最多打回 1 次）</div>
+      <div class="row-inline" style="margin-bottom:10px;">
+        <button class="btn-secondary" style="flex:1;" id="btnPickShot">选择近 20m 截图</button>
+        <button class="btn-secondary blue" style="flex:1;" id="btnGrabLiveReply">填入 Live 回执</button>
+      </div>
+      <div class="meta" id="shotStatusText" style="margin-bottom:8px;">未附截图</div>
+      <div class="card card-compact">
+        <textarea class="textarea-field" id="verdictInput" placeholder="简述本轮真实推进痕迹，或粘贴 Gemini 回执标签..."></textarea>
+      </div>
+      <button class="btn-primary" id="btnSubmitVerdict">提交验收</button>
+      <div class="verdict-box" id="verdictBox">
+        <div style="font-size:14px;font-weight:700;" id="verdictTitle"></div>
+        <div style="font-size:12px;margin-top:4px;" id="verdictDesc"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 新增主线 / 导入外部计划 轻量表单抽屉 -->
+  <div class="sheet-backdrop" id="sheetForm">
+    <div class="sheet">
+      <div class="sheet-handle"></div>
+      <div class="topbar" style="height:44px;margin-bottom:4px;">
+        <span class="topbar-title" id="formTitle">新增主线事务</span>
+        <button class="glass-circle" style="width:36px;height:36px;" data-close="sheetForm">
+          <svg class="ico" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div id="newMatterFields">
+        <label class="form-label">标题（≤20字）</label>
+        <input class="input-field" id="fmTitle" placeholder="例如：求职简历初稿" />
+        <label class="form-label">当前阶段</label>
+        <input class="input-field" id="fmStage" placeholder="例如：项目 2 重写" />
+        <label class="form-label">下一步物理动作</label>
+        <input class="input-field" id="fmNext" placeholder="例如：打开文档补量化指标" />
+        <div class="row-inline" style="margin-top:8px;">
+          <select class="select-field" id="fmCat" style="flex:1;">
+            <option value="CORE_GOAL">核心目标</option>
+            <option value="TOOL_MOD">工具改造 (≤15%)</option>
+            <option value="LIFE">重要生活</option>
+          </select>
+          <input class="input-field" id="fmQuota" type="number" placeholder="周配额%" style="flex:0.8;" />
+        </div>
+        <label class="form-label">多少小时后截止（留空无死线）</label>
+        <input class="input-field" id="fmDueH" type="number" placeholder="例如：24" />
+        <button class="btn-primary" style="margin-top:14px;" id="btnSaveMatter">保存主线</button>
+      </div>
+      <div id="importPlanFields" style="display:none;">
+        <label class="form-label">粘贴外部 GPT / Gemini 宏观计划 JSON</label>
+        <textarea class="textarea-field" id="importJsonArea" style="min-height:130px;" placeholder='[{"title":"求职简历","stage":"初稿","next_step":"补项目数据"}]'></textarea>
+        <button class="btn-primary" style="margin-top:14px;" id="btnDoImport">导入更新事务</button>
+      </div>
+    </div>
+  </div>
+</div>
+<script src="app.js"></script>
+</body>
+</html>

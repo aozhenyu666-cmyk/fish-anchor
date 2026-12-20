@@ -10,6 +10,12 @@ data class KernelLiveProbeResult(
     val sourceSummary: String = "",
 )
 
+enum class GuidedVisionButtonState {
+    ABSENT,
+    READY_OFF,
+    ACTIVE_ON,
+}
+
 /**
  * Pure JVM parser for Shizuku `YumaoShizukuUserService.PROBE_SCRIPT` dumps on Android 14-16 / OriginOS 6.
  * Verified against real iQOO 12 captures:

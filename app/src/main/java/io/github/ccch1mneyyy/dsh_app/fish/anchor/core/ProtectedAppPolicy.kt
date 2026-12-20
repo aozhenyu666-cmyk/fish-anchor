@@ -384,6 +384,22 @@ object ProtectedAppPolicy {
         .take(128)
         .toList()
 
+    /**
+     * Migrated from legacy FocusArbiterEngine: strictly strips Tier 1 (study/work) & Tier 2 (life utility)
+     * from OS-level Shizuku pm suspend targets.
+     */
+    fun sanitizeTier3OnlyFreezeTargets(
+        blacklistPackages: Collection<String>,
+        lifeUtilityPackages: Collection<String>,
+        studyWorkPackages: Collection<String>,
+        extraSafePackages: Collection<String>,
+        ownPackage: String = OWN_PACKAGE,
+    ): List<String> = sanitizeFreezeTargets(
+        configuredBlacklist = blacklistPackages,
+        ownPackage = ownPackage,
+        extraSafePkgs = extraSafePackages + studyWorkPackages + lifeUtilityPackages,
+    )
+
     fun sanitizePackageList(
         packages: Collection<String>,
         maxCount: Int = 128,
