@@ -4,79 +4,20 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.admin.DevicePolicyManager
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.ComponentName
-import android.content.ContentValues
-import android.content.Context
-import android.content.Intent
-import android.content.pm.ApplicationInfo
-import android.content.pm.PackageManager
+import android.content.*
+import android.content.pm.*
 import android.graphics.Color
 import android.net.Uri
-import android.os.Build
-import android.os.Bundle
-import android.os.PowerManager
-import android.os.VibrationEffect
-import android.os.Vibrator
-import android.os.VibratorManager
-import android.provider.MediaStore
-import android.provider.Settings
+import android.os.*
+import android.provider.*
 import android.util.Log
-import android.view.View
-import android.view.WindowInsetsController
-import android.webkit.ConsoleMessage
-import android.webkit.JavascriptInterface
-import android.webkit.RenderProcessGoneDetail
-import android.webkit.WebChromeClient
-import android.webkit.WebSettings
-import android.webkit.WebView
-import android.webkit.WebViewClient
+import android.view.*
+import android.webkit.*
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.YumaoApplication
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorJson
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.BrickStateSnapshot
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ConvergentVerdictEngine
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DayModeOverride
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchGovernor
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DualModeStrategistEngine
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.HardVerificationEngine
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LiveCompanionEngine
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MatterSchedulerEngine
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MicroPingCheckinEngine
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MicroPingVerifyInput
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.OfflineQuizAssetsLoader
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.OffscreenBrickEngine
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.PhysicalProofInput
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.QuizSprintEngine
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RewardRedemptionEngine
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RuntimePolicyConfig
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TestClock
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.FragmentRow
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.MatterRow
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.NextDb
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.NextPrefs
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.RuntimePolicyStore
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.TimeModality
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.*
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.*
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.overlay.LiveSoftKeepaliveBanner
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.Agent2ApiClient
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorA11yService
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorGuardianService
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorLiveNotifListener
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.EntertainmentFreezeController
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.GeminiLiveProbe
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.GrayscaleDetoxController
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.HomeWifiHookMonitor
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.LiveHardwareSensor
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.MicroBlockService
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.ObsidianSafSyncService
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.RefreezeAlarmReceiver
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.ScreenshotFingerprint
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.ScreenshotHandoffHelper
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.ServiceRevivalCoordinator
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.ShizukuProbeClient
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.UsageStatsCollector
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoDeviceAdminReceiver
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.*
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -357,6 +298,21 @@ class MainActivity : Activity() {
         val quota = LiveCompanionEngine.computeTextQuota(liveSec, textSec, verifiedSlotsToday = achievements.size)
         val dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
         val adminOn = runCatching { dpm?.isAdminActive(ComponentName(ctx, YumaoDeviceAdminReceiver::class.java)) == true }.getOrDefault(false)
+        val battI = runCatching { registerReceiver(null, android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED)) }.getOrNull()
+        val battLv = battI?.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, 100) ?: 100
+        val battSc = (battI?.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, 100) ?: 100).coerceAtLeast(1)
+        val battPct = ((battLv * 100) / battSc).coerceIn(0, 100)
+        val battSt = battI?.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, -1) ?: -1
+        val isCharging = battSt == android.os.BatteryManager.BATTERY_STATUS_CHARGING || battSt == android.os.BatteryManager.BATTERY_STATUS_FULL
+        val coreMem = NextPrefs.coreMemoryBlock(ctx)
+        val pendingHarvest = runCatching { AnchorJson.parse(NextPrefs.pendingGeminiHarvestJson(ctx)) as? Map<*, *> }.getOrNull()
+        val notifOk = runCatching { AnchorLiveNotifListener.isPermissionGranted(ctx) }.getOrDefault(false)
+        val usageOk = runCatching { UsageStatsCollector.hasPermission(ctx) }.getOrDefault(false)
+        val overlayOk = runCatching { LiveSoftKeepaliveBanner.canRender(ctx) }.getOrDefault(false)
+        val a11ySettingsOn = runCatching { AnchorA11yService.isEnabledInSettings(ctx) }.getOrDefault(false)
+        val a11yAlive = AnchorA11yService.instance != null
+        val maintRemSec = ((NextPrefs.antiTamperMaintenanceUntilMs(ctx) - System.currentTimeMillis()) / 1000L).coerceAtLeast(0L).toInt()
+        val quotaJourney = LegoBlockScheduler.computeQuota(achievements.size, policy.dailyTargetSlots)
 
         return linkedMapOf(
             "nowMs" to now,
@@ -364,7 +320,12 @@ class MainActivity : Activity() {
             "timeModality" to modality.code,
             "timeModalityLabel" to modality.label,
             "dayModeOverride" to policy.dayModeTruth.mode.code,
-            "dayModeLabel" to if (dayMode != null) "${dayMode.modeLabel} · ${dayMode.windowLabel}" else "工作日模式",
+            "dayModeLabel" to if (dayMode != null) "${dayMode.modeLabel} · ${dayMode.windowLabel}" else "学习时段",
+            "isWeekend" to (dayMode?.isWeekend == true),
+            "battery" to linkedMapOf("pct" to battPct, "isCharging" to isCharging, "lowRestActive" to (!isCharging && battPct in 1..15)),
+            "journeyQuota" to quotaJourney.toMap(),
+            "pendingGeminiHarvest" to pendingHarvest,
+            "coreMemory" to coreMem.toMap(),
             "breakBankMin" to runCatching { NextPrefs.breakBankMin(ctx) }.getOrDefault(NextPrefs.BANK_DEFAULT_MIN),
             "breakBankMaxMin" to NextPrefs.BANK_MAX_MIN,
             "liveOnline" to liveSnap.liveOnline,
@@ -387,9 +348,15 @@ class MainActivity : Activity() {
             "activeSlot" to (slot?.toMap() ?: emptyMap<String, Any?>()),
             "mainlines" to mainlines.map { m ->
                 val map = m.toMap().toMutableMap()
+                val steps = LegoBlockScheduler.parseLadder(m.ladderJson, m.nextStep.ifBlank { m.stage })
+                val ready = LegoBlockScheduler.currentReadyStep(steps)
                 map["decayTone"] = MatterSchedulerEngine.decayTone(m.decayScore)
                 map["latestFragment"] = db?.listFragments(matterId = m.id, limit = 1)?.firstOrNull()?.toMap()
                 map["idleDays"] = (((now - m.lastTouchedMs).coerceAtLeast(0L) / MatterSchedulerEngine.DAY_MS) * 10).toInt() / 10.0
+                map["dossier"] = runCatching { AnchorJson.parse(m.dossierJson) as? Map<*, *> }.getOrNull() ?: emptyMap<String, Any?>()
+                map["ladder"] = steps.map { it.toMap() }
+                map["readyStep"] = ready?.toMap()
+                map["waitingCount"] = steps.count { it.state == "waiting" }
                 map
             },
             "toolModSharePct" to runCatching { db?.countWeeklyToolModSharePct() ?: 0 }.getOrDefault(0),
@@ -427,6 +394,11 @@ class MainActivity : Activity() {
                 "brickThresholdMin" to policy.brickScreenOnThresholdMin,
                 "brickDurationMin" to policy.brickDurationMin,
                 "daytimeRandomQuietEnabled" to policy.daytimeRandomQuietEnabled,
+                "dailyTargetSlots" to policy.dailyTargetSlots,
+                "breathingGateEnabled" to policy.breathingGateEnabled,
+                "settingsAntiTamperEnabled" to NextPrefs.settingsAntiTamperEnabled(ctx),
+                "meditationSound" to NextPrefs.meditationSoundEnabled(ctx),
+                "meditationHaptic" to NextPrefs.meditationHapticEnabled(ctx),
                 "agent2Api" to policy.agent2Api.toMap(),
                 "hasAgent2Key" to NextPrefs.agent2ApiKey(ctx).isNotBlank(),
                 "agent2ChannelStatus" to NextPrefs.agent2ApiChannelStatus(ctx),
@@ -444,13 +416,21 @@ class MainActivity : Activity() {
                 "busyRate" to policy.redemption.busyCostMultiplier,
             ),
             "health" to linkedMapOf(
-                "a11y" to runCatching { AnchorA11yService.isEnabledInSettings(ctx) }.getOrDefault(false),
-                "notif" to runCatching { AnchorLiveNotifListener.isPermissionGranted(ctx) }.getOrDefault(false),
-                "usage" to runCatching { UsageStatsCollector.hasPermission(ctx) }.getOrDefault(false),
-                "overlay" to runCatching { LiveSoftKeepaliveBanner.canRender(ctx) }.getOrDefault(false),
+                "a11y" to a11ySettingsOn,
+                "a11yAlive" to a11yAlive,
+                "secureWrite" to A11ySelfHealer.hasOfflineSecureWritePermission(ctx),
+                "notif" to notifOk,
+                "usage" to usageOk,
+                "overlay" to overlayOk,
                 "shizuku" to shizukuOk,
                 "shizukuCode" to shizukuCode,
                 "battery" to batteryOk,
+                "deviceAdmin" to adminOn,
+                "a11yGuardEnabled" to NextPrefs.a11yGuardEnabled(ctx),
+                "antiTamperEnabled" to NextPrefs.settingsAntiTamperEnabled(ctx),
+                "maintenanceRemainingSec" to maintRemSec,
+                "lastA11yHealStatus" to NextPrefs.lastA11ySelfHealStatus(ctx),
+                "missingCount" to listOf(a11ySettingsOn && a11yAlive, notifOk, usageOk, overlayOk, batteryOk).count { !it },
             ),
             "lastGeminiReply" to NextPrefs.lastGeminiReply(ctx),
             "lastCrash" to YumaoApplication.readLastCrash(ctx),
@@ -1397,12 +1377,217 @@ class MainActivity : Activity() {
                     "notif" -> Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
                     "usage" -> Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
                     "overlay" -> Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
+                    "battery" -> Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))
                     "shizuku" -> { if (!EntertainmentFreezeController.openShizukuApp(this@MainActivity)) ShizukuProbeClient.requestPermission(); return@runOnUiThread }
+                    "admin" -> { toggleDeviceAdmin(true); return@runOnUiThread }
                     else -> Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
                 }
                 runCatching { startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
             }
         }
+
+        // ── v27.4: Permissions, A11y Guard, Meditation, Fuzzy Search & Journey ─
+        @JavascriptInterface fun grantAllPermissionsViaShizuku() {
+            A11ySelfHealer.grantAllCorePermissionsViaShizuku(applicationContext) { ok, msg ->
+                emitAsync("toast", mapOf("message" to msg, "ok" to ok))
+                emitAsync("refresh", buildFullStateMap())
+            }
+        }
+
+        @JavascriptInterface fun softRestartA11yNow() {
+            A11ySelfHealer.attemptSoftRestartA11y(applicationContext, "manual") { ok, msg ->
+                emitAsync("toast", mapOf("message" to msg, "ok" to ok))
+                emitAsync("refresh", buildFullStateMap())
+            }
+        }
+
+        @JavascriptInterface fun setA11yGuardEnabled(on: Boolean) = safe("a11yGuard") {
+            NextPrefs.setA11yGuardEnabled(applicationContext, on)
+            emitAsync("refresh", buildFullStateMap())
+            emitAsync("toast", mapOf("message" to if (on) "已开启无障碍防掉自愈" else "已关闭无障碍防掉自愈"))
+        }
+
+        @JavascriptInterface fun setSettingsAntiTamper(on: Boolean) = safe("antiTamper") {
+            NextPrefs.setSettingsAntiTamperEnabled(applicationContext, on)
+            emitAsync("refresh", buildFullStateMap())
+            emitAsync("toast", mapOf("message" to if (on) "已开启防强停/卸载拦截" else "已关闭防篡改拦截"))
+        }
+
+        @JavascriptInterface fun openMaintenanceWindow3m() = safe("maintWin") {
+            NextPrefs.setAntiTamperMaintenanceUntilMs(applicationContext, System.currentTimeMillis() + 3 * 60_000L)
+            emitAsync("refresh", buildFullStateMap())
+            emitAsync("toast", mapOf("message" to "已开启 3 分钟维护窗，可放心调整系统设置"))
+        }
+
+        @JavascriptInterface fun playMeditationCue(kind: String, soundOn: Boolean, hapticOn: Boolean) {
+            MeditationCuePlayer.playCue(applicationContext, kind, soundOn, hapticOn)
+        }
+
+        @JavascriptInterface fun setKeepScreenOn(on: Boolean) {
+            runOnUiThread {
+                if (on) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                else {
+                    window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    MeditationCuePlayer.stopAll()
+                }
+            }
+        }
+
+        @JavascriptInterface fun setMeditationPrefs(soundOn: Boolean, hapticOn: Boolean) = safe("medPrefs") {
+            NextPrefs.setMeditationSoundEnabled(applicationContext, soundOn)
+            NextPrefs.setMeditationHapticEnabled(applicationContext, hapticOn)
+        }
+
+        @JavascriptInterface fun recordMeditationDone(durationSec: Int, presetName: String) = safe("medDone") {
+            val min = (durationSec / 60).coerceAtLeast(1)
+            NextDb.get(applicationContext).insertFragmentIgnoreDup(
+                FragmentRow("med_${UUID.randomUUID().toString().take(8)}", null, "user_note", summary = "静心入定 ${min}m（$presetName）", rawContent = "durationSec=$durationSec", isResolved = true, createdMs = System.currentTimeMillis()),
+            )
+            emitAsync("toast", mapOf("message" to "状态已就位，静心 ${min}m 已记录"))
+        }
+
+        @JavascriptInterface fun applyGeminiHarvest(action: String) = safe("geminiHarvest") {
+            val parsed = runCatching { AnchorJson.parse(NextPrefs.pendingGeminiHarvestJson(applicationContext)) as? Map<*, *> }.getOrNull() ?: return@safe
+            val sum = parsed["summary"]?.toString().orEmpty()
+            val step = parsed["suggestedStep"]?.toString().orEmpty().ifBlank { sum.take(24) }
+            val fp = parsed["fingerprint"]?.toString().orEmpty()
+            val db = NextDb.get(applicationContext)
+            val top = db.listMatters(lane = "MAINLINE").firstOrNull()
+            when (action) {
+                "step" -> if (top != null && step.isNotBlank()) {
+                    val steps = LegoBlockScheduler.prependMicroStep(LegoBlockScheduler.parseLadder(top.ladderJson, top.nextStep), step)
+                    db.upsertMatter(top.copy(nextStep = step, ladderJson = LegoBlockScheduler.encodeLadder(steps), updatedMs = System.currentTimeMillis()))
+                    emitAsync("toast", mapOf("message" to "已存入主线步骤：$step"))
+                }
+                "fragment" -> if (sum.isNotBlank()) {
+                    db.insertFragmentIgnoreDup(FragmentRow("gh_${UUID.randomUUID().toString().take(8)}", top?.id, "user_note", summary = sum, rawContent = parsed["fullText"]?.toString().orEmpty(), createdMs = System.currentTimeMillis()))
+                    emitAsync("toast", mapOf("message" to "已收入主线碎片"))
+                }
+            }
+            if (fp.isNotBlank()) NextPrefs.setLastDismissedGeminiHash(applicationContext, fp)
+            NextPrefs.setPendingGeminiHarvestJson(applicationContext, "")
+            emitAsync("refresh", buildFullStateMap())
+        }
+
+        @JavascriptInterface fun setDailySlotTarget(slots: Int) = safe("slotTarget") {
+            val tier = JourneySlotTier.fromSlots(slots)
+            val cur = RuntimePolicyStore.load(applicationContext)
+            RuntimePolicyStore.save(applicationContext, cur.copy(dailyTargetSlots = tier.slots), "user", "调整弹性槽位为 ${tier.label}")
+            emitAsync("refresh", buildFullStateMap())
+            emitAsync("toast", mapOf("message" to "今日目标：${tier.label} · ${tier.slots} 槽"))
+        }
+
+        @JavascriptInterface fun saveMatterDossierAndLadder(matterId: String, dossierJson: String, ladderJson: String) = safe("dossierLadder") {
+            val db = NextDb.get(applicationContext)
+            val m = db.getMatter(matterId) ?: return@safe
+            val steps = LegoBlockScheduler.parseLadder(ladderJson, m.nextStep)
+            val ready = LegoBlockScheduler.currentReadyStep(steps)?.title ?: m.nextStep
+            db.upsertMatter(m.copy(dossierJson = dossierJson.ifBlank { "{}" }, ladderJson = LegoBlockScheduler.encodeLadder(steps), nextStep = ready, updatedMs = System.currentTimeMillis()))
+            emitAsync("refresh", buildFullStateMap())
+            emitAsync("toast", mapOf("message" to "简报与步骤链已保存"))
+        }
+
+        @JavascriptInterface fun advanceMatterReadyStep(matterId: String) = safe("advStep") {
+            val db = NextDb.get(applicationContext)
+            val m = db.getMatter(matterId) ?: return@safe
+            val nextSteps = LegoBlockScheduler.advanceCurrentStep(LegoBlockScheduler.parseLadder(m.ladderJson, m.nextStep))
+            val ready = LegoBlockScheduler.currentReadyStep(nextSteps)?.title.orEmpty()
+            db.upsertMatter(m.copy(ladderJson = LegoBlockScheduler.encodeLadder(nextSteps), nextStep = ready.ifBlank { m.nextStep }, lastTouchedMs = System.currentTimeMillis(), updatedMs = System.currentTimeMillis()))
+            emitAsync("refresh", buildFullStateMap())
+            emitAsync("toast", mapOf("message" to if (ready.isNotBlank()) "已推进至：$ready" else "全部步骤已完成"))
+        }
+
+        @JavascriptInterface fun morphStuckAction(matterId: String, mode: String) = safe("morphStuck") {
+            val db = NextDb.get(applicationContext)
+            val mainlines = db.listMatters(lane = "MAINLINE")
+            val cur = matterId.takeIf { it.isNotBlank() }?.let { db.getMatter(it) } ?: mainlines.firstOrNull()
+            when (mode) {
+                "micro3m" -> {
+                    val m = cur ?: return@safe
+                    val microTitle = "挑错：${m.nextStep.ifBlank { m.title }.take(14)}"
+                    val steps = LegoBlockScheduler.prependMicroStep(LegoBlockScheduler.parseLadder(m.ladderJson, m.nextStep), microTitle)
+                    db.upsertMatter(m.copy(ladderJson = LegoBlockScheduler.encodeLadder(steps), nextStep = microTitle, updatedMs = System.currentTimeMillis()))
+                    startSliceWithPosture(m.id, microTitle, 3, "SILENT_SINGLE_APP", "MICRO_3M", m.boundPkg)
+                }
+                "voice2m" -> {
+                    runBg("morphVoice") {
+                        val (_, msg) = Agent2ApiClient.launchLiveWithModality(applicationContext, "OUTDOOR")
+                        emitAsync("toast", mapOf("message" to msg))
+                    }
+                }
+                "switchNext" -> {
+                    val alt = mainlines.firstOrNull { it.id != cur?.id } ?: cur
+                    if (alt != null) {
+                        db.touchMatterProgress(alt.id, nextStepOverride = null, addSlot = 0)
+                        emitAsync("toast", mapOf("message" to "已切至次线：${alt.title}"))
+                        emitAsync("refresh", buildFullStateMap())
+                    }
+                }
+            }
+        }
+
+        @JavascriptInterface fun saveCoreMemoryBlock(humanText: String, goalText: String, patternsText: String) = safe("coreMem") {
+            fun split(s: String) = s.split('\n').map { it.trim() }.filter { it.isNotEmpty() }
+            val next = CoreMemoryBlock.clamp(CoreMemoryBlock(split(humanText), split(goalText), split(patternsText)))
+            NextPrefs.setCoreMemoryBlock(applicationContext, next)
+            emitAsync("refresh", buildFullStateMap())
+            emitAsync("toast", mapOf("message" to "核心记忆已保存（${next.totalLines}/30 行）"))
+        }
+
+        @JavascriptInterface fun toggleQuickKeycap(key: String, on: Boolean) = safe("keycap") {
+            val cur = RuntimePolicyStore.load(applicationContext)
+            when (key) {
+                "freeze" -> toggleFreeze(on)
+                "breath8s" -> {
+                    RuntimePolicyStore.save(applicationContext, cur.copy(breathingGateEnabled = on), "user", "切换 8 秒呼吸门")
+                    emitAsync("refresh", buildFullStateMap())
+                }
+                "antitamper" -> setSettingsAntiTamper(on)
+                "brick" -> {
+                    RuntimePolicyStore.save(applicationContext, cur.copy(offscreenBrickEnabled = on), "user", "切换离屏变砖")
+                    emitAsync("refresh", buildFullStateMap())
+                }
+            }
+        }
+
+        @JavascriptInterface fun executeChatActionCard(type: String, value: String, matterId: String) = safe("chatCard") {
+            val db = NextDb.get(applicationContext)
+            val m = matterId.takeIf { it.isNotBlank() }?.let { db.getMatter(it) } ?: db.listMatters(lane = "MAINLINE").firstOrNull()
+            when (type.uppercase()) {
+                "ADD_STEP" -> if (m != null && value.isNotBlank()) {
+                    val steps = LegoBlockScheduler.prependMicroStep(LegoBlockScheduler.parseLadder(m.ladderJson, m.nextStep), value)
+                    db.upsertMatter(m.copy(ladderJson = LegoBlockScheduler.encodeLadder(steps), nextStep = value.take(36), updatedMs = System.currentTimeMillis()))
+                    emitAsync("toast", mapOf("message" to "已写入步骤链：$value"))
+                    emitAsync("refresh", buildFullStateMap())
+                }
+                "SET_SLOTS" -> setDailySlotTarget(value.filter { it.isDigit() }.toIntOrNull() ?: 3)
+                "OPEN_LIVE" -> launchLiveWithModality("DESK_PEN")
+                else -> startSliceWithPosture(m?.id.orEmpty(), m?.title ?: "找工作", value.filter { it.isDigit() }.toIntOrNull()?.coerceIn(3, 45) ?: 10, "LIVE_DESK", if ((value.filter { it.isDigit() }.toIntOrNull() ?: 10) >= 10) "FULL_10M" else "MICRO_3M", m?.boundPkg.orEmpty())
+            }
+        }
+
+        @JavascriptInterface fun globalFuzzySearchJson(query: String, category: String): String = runCatching {
+            val db = NextDb.get(applicationContext)
+            val docs = ArrayList<SearchDoc>()
+            docs.addAll(GlobalFuzzySearchEngine.STATIC_SETTINGS_DOCS)
+            val mem = NextPrefs.coreMemoryBlock(applicationContext)
+            docs.add(SearchDoc("mem_core", "SETTING", "核心记忆内容", mem.toPromptText(), "sheet", "sheetCoreMemory"))
+            db.listMatters(includeDone = true).forEach { m ->
+                docs.add(SearchDoc("mat_${m.id}", "MATTER", m.title, "${m.stage} ${m.nextStep} ${m.dossierJson}", "matter", m.id))
+            }
+            db.listFragments(limit = 120).forEach { f ->
+                docs.add(SearchDoc("frg_${f.id}", "FRAGMENT", f.summary.take(40), f.rawContent.take(120), if (!f.matterId.isNullOrBlank()) "matter" else "tab", f.matterId ?: "p02"))
+            }
+            db.listChatSessions(limit = 20).forEach { s ->
+                val msgs = db.listSessionMessages(s.sessionId, 6).joinToString(" ") { it.content.take(60) }
+                docs.add(SearchDoc("cht_${s.sessionId}", "CHAT", s.sessionTitle, msgs, "chat", s.sessionId))
+            }
+            ObsidianSafSyncService.findRelatedNotes(applicationContext, query.ifBlank { "求职" }, 10).forEach { n ->
+                docs.add(SearchDoc("obs_${n.title.hashCode()}", "NOTE", n.title, n.summarySnippet.take(120), "sheet", "sheetEngine"))
+            }
+            val hits = GlobalFuzzySearchEngine.search(query, docs, category, limit = 30)
+            AnchorJson.encode(hits.map { it.toMap() })
+        }.getOrDefault("[]")
     }
 
     companion object {

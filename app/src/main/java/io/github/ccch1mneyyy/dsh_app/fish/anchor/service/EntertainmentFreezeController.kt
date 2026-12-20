@@ -61,8 +61,8 @@ object EntertainmentFreezeController {
     fun autoFreezeIfWorkMode(context: Context, reason: String, throttleMs: Long = 60_000L, force: Boolean = false) {
         val app = context.applicationContext ?: context
         if (NextPrefs.timeModality(app) == TimeModality.LEISURE) return
-        val now = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TestClock.nowMs(app)
-        if (now < NextPrefs.activePassUntilMs(app)) return
+        val evalNow = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TestClock.nowMs(app)
+        if (evalNow < NextPrefs.activePassUntilMs(app)) return
         val last = NextPrefs.lastAutoFreezeMs(app)
         if (!force && last > 0L && (System.currentTimeMillis() - last) in 0L until throttleMs) return
         NextPrefs.setLastAutoFreezeMs(app, System.currentTimeMillis())
@@ -132,11 +132,13 @@ object EntertainmentFreezeController {
     ) {
         val app = context.applicationContext ?: context
         val safeMin = minutes.coerceIn(1, 30)
-        val now = System.currentTimeMillis()
-        val until = now + safeMin * 60_000L
-        NextPrefs.setActivePass(app, pkg, until)
-        NextPrefs.setGlobalRedeemCooldownUntilMs(app, until + cooldownAfterMin.coerceIn(3, 60) * 60_000L)
-        RefreezeAlarmReceiver.scheduleRefreezeAlarm(app, until)
+        val wallNow = System.currentTimeMillis()
+        val evalNow = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TestClock.nowMs(app, wallNow)
+        val durMs = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TestClock.scaleDurationMs(app, safeMin * 60_000L)
+        val evalUntil = evalNow + safeMin * 60_000L
+        NextPrefs.setActivePass(app, pkg, evalUntil)
+        NextPrefs.setGlobalRedeemCooldownUntilMs(app, evalUntil + cooldownAfterMin.coerceIn(3, 60) * 60_000L)
+        RefreezeAlarmReceiver.scheduleRefreezeAlarm(app, wallNow + durMs)
 
         val (ready, _) = isShizukuReady()
         if (!ready) {

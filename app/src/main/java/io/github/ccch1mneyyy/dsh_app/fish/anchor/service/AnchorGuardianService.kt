@@ -171,21 +171,24 @@ class AnchorGuardianService : Service() {
             pendingAfterSlice = NextPrefs.brickPendingAfterSlice(app),
         )
         if (brickState.active && wallNow >= brickState.endsMs) {
-            val durMin = brickCfg.brickDurationMin.coerceIn(5, 25)
-            db.insertFragmentIgnoreDup(
-                io.github.ccch1mneyyy.dsh_app.fish.anchor.data.FragmentRow(
-                    id = "brk_${java.util.UUID.randomUUID().toString().take(8)}",
-                    matterId = null,
-                    source = "slot_receipt",
-                    summary = "[OFFSCREEN_BRICK] 强制离屏完成 ${durMin}m",
-                    rawContent = "DURATION_MIN:0\n${brickState.reason}",
-                    isResolved = true,
-                    createdMs = now,
-                ),
-            )
+            if (NextPrefs.brickReceiptLoggedForEndsMs(app) != brickState.endsMs) {
+                NextPrefs.setBrickReceiptLoggedForEndsMs(app, brickState.endsMs)
+                val durMin = brickCfg.brickDurationMin.coerceIn(5, 25)
+                db.insertFragmentIgnoreDup(
+                    io.github.ccch1mneyyy.dsh_app.fish.anchor.data.FragmentRow(
+                        id = "brk_${java.util.UUID.randomUUID().toString().take(8)}",
+                        matterId = null,
+                        source = "slot_receipt",
+                        summary = "[OFFSCREEN_BRICK] 强制离屏完成 ${durMin}m",
+                        rawContent = "DURATION_MIN:0\n${brickState.reason}",
+                        isResolved = true,
+                        createdMs = now,
+                    ),
+                )
+            }
             NextPrefs.clearBrick(app)
             GrayscaleDetoxController.setGrayscale(app, false, "变砖结束")
-            RefreezeAlarmReceiver.postNotification(app, 7211, "离屏变砖已结束", "可以重新拿起手机，继续下一棒推进。", "p01")
+            RefreezeAlarmReceiver.postNotification(app, 7211, "离屏静默已结束", "可以重新拿起手机，继续下一棒推进。", "p01")
         }
 
         val snap = LiveHardwareSensor.sample(app, wallNow)
@@ -202,11 +205,13 @@ class AnchorGuardianService : Service() {
             isWindDown = isWindDown,
         )
 
-        // 1. Check A11y broken -> MODE_A11Y_REPAIR
-        if (!screenOff && NextPrefs.a11yGuardEnabled(app) && !AnchorA11yService.isEnabledInSettings(app)) {
-            if (!A11ySelfHealer.attemptAutoHealIfCooledDown(app, wallNow) && wallNow - lastGateMs > 60_000L && !EnforcerGateActivity.isShowing) {
+        // 1. Check A11y broken or zombie-bound -> async self-heal first, then MODE_A11Y_REPAIR
+        val a11yHealthy = AnchorA11yService.isEnabledInSettings(app) && AnchorA11yService.instance != null
+        if (!screenOff && NextPrefs.a11yGuardEnabled(app) && !a11yHealthy) {
+            A11ySelfHealer.attemptAutoHealIfCooledDown(app, wallNow)
+            if (wallNow - lastGateMs > 90_000L && !EnforcerGateActivity.isShowing) {
                 lastGateMs = wallNow
-                EnforcerGateActivity.launchMode(app, EnforcerGateActivity.MODE_A11Y_REPAIR, reason = "无障碍守卫已断开且 Shizuku 未能自愈")
+                EnforcerGateActivity.launchMode(app, EnforcerGateActivity.MODE_A11Y_REPAIR, reason = "无障碍守卫已断开，正在尝试后台自愈")
             }
             return
         }
@@ -330,18 +335,26 @@ class AnchorGuardianService : Service() {
                         label = if (sliceWatchLive) slot.title.ifBlank { "当前主线" } else "学习段开启 Live",
                         reason = "${if (snap.ghostNotifSuspected) "检测到状态栏幽灵残留 · " else ""}硬件确认 Live 离线 ${offSec}s（阈值 ${policy.liveDropThresholdSec}s）",
                     )
+                    return
                 } else if (!dec.allowed && offSec in 1 until policy.liveDropThresholdSec) {
                     val rem = (policy.liveDropThresholdSec - offSec).coerceAtLeast(1)
                     LiveSoftKeepaliveBanner.show(app, "Live 离线倒数 ${rem}s", if (snap.ghostNotifSuspected) "硬件未检测到语音/投屏，请重连" else "点重连立即消警，0 罚扣")
                 }
             }
-            return
         } else {
             NextPrefs.setLiveOfflineSinceMs(app, 0L)
             LiveSoftKeepaliveBanner.dismiss(app)
         }
 
-        // 4. 15m idle icebreaker (using lastProductiveWorkMs so desktop wandering STILL triggers!)
+        // 4. Battery-aware 15m diagnostic nudge & idle icebreaker (never shadowed by online Live!)
+        val battIntent = runCatching { app.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) }.getOrNull()
+        val battLv = battIntent?.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, 100) ?: 100
+        val battScale = (battIntent?.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, 100) ?: 100).coerceAtLeast(1)
+        val battPct = ((battLv * 100) / battScale).coerceIn(0, 100)
+        val battStatus = battIntent?.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, -1) ?: -1
+        val isCharging = battStatus == android.os.BatteryManager.BATTERY_STATUS_CHARGING || battStatus == android.os.BatteryManager.BATTERY_STATUS_FULL
+        if (!isCharging && battPct in 1..15) return
+
         if (modality == TimeModality.WORK && dayMode.isBusyWindow && !AnchorA11yService.ownUiResumed && !EnforcerGateActivity.isShowing) {
             val lastProd = NextPrefs.lastProductiveWorkMs(app).let {
                 if (it <= 0L) { NextPrefs.setLastProductiveWorkMs(app, now); now } else it
@@ -357,17 +370,35 @@ class AnchorGuardianService : Service() {
                 screenOff = screenOff,
             )
             if (dec.allowed && top != null) {
-                NextPrefs.setLastIcebreakerMs(app, now)
-                lastGateMs = wallNow
-                val note = ObsidianSafSyncService.findRelatedNotes(app, top.title, 1).firstOrNull()?.title.orEmpty()
-                EnforcerGateActivity.launchMode(
-                    app,
-                    mode = EnforcerGateActivity.MODE_IDLE_ICEBREAKER,
-                    matterId = top.id,
-                    label = top.title,
-                    reason = "主线衰减 ${top.decayScore} · 停手书签：${top.nextStep.ifBlank { top.stage.ifBlank { "推进 1 步" } }}${if (note.isNotBlank()) " · 笔记：$note" else ""}",
+                val idleMin = ((now - lastProd).coerceAtLeast(0L) / 60_000L).toInt()
+                val idleDays = (now - top.lastTouchedMs).coerceAtLeast(0L).toDouble() / MatterSchedulerEngine.DAY_MS
+                val nudge = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ContextNudgeEngine.evaluate(
+                    io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SensorSnapshot(
+                        greySwitchCount45m = AnchorA11yService.recentGreySwitchCount45m(wallNow),
+                        idleMinInStudy = idleMin,
+                        completedSlotsToday = db.listTodayAchievements().size,
+                        targetSlotsToday = policy.dailyTargetSlots,
+                        topMainlineTitle = top.title,
+                        topMainlineNextStep = top.nextStep.ifBlank { top.stage },
+                        topMainlineIdleDays = idleDays,
+                        batteryPct = battPct,
+                        isCharging = isCharging,
+                    ),
+                    NextPrefs.coreMemoryBlock(app),
                 )
-                return
+                if (nudge.kind != "SILENT") {
+                    NextPrefs.setLastIcebreakerMs(app, now)
+                    lastGateMs = wallNow
+                    val note = ObsidianSafSyncService.findRelatedNotes(app, top.title, 1).firstOrNull()?.title.orEmpty()
+                    EnforcerGateActivity.launchMode(
+                        app,
+                        mode = EnforcerGateActivity.MODE_IDLE_ICEBREAKER,
+                        matterId = top.id,
+                        label = top.title,
+                        reason = "${nudge.formatCompact()}${if (note.isNotBlank()) "\n关联笔记：$note" else ""}",
+                    )
+                    return
+                }
             }
 
             // BUG-09 fix: initialize microPingLastPromptMs on first entry into study window instead of firing in 3 seconds!
@@ -432,7 +463,7 @@ class AnchorGuardianService : Service() {
         )
         return Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_live)
-            .setContentTitle("伴生 · Next v27.3 守护中")
+            .setContentTitle("伴生 · Next v27.4 守护中")
             .setContentText("硬件 Live 判真 · 自动冻结 · 离屏变砖")
             .setOngoing(true)
             .setContentIntent(pi)

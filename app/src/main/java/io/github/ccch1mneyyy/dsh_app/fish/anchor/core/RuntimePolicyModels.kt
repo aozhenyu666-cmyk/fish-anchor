@@ -328,6 +328,9 @@ data class RuntimePolicyConfig(
     val brickScreenOnThresholdMin: Int = 45,
     val brickDurationMin: Int = 12,
     val daytimeRandomQuietEnabled: Boolean = true,
+    val dailyTargetSlots: Int = 6,
+    val breathingGateEnabled: Boolean = true,
+    val settingsAntiTamperEnabled: Boolean = true,
     val githubRepoSlug: String = "",
 ) {
     fun normalized(): RuntimePolicyConfig = copy(
@@ -352,6 +355,7 @@ data class RuntimePolicyConfig(
         greyRenewMin = greyRenewMin.coerceIn(2, 15),
         brickScreenOnThresholdMin = brickScreenOnThresholdMin.coerceIn(15, 120),
         brickDurationMin = brickDurationMin.coerceIn(5, 25),
+        dailyTargetSlots = when { dailyTargetSlots <= 4 -> 3; dailyTargetSlots <= 8 -> 6; else -> 10 },
     )
 
     fun toJson(): String = AnchorJson.encode(toMap())
@@ -390,6 +394,9 @@ data class RuntimePolicyConfig(
         "brickScreenOnThresholdMin" to brickScreenOnThresholdMin,
         "brickDurationMin" to brickDurationMin,
         "daytimeRandomQuietEnabled" to daytimeRandomQuietEnabled,
+        "dailyTargetSlots" to dailyTargetSlots,
+        "breathingGateEnabled" to breathingGateEnabled,
+        "settingsAntiTamperEnabled" to settingsAntiTamperEnabled,
         "githubRepoSlug" to githubRepoSlug,
     )
 
@@ -431,6 +438,9 @@ data class RuntimePolicyConfig(
                 brickScreenOnThresholdMin = (m["brickScreenOnThresholdMin"] as? Number)?.toInt() ?: 45,
                 brickDurationMin = (m["brickDurationMin"] as? Number)?.toInt() ?: 12,
                 daytimeRandomQuietEnabled = (m["daytimeRandomQuietEnabled"] as? Boolean) ?: true,
+                dailyTargetSlots = (m["dailyTargetSlots"] as? Number)?.toInt() ?: 6,
+                breathingGateEnabled = (m["breathingGateEnabled"] as? Boolean) ?: true,
+                settingsAntiTamperEnabled = (m["settingsAntiTamperEnabled"] as? Boolean) ?: true,
                 githubRepoSlug = (m["githubRepoSlug"] as? String).orEmpty(),
             ).normalized()
         }

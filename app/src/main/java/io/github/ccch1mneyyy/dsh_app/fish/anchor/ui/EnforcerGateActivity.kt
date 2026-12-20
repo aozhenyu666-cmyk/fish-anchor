@@ -87,6 +87,13 @@ class EnforcerGateActivity : Activity() {
                     val now = System.currentTimeMillis()
                     val ends = NextPrefs.brickEndsMs(this@EnforcerGateActivity)
                     if (ends <= now) {
+                        if (NextPrefs.brickReceiptLoggedForEndsMs(this@EnforcerGateActivity) != ends && ends > 0L) {
+                            NextPrefs.setBrickReceiptLoggedForEndsMs(this@EnforcerGateActivity, ends)
+                            val durMin = RuntimePolicyStore.load(this@EnforcerGateActivity).brickDurationMin.coerceIn(5, 25)
+                            NextDb.get(this@EnforcerGateActivity).insertFragmentIgnoreDup(
+                                FragmentRow("brk_${UUID.randomUUID().toString().take(8)}", null, "slot_receipt", summary = "[OFFSCREEN_BRICK] 强制离屏完成 ${durMin}m", rawContent = "DURATION_MIN:0\n$reasonText", isResolved = true, createdMs = TestClock.nowMs(this@EnforcerGateActivity)),
+                            )
+                        }
                         NextPrefs.clearBrick(this@EnforcerGateActivity)
                         GrayscaleDetoxController.setGrayscale(this@EnforcerGateActivity, false, "变砖归零")
                         Toast.makeText(this@EnforcerGateActivity, "离屏静默完成，欢迎回来", Toast.LENGTH_SHORT).show()
@@ -130,14 +137,41 @@ class EnforcerGateActivity : Activity() {
         main.postDelayed(autoDismissTicker, 1_000L)
     }
 
+    private var breathClockTv: TextView? = null
+    private var breathUnlockBtn: TextView? = null
+    private var breathSecLeft = 0
+
+    private val breathTicker = object : Runnable {
+        override fun run() {
+            if (breathSecLeft <= 0) {
+                breathClockTv?.text = "已缓好"
+                breathUnlockBtn?.apply {
+                    isEnabled = true
+                    alpha = 1f
+                    text = "申请临时放行 ›"
+                }
+                return
+            }
+            breathClockTv?.apply {
+                text = "${breathSecLeft}秒"
+                animate().scaleX(if (breathSecLeft % 2 == 0) 1.07f else 0.94f).scaleY(if (breathSecLeft % 2 == 0) 1.07f else 0.94f).setDuration(820L).start()
+            }
+            breathUnlockBtn?.text = "先缓 ${breathSecLeft}s 再决定"
+            breathSecLeft -= 1
+            main.postDelayed(this, 1_000L)
+        }
+    }
+
     override fun onPause() {
         isShowing = false
         main.removeCallbacks(autoDismissTicker)
+        main.removeCallbacks(breathTicker)
         super.onPause()
     }
 
     override fun onDestroy() {
         main.removeCallbacks(autoDismissTicker)
+        main.removeCallbacks(breathTicker)
         isShowing = false
         super.onDestroy()
     }
@@ -150,6 +184,9 @@ class EnforcerGateActivity : Activity() {
         matterId = src.getStringExtra(EXTRA_MATTER_ID).orEmpty()
         isHybrid = src.getBooleanExtra(EXTRA_IS_HYBRID, false)
         brickClockTv = null
+        breathClockTv = null
+        breathUnlockBtn = null
+        main.removeCallbacks(breathTicker)
         setContentView(buildContent())
         setupLightSystemBars()
     }
@@ -237,13 +274,17 @@ class EnforcerGateActivity : Activity() {
                 card.addView(linkBtn("终止切片回 IDLE（记 0 进度，须选原因）") { showAbortReasonDialog() })
             }
             MODE_IDLE_ICEBREAKER -> {
-                card.addView(primaryBtn("开跑 L1 · 10m 推进") {
-                    MicroBlockService.startOrResume(applicationContext, matterId.ifBlank { null }, "MAINLINE_SLICE", targetLabel, "", 10, "留书签或交卷")
+                card.addView(primaryBtn("开跑 15m 推进") {
+                    MicroBlockService.startOrResume(applicationContext, matterId.ifBlank { null }, "MAINLINE_SLICE", targetLabel, "", 15, "留书签或交卷")
                     goMain("p04")
                 })
-                card.addView(secondaryBtn("起不动 · 降档 L0（2m 破冰）") {
-                    MicroBlockService.startOrResume(applicationContext, matterId.ifBlank { null }, "MAINLINE_SLICE", "2m 破冰：$targetLabel", "", 2, "只写 1 行就过")
+                card.addView(secondaryBtn("切细 · 3m 只挑 1 个错") {
+                    MicroBlockService.startOrResume(applicationContext, matterId.ifBlank { null }, "MAINLINE_SLICE", "3m 切细：$targetLabel", "", 3, "留 1 行停手书签")
                     goMain("p04")
+                })
+                card.addView(linkBtn("语音 2m（带简报进 Gemini 理线）") {
+                    Thread { Agent2ApiClient.launchLiveWithModality(applicationContext, "OUTDOOR") }.start()
+                    finish()
                 })
             }
             MODE_NIGHT_CURFEW -> {
@@ -271,9 +312,18 @@ class EnforcerGateActivity : Activity() {
                 })
             }
             MODE_A11Y_REPAIR -> {
-                card.addView(primaryBtn("前往系统设置重开无障碍") {
+                card.addView(primaryBtn("一键软重启无障碍") {
+                    io.github.ccch1mneyyy.dsh_app.fish.anchor.service.A11ySelfHealer.attemptSoftRestartA11y(applicationContext, "gate_manual") { ok, msg ->
+                        runOnUiThread {
+                            Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                            if (ok) finish()
+                        }
+                    }
+                })
+                card.addView(secondaryBtn("前往系统设置重开无障碍") {
                     runCatching { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
                 })
+                card.addView(linkBtn("回主台「权限中心」查看全部 8 项 ›") { goMain("perms") })
             }
             MODE_DIARY_CHECKIN -> {
                 card.addView(primaryBtn("打开今朝日记打卡") { goMain("calendar") })
@@ -335,10 +385,32 @@ class EnforcerGateActivity : Activity() {
                 val sameCdMs = policy.threeTier.bufferSameAppCooldownMin * 60_000L
                 val lastEnd = NextPrefs.sameAppLastPassEndMs(this, targetPkg)
                 val inSameCd = lastEnd > 0L && (now - lastEnd) in 0L until sameCdMs
+                val useBreathGate = isHybrid && policy.breathingGateEnabled
 
-                card.addView(primaryBtn("返回「此刻」") { goMain("p01") })
+                if (useBreathGate) {
+                    val halo = TextView(this).apply {
+                        text = "8秒"
+                        gravity = Gravity.CENTER
+                        setTextColor(Color.WHITE)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 26f)
+                        paint.isFakeBoldText = true
+                        background = GradientDrawable().apply {
+                            shape = GradientDrawable.OVAL
+                            setColor(Color.parseColor("#6D9B93"))
+                            setStroke(dp(6), Color.parseColor("#BFE0DA"))
+                        }
+                    }
+                    breathClockTv = halo
+                    val haloWrap = LinearLayout(this).apply {
+                        gravity = Gravity.CENTER
+                        setPadding(0, dp(4), 0, dp(14))
+                        addView(halo, LinearLayout.LayoutParams(dp(110), dp(110)))
+                    }
+                    card.addView(haloWrap)
+                }
 
-                // UI V4.1 Family morphing dual-layer card (no 4-button vertical wall!)
+                card.addView(primaryBtn("回「此刻」挑错 3m") { goMain("p01") })
+
                 val subPanel = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
                     visibility = View.GONE
@@ -367,9 +439,16 @@ class EnforcerGateActivity : Activity() {
                     subPanel.addView(secondaryBtn("用积分兑 5m（余 ${NextPrefs.breakBankMin(this)}/120）") { attemptRedeem(5, 0) })
                     subPanel.addView(linkBtn("用积分兑 10m") { attemptRedeem(10, 0) })
                 }
-                val expandBtn = linkBtn("申请临时放行 ›") {
+                val expandBtn = linkBtn(if (useBreathGate) "先缓 8s 再决定" else "申请临时放行 ›") {
                     TransitionManager.beginDelayedTransition(card)
                     subPanel.visibility = if (subPanel.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+                }
+                if (useBreathGate) {
+                    expandBtn.isEnabled = false
+                    expandBtn.alpha = 0.45f
+                    breathUnlockBtn = expandBtn
+                    breathSecLeft = 8
+                    main.post(breathTicker)
                 }
                 card.addView(expandBtn)
                 card.addView(subPanel)
@@ -477,20 +556,25 @@ class EnforcerGateActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
         }
         val grid = GridLayout(this).apply { columnCount = 4 }
-        val deepTutorUrl = RuntimePolicyStore.load(this).agent2Api.deepTutorUrl
-        val items = listOf(
-            "Gemini" to { Thread { Agent2ApiClient.launchLiveWithModality(applicationContext, "IGNITE") }.start() },
-            "粉笔" to { launchPackage("com.fenbi.android.servant") },
-            "Obsidian" to { launchPackage("md.obsidian") },
-            "四库" to {
-                if (deepTutorUrl.isNotBlank()) runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(deepTutorUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                else Toast.makeText(this, "请先在「守卫」填 DeepTutor 地址", Toast.LENGTH_SHORT).show()
-            },
-            "网盘" to { launchPackage("com.baidu.netdisk") },
-            "WPS" to { launchPackage("cn.wps.moffice_eng") },
-            "Anki" to { launchPackage("com.ichi2.anki") },
-            "主台" to { goMain("p01") },
+        val configured = NextPrefs.studyToolPackages(this)
+            .filterNot { it == ProtectedAppPolicy.GEMINI_PACKAGE }
+            .filter { packageManager.getLaunchIntentForPackage(it) != null }
+            .take(3)
+        val items = ArrayList<Pair<String, () -> Unit>>()
+        items.add("Gemini" to { Thread { Agent2ApiClient.launchLiveWithModality(applicationContext, "IGNITE") }.start() })
+        configured.forEach { pkg ->
+            val lbl = UsageStatsCollector.resolveLabel(packageManager, pkg).take(5)
+            items.add(lbl to { launchPackage(pkg) })
+        }
+        val fallbackPresets = listOf(
+            "Boss直聘" to "com.hpbr.bosszhipin",
+            "Obsidian" to "md.obsidian",
+            "邮箱" to "com.tencent.androidqqmail",
         )
+        for ((lbl, pkg) in fallbackPresets) {
+            if (items.size >= 4) break
+            if (items.none { it.first == lbl }) items.add(lbl to { launchPackage(pkg) })
+        }
         items.forEach { (label, action) ->
             val cell = TextView(this).apply {
                 text = label

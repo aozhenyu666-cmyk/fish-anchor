@@ -1,30 +1,159 @@
 package io.github.ccch1mneyyy.dsh_app.fish.anchor.service
 
+import android.Manifest
+import android.content.ComponentName
 import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.NextPrefs
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
+/**
+ * Offline-first Accessibility Self-Healer & Shizuku one-tap core permission granter.
+ * Always runs off the main thread so ShizukuProbeClient never rejects binding.
+ */
 object A11ySelfHealer {
-    private const val COOLDOWN_MS = 120_000L
+    private const val COOLDOWN_MS = 90_000L
+    private val exec = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "YumaoA11yHeal").apply { isDaemon = true }
+    }
+    private val main: Handler by lazy { Handler(Looper.getMainLooper()) }
+    private val healInFlight = AtomicBoolean(false)
+
+    fun hasOfflineSecureWritePermission(context: Context): Boolean = runCatching {
+        context.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED
+    }.getOrDefault(false)
+
+    fun buildPermanentSelfHealGrantScript(pkgName: String, a11yComponentFlat: String): String = buildString {
+        append("pm grant $pkgName android.permission.WRITE_SECURE_SETTINGS >/dev/null 2>&1 || true; ")
+        append("cmd appops set $pkgName ACCESS_RESTRICTED_SETTINGS allow >/dev/null 2>&1 || true; ")
+        append("cmd appops set $pkgName GET_USAGE_STATS allow >/dev/null 2>&1 || true; ")
+        append("cmd appops set $pkgName SYSTEM_ALERT_WINDOW allow >/dev/null 2>&1 || true; ")
+        append("cmd appops set $pkgName SCHEDULE_EXACT_ALARM allow >/dev/null 2>&1 || true; ")
+        append("cmd appops set $pkgName RUN_IN_BACKGROUND allow >/dev/null 2>&1 || true; ")
+        append("cmd appops set $pkgName RUN_ANY_IN_BACKGROUND allow >/dev/null 2>&1 || true; ")
+        append("cmd appops set $pkgName START_FOREGROUND allow >/dev/null 2>&1 || true; ")
+        append("cmd appops set $pkgName WAKE_LOCK allow >/dev/null 2>&1 || true; ")
+        append("cmd appops set $pkgName BOOT_COMPLETED allow >/dev/null 2>&1 || true; ")
+        append("cmd appops set $pkgName AUTO_START allow >/dev/null 2>&1 || true; ")
+        append("cmd deviceidle whitelist +$pkgName >/dev/null 2>&1 || true; ")
+        append("am set-standby-bucket $pkgName active >/dev/null 2>&1 || true; ")
+        append("CUR=$(settings get secure enabled_accessibility_services 2>/dev/null); ")
+        append("case \":\$CUR:\" in *\":$a11yComponentFlat:\"*) ;; *) ")
+        append("if [ -z \"\$CUR\" ] || [ \"\$CUR\" = \"null\" ]; then NEXT=\"$a11yComponentFlat\"; else NEXT=\"\$CUR:$a11yComponentFlat\"; fi; ")
+        append("settings put secure enabled_accessibility_services \"\$NEXT\"; ;; esac; ")
+        append("settings put secure accessibility_enabled 1 >/dev/null 2>&1 || true; ")
+        append("echo SELF_HEAL_GRANT_OK")
+    }
+
+    fun buildUpdatedEnabledServicesList(
+        currentRaw: String?,
+        flatComponent: String,
+        shortComponent: String,
+        enable: Boolean,
+    ): String {
+        val items = currentRaw.orEmpty()
+            .split(':')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && it != flatComponent && it != shortComponent }
+            .toMutableList()
+        if (enable && flatComponent.isNotBlank()) items.add(flatComponent)
+        return items.joinToString(":")
+    }
 
     fun attemptAutoHealIfCooledDown(context: Context, nowMs: Long = System.currentTimeMillis()): Boolean {
         val app = context.applicationContext ?: context
         if (!NextPrefs.a11yGuardEnabled(app)) return false
-        ensureBackgroundKeepalive(app)
-        if (AnchorA11yService.isEnabledInSettings(app)) return true
+        val settingsOn = AnchorA11yService.isEnabledInSettings(app)
+        val alive = AnchorA11yService.instance != null
+        if (settingsOn && alive) return true
         val last = NextPrefs.lastA11yHealWallMs(app)
-        if (nowMs - last < COOLDOWN_MS) return false
+        if (last > 0L && nowMs - last < COOLDOWN_MS) return false
         NextPrefs.setLastA11yHealWallMs(app, nowMs)
-        return ShizukuProbeClient.ensureAccessibilityEnabledIfAllowed(app)
+        attemptSoftRestartA11y(app, triggerReason = if (!settingsOn) "settings_off" else "zombie_bind", onDone = null)
+        return true
     }
 
-    /** Executes Shizuku deviceidle whitelist & active standby bucket when Shizuku is online. */
-    fun ensureBackgroundKeepalive(context: Context) {
-        val (ready, _) = ShizukuProbeClient.checkStatus()
-        if (!ready) return
-        val pkg = context.packageName
-        ShizukuProbeClient.runShellCommand(
-            context,
-            "cmd deviceidle whitelist +$pkg 2>/dev/null || true; am set-standby-bucket $pkg active 2>/dev/null || true",
-        )
+    fun grantAllCorePermissionsViaShizuku(context: Context, onDone: ((Boolean, String) -> Unit)? = null) {
+        val app = context.applicationContext ?: context
+        exec.execute {
+            val (ready, code) = ShizukuProbeClient.checkStatus()
+            if (!ready) {
+                val msg = if (code == "shizuku_offline") "Shizuku 未启动，请先打开 Shizuku 或手动授权" else "Shizuku 未授权，请先点击授权"
+                NextPrefs.setLastA11ySelfHealStatus(app, msg)
+                main.post { onDone?.invoke(false, msg) }
+                return@execute
+            }
+            val flat = ComponentName(app, AnchorA11yService::class.java).flattenToString()
+            val script = buildPermanentSelfHealGrantScript(app.packageName, flat)
+            val (out, detail) = ShizukuProbeClient.runShellCommand(app, script)
+            val ok = out?.contains("SELF_HEAL_GRANT_OK") == true
+            val msg = if (ok) "已完成 12 项提权固化并启用无障碍守卫" else "提权未完成（$detail）"
+            NextPrefs.setLastA11ySelfHealStatus(app, msg)
+            main.post { onDone?.invoke(ok, msg) }
+        }
     }
+
+    fun attemptSoftRestartA11y(
+        context: Context,
+        triggerReason: String = "manual",
+        onDone: ((Boolean, String) -> Unit)? = null,
+    ) {
+        val app = context.applicationContext ?: context
+        if (!healInFlight.compareAndSet(false, true)) {
+            main.post { onDone?.invoke(false, "无障碍自愈正在执行中") }
+            return
+        }
+        NextPrefs.setLastA11ySelfHealStatus(app, "正在软重启无障碍（$triggerReason）")
+        exec.execute {
+            try {
+                val cn = ComponentName(app, AnchorA11yService::class.java)
+                val flat = cn.flattenToString()
+                val short = cn.flattenToShortString()
+                var toggled = false
+                if (hasOfflineSecureWritePermission(app)) {
+                    toggled = toggleViaSecureSettings(app, flat, short)
+                }
+                if (!toggled) {
+                    val (shizukuOk, _) = ShizukuProbeClient.checkStatus()
+                    if (shizukuOk) {
+                        val (out, _) = ShizukuProbeClient.runShellCommand(app, buildPermanentSelfHealGrantScript(app.packageName, flat))
+                        toggled = out?.contains("SELF_HEAL_GRANT_OK") == true
+                        if (hasOfflineSecureWritePermission(app)) {
+                            toggleViaSecureSettings(app, flat, short)
+                        }
+                    }
+                }
+                if (!toggled) {
+                    val msg = "缺少离线自愈权且 Shizuku 离线，请点「去开启」手动打开无障碍"
+                    NextPrefs.setLastA11ySelfHealStatus(app, msg)
+                    main.post { onDone?.invoke(false, msg) }
+                    return@execute
+                }
+                main.postDelayed({
+                    val alive = AnchorA11yService.instance != null
+                    val msg = if (alive) "自愈成功：无障碍内核已上线" else "开关已重切，等待系统绑定（若仍未亮请手动重开一次）"
+                    NextPrefs.setLastA11ySelfHealStatus(app, msg)
+                    onDone?.invoke(alive, msg)
+                }, 2_200L)
+            } finally {
+                healInFlight.set(false)
+            }
+        }
+    }
+
+    private fun toggleViaSecureSettings(app: Context, flat: String, short: String): Boolean = runCatching {
+        val cr = app.contentResolver
+        val cur = Settings.Secure.getString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+        val without = buildUpdatedEnabledServicesList(cur, flat, short, enable = false)
+        Settings.Secure.putString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, without)
+        Thread.sleep(550L)
+        val withSvc = buildUpdatedEnabledServicesList(without, flat, short, enable = true)
+        Settings.Secure.putString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, withSvc)
+        Settings.Secure.putInt(cr, Settings.Secure.ACCESSIBILITY_ENABLED, 1)
+        true
+    }.getOrDefault(false)
 }

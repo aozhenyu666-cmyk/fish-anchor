@@ -3,76 +3,135 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
-  <title>伴生 · Next</title>
+  <title>伴生</title>
   <link rel="stylesheet" href="tokens.css" />
   <link rel="stylesheet" href="components.css" />
 </head>
 <body>
   <div id="appRoot">
-    <!-- TAB 1: 此刻 -->
+    <!-- TAB 1: 此刻（今日旅途） -->
     <section id="tabP01" class="tab-pane active">
-      <div class="wash wash-sky">
-        <div class="top-row">
-          <div class="page-title-wrap">
-            <h1 class="page-title">此刻</h1>
-            <span class="status-dot off" id="liveDot" aria-label="Live状态"></span>
+      <div class="wash-canopy">
+        <img class="canopy-art" src="img/canopy_journey.webp" alt="" />
+        <div class="canopy-fade"></div>
+        <div class="canopy-inner">
+          <div class="canopy-title-row">
+            <div class="canopy-title-left">
+              <h1 class="page-title">今日旅途</h1>
+              <span class="status-dot off" id="liveDot" aria-label="语音状态"></span>
+            </div>
+            <div class="top-actions compact">
+              <button class="glass-orb-btn sm" id="btnOpenSearch" aria-label="搜索">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><line x1="16.65" y1="16.65" x2="21" y2="21"/></svg>
+              </button>
+              <button class="glass-orb-btn sm" id="btnOpenMeditate" aria-label="静心">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="7" stroke-opacity="0.72"/><circle cx="12" cy="12" r="10" stroke-opacity="0.4"/></svg>
+              </button>
+              <button class="glass-orb-btn sm" id="btnOpenCalendar" aria-label="日历与日记">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="4"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+                <span class="badge-dot hidden" id="diaryDot"></span>
+              </button>
+              <button class="glass-orb-btn sm" id="btnQuickLive" aria-label="语音陪伴">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><line x1="5" y1="10" x2="5" y2="14"/><line x1="9" y1="6" x2="9" y2="18"/><line x1="13" y1="9" x2="13" y2="15"/><line x1="17" y1="4" x2="17" y2="20"/><line x1="21" y1="11" x2="21" y2="13"/></svg>
+              </button>
+            </div>
           </div>
-          <div class="top-actions">
-            <button class="glass-orb-btn" id="btnOpenCalendar" aria-label="日历与日记">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="4"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
-              <span class="badge-dot hidden" id="diaryDot"></span>
-            </button>
-            <button class="glass-orb-btn" id="btnQuickLive" aria-label="唤起Live">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><line x1="5" y1="10" x2="5" y2="14"/><line x1="9" y1="6" x2="9" y2="18"/><line x1="13" y1="9" x2="13" y2="15"/><line x1="17" y1="4" x2="17" y2="20"/><line x1="21" y1="11" x2="21" y2="13"/></svg>
-            </button>
+          <div style="display:flex;align-items:center;gap:10px;margin-top:12px;flex-wrap:wrap;">
+            <button class="slot-tier-pill" id="btnCycleSlotTier">常态 · 0/6 槽</button>
+            <div class="pebble-slots-row" id="pebbleSlotsRow" style="margin-top:0;"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Conditional calm strips -->
+      <div class="alert-strip perm hidden" id="permAlertStrip">
+        <span class="alert-strip-text" id="permAlertText">无障碍等核心权限未开启</span>
+        <button class="mini-pill dark" id="btnGoPermsFromHome">去开启</button>
+      </div>
+      <div class="alert-strip battery hidden" id="batteryRestStrip">
+        <span class="alert-strip-text" id="batteryRestText">电量偏低 · 建议先留书签充电</span>
+        <button class="mini-pill dark" id="btnStartChargeRest">离屏充电</button>
+      </div>
+      <div class="alert-strip harvest hidden" id="geminiHarvestStrip">
+        <span class="alert-strip-text" id="geminiHarvestText">Gemini 新结论</span>
+        <div class="alert-strip-btns">
+          <button class="mini-pill dark" id="btnHarvestStep">存步骤</button>
+          <button class="mini-pill" id="btnHarvestFrag">碎片</button>
+          <button class="mini-pill" id="btnHarvestDismiss">忽略</button>
+        </div>
+      </div>
+      <div class="home-hook-strip hidden" id="homeHookBanner"></div>
+
+      <!-- Journey timeline -->
+      <div class="journey-feed">
+        <div id="journeyDoneList"></div>
+
+        <div class="journey-node current">
+          <div class="hero-stop-card">
+            <img class="hero-banner-img" src="img/hero_desk.webp" alt="" />
+            <div class="hero-meta-row">
+              <span class="hero-badge" id="p01SlotBadge">此刻停靠 · 第 1 槽</span>
+              <div class="hero-controls-inline">
+                <button class="mini-pill" id="btnToggleDialDrawer"><span id="dialMinutes">15</span>分 ▾</button>
+                <button class="mini-pill" id="btnCyclePosture">纸笔Live ▾</button>
+              </div>
+            </div>
+            <div class="hero-step-title" id="p01Title">找工作</div>
+            <div class="focus-sub" id="p01Bookmark" style="margin:-6px 0 12px;color:var(--ink-3);">挑 1 份目标岗位</div>
+
+            <div class="scrubber-wrap hidden" id="dialDrawerWrap" style="margin:6px 0 12px;">
+              <div class="scrubber-needle"></div>
+              <div class="scrubber-track" id="scrubberTrack"></div>
+            </div>
+
+            <div class="hero-action-row">
+              <button class="btn-pill-dark" id="btnStartSlice">开跑 15m</button>
+              <button class="btn-morph-soft" id="btnToggleStuck">卡壳变形 ▾</button>
+            </div>
+            <div class="stuck-chips-row hidden" id="stuckMorphRow">
+              <button class="mini-pill dark" data-morph="micro3m">切细 3m</button>
+              <button class="mini-pill" data-morph="voice2m">语音 2m</button>
+              <button class="mini-pill" data-morph="switchNext">切次线</button>
+              <button class="mini-pill" id="btnMeditateInline">先静心 2m</button>
+            </div>
           </div>
         </div>
 
-        <div class="dial-stage">
-          <div class="glass-dial" id="p01Dial">
-            <svg class="dial-ticks" viewBox="0 0 200 200" id="dialTicksSvg"></svg>
-            <div class="dial-num">
-              <strong id="dialMinutes">15</strong>
-              <span>分</span>
+        <div class="journey-node reward">
+          <button class="reward-ticket-card" id="btnRewardTicket" style="width:100%;text-align:left;">
+            <img class="footprint-thumb" src="img/stamp_note.webp" alt="" style="width:32px;height:32px;border-radius:8px;" />
+            <span id="rewardTicketText">再完 3 槽 · 解锁 15m 放风票</span>
+          </button>
+        </div>
+
+        <div class="journey-node">
+          <button class="waiting-toggle-btn" id="btnToggleWaiting">前方待启程 · 还有 0 步 ›</button>
+          <div class="hidden" id="journeyWaitingList" style="display:flex;flex-direction:column;gap:6px;margin-top:4px;"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: 事务 -->
+    <section id="tabP02" class="tab-pane">
+      <div class="wash-canopy">
+        <img class="canopy-art" src="img/canopy_bridge.webp" alt="" />
+        <div class="canopy-fade"></div>
+        <div class="canopy-inner">
+          <div class="canopy-title-row">
+            <h1 class="page-title">事务</h1>
+            <div class="top-actions compact">
+              <button class="glass-orb-btn sm" id="btnOpenSearchP02" aria-label="搜索">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><line x1="16.65" y1="16.65" x2="21" y2="21"/></svg>
+              </button>
+              <button class="glass-orb-btn sm" id="btnAddMatter" aria-label="新建主线">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              </button>
             </div>
           </div>
         </div>
       </div>
 
-      <div class="scrubber-wrap">
-        <div class="scrubber-needle"></div>
-        <div class="scrubber-track" id="scrubberTrack"></div>
-      </div>
-
-      <div class="focus-row">
-        <div class="focus-meta">
-          <div class="focus-title-row">
-            <div class="focus-title" id="p01Title">找工作</div>
-            <button class="posture-inline" id="btnCyclePosture">纸笔Live ▾</button>
-          </div>
-          <div class="focus-sub-row">
-            <span class="focus-sub" id="p01Bookmark">挑 1 份 JD</span>
-          </div>
-        </div>
-        <button class="btn-pill-dark" id="btnStartSlice">开跑</button>
-      </div>
-
-      <div class="home-hook-strip hidden" id="homeHookBanner"></div>
-    </section>
-
-    <!-- TAB 2: 事务 -->
-    <section id="tabP02" class="tab-pane">
-      <div class="wash wash-terra">
-        <div class="watermark" id="p02Watermark">03</div>
-        <div class="top-row">
-          <h1 class="page-title">事务</h1>
-          <button class="glass-orb-btn" id="btnAddMatter" aria-label="新建主线">
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-          </button>
-        </div>
-      </div>
-
-      <div class="origami-list" id="mainlineList"></div>
+      <div id="mainlineList"></div>
 
       <div class="usage-section">
         <div class="usage-top" id="btnToggleUsageDetail" style="cursor:pointer;">
@@ -80,7 +139,6 @@
           <span class="usage-pct" id="usageAvoidPct">0%</span>
         </div>
         <div class="capsule-bar" id="usageCapsuleBar"></div>
-
         <div class="inline-drawer hidden" id="usageDetailDrawer"></div>
 
         <div class="morph-row">
@@ -96,79 +154,96 @@
           <div id="choreListMini"></div>
           <button class="btn-pill-full ghost" id="btnOpenP06" style="margin-top:8px;">15m 批处理清淤</button>
         </div>
-
         <div class="inline-drawer hidden" id="achieveDrawer"></div>
       </div>
     </section>
 
     <!-- TAB 3: 守卫 -->
     <section id="tabP03" class="tab-pane">
-      <div class="wash wash-sage">
-        <div class="top-row">
-          <h1 class="page-title">守卫</h1>
-          <button class="mode-chip-top" id="btnDayModeChip">工作</button>
-        </div>
-        <div class="bank-big">
-          <strong id="bankVal">10</strong>
-          <span id="bankMax">/120</span>
-        </div>
-        <div class="ticket-ribbon" id="btnQuickRedeem">
-          <div class="ticket-inner">
-            <div class="ticket-fill" id="bankFill" style="width:8%;"></div>
+      <div class="wash-canopy">
+        <img class="canopy-art" src="img/canopy_pine.webp" alt="" />
+        <div class="canopy-fade"></div>
+        <div class="canopy-inner">
+          <div class="canopy-title-row">
+            <h1 class="page-title">守卫</h1>
+            <div class="top-actions compact">
+              <button class="glass-orb-btn sm" id="btnOpenSearchP03" aria-label="搜索设置">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><line x1="16.65" y1="16.65" x2="21" y2="21"/></svg>
+              </button>
+              <button class="mode-chip-top" id="btnDayModeChip">学习时段</button>
+            </div>
+          </div>
+          <div class="bank-big" style="margin-top:10px;">
+            <strong id="bankVal">10</strong>
+            <span id="bankMax">/120</span>
+          </div>
+          <div class="ticket-ribbon" id="btnQuickRedeem" style="margin:6px 0 0;">
+            <div class="ticket-inner">
+              <div class="ticket-fill" id="bankFill" style="width:8%;"></div>
+            </div>
           </div>
         </div>
       </div>
 
+      <!-- 6-light health bar (taps open Permissions Center) -->
+      <button class="health-lights-bar" id="btnOpenPermsBar" style="width:calc(100% - 32px);" aria-label="打开权限中心">
+        <div class="light-cell"><span class="light-dot" id="ltA11y"></span><span>无障碍</span></div>
+        <div class="light-cell"><span class="light-dot" id="ltNotif"></span><span>通知</span></div>
+        <div class="light-cell"><span class="light-dot" id="ltUsage"></span><span>用量</span></div>
+        <div class="light-cell"><span class="light-dot" id="ltOverlay"></span><span>悬浮</span></div>
+        <div class="light-cell"><span class="light-dot" id="ltShizuku"></span><span>Shizuku</span></div>
+        <div class="light-cell"><span class="light-dot" id="ltBattery"></span><span>保活</span></div>
+      </button>
+
+      <!-- 4 tactile hardware keycaps -->
+      <div class="keycaps-row">
+        <button class="keycap-btn on" id="kcFreeze"><span class="keycap-led"></span><span>强拦截</span></button>
+        <button class="keycap-btn on" id="kcBreath8s"><span class="keycap-led"></span><span>8s呼吸</span></button>
+        <button class="keycap-btn on" id="kcTamper"><span class="keycap-led"></span><span>防篡改</span></button>
+        <button class="keycap-btn on" id="kcBrick"><span class="keycap-led"></span><span>离屏砖</span></button>
+      </div>
+
+      <!-- 3 modality slider -->
       <div class="seg-wrap">
         <div class="seg-thumb" id="segThumb"></div>
-        <button class="seg-btn active" data-mode="WORK">工作</button>
+        <button class="seg-btn active" data-mode="WORK">学习</button>
         <button class="seg-btn" data-mode="FRAGMENT">碎片</button>
         <button class="seg-btn" data-mode="LEISURE">放风</button>
       </div>
 
-      <div class="guard-rows">
-        <div class="guard-row">
-          <div class="guard-row-left">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="3"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
-            <span>冻结</span>
-          </div>
-          <div style="display:flex;align-items:center;gap:10px;">
-            <span id="freezeSubStatus" style="font-size:12px;font-weight:800;color:var(--ink-3);"></span>
-            <button class="switch on" id="toggleFreeze" aria-label="冻结开关"><div class="switch-knob"></div></button>
+      <!-- Core memory summary (<=30 lines) -->
+      <button class="core-mem-card" id="btnOpenCoreMemory">
+        <div class="core-mem-head">
+          <span id="coreMemHeadTitle">核心记忆 · 3/30 行</span>
+          <span style="color:var(--ink-3);font-size:13px;">编辑 ›</span>
+        </div>
+        <div class="mem-row"><span class="mem-tag h">人</span><span id="memHumanPreview" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">—</span></div>
+        <div class="mem-row"><span class="mem-tag g">标</span><span id="memGoalPreview" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">—</span></div>
+        <div class="mem-row"><span class="mem-tag p">律</span><span id="memPatternPreview" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">—</span></div>
+      </button>
+
+      <!-- Collapsed-by-default setting groups -->
+      <div style="margin:0 16px;">
+        <div class="acc-item" id="accAppsGroup">
+          <button class="acc-head" data-acc="accAppsGroup"><span>应用分级与放风</span><span class="acc-chevron">›</span></button>
+          <div class="acc-body">
+            <div class="guard-rows" style="margin:0;">
+              <div class="guard-row">
+                <span style="font-weight:800;">娱乐冻结</span>
+                <div style="display:flex;align-items:center;gap:10px;">
+                  <span id="freezeSubStatus" style="font-size:12px;font-weight:800;color:var(--ink-3);"></span>
+                  <button class="switch on" id="toggleFreeze" aria-label="冻结开关"><div class="switch-knob"></div></button>
+                </div>
+              </div>
+              <button class="guard-row" id="btnOpenWhiteApps"><span>学习白名单</span><span class="guard-row-right"><span id="studyCountLbl">0</span> ›</span></button>
+              <button class="guard-row" id="btnOpenGreyApps"><span>滑坡灰区</span><span class="guard-row-right"><span id="greyCountLbl">4</span> ›</span></button>
+              <button class="guard-row" id="btnOpenBlackApps"><span>娱乐黑名单</span><span class="guard-row-right"><span id="blackCountLbl">0</span> ›</span></button>
+            </div>
           </div>
         </div>
-
-        <button class="guard-row" id="btnOpenWhiteApps">
-          <div class="guard-row-left">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg>
-            <span>白名单</span>
-          </div>
-          <span class="guard-row-right"><span id="studyCountLbl">0</span> ›</span>
-        </button>
-
-        <button class="guard-row" id="btnOpenGreyApps">
-          <div class="guard-row-left">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg>
-            <span>灰区</span>
-          </div>
-          <span class="guard-row-right"><span id="greyCountLbl">4</span> ›</span>
-        </button>
-
-        <button class="guard-row" id="btnOpenBlackApps">
-          <div class="guard-row-left">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><line x1="5.7" y1="5.7" x2="18.3" y2="18.3"/></svg>
-            <span>黑名单</span>
-          </div>
-          <span class="guard-row-right"><span id="blackCountLbl">0</span> ›</span>
-        </button>
-
-        <button class="guard-row" id="btnOpenEngine">
-          <div class="guard-row-left">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="17" x2="20" y2="17"/><circle cx="9" cy="7" r="2.5" fill="var(--paper)"/><circle cx="15" cy="17" r="2.5" fill="var(--paper)"/></svg>
-            <span>引擎</span>
-          </div>
-          <span class="guard-row-right ok" id="engineStatusLbl">待测 ›</span>
-        </button>
+        <div class="acc-item"><button class="acc-head" id="btnOpenEngineAi"><span>AI 网关与笔记库</span><span class="guard-row-right ok" id="engineStatusLbl">待测 ›</span></button></div>
+        <div class="acc-item"><button class="acc-head" id="btnOpenEngineGuard"><span>守卫策略与排班</span><span class="acc-chevron">›</span></button></div>
+        <div class="acc-item"><button class="acc-head" id="btnOpenEngineSys"><span>权限清单与自检</span><span class="acc-chevron">›</span></button></div>
       </div>
     </section>
 
@@ -188,13 +263,13 @@
           <span>守卫</span>
         </button>
       </div>
-      <button class="dock-plus" id="btnOpenWheel" aria-label="星轨快捷轮盘">
+      <button class="dock-plus" id="btnOpenWheel" aria-label="快捷轮盘">
         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
       </button>
     </nav>
   </div>
 
-  <!-- N03 Orbital Bloom Wheel -->
+  <!-- Orbital Bloom Wheel -->
   <div class="wheel-backdrop" id="sheetWheel">
     <div class="orbit-stage" id="orbitStage">
       <svg class="orbit-ring-svg" viewBox="0 0 300 300">
@@ -202,7 +277,7 @@
       </svg>
       <button class="orbit-node c1" data-act="quiz">快通</button>
       <button class="orbit-node c2" data-act="fsrs">抽背</button>
-      <button class="orbit-node c3" data-act="warmup">破冰</button>
+      <button class="orbit-node c3" data-act="meditate">静心</button>
       <button class="orbit-node c4" data-act="plan">计划</button>
       <button class="orbit-node c5" data-act="chat">对话</button>
       <button class="orbit-node c6" data-act="live">Live</button>
@@ -213,39 +288,31 @@
     </div>
   </div>
 
-  <!-- P04 Warm Graphite Focus Flip Clock -->
+  <!-- Focus Flip Clock -->
   <div class="focus-overlay" id="focusOverlay">
     <div class="top-row">
       <div class="page-title" style="font-size:24px;">专注</div>
       <div class="dynamic-island">
         <span class="island-dot" id="islandDot"></span>
-        <span id="islandLabel">资料分析</span>
+        <span id="islandLabel">专注中</span>
       </div>
     </div>
-
     <div class="flip-clock">
       <div class="flip-card" id="flipMin">15</div>
       <div class="flip-card" id="flipSec">00</div>
     </div>
-
     <div style="display:flex;flex-direction:column;gap:18px;align-items:center;">
       <div class="flip-controls">
         <button class="ctrl-round" id="btnMicroSave">
-          <div class="ctrl-circle">
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4h12v16l-6-4-6 4z"/></svg>
-          </div>
+          <div class="ctrl-circle"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4h12v16l-6-4-6 4z"/></svg></div>
           <span>书签</span>
         </button>
         <button class="ctrl-round" id="btnOpenBoundApp">
-          <div class="ctrl-circle coral">
-            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>
-          </div>
+          <div class="ctrl-circle coral"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg></div>
           <span>切应用</span>
         </button>
         <button class="ctrl-round" id="btnOpenVerifyFromP04">
-          <div class="ctrl-circle">
-            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
-          </div>
+          <div class="ctrl-circle"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></div>
           <span>交卷</span>
         </button>
       </div>
@@ -253,7 +320,120 @@
     </div>
   </div>
 
-  <!-- Vaul Calendar + Mandatory Independent Diary -->
+  <!-- Permissions & A11y Anti-Drop Center -->
+  <div class="sheet-backdrop" id="sheetPerms">
+    <div class="sheet-panel">
+      <div class="grabber"></div>
+      <div class="sheet-head">
+        <div class="sheet-title">权限与防掉守卫</div>
+        <button class="btn-pill-soft" data-close="sheetPerms">关闭</button>
+      </div>
+      <button class="btn-pill-full" id="btnShizukuGrantAll" style="margin-bottom:12px;">Shizuku 一键全开与固化</button>
+      <div id="permCenterList"></div>
+      <div class="engine-group" style="margin-top:8px;">
+        <div class="engine-group-title">无障碍防掉保护</div>
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+          <span style="font-size:14px;font-weight:700;">掉线自动软重启自愈</span>
+          <button class="switch on" id="toggleA11yGuard"><div class="switch-knob"></div></button>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+          <span style="font-size:14px;font-weight:700;">防设置页强停/卸载</span>
+          <button class="switch on" id="toggleAntiTamper"><div class="switch-knob"></div></button>
+        </div>
+        <div id="a11yHealStatusLbl" style="font-size:12px;font-weight:700;color:var(--ink-3);margin-bottom:10px;">待检测</div>
+        <div style="display:flex;gap:8px;">
+          <button class="btn-pill-soft" id="btnSoftRestartA11y" style="flex:1;">软重启无障碍</button>
+          <button class="btn-pill-soft" id="btnMaintWin3m" style="flex:1;">维护窗 3m</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Meditation & Breathing Sheet -->
+  <div class="sheet-backdrop" id="sheetMeditate">
+    <div class="sheet-panel meditate-panel">
+      <div>
+        <div class="grabber"></div>
+        <div class="sheet-head">
+          <div class="sheet-title">静心入定</div>
+          <button class="btn-pill-soft" id="btnCloseMeditate">收起</button>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;justify-content:center;margin-bottom:8px;" id="medPresetPills">
+          <button class="mini-pill dark" data-mp="box">盒式 4-4-4-4</button>
+          <button class="mini-pill" data-mp="steady">深稳 5-5</button>
+          <button class="mini-pill" data-mp="calm">放空 4-7-8</button>
+          <button class="mini-pill" data-mp="silent">静音数息</button>
+        </div>
+        <div style="display:flex;gap:6px;justify-content:center;" id="medDurPills">
+          <button class="mini-pill" data-md="60">1分</button>
+          <button class="mini-pill dark" data-md="120">2分</button>
+          <button class="mini-pill" data-md="180">3分</button>
+          <button class="mini-pill" data-md="300">5分</button>
+        </div>
+      </div>
+
+      <div class="meditate-stage">
+        <div class="breath-halo" id="breathHalo"></div>
+        <svg class="breath-ring-svg" viewBox="0 0 244 244">
+          <circle cx="122" cy="122" r="108" fill="none" stroke="rgba(29,75,65,0.12)" stroke-width="6"/>
+          <circle id="breathProgressArc" cx="122" cy="122" r="108" fill="none" stroke="#2D7A66" stroke-width="6" stroke-linecap="round" stroke-dasharray="678.6" stroke-dashoffset="678.6" transform="rotate(-90 122 122)"/>
+        </svg>
+        <div class="breath-center">
+          <div class="breath-phase" id="breathPhaseLbl">准备</div>
+          <div class="breath-clock" id="breathClockLbl">02:00</div>
+        </div>
+      </div>
+
+      <div>
+        <div style="display:flex;gap:8px;justify-content:center;margin-bottom:14px;">
+          <button class="mini-pill dark" id="btnMedSound">钵声：开</button>
+          <button class="mini-pill dark" id="btnMedHaptic">震动：开</button>
+        </div>
+        <button class="btn-pill-full" id="btnMedStartToggle">开始静心</button>
+        <button class="btn-pill-full ghost hidden" id="btnMedDoneRun15" style="margin-top:8px;">状态已就位 · 开跑 15m</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Global Fuzzy Search Sheet -->
+  <div class="sheet-backdrop" id="sheetSearch">
+    <div class="sheet-panel" style="min-height:76vh;">
+      <div class="grabber"></div>
+      <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px;">
+        <input class="field-input" id="inputGlobalSearch" placeholder="模糊搜索事务、碎片、对话、笔记或设置" style="flex:1;" />
+        <button class="btn-pill-soft" data-close="sheetSearch">取消</button>
+      </div>
+      <div style="display:flex;gap:6px;overflow-x:auto;padding-bottom:8px;" id="searchCatPills">
+        <button class="mini-pill dark" data-scat="ALL">全部</button>
+        <button class="mini-pill" data-scat="MATTER">事务</button>
+        <button class="mini-pill" data-scat="FRAGMENT">碎片</button>
+        <button class="mini-pill" data-scat="CHAT">对话</button>
+        <button class="mini-pill" data-scat="NOTE">笔记</button>
+        <button class="mini-pill" data-scat="SETTING">设置</button>
+      </div>
+      <div id="searchResultsList" style="max-height:56vh;overflow-y:auto;"></div>
+    </div>
+  </div>
+
+  <!-- Core Memory Editor (<=30 lines) -->
+  <div class="sheet-backdrop" id="sheetCoreMemory">
+    <div class="sheet-panel">
+      <div class="grabber"></div>
+      <div class="sheet-head">
+        <div class="sheet-title">核心记忆（覆盖更新）</div>
+        <span id="coreMemCountBadge" style="font-size:13px;font-weight:900;color:var(--ink-3);">3/30 行</span>
+      </div>
+      <label class="field-label">人 · 个人规律（每行 1 条）</label>
+      <textarea class="field-textarea" id="inputMemHuman" style="min-height:70px;"></textarea>
+      <label class="field-label">标 · 30 天北极星目标</label>
+      <textarea class="field-textarea" id="inputMemGoal" style="min-height:70px;"></textarea>
+      <label class="field-label">律 · 已验证有效口诀</label>
+      <textarea class="field-textarea" id="inputMemPatterns" style="min-height:70px;"></textarea>
+      <button class="btn-pill-full" id="btnSaveCoreMemory" style="margin-top:12px;">保存覆盖</button>
+    </div>
+  </div>
+
+  <!-- Calendar & Daily Diary -->
   <div class="sheet-backdrop" id="sheetCalendar">
     <div class="sheet-panel">
       <div class="grabber"></div>
@@ -271,7 +451,6 @@
         <div class="morph-pill terra" style="flex:1;display:flex;align-items:center;justify-content:center;" id="calStreakPill">连胜 0天</div>
         <div class="morph-pill sage" style="flex:1;display:flex;align-items:center;justify-content:center;" id="calQualPill">达标 0日</div>
       </div>
-
       <div class="engine-group" id="diaryBox">
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
           <span class="engine-group-title" style="margin:0;">今朝独立图文日记（22:00）</span>
@@ -287,7 +466,6 @@
         <textarea class="field-textarea" id="inputDiaryText" placeholder="今日真实推进与复盘（≥15字，图片独立于验收图）"></textarea>
         <button class="btn-pill-full" id="btnSubmitDiary" style="margin-top:10px;">存入日记并双路同步 Obsidian</button>
       </div>
-
       <div class="engine-group hidden" id="dayDetailBox">
         <div class="engine-group-title" id="dayDetailTitle">当日档案</div>
         <img id="dayDetailImg" class="polaroid hidden" style="margin:6px 0 10px;" alt="历史日记图" />
@@ -297,15 +475,15 @@
     </div>
   </div>
 
-  <!-- 3-Ball Brake Gate (Ceramic Dice + Stacked Cards) -->
+  <!-- 3-Ball Brake Gate -->
   <div class="sheet-backdrop" id="sheetBrake">
     <div class="sheet-panel">
       <div class="grabber"></div>
       <div class="dice-cube" id="brakeDiceCode">M4</div>
-      <div style="text-align:center;font-size:13px;font-weight:800;color:var(--terra-top);margin-bottom:12px;" id="brakeDiceName">M4 · 提问</div>
+      <div style="text-align:center;font-size:13px;font-weight:800;color:var(--terra-top);margin-bottom:12px;" id="brakeDiceName">起手三问</div>
       <div class="stack-card">
         <div style="font-size:19px;font-weight:900;line-height:1.35;margin-bottom:12px;" id="brakeQuestion"></div>
-        <input class="field-input" id="inputBrakeAnswer" placeholder="1 句话锁定契约与边界" />
+        <input class="field-input" id="inputBrakeAnswer" placeholder="1 句话锁定对象、卡点与交付实物" />
         <div id="brakeQuickReplies" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;"></div>
         <div id="brakeClarityRow" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;border-top:1px solid var(--hairline);padding-top:10px;"></div>
       </div>
@@ -313,21 +491,21 @@
     </div>
   </div>
 
-  <!-- Daily 10m Ping-Pong Plan Sheet -->
+  <!-- Daily Plan Sheet -->
   <div class="sheet-backdrop" id="sheetPlan">
     <div class="sheet-panel">
       <div class="grabber"></div>
       <div class="sheet-head"><div class="sheet-title">每日计划局</div><button class="btn-pill-soft" data-close="sheetPlan">关闭</button></div>
-      <div id="planDraftBox" class="bubble-ai" style="width:100%;max-width:100%;margin-bottom:12px;">点下方生成围绕【找工作】的 30 字可挑刺草案</div>
+      <div id="planDraftBox" class="bubble-ai" style="width:100%;max-width:100%;margin-bottom:12px;">点下方生成今日弹性计划草案</div>
       <div id="planSlicesBox" style="margin-bottom:10px;"></div>
       <div style="display:flex;gap:8px;">
-        <input class="field-input" id="inputPlanReply" placeholder="哪里要改？（如：先投简历再刷题）" />
+        <input class="field-input" id="inputPlanReply" placeholder="哪里要改？（如：先投简历再改项目）" />
         <button class="btn-pill-dark" id="btnRunPlan" style="min-width:78px;padding:0 16px;font-size:14px;">推进</button>
       </div>
     </div>
   </div>
 
-  <!-- P07 Forest Green Sawtooth Ticket (Boss Verification + Quiz + FSRS) -->
+  <!-- Verification / Quiz / Review Sheet -->
   <div class="sheet-backdrop" id="sheetP07">
     <div class="sheet-panel flush">
       <div class="ticket-head">
@@ -335,19 +513,17 @@
           <div class="seg-thumb" id="p07SegThumb"></div>
           <button class="seg-btn active" data-vtab="boss" style="color:var(--ink-1);">实据验收</button>
           <button class="seg-btn" data-vtab="quiz" style="color:rgba(255,255,255,.9);">6题快通</button>
-          <button class="seg-btn" data-vtab="fsrs" style="color:rgba(255,255,255,.9);">闭卷复测</button>
+          <button class="seg-btn" data-vtab="fsrs" style="color:rgba(255,255,255,.9);">卡片抽背</button>
         </div>
         <div class="stamp-seal" id="p07StampSeal">
           <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="8.5 12.5 11 15 16 9.5"/></svg>
         </div>
-        <div style="font-size:20px;font-weight:900;" id="p07HeadTitle">Boss 检票台</div>
+        <div style="font-size:20px;font-weight:900;" id="p07HeadTitle">交卷检票台</div>
       </div>
       <svg class="ticket-zig" viewBox="0 0 360 16" preserveAspectRatio="none">
         <path d="M0,0 L12,16 L24,0 L36,16 L48,0 L60,16 L72,0 L84,16 L96,0 L108,16 L120,0 L132,16 L144,0 L156,16 L168,0 L180,16 L192,0 L204,16 L216,0 L228,16 L240,0 L252,16 L264,0 L276,16 L288,0 L300,16 L312,0 L324,16 L336,0 L348,16 L360,0 L360,16 L0,16 Z" fill="#FBF9F6"/>
       </svg>
-
       <div style="padding:12px 20px 6px;">
-        <!-- Sub-view 1: Boss Defense -->
         <div id="vtabBoss">
           <div style="display:flex;gap:12px;align-items:center;margin-bottom:10px;">
             <img id="p07ShotImg" class="polaroid hidden" alt="证据图" />
@@ -360,18 +536,16 @@
           <label class="field-label">下一棒停手书签</label>
           <input class="field-input" id="inputEndBookmark" placeholder="下次坐下第 1 秒打开哪一步" />
           <div id="bossChallengeBox" class="hidden" style="margin-top:12px;padding:12px;border-radius:16px;background:#F6E6DB;">
-            <div style="font-size:13px;font-weight:900;color:#9A4F2F;margin-bottom:6px;">Boss 追刀</div>
+            <div style="font-size:13px;font-weight:900;color:#9A4F2F;margin-bottom:6px;">追问核实</div>
             <div id="bossChallengeText" style="font-size:15px;font-weight:800;margin-bottom:8px;"></div>
             <input class="field-input" id="inputBossDefense" placeholder="1 句话正面回答依据或反例" style="background:#FFFFFF;" />
           </div>
           <div id="verdictBanner" class="hidden" style="margin-top:12px;font-size:14px;font-weight:800;color:var(--emerald);"></div>
           <div style="display:flex;gap:10px;margin-top:14px;">
-            <button class="btn-pill-soft" id="btnAskBoss" style="flex:1;">请 Boss 追问</button>
+            <button class="btn-pill-soft" id="btnAskBoss" style="flex:1;">追问核验</button>
             <button class="btn-pill-dark" id="btnStampVerdict" style="flex:1.4;">盖章核销</button>
           </div>
         </div>
-
-        <!-- Sub-view 2: 6-Question Fast Pass -->
         <div id="vtabQuiz" class="hidden">
           <div class="track-pills" id="quizTrackPills">
             <button class="mini-pill dark" data-qtrack="ALL">全部</button>
@@ -386,11 +560,7 @@
             <button class="btn-pill-soft" id="btnGenAiQuiz" style="flex:1;">AI 出题</button>
           </div>
         </div>
-
-        <!-- Sub-view 3: FSRS -->
-        <div id="vtabFsrs" class="hidden">
-          <div id="fsrsBody"></div>
-        </div>
+        <div id="vtabFsrs" class="hidden"><div id="fsrsBody"></div></div>
       </div>
     </div>
   </div>
@@ -400,184 +570,168 @@
     <div class="sheet-panel">
       <div class="grabber"></div>
       <div class="sheet-head">
-        <div class="sheet-title">分区对话</div>
+        <div class="sheet-title">3球乒乓</div>
         <button class="btn-pill-soft" id="btnNewBlankChat">+ 新空白</button>
+      </div>
+      <div class="alert-strip battery hidden" id="chatBatteryBanner" style="margin:0 0 8px;">
+        <span class="alert-strip-text" id="chatBatteryText">电量偏低 · 留书签后进充电槽</span>
       </div>
       <div id="chatMatterChips" style="display:flex;gap:6px;overflow-x:auto;padding-bottom:8px;"></div>
       <div id="chatSessionCollapse" style="display:flex;gap:6px;overflow-x:auto;padding-bottom:8px;"></div>
       <div id="chatMsgList" style="display:flex;flex-direction:column;gap:10px;min-height:200px;max-height:46vh;overflow-y:auto;padding:8px 0;"></div>
       <div style="display:flex;gap:8px;margin-top:10px;">
-        <input class="field-input" id="inputChatMsg" placeholder="说一句此刻的卡点" />
+        <input class="field-input" id="inputChatMsg" placeholder="说 1 句现状或卡点" />
         <button class="btn-pill-dark" id="btnSendChat" style="min-width:74px;padding:0 14px;font-size:14px;">发送</button>
       </div>
     </div>
   </div>
 
-  <!-- P03 Engine Vaul Secondary Drawer (Layer 3: all 16 engineering knobs tucked cleanly inside!) -->
+  <!-- Engine Drawer (strictly 3 collapsed-by-default accordions) -->
   <div class="sheet-backdrop" id="sheetEngine">
     <div class="sheet-panel">
       <div class="grabber"></div>
       <div class="sheet-head">
-        <div class="sheet-title">引擎配置</div>
+        <div class="sheet-title">引擎与策略</div>
         <button class="btn-pill-soft" data-close="sheetEngine">完成</button>
       </div>
 
-      <div class="engine-group" style="border-top:0;padding-top:0;">
-        <div class="engine-group-title">Agent2API 反代链</div>
-        <label class="field-label">BaseURL</label>
-        <input class="field-input" id="cfgA2Url" placeholder="http://100.x.x.x:3065/v1" />
-        <label class="field-label">Gateway Key</label>
-        <input class="field-input" id="cfgA2Key" type="password" placeholder="留空不覆盖" />
-        <label class="field-label">主模型</label>
-        <input class="field-input" id="cfgA2Model" placeholder="gemini-3-flash" />
-        <label class="field-label">主备模型链（逗号分隔）</label>
-        <input class="field-input" id="cfgA2Chain" placeholder="gemini-3-flash,deepseek-v4.1-flash" />
-        <div style="display:flex;gap:8px;margin-top:10px;">
-          <button class="btn-pill-soft" id="btnTestA2" style="flex:1;">测通拉模型</button>
-          <button class="btn-pill-dark" id="btnSaveA2" style="flex:1;height:44px;font-size:14px;">保存网关</button>
-        </div>
-        <div id="cfgA2Status" style="font-size:12px;font-weight:800;color:var(--ink-3);margin-top:6px;"></div>
-      </div>
-
-      <div class="engine-group">
-        <div class="engine-group-title">异构备用直连 API</div>
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
-          <span style="font-size:14px;font-weight:700;">启用备用直连</span>
-          <button class="switch" id="toggleBackupApi"><div class="switch-knob"></div></button>
-        </div>
-        <input class="field-input" id="cfgBkUrl" placeholder="https://api.deepseek.com/v1" style="margin-bottom:8px;" />
-        <input class="field-input" id="cfgBkModel" placeholder="deepseek-chat" style="margin-bottom:8px;" />
-        <input class="field-input" id="cfgBkKey" type="password" placeholder="备用 Key（留空不改）" />
-      </div>
-
-      <div class="engine-group">
-        <div class="engine-group-title">Obsidian 双路同步 & PC Hub</div>
-        <div id="cfgObsStatus" style="font-size:13px;font-weight:700;color:var(--ink-2);margin-bottom:8px;">未绑定</div>
-        <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
-          <button class="btn-pill-soft" id="btnBindObs">绑 SAF 目录</button>
-          <button class="btn-pill-soft" id="btnReindexObs">重建索引</button>
-          <button class="btn-pill-soft" id="btnExportReport">导出日报</button>
-        </div>
-        <input class="field-input" id="cfgPcUrl" placeholder="PC Hub http://100.x.x.x:8765" style="margin-bottom:8px;" />
-        <input class="field-input" id="cfgPcToken" type="password" placeholder="PC Token（留空不改）" style="margin-bottom:8px;" />
-        <input class="field-input" id="cfgDeepTutor" placeholder="DeepTutor 地址（可选）" style="margin-bottom:8px;" />
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
-          <span style="font-size:13px;font-weight:700;">PC 日记与活记忆回传</span>
-          <button class="switch" id="togglePcSync"><div class="switch-knob"></div></button>
-        </div>
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
-          <span style="font-size:13px;font-weight:700;">PC 知识库摘要补强</span>
-          <button class="switch" id="togglePcBrief"><div class="switch-knob"></div></button>
-        </div>
-        <div style="display:flex;gap:8px;">
-          <button class="btn-pill-soft" id="btnSyncPcWallet" style="flex:1;">对账 PC 钱包</button>
-          <button class="btn-pill-soft" id="btnOpenDeepTutor" style="flex:1;">DeepTutor</button>
-        </div>
-      </div>
-
-      <div class="engine-group">
-        <div class="engine-group-title">Gemini Live 与围栏阈值</div>
-        <div id="liveQuotaLbl" style="font-size:13px;font-weight:800;color:var(--sky-top);margin-bottom:8px;">今日 Live 0m / 文字 0m</div>
-        <div style="display:flex;gap:8px;margin-bottom:10px;">
-          <button class="btn-pill-soft" id="btnProbeGemini" style="flex:1;">Live 诊断</button>
-          <button class="btn-pill-soft" id="btnShareScreen" style="flex:1;">直触共享屏</button>
-        </div>
-        <div style="display:flex;gap:8px;margin-bottom:10px;">
-          <button class="btn-pill-soft" id="btnDrop15" style="flex:1;">掉线 15s</button>
-          <button class="btn-pill-soft" id="btnDrop30" style="flex:1;">掉线 30s</button>
-        </div>
-        <input class="field-input" id="cfgWifiSsid" placeholder="家庭 Wi-Fi 名称（回屋钩子）" style="margin-bottom:8px;" />
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
-          <span style="font-size:14px;font-weight:700;">学习窗全时强制 Live</span>
-          <button class="switch on" id="toggleAllDayLive"><div class="switch-knob"></div></button>
-        </div>
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
-          <span style="font-size:14px;font-weight:700;">灰区与夜间硬件灰度</span>
-          <button class="switch on" id="toggleGrayscale"><div class="switch-knob"></div></button>
-        </div>
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
-          <span style="font-size:14px;font-weight:700;">变砖离屏屏保（防沉迷）</span>
-          <button class="switch on" id="toggleBrick"><div class="switch-knob"></div></button>
-        </div>
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
-          <span style="font-size:14px;font-weight:700;">白天随机静默离屏</span>
-          <button class="switch on" id="toggleDaytimeQuiet"><div class="switch-knob"></div></button>
-        </div>
-        <div style="display:flex;gap:8px;margin-bottom:8px;">
-          <input class="field-input" id="cfgBrickThresh" type="number" min="15" max="120" placeholder="亮屏阈值(分)" style="flex:1;" />
-          <input class="field-input" id="cfgBrickDur" type="number" min="5" max="25" placeholder="变砖时长(分)" style="flex:1;" />
-        </div>
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
-          <span style="font-size:14px;font-weight:700;">深夜护眠锁（23:30）</span>
-          <button class="switch on" id="toggleNightCurfew"><div class="switch-knob"></div></button>
-        </div>
-        <div style="display:flex;gap:8px;">
-          <button class="btn-pill-full ghost" id="btnSaveGuardOpts" style="flex:1.4;">保存围栏设置</button>
-          <button class="btn-pill-soft" id="btnTriggerBrickNow" style="flex:1;height:50px;">立刻变砖</button>
-        </div>
-      </div>
-
-      <div class="engine-group">
-        <div class="engine-group-title">权限灯与防误删</div>
-        <div id="permGrid" style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px;"></div>
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
-          <span style="font-size:14px;font-weight:700;">防卸载 DeviceAdmin</span>
-          <button class="switch" id="toggleDeviceAdmin"><div class="switch-knob"></div></button>
-        </div>
-        <div style="display:flex;gap:8px;">
-          <button class="btn-pill-soft" id="btnCopyCrash" style="flex:1;">复制崩溃日志</button>
-          <button class="btn-pill-soft" id="btnClearCrash" style="flex:1;">清空日志</button>
-        </div>
-      </div>
-
-      <div class="engine-group">
-        <div class="engine-group-title">策略版本回滚</div>
-        <div id="policyVersionsList" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
-      </div>
-
-      <div class="engine-group" id="testModeGroup">
-        <div style="display:flex;align-items:center;justify-content:space-between;">
-          <div style="display:flex;align-items:center;gap:6px;">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6"/><path d="M10 3v6l-5 9a2 2 0 0 0 1.7 3h10.6a2 2 0 0 0 1.7-3l-5-9V3"/></svg>
-            <span class="engine-group-title" style="margin:0;">验收测试台（Test Mode）</span>
+      <div class="acc-item" id="foldAi">
+        <button class="acc-head" data-acc="foldAi"><span>AI 网关与笔记库</span><span class="acc-chevron">›</span></button>
+        <div class="acc-body">
+          <div class="engine-group" style="border-top:0;padding-top:0;">
+            <div class="engine-group-title">主 AI 网关</div>
+            <input class="field-input" id="cfgA2Url" placeholder="BaseURL http://100.x.x.x:3065/v1" style="margin-bottom:6px;" />
+            <input class="field-input" id="cfgA2Key" type="password" placeholder="Key（留空不覆盖）" style="margin-bottom:6px;" />
+            <input class="field-input" id="cfgA2Model" placeholder="主模型" style="margin-bottom:6px;" />
+            <input class="field-input" id="cfgA2Chain" placeholder="备选链（逗号分隔）" style="margin-bottom:8px;" />
+            <div style="display:flex;gap:8px;">
+              <button class="btn-pill-soft" id="btnTestA2" style="flex:1;">测通拉模型</button>
+              <button class="btn-pill-dark" id="btnSaveA2" style="flex:1;height:44px;font-size:14px;">保存网关</button>
+            </div>
+            <div id="cfgA2Status" style="font-size:12px;font-weight:800;color:var(--ink-3);margin-top:6px;"></div>
           </div>
-          <button class="switch" id="toggleTestMode" aria-label="Test Mode"><div class="switch-knob"></div></button>
+          <div class="engine-group">
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
+              <span style="font-size:14px;font-weight:700;">启用异构备用直连</span>
+              <button class="switch" id="toggleBackupApi"><div class="switch-knob"></div></button>
+            </div>
+            <input class="field-input" id="cfgBkUrl" placeholder="https://api.deepseek.com/v1" style="margin-bottom:6px;" />
+            <input class="field-input" id="cfgBkModel" placeholder="deepseek-chat" style="margin-bottom:6px;" />
+            <input class="field-input" id="cfgBkKey" type="password" placeholder="备用 Key（留空不改）" />
+          </div>
+          <div class="engine-group">
+            <div class="engine-group-title">Obsidian 笔记库</div>
+            <div id="cfgObsStatus" style="font-size:13px;font-weight:700;color:var(--ink-2);margin-bottom:8px;">未绑定</div>
+            <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
+              <button class="btn-pill-soft" id="btnBindObs">绑目录</button>
+              <button class="btn-pill-soft" id="btnReindexObs">重建索引</button>
+              <button class="btn-pill-soft" id="btnExportReport">导出日报</button>
+            </div>
+            <input class="field-input" id="cfgPcUrl" placeholder="电脑端地址（可选）" style="margin-bottom:6px;" />
+            <input class="field-input" id="cfgPcToken" type="password" placeholder="Token（留空不改）" style="margin-bottom:6px;" />
+            <input class="field-input" id="cfgDeepTutor" placeholder="扩展知识库地址（可选）" style="margin-bottom:8px;" />
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
+              <span style="font-size:13px;font-weight:700;">日记回传电脑端</span>
+              <button class="switch" id="togglePcSync"><div class="switch-knob"></div></button>
+            </div>
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+              <span style="font-size:13px;font-weight:700;">电脑端摘要补强</span>
+              <button class="switch" id="togglePcBrief"><div class="switch-knob"></div></button>
+            </div>
+            <div style="display:flex;gap:8px;">
+              <button class="btn-pill-soft" id="btnSyncPcWallet" style="flex:1;">对账钱包</button>
+              <button class="btn-pill-soft" id="btnOpenDeepTutor" style="flex:1;">打开扩展库</button>
+            </div>
+          </div>
         </div>
-        <div id="testModePanel" class="hidden" style="margin-top:10px;">
-          <div style="font-size:12px;font-weight:800;color:var(--ink-3);margin-bottom:6px;">日模式覆盖与模拟时段</div>
-          <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;">
-            <button class="mini-pill" data-tm-dm="auto_calendar">自动</button>
-            <button class="mini-pill" data-tm-dm="force_workday">工作日</button>
-            <button class="mini-pill" data-tm-dm="force_weekend">周末</button>
-            <button class="mini-pill" data-tm-speed="1">1x</button>
-            <button class="mini-pill" data-tm-speed="60">60x 秒测</button>
+      </div>
+
+      <div class="acc-item" id="foldGuard">
+        <button class="acc-head" data-acc="foldGuard"><span>守卫与排班策略</span><span class="acc-chevron">›</span></button>
+        <div class="acc-body">
+          <div id="liveQuotaLbl" style="font-size:13px;font-weight:800;color:var(--sky-top);margin-bottom:8px;">今日语音 0m / 文字 0m</div>
+          <div style="display:flex;gap:8px;margin-bottom:10px;">
+            <button class="btn-pill-soft" id="btnProbeGemini" style="flex:1;">语音诊断</button>
+            <button class="btn-pill-soft" id="btnShareScreen" style="flex:1;">共享屏</button>
           </div>
-          <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;">
-            <button class="mini-pill" data-tm-preset="mon_0900">周一09:00</button>
-            <button class="mini-pill" data-tm-preset="mon_2030">周一20:30</button>
-            <button class="mini-pill" data-tm-preset="diary_2205">22:05日记</button>
-            <button class="mini-pill" data-tm-preset="curfew_2335">23:35宵禁</button>
-            <button class="mini-pill" data-tm-preset="clear">恢复真时</button>
+          <div style="display:flex;gap:8px;margin-bottom:10px;">
+            <button class="btn-pill-soft" id="btnDrop15" style="flex:1;">掉线 15s</button>
+            <button class="btn-pill-soft" id="btnDrop30" style="flex:1;">掉线 30s</button>
           </div>
-          <div style="font-size:12px;font-weight:800;color:var(--ink-3);margin-bottom:6px;">8 键单点点火</div>
-          <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;">
-            <button class="mini-pill" data-ignite="freeze_now">测冻结</button>
-            <button class="mini-pill" data-ignite="micro_ping">弹汇报</button>
-            <button class="mini-pill" data-ignite="blind_box">弹盲盒</button>
-            <button class="mini-pill" data-ignite="brick_demo">15s变砖</button>
-            <button class="mini-pill" data-ignite="diary_gate">日记门</button>
-            <button class="mini-pill" data-ignite="live_drop">Live掉线</button>
-            <button class="mini-pill" data-ignite="export_gemini">导Gemini</button>
-            <button class="mini-pill" data-ignite="grayscale_demo">切灰度</button>
+          <input class="field-input" id="cfgWifiSsid" placeholder="家庭 Wi-Fi 名称（回屋提醒）" style="margin-bottom:8px;" />
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;"><span style="font-size:14px;font-weight:700;">学习时段全时语音守卫</span><button class="switch on" id="toggleAllDayLive"><div class="switch-knob"></div></button></div>
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;"><span style="font-size:14px;font-weight:700;">灰区与夜间灰度褪色</span><button class="switch on" id="toggleGrayscale"><div class="switch-knob"></div></button></div>
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;"><span style="font-size:14px;font-weight:700;">离屏静默防沉迷</span><button class="switch on" id="toggleBrick"><div class="switch-knob"></div></button></div>
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;"><span style="font-size:14px;font-weight:700;">白天随机静默</span><button class="switch on" id="toggleDaytimeQuiet"><div class="switch-knob"></div></button></div>
+          <div style="display:flex;gap:8px;margin-bottom:8px;">
+            <input class="field-input" id="cfgBrickThresh" type="number" min="15" max="120" placeholder="亮屏阈值(分)" style="flex:1;" />
+            <input class="field-input" id="cfgBrickDur" type="number" min="5" max="25" placeholder="静默时长(分)" style="flex:1;" />
           </div>
-          <button class="btn-pill-full ghost" id="btnRunTenCheck">运行 10 项全链路自检</button>
-          <div id="tenCheckList" style="margin-top:8px;"></div>
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;"><span style="font-size:14px;font-weight:700;">深夜护眠锁（23:30）</span><button class="switch on" id="toggleNightCurfew"><div class="switch-knob"></div></button></div>
+          <div style="display:flex;gap:8px;">
+            <button class="btn-pill-full ghost" id="btnSaveGuardOpts" style="flex:1.4;">保存策略</button>
+            <button class="btn-pill-soft" id="btnTriggerBrickNow" style="flex:1;height:50px;">立刻静默</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="acc-item" id="foldSys">
+        <button class="acc-head" data-acc="foldSys"><span>权限清单与自检</span><span class="acc-chevron">›</span></button>
+        <div class="acc-body">
+          <button class="btn-pill-full ghost" id="btnOpenPermsFromEngine" style="margin-bottom:10px;">打开完整权限与防掉守卫 ›</button>
+          <div id="permGrid" style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px;"></div>
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
+            <span style="font-size:14px;font-weight:700;">防卸载保护</span>
+            <button class="switch" id="toggleDeviceAdmin"><div class="switch-knob"></div></button>
+          </div>
+          <div style="display:flex;gap:8px;margin-bottom:10px;">
+            <button class="btn-pill-soft" id="btnCopyCrash" style="flex:1;">复制崩溃日志</button>
+            <button class="btn-pill-soft" id="btnClearCrash" style="flex:1;">清空日志</button>
+          </div>
+          <div class="engine-group">
+            <div class="engine-group-title">策略版本回滚</div>
+            <div id="policyVersionsList" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
+          </div>
+          <div class="engine-group" id="testModeGroup">
+            <div style="display:flex;align-items:center;justify-content:space-between;">
+              <span class="engine-group-title" style="margin:0;">模拟调试开关</span>
+              <button class="switch" id="toggleTestMode" aria-label="模拟调试"><div class="switch-knob"></div></button>
+            </div>
+            <div id="testModePanel" class="hidden" style="margin-top:10px;">
+              <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;">
+                <button class="mini-pill" data-tm-dm="auto_calendar">自动</button>
+                <button class="mini-pill" data-tm-dm="force_workday">工作日</button>
+                <button class="mini-pill" data-tm-dm="force_weekend">周末</button>
+                <button class="mini-pill" data-tm-speed="1">1x</button>
+                <button class="mini-pill" data-tm-speed="60">60x</button>
+              </div>
+              <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;">
+                <button class="mini-pill" data-tm-preset="mon_0900">周一09:00</button>
+                <button class="mini-pill" data-tm-preset="mon_2030">周一20:30</button>
+                <button class="mini-pill" data-tm-preset="diary_2205">22:05日记</button>
+                <button class="mini-pill" data-tm-preset="curfew_2335">23:35宵禁</button>
+                <button class="mini-pill" data-tm-preset="clear">恢复真时</button>
+              </div>
+              <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;">
+                <button class="mini-pill" data-ignite="freeze_now">测冻结</button>
+                <button class="mini-pill" data-ignite="micro_ping">弹汇报</button>
+                <button class="mini-pill" data-ignite="blind_box">弹盲盒</button>
+                <button class="mini-pill" data-ignite="brick_demo">15s静默</button>
+                <button class="mini-pill" data-ignite="diary_gate">日记门</button>
+                <button class="mini-pill" data-ignite="live_drop">掉线门</button>
+                <button class="mini-pill" data-ignite="export_gemini">导Gemini</button>
+                <button class="mini-pill" data-ignite="grayscale_demo">切灰度</button>
+              </div>
+              <button class="btn-pill-full ghost" id="btnRunTenCheck">运行 10 项自检</button>
+              <div id="tenCheckList" style="margin-top:8px;"></div>
+            </div>
+          </div>
         </div>
       </div>
     </div>
   </div>
 
-  <!-- Redeem Single App Drawer (BUG-03) -->
+  <!-- Redeem Single App Drawer -->
   <div class="sheet-backdrop" id="sheetRedeem">
     <div class="sheet-panel">
       <div class="grabber"></div>
@@ -587,7 +741,7 @@
     </div>
   </div>
 
-  <!-- App Tiers Drawer (White / Grey / Black) -->
+  <!-- App Tiers Drawer -->
   <div class="sheet-backdrop" id="sheetApps">
     <div class="sheet-panel">
       <div class="grabber"></div>
@@ -596,36 +750,43 @@
         <button class="mini-pill dark" id="btnAppsFilterOnly">仅本档</button>
         <button class="mini-pill" id="btnAppsFilterAll">全部应用</button>
       </div>
-      <input class="field-input" id="inputAppSearch" placeholder="搜索应用（微信/浏览器已归办事类不硬锁）" style="margin-bottom:10px;" />
+      <input class="field-input" id="inputAppSearch" placeholder="搜索应用名或包名" style="margin-bottom:10px;" />
       <div id="appsList" style="max-height:58vh;overflow-y:auto;"></div>
     </div>
   </div>
 
-  <!-- Add/Edit Matter Sheet -->
+  <!-- Add Matter Sheet -->
   <div class="sheet-backdrop" id="sheetForm">
     <div class="sheet-panel">
       <div class="grabber"></div>
       <div class="sheet-head"><div class="sheet-title">新建主线</div><button class="btn-pill-soft" data-close="sheetForm">关闭</button></div>
-      <input class="field-input" id="inputMatterTitle" placeholder="主线短名（≤3条活跃主线）" style="margin-bottom:8px;" />
+      <input class="field-input" id="inputMatterTitle" placeholder="主线短名（最多 3 条）" style="margin-bottom:8px;" />
       <input class="field-input" id="inputMatterStage" placeholder="当前阶段" style="margin-bottom:8px;" />
       <input class="field-input" id="inputMatterNext" placeholder="下一步物理书签" style="margin-bottom:8px;" />
       <select class="field-input" id="inputMatterBoundPkg" style="margin-bottom:12px;">
-        <option value="">不绑定目标 App（静默单应用用）</option>
+        <option value="">不绑定目标 App</option>
       </select>
       <button class="btn-pill-full" id="btnSaveMatter">保存主线</button>
     </div>
   </div>
 
-  <!-- Matter Detail P05 -->
+  <!-- Matter Detail P05 (with Dossier + Step Ladder editing) -->
   <div class="sheet-backdrop" id="sheetP05">
     <div class="sheet-panel">
       <div class="grabber"></div>
       <div class="sheet-head"><div class="sheet-title" id="p05Title">主线详情</div><button class="btn-pill-soft" id="btnCompleteMatter">完结</button></div>
       <div style="display:flex;gap:8px;margin-bottom:10px;">
         <button class="btn-pill-dark" id="btnP05Run15" style="flex:1;height:42px;font-size:14px;">开跑 15m</button>
-        <button class="btn-pill-soft" id="btnP05ExportGemini" style="flex:1.2;">带线索进 Gemini</button>
+        <button class="btn-pill-soft" id="btnP05ExportGemini" style="flex:1.2;">带简报进 Gemini</button>
       </div>
-      <div style="display:flex;gap:8px;margin-bottom:10px;">
+      <div class="engine-group" style="padding-top:8px;">
+        <div class="engine-group-title">预设简报</div>
+        <input class="field-input" id="inputP05Goal" placeholder="目标（如：拿到 3 个真实面试）" style="margin-bottom:6px;" />
+        <input class="field-input" id="inputP05Redline" placeholder="红线（如：严禁空刷不投递）" style="margin-bottom:8px;" />
+        <textarea class="field-textarea" id="inputP05Steps" placeholder="顺序步骤（每行 1 步，按先后解锁）" style="min-height:68px;margin-bottom:8px;"></textarea>
+        <button class="btn-pill-soft" id="btnSaveP05Brief" style="width:100%;">保存简报与步骤链</button>
+      </div>
+      <div style="display:flex;gap:8px;margin:10px 0;">
         <input class="field-input" id="inputFragNote" placeholder="追加 1 条线索或书签" />
         <button class="btn-pill-soft" id="btnAddFrag">挂载</button>
       </div>
@@ -633,7 +794,7 @@
     </div>
   </div>
 
-  <!-- P06 Chore Batch -->
+  <!-- Chore Batch -->
   <div class="sheet-backdrop" id="sheetP06">
     <div class="sheet-panel">
       <div class="grabber"></div>
@@ -642,16 +803,7 @@
     </div>
   </div>
 
-  <!-- Warmup L0 Sheet -->
-  <div class="sheet-backdrop" id="sheetWarmup">
-    <div class="sheet-panel">
-      <div class="grabber"></div>
-      <div class="sheet-head"><div class="sheet-title">2m 破冰</div><button class="btn-pill-soft" data-close="sheetWarmup">关闭</button></div>
-      <div class="stack-card" id="warmupBody">加载中...</div>
-    </div>
-  </div>
-
-  <!-- Micro 3m Bookmark Save Sheet (replaces window.prompt) -->
+  <!-- Micro 3m Bookmark Save Sheet -->
   <div class="sheet-backdrop" id="sheetMicroSave">
     <div class="sheet-panel">
       <div class="grabber"></div>

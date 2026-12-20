@@ -230,6 +230,8 @@ object Agent2ApiClient {
         val notes = ObsidianSafSyncService.findRelatedNotes(app, "${matter?.title.orEmpty()} $clean", 2)
             .joinToString("；") { "${it.title}:${it.summarySnippet.take(50)}" }
         val dueFsrs = db.listDueFsrsFragments(now, 1).firstOrNull()?.summary.orEmpty()
+        val memTxt = NextPrefs.coreMemoryBlock(app).toPromptText()
+        val dossierRaw = matter?.dossierJson.orEmpty().takeIf { it.length > 4 } ?: ""
 
         if (clean.isNotBlank()) {
             db.appendPingPong(
@@ -248,8 +250,10 @@ object Agent2ApiClient {
         }
 
         val ctx = buildString {
+            if (memTxt.isNotBlank()) appendLine(memTxt)
             if (matter != null) appendLine("当前事务：${matter.title} | 阶段：${matter.stage} | 书签：${matter.nextStep}")
             else appendLine("当前为通用空白对话（无绑定主线）")
+            if (dossierRaw.isNotBlank()) appendLine("预设简报：$dossierRaw")
             if (notes.isNotBlank()) appendLine("相关笔记：$notes")
             if (dueFsrs.isNotBlank()) appendLine("到期盲区：$dueFsrs")
             if (history.isNotBlank()) appendLine("本会话近期：\n$history")
@@ -259,10 +263,10 @@ object Agent2ApiClient {
         val sys = """
             你是简练务实的个人执行参谋。
             只回 ≤3 句短话，直给 1 个具体下一步动作，不说教。
-            尽量只输出 JSON：{"reply":"...","cards":[{"label":"按钮短名","action":"START_SLICE|OPEN_LIVE","duration_min":10,"matter_id":"${matter?.id.orEmpty()}"}]}
+            尽量只输出 JSON：{"reply":"...","cards":[{"label":"按钮短名","action":"START_SLICE|ADD_STEP|SET_SLOTS|OPEN_LIVE","value":"步骤内容或槽数3/6/10","duration_min":10,"matter_id":"${matter?.id.orEmpty()}"}]}
         """.trimIndent()
 
-        val raw = callWithFailover(app, sys, ctx, maxTokens = 280)
+        val raw = callWithFailover(app, sys, ctx, maxTokens = 300)
         val parsed = raw?.let { r ->
             val j = Stage2RubricNormalizer.extractFirstJson(r)
             j?.let { runCatching { AnchorJson.parse(it) as? Map<*, *> }.getOrNull() }
@@ -270,11 +274,11 @@ object Agent2ApiClient {
         val replyText = (parsed?.get("reply") as? String)?.trim()?.takeIf { it.isNotBlank() }
             ?: raw?.take(220)?.takeIf { it.isNotBlank() }
             ?: if (matter != null) "先按书签推进 10 分钟：${matter.nextStep.ifBlank { matter.title }}（网关离线，本地建议）"
-            else "网关暂未连通。先回「此刻」开一个 3 分钟短段留书签，或在「守卫」测通 Agent2API。"
+            else "网关暂未连通。先回「此刻」开一个 3 分钟短段留书签，或在「守卫」测通 AI 网关。"
         val cardsJson = parsed?.get("cards")?.let { AnchorJson.encode(it) } ?: AnchorJson.encode(
             listOf(
-                linkedMapOf("label" to "开 10m 切片", "action" to "START_SLICE", "duration_min" to 10, "matter_id" to matter?.id.orEmpty()),
-                linkedMapOf("label" to "唤起 Live", "action" to "OPEN_LIVE", "duration_min" to 15, "matter_id" to matter?.id.orEmpty()),
+                linkedMapOf("label" to "切细 3m", "action" to "START_SLICE", "duration_min" to 3, "matter_id" to matter?.id.orEmpty()),
+                linkedMapOf("label" to "带简报进 Gemini", "action" to "OPEN_LIVE", "duration_min" to 15, "matter_id" to matter?.id.orEmpty()),
             ),
         )
 

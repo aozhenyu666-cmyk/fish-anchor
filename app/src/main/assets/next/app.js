@@ -10,12 +10,18 @@
   const SCRUB_VALUES = [3, 4, 5, 6, 8, 9, 10, 12, 14, 15, 18, 20, 25, 30, 35, 40, 45];
   const MAJOR_TICKS = new Set([3, 10, 15, 20, 30, 45]);
   const TICK_W = 30;
+  const MED_PRESETS = {
+    box: { name: "盒式专注", phases: [["吸气", 4, 1.18], ["屏息", 4, 1.18], ["呼气", 4, 0.72], ["停顿", 4, 0.72]] },
+    steady: { name: "深稳节律", phases: [["吸气", 5, 1.2], ["呼气", 5, 0.72]] },
+    calm: { name: "放空 4-7-8", phases: [["吸气", 4, 1.18], ["屏息", 7, 1.18], ["呼气", 8, 0.7]] },
+    silent: { name: "静音数息", phases: [["静观呼吸", 6, 1.06], ["自然呼出", 6, 0.76]] },
+  };
+  const CAT_LABEL = { MATTER: "事务", FRAGMENT: "碎片", CHAT: "对话", NOTE: "笔记", SETTING: "设置", QUIZ: "题库" };
 
   let state = {
     tab: "p01",
     durationMin: 15,
     postureIdx: 0,
-    openMatterId: "",
     activeMatterId: "",
     detailMatterId: "",
     bossQuestion: "",
@@ -23,7 +29,6 @@
     calYearMonth: "",
     quizTrack: "ALL",
     appsOnlyTier: true,
-    lastPlanSlices: [],
     appsCache: [],
     appsFilterTier: "ALL",
     quizDeck: [],
@@ -31,19 +36,26 @@
     quizSolved: 0,
     quizWrong: 0,
     quizWrongStems: [],
+    searchCat: "ALL",
+    medPreset: "box",
+    medDurationSec: 120,
+    medSound: true,
+    medHaptic: true,
+    medRunning: false,
     data: null,
   };
 
   let toastTimer = null;
   let flipTimer = null;
+  let searchTimer = null;
+  let medRaf = null;
+  let medStartAt = 0;
+  let medLastPhaseKey = "";
 
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s || "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c]));
 
-  function haptic(kind) {
-    try { B && B.haptic && B.haptic(kind); } catch (_) {}
-  }
-
+  function haptic(kind) { try { B && B.haptic && B.haptic(kind); } catch (_) {} }
   function toast(msg) {
     if (!msg) return;
     const el = $("toast");
@@ -61,231 +73,161 @@
     $("appRoot").classList.add("is-sheet-open");
     haptic("tap");
   }
-
   function closeSheet(id) {
     const el = id ? $(id) : null;
     if (el) el.classList.remove("open");
     else document.querySelectorAll(".sheet-backdrop.open").forEach((s) => s.classList.remove("open"));
-    if (!document.querySelector(".sheet-backdrop.open")) {
-      $("appRoot").classList.remove("is-sheet-open");
-    }
+    if (!document.querySelector(".sheet-backdrop.open")) $("appRoot").classList.remove("is-sheet-open");
   }
 
   function switchTab(tab) {
     state.tab = tab;
     document.querySelectorAll(".tab-pane").forEach((p) => p.classList.remove("active"));
-    const target = tab === "p02" ? "tabP02" : tab === "p03" ? "tabP03" : "tabP01";
-    $(target).classList.add("active");
+    $(tab === "p02" ? "tabP02" : tab === "p03" ? "tabP03" : "tabP01").classList.add("active");
     document.querySelectorAll(".dock-tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
     haptic("tick");
   }
 
-  function buildDialTicks() {
-    const svg = $("dialTicksSvg");
-    if (!svg) return;
-    let out = "";
-    for (let i = 0; i < 60; i++) {
-      const ang = (i * 6 - 90) * Math.PI / 180;
-      const major = i % 5 === 0;
-      const r1 = major ? 80 : 85;
-      const r2 = 94;
-      const x1 = 100 + Math.cos(ang) * r1;
-      const y1 = 100 + Math.sin(ang) * r1;
-      const x2 = 100 + Math.cos(ang) * r2;
-      const y2 = 100 + Math.sin(ang) * r2;
-      out += `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${major ? "rgba(20,23,31,0.34)" : "rgba(20,23,31,0.14)"}" stroke-width="${major ? 2.4 : 1.4}" stroke-linecap="round"/>`;
-    }
-    svg.innerHTML = out;
+  function openEngineAtFold(foldId) {
+    ["foldAi", "foldGuard", "foldSys"].forEach((id) => {
+      const el = $(id);
+      if (el) el.classList.toggle("open", id === foldId);
+    });
+    openSheet("sheetEngine");
   }
 
   function buildScrubber() {
     const track = $("scrubberTrack");
+    if (!track) return;
     track.innerHTML = SCRUB_VALUES.map((v) =>
-      `<div class="tick-item ${MAJOR_TICKS.has(v) ? "major" : ""} ${v === state.durationMin ? "selected" : ""}" data-min="${v}">
-        <div class="tick-bar"></div>
-        <span class="tick-label">${MAJOR_TICKS.has(v) ? v : ""}</span>
-      </div>`
+      `<div class="tick-item ${MAJOR_TICKS.has(v) ? "major" : ""} ${v === state.durationMin ? "selected" : ""}" data-min="${v}"><div class="tick-bar"></div><span class="tick-label">${MAJOR_TICKS.has(v) ? v : ""}</span></div>`
     ).join("");
-    let lastSnapped = state.durationMin;
+    let last = state.durationMin;
     track.addEventListener("scroll", () => {
       const idx = Math.max(0, Math.min(SCRUB_VALUES.length - 1, Math.round(track.scrollLeft / TICK_W)));
-      const val = SCRUB_VALUES[idx];
-      if (val !== lastSnapped) {
-        lastSnapped = val;
-        setDuration(val, false);
-        haptic("tick");
-      }
+      if (SCRUB_VALUES[idx] !== last) { last = SCRUB_VALUES[idx]; setDuration(last, false); haptic("tick"); }
     }, { passive: true });
     track.addEventListener("click", (e) => {
       const item = e.target.closest(".tick-item");
-      if (!item) return;
-      const m = Number(item.dataset.min || 15);
-      setDuration(m, true);
-      haptic("tick");
+      if (item) { setDuration(Number(item.dataset.min || 15), true); haptic("tick"); }
     });
-
-    // Direct circular rotary drag on P01 Glass Dial (V4.1 §7.1)
-    const dial = $("p01Dial");
-    if (dial) {
-      let dragging = false;
-      let lastAngle = 0;
-      let accum = 0;
-      const angleAt = (ev) => {
-        const r = dial.getBoundingClientRect();
-        return Math.atan2(ev.clientY - (r.top + r.height / 2), ev.clientX - (r.left + r.width / 2)) * 180 / Math.PI;
-      };
-      dial.addEventListener("pointerdown", (ev) => {
-        dragging = true;
-        lastAngle = angleAt(ev);
-        accum = 0;
-        dial.setPointerCapture && dial.setPointerCapture(ev.pointerId);
-      });
-      dial.addEventListener("pointermove", (ev) => {
-        if (!dragging) return;
-        let delta = angleAt(ev) - lastAngle;
-        if (delta > 180) delta -= 360;
-        if (delta < -180) delta += 360;
-        lastAngle = angleAt(ev);
-        accum += delta;
-        if (Math.abs(accum) >= 18) {
-          const step = accum > 0 ? 1 : -1;
-          accum = 0;
-          const idx = SCRUB_VALUES.indexOf(state.durationMin);
-          const nextIdx = Math.max(0, Math.min(SCRUB_VALUES.length - 1, (idx < 0 ? 9 : idx) + step));
-          if (SCRUB_VALUES[nextIdx] !== state.durationMin) {
-            setDuration(SCRUB_VALUES[nextIdx], true);
-            haptic("tick");
-          }
-        }
-      });
-      const endDrag = () => { dragging = false; };
-      dial.addEventListener("pointerup", endDrag);
-      dial.addEventListener("pointercancel", endDrag);
-    }
     setDuration(state.durationMin, true, true);
   }
 
   function setDuration(min, scrollTrack, instant) {
     state.durationMin = min;
-    const dm = $("dialMinutes");
-    if (dm.textContent !== String(min)) {
-      dm.textContent = String(min);
-      dm.classList.remove("odometer-bump");
-      void dm.offsetWidth;
-      dm.classList.add("odometer-bump");
-    }
+    $("dialMinutes").textContent = String(min);
+    $("btnStartSlice").textContent = `开跑 ${min}m`;
     $("wheelCoreMin").textContent = `${min}m`;
-    const ticksSvg = $("dialTicksSvg");
     const idx = SCRUB_VALUES.indexOf(min);
-    if (ticksSvg) {
-      const deg = ((idx >= 0 ? idx : 9) * -12);
-      ticksSvg.style.transform = `rotate(${deg}deg)`;
-    }
-    document.querySelectorAll("#scrubberTrack .tick-item").forEach((el) => {
-      el.classList.toggle("selected", Number(el.dataset.min) === min);
-    });
-    if (scrollTrack && idx >= 0) {
+    document.querySelectorAll("#scrubberTrack .tick-item").forEach((el) => el.classList.toggle("selected", Number(el.dataset.min) === min));
+    if (scrollTrack && idx >= 0 && $("scrubberTrack")) {
       $("scrubberTrack").scrollTo({ left: idx * TICK_W, behavior: instant ? "auto" : "smooth" });
     }
   }
 
   function renderOrbitalPositions(open) {
     const nodes = document.querySelectorAll("#orbitStage .orbit-node");
-    const r = 106;
     nodes.forEach((n, i) => {
       const ang = (-90 + i * 60) * Math.PI / 180;
-      const x = Math.cos(ang) * r;
-      const y = Math.sin(ang) * r;
-      if (open) {
-        setTimeout(() => {
-          n.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) scale(1)`;
-        }, i * 30);
-      } else {
-        n.style.transform = "translate(0, 0) scale(0.3)";
-      }
+      const x = Math.cos(ang) * 106;
+      const y = Math.sin(ang) * 106;
+      if (open) setTimeout(() => { n.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) scale(1)`; }, i * 28);
+      else n.style.transform = "translate(0, 0) scale(0.3)";
     });
   }
-
-  function openWheel() {
-    $("sheetWheel").classList.add("open");
-    renderOrbitalPositions(true);
-    haptic("tap");
-  }
-
-  function closeWheel() {
-    renderOrbitalPositions(false);
-    $("sheetWheel").classList.remove("open");
-  }
+  function openWheel() { $("sheetWheel").classList.add("open"); renderOrbitalPositions(true); haptic("tap"); }
+  function closeWheel() { renderOrbitalPositions(false); $("sheetWheel").classList.remove("open"); }
 
   function renderState(d) {
     if (!d) return;
     state.data = d;
+    const h = d.health || {};
+    const g = d.guard || {};
+    const jq = d.journeyQuota || { completedSlots: d.todayDoneCount || 0, targetSlots: 6, tierLabel: "常态", slotsPerPass: 3, unlockedPasses: 0, slotsUntilNextPass: 3 };
+    const batt = d.battery || { pct: 100, isCharging: false, lowRestActive: false };
 
-    // P01
+    // Tab 1: Journey Canopy
     $("liveDot").className = `status-dot ${d.liveOnline ? "" : d.liveGhostSuspected ? "warn" : "off"}`;
     $("diaryDot").classList.toggle("hidden", !d.diaryPendingNow);
-    const rec = d.recommendation || {};
-    const topMain = (d.mainlines || [])[0] || null;
-    state.activeMatterId = rec.matterId || (topMain && topMain.id) || "";
-    $("p01Title").textContent = (rec.title || (topMain && topMain.title) || "找工作").slice(0, 10);
-    $("p01Bookmark").textContent = ((topMain && topMain.nextStep) || rec.subtitle || "推进 1 步").slice(0, 18);
-    const hook = $("homeHookBanner");
-    if (d.homeHookActive && d.outdoorBookmark) {
-      hook.textContent = `回屋起手：${d.outdoorBookmark}`;
-      hook.classList.remove("hidden");
-    } else {
-      hook.classList.add("hidden");
+    $("btnCycleSlotTier").textContent = `${jq.tierLabel} · ${jq.completedSlots}/${jq.targetSlots} 槽`;
+    const beads = [];
+    const totalBeads = Math.min(10, jq.targetSlots || 6);
+    for (let i = 1; i <= totalBeads; i++) {
+      const isTicket = (i % (jq.slotsPerPass || 3) === 0);
+      beads.push(`<span class="slot-bead ${i <= jq.completedSlots ? "done" : isTicket ? "ticket" : ""}"></span>`);
     }
+    $("pebbleSlotsRow").innerHTML = beads.join("");
 
-    // P04 Focus Flip Clock
+    // Conditional calm strips
+    const missing = Number(h.missingCount || 0);
+    $("permAlertStrip").classList.toggle("hidden", missing <= 0);
+    if (missing > 0) $("permAlertText").textContent = `${!(h.a11y && h.a11yAlive) ? "无障碍未开启 · " : ""}还有 ${missing} 项守卫权限待配置`;
+
+    $("batteryRestStrip").classList.toggle("hidden", !batt.lowRestActive);
+    if (batt.lowRestActive) $("batteryRestText").textContent = `电量 ${batt.pct}% · 先留书签进离屏充电槽`;
+    $("chatBatteryBanner").classList.toggle("hidden", !batt.lowRestActive);
+    if (batt.lowRestActive) $("chatBatteryText").textContent = `电量 ${batt.pct}% · 建议先收口进 20m 离屏充电`;
+
+    const gh = d.pendingGeminiHarvest;
+    $("geminiHarvestStrip").classList.toggle("hidden", !(gh && gh.summary));
+    if (gh && gh.summary) $("geminiHarvestText").textContent = `Gemini 新结论：${gh.summary}`;
+
+    const hook = $("homeHookBanner");
+    if (d.homeHookActive && d.outdoorBookmark) { hook.textContent = `回屋起手：${d.outdoorBookmark}`; hook.classList.remove("hidden"); }
+    else hook.classList.add("hidden");
+
+    // Completed footprints
+    const ach = d.achievements || [];
+    $("journeyDoneList").innerHTML = ach.slice(0, 3).map((a, idx) =>
+      `<div class="journey-node"><div class="footprint-row"><img class="footprint-thumb" src="img/stamp_note.webp" alt=""/><div class="footprint-meta"><div class="footprint-sub">槽 ${idx + 1}</div><div class="footprint-title">${esc(String(a.summary || "").replace(/^\[[^\]]+\]\s*/, ""))}</div></div><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#2D9C76" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></div></div>`
+    ).join("");
+
+    // Current Hero Stop Card
+    const mainlines = d.mainlines || [];
+    const rec = d.recommendation || {};
+    const topMain = mainlines.find((m) => m.id === rec.matterId) || mainlines[0] || null;
+    state.activeMatterId = (topMain && topMain.id) || rec.matterId || "";
+    const readyStep = (topMain && topMain.readyStep) ? topMain.readyStep.title : ((topMain && topMain.nextStep) || rec.title || "新建第 1 条主线");
+    $("p01SlotBadge").textContent = `此刻停靠 · 第 ${(jq.completedSlots || 0) + 1} 槽`;
+    $("p01Title").textContent = readyStep;
+    $("p01Bookmark").textContent = topMain ? `${topMain.title}${topMain.stage ? ` · ${topMain.stage}` : ""}` : "点底部「事务」新建主线";
+    $("btnStartSlice").textContent = `开跑 ${state.durationMin}m`;
+
+    // Reward ticket & waiting collapse
+    $("rewardTicketText").textContent = jq.unlockedPasses > 0 && jq.slotsUntilNextPass === 0
+      ? "放风票已解锁 · 点此兑换 15m"
+      : `再完 ${jq.slotsUntilNextPass} 槽 · 解锁 15m 放风票`;
+    const waitSteps = (topMain && Array.isArray(topMain.ladder)) ? topMain.ladder.filter((s) => s.state === "waiting") : [];
+    $("btnToggleWaiting").textContent = `前方待启程 · 还有 ${waitSteps.length} 步 ›`;
+    $("journeyWaitingList").innerHTML = waitSteps.map((s) => `<div class="footprint-row" style="opacity:.7;"><span style="font-size:13px;font-weight:800;">${esc(s.title)}</span></div>`).join("") || `<div style="font-size:12px;color:var(--ink-3);padding:4px 8px;">暂无待解锁步骤</div>`;
+
+    // Focus flip overlay
     const slot = d.activeSlot || {};
     const running = slot.status === "RUNNING" || slot.status === "VERIFYING";
     $("focusOverlay").classList.toggle("open", running);
     $("dockWrap").classList.toggle("hidden-focus", running);
-    if (running) {
-      $("islandLabel").textContent = (slot.title || "专注中").slice(0, 12);
-      $("islandDot").classList.toggle("live", !!d.liveOnline);
-      startFlipTicker(slot);
-    } else {
-      clearInterval(flipTimer);
-    }
+    if (running) { $("islandLabel").textContent = (slot.title || "专注中").slice(0, 12); $("islandDot").classList.toggle("live", !!d.liveOnline); startFlipTicker(slot); }
+    else clearInterval(flipTimer);
 
-    // P02 Origami Mainlines
-    const list = d.mainlines || [];
-    $("p02Watermark").textContent = String(list.length).padStart(2, "0");
-    $("mainlineList").innerHTML = list.map((m) => {
-      const pct = Math.min(100, Math.round((Number(m.decayScore || 0))));
-      const circ = 94.2;
-      const dash = (circ * (1 - pct / 100)).toFixed(1);
-      const color = pct >= 50 ? "#B36645" : pct >= 25 ? "#2563EB" : "#2D9C76";
-      const metric = m.status === "BLOCKED" ? "卡壳" : m.idleDays >= 1 ? `${Math.round(m.idleDays)}天` : `${Math.round(m.progressSlots || 0)}组`;
-      const isOpen = state.openMatterId === m.id;
-      const latest = m.latestFragment ? m.latestFragment.summary : "";
-      return `
-        <div class="origami-item ${isOpen ? "open" : ""}" data-mid="${esc(m.id)}">
-          <button class="origami-head" data-act="fold">
-            <svg class="ring-svg" viewBox="0 0 38 38">
-              <circle cx="19" cy="19" r="15" fill="none" stroke="#EAE5DF" stroke-width="4"/>
-              <circle cx="19" cy="19" r="15" fill="none" stroke="${color}" stroke-width="4" stroke-dasharray="${circ}" stroke-dashoffset="${dash}" stroke-linecap="round" transform="rotate(-90 19 19)"/>
-            </svg>
-            <span class="origami-title">${esc(m.title)}</span>
-            <span class="origami-metric ${pct >= 50 ? "hot" : ""}">${esc(metric)}</span>
-          </button>
-          <div class="origami-fold">
-            <div class="origami-crease">
-              <div class="origami-next">${esc(m.nextStep || m.stage || "待定首步")}${latest ? ` · ${esc(latest.slice(0, 26))}` : ""}</div>
-              <div class="origami-actions">
-                <button class="mini-pill dark" data-act="run">开跑</button>
-                <button class="mini-pill" data-act="chat">对话</button>
-                <button class="mini-pill" data-act="scout">侦察</button>
-                <button class="mini-pill" data-act="detail">详情</button>
-              </div>
-            </div>
-          </div>
-        </div>`;
-    }).join("") || `<div class="origami-item"><div class="origami-head"><span class="origami-title" style="color:var(--ink-3);">点右上 + 建立主线</span></div></div>`;
+    // Tab 2: Mainline Briefing + Step Ladder
+    $("mainlineList").innerHTML = mainlines.map((m) => {
+      const dos = m.dossier || {};
+      const goalTxt = dos.goal || "";
+      const redTxt = dos.redline || "";
+      const steps = Array.isArray(m.ladder) ? m.ladder : [];
+      const briefHtml = (goalTxt || redTxt)
+        ? `<div class="brief-sticky" data-detail-mid="${esc(m.id)}"><div class="brief-sticky-head"><span>预设简报</span><span>编辑 ›</span></div>${goalTxt ? `<div class="brief-sticky-line">目标：${esc(goalTxt)}</div>` : ""}${redTxt ? `<div class="brief-sticky-line">红线：${esc(redTxt)}</div>` : ""}</div>`
+        : "";
+      const stepRows = steps.map((s, idx) => {
+        if (s.state === "done") return `<div class="step-row"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#2D9C76" stroke-width="2.6" stroke-linecap="round"><polyline points="20 6 9 17 4 12"/></svg><span style="font-size:13px;font-weight:800;color:var(--ink-3);">${idx + 1}. ${esc(s.title)}</span></div>`;
+        if (s.state === "ready") return `<div class="step-row ready"><div style="flex:1;min-width:0;"><div style="font-size:15px;font-weight:900;color:var(--ink-1);margin-bottom:8px;">${idx + 1}. ${esc(s.title)}</div><div style="display:flex;flex-wrap:wrap;gap:6px;"><button class="mini-pill dark" data-mrun="${esc(m.id)}">开跑</button><button class="mini-pill" data-mgem="${esc(m.id)}">带简报进 Gemini</button><button class="mini-pill" data-mchat="${esc(m.id)}">对话</button><button class="mini-pill" data-mdet="${esc(m.id)}">详情</button></div></div><img class="step-stamp" src="img/stamp_note.webp" alt=""/></div>`;
+        return `<div class="step-row waiting"><span style="flex:1;font-size:13px;font-weight:700;">${idx + 1}. ${esc(s.title)}</span><span style="font-size:11px;font-weight:800;color:var(--ink-3);">待解锁</span></div>`;
+      }).join("");
+      return `<div style="margin:0 16px 14px;">${briefHtml.replace('margin: 0 16px 12px;', 'margin:0 0 8px;')}<div style="display:flex;align-items:center;justify-content:space-between;padding:0 4px 4px;"><span style="font-size:18px;font-weight:900;">${esc(m.title)}</span><button class="mini-pill" data-madv="${esc(m.id)}">完成当前步</button></div><div class="step-chain">${stepRows || `<div class="step-row ready"><button class="mini-pill dark" data-mdet="${esc(m.id)}">添加步骤链</button></div>`}</div></div>`;
+    }).join("") || `<div style="margin:0 16px;padding:18px;border-radius:20px;background:#FFF;text-align:center;color:var(--ink-3);font-weight:800;">点右上 + 建立第 1 条主线</div>`;
 
-    // Usage capsule bar
+    // Usage & Chores
     const u = d.usage || {};
     const total = Number(u.studyMin || 0) + Number(u.metaToolMin || 0) + Number(u.aiMin || 0) + Number(u.entertainmentMin || 0);
     $("usageTotalMin").textContent = `${total}m`;
@@ -298,44 +240,65 @@
       { v: Number(u.aiMin || 0), c: "#5B4FCF", lbl: "AI" },
       { v: Number(u.entertainmentMin || 0), c: "#E04F33", lbl: "娱乐" },
     ];
-    $("usageCapsuleBar").innerHTML = total > 0
-      ? segs.filter((s) => s.v > 0).map((s) => `<div class="cap-seg" style="flex:${s.v};background:${s.c};"></div>`).join("")
-      : `<div class="cap-seg" style="flex:1;background:#EAE5DF;"></div>`;
-
-    $("usageDetailDrawer").innerHTML = segs.map((s) => `<div class="ledger-row"><span>${s.lbl}</span><span class="tabular">${s.v}m</span></div>`).join("")
-      + ((u.topApps || []).slice(0, 8).map((a) => `<div class="ledger-row" style="font-size:13px;color:var(--ink-2);"><span>${esc(a.label || a.pkg)}</span><span class="tabular">${a.minutes || a.foregroundMin || 0}m</span></div>`).join(""));
-
+    $("usageCapsuleBar").innerHTML = total > 0 ? segs.filter((s) => s.v > 0).map((s) => `<div class="cap-seg" style="flex:${s.v};background:${s.c};"></div>`).join("") : `<div class="cap-seg" style="flex:1;background:#EAE5DF;"></div>`;
+    $("usageDetailDrawer").innerHTML = segs.map((s) => `<div class="ledger-row"><span>${s.lbl}</span><span class="tabular">${s.v}m</span></div>`).join("") + ((u.topApps || []).slice(0, 8).map((a) => `<div class="ledger-row" style="font-size:13px;color:var(--ink-2);"><span>${esc(a.label || a.pkg)}</span><span class="tabular">${a.minutes || a.foregroundMin || 0}m</span></div>`).join(""));
     const chores = d.chores || [];
-    const ach = d.achievements || [];
     $("btnToggleChores").textContent = `杂事 · ${chores.length}`;
     $("btnToggleAchieve").textContent = `实绩 · ${ach.length}`;
     $("choreListMini").innerHTML = chores.slice(0, 5).map((c) => `<div class="ledger-row"><span>${esc(c.title)}</span><button class="mini-pill" data-done-chore="${esc(c.id)}">清</button></div>`).join("");
     $("achieveDrawer").innerHTML = ach.map((a) => `<div class="ledger-row"><span>${esc(a.summary)}</span></div>`).join("") || `<div class="ledger-row" style="color:var(--ink-3);">暂无实绩</div>`;
 
-    // P03 Guard
+    // Tab 3: Guard
     const bal = Number(d.breakBankMin || 0);
     const maxB = Number(d.breakBankMaxMin || 120);
     $("bankVal").textContent = String(bal);
     $("bankMax").textContent = `/${maxB}`;
     $("bankFill").style.width = `${Math.max(4, Math.min(100, Math.round(bal * 100 / maxB)))}%`;
-    const dmo = d.dayModeOverride || "auto_calendar";
-    $("btnDayModeChip").textContent = dmo === "force_workday" ? "强·工作" : dmo === "force_weekend" ? "强·周末" : ((d.dayModeLabel || "工作日").includes("周末") ? "周末" : "工作日");
+    $("btnDayModeChip").textContent = d.isWeekend ? "放松时段" : "学习时段";
+
+    const setLt = (id, ok, warn) => { $(id).className = `light-dot ${ok ? "ok" : warn ? "warn" : "bad"}`; };
+    setLt("ltA11y", h.a11y && h.a11yAlive, h.a11y && !h.a11yAlive);
+    setLt("ltNotif", h.notif, false);
+    setLt("ltUsage", h.usage, false);
+    setLt("ltOverlay", h.overlay, false);
+    setLt("ltShizuku", h.shizuku, true);
+    setLt("ltBattery", h.battery, false);
+
+    $("kcFreeze").classList.toggle("on", !!g.shizukuFreezeEnabled);
+    $("kcBreath8s").classList.toggle("on", g.breathingGateEnabled !== false);
+    $("kcTamper").classList.toggle("on", g.settingsAntiTamperEnabled !== false);
+    $("kcBrick").classList.toggle("on", g.offscreenBrickEnabled !== false);
 
     const modIdx = d.timeModality === "FRAGMENT" ? 1 : d.timeModality === "LEISURE" ? 2 : 0;
     $("segThumb").style.transform = `translateX(${modIdx * 100}%)`;
     document.querySelectorAll(".seg-btn[data-mode]").forEach((b) => b.classList.toggle("active", b.dataset.mode === d.timeModality));
 
-    const g = d.guard || {};
+    const cm = d.coreMemory || { human: [], goal: [], patterns: [], totalLines: 0 };
+    $("coreMemHeadTitle").textContent = `核心记忆 · ${cm.totalLines || 0}/30 行`;
+    $("memHumanPreview").textContent = (cm.human || [])[0] || "点击补充个人规律";
+    $("memGoalPreview").textContent = (cm.goal || [])[0] || "点击补充当前目标";
+    $("memPatternPreview").textContent = (cm.patterns || [])[0] || "点击补充有效口诀";
+
     $("toggleFreeze").classList.toggle("on", !!g.shizukuFreezeEnabled);
-    $("freezeSubStatus").textContent = g.actualSuspendedCount > 0 ? `已冻 ${g.actualSuspendedCount}` : (d.health && d.health.shizuku ? "待冻" : "伴侣");
-    $("studyCountLbl").textContent = String(g.studyCount != null ? g.studyCount : 0);
-    $("greyCountLbl").textContent = String(g.greyCount != null ? g.greyCount : 0);
-    $("blackCountLbl").textContent = String(g.blackCount != null ? g.blackCount : 0);
+    $("freezeSubStatus").textContent = g.actualSuspendedCount > 0 ? `已冻 ${g.actualSuspendedCount}` : (h.shizuku ? "待冻" : "伴侣");
+    $("studyCountLbl").textContent = String(g.studyCount || 0);
+    $("greyCountLbl").textContent = String(g.greyCount || 0);
+    $("blackCountLbl").textContent = String(g.blackCount || 0);
     const a2s = g.agent2ChannelStatus;
     $("engineStatusLbl").textContent = a2s === "ok" ? "正常 ›" : a2s === "blocked_400" ? "熔断 ›" : a2s === "offline" ? "离线 ›" : "待测 ›";
-    $("engineStatusLbl").classList.toggle("ok", a2s === "ok");
 
-    // Engine Drawer hydration
+    // Meditation prefs hydration
+    state.medSound = g.meditationSound !== false;
+    state.medHaptic = g.meditationHaptic !== false;
+    $("btnMedSound").textContent = `钵声：${state.medSound ? "开" : "关"}`;
+    $("btnMedSound").classList.toggle("dark", state.medSound);
+    $("btnMedHaptic").textContent = `震动：${state.medHaptic ? "开" : "关"}`;
+    $("btnMedHaptic").classList.toggle("dark", state.medHaptic);
+
+    // Permissions Center
+    renderPermsCenter(h);
+
+    // Engine hydration
     if (g.agent2Api) {
       if (!$("cfgA2Url").matches(":focus")) $("cfgA2Url").value = g.agent2Api.baseUrl || "";
       if (!$("cfgA2Model").matches(":focus")) $("cfgA2Model").value = g.agent2Api.activeModel || "";
@@ -351,7 +314,7 @@
       if (!$("cfgBkUrl").matches(":focus")) $("cfgBkUrl").value = g.backupApi.baseUrl || "";
       if (!$("cfgBkModel").matches(":focus")) $("cfgBkModel").value = g.backupApi.model || "";
     }
-    $("cfgObsStatus").textContent = `${g.obsidianBound ? `已绑 · ${g.obsidianCount || 0} 篇` : "未绑 SAF"} · ${g.obsidianStatus || ""}`;
+    $("cfgObsStatus").textContent = `${g.obsidianBound ? `已绑 · ${g.obsidianCount || 0} 篇` : "未绑目录"} · ${g.obsidianStatus || ""}`;
     state.dropThresh = Number(g.liveDropThresholdSec || 15);
     $("btnDrop15").style.background = state.dropThresh === 15 ? "var(--ink-1)" : "";
     $("btnDrop15").style.color = state.dropThresh === 15 ? "#FFF" : "";
@@ -369,51 +332,142 @@
     const tm = d.testMode || {};
     $("toggleTestMode").classList.toggle("on", !!tm.enabled);
     $("testModePanel").classList.toggle("hidden", !tm.enabled);
+    const dmo = d.dayModeOverride || "auto_calendar";
     document.querySelectorAll("[data-tm-dm]").forEach((b) => b.classList.toggle("dark", b.dataset.tmDm === dmo));
     document.querySelectorAll("[data-tm-speed]").forEach((b) => b.classList.toggle("dark", Number(b.dataset.tmSpeed) === Number(tm.speedMultiplier || 1)));
 
     const q = d.liveQuota || {};
-    $("liveQuotaLbl").textContent = `今日 Live ${Math.round((q.todayLiveSec || 0) / 60)}m / 文字 ${Math.round((q.todayGeminiTextUsedSec || 0) / 60)}m · 余文字 ${Math.round((q.remainingTextSec || 0) / 60)}m`;
-
-    const h = d.health || {};
-    const perms = [["a11y", "无障碍", h.a11y], ["notif", "通知", h.notif], ["usage", "用量", h.usage], ["overlay", "悬浮窗", h.overlay], ["shizuku", "Shizuku", h.shizuku]];
+    $("liveQuotaLbl").textContent = `今日语音 ${Math.round((q.todayLiveSec || 0) / 60)}m / 文字 ${Math.round((q.todayGeminiTextUsedSec || 0) / 60)}m`;
+    const perms = [["a11y", "无障碍", h.a11y && h.a11yAlive], ["notif", "通知", h.notif], ["usage", "用量", h.usage], ["overlay", "悬浮", h.overlay], ["shizuku", "Shizuku", h.shizuku], ["battery", "保活", h.battery]];
     $("permGrid").innerHTML = perms.map(([k, lbl, ok]) => `<button class="mini-pill" data-perm="${k}" style="background:${ok ? "#E2F0EA" : "#F6E6DB"};color:${ok ? "#1D5C35" : "#9A4F2F"};">${lbl}</button>`).join("");
-
-    $("policyVersionsList").innerHTML = (g.policyVersions || []).slice(0, 8).map((v) => {
-      const ver = typeof v === "object" ? v.version : v;
-      return `<button class="mini-pill" data-rb="${ver}">v${ver}</button>`;
-    }).join("");
-
+    $("policyVersionsList").innerHTML = (g.policyVersions || []).slice(0, 8).map((v) => { const ver = typeof v === "object" ? v.version : v; return `<button class="mini-pill" data-rb="${ver}">v${ver}</button>`; }).join("");
     $("diaryStatusLbl").textContent = d.diaryDoneToday ? "已打卡" : d.diaryPendingNow ? "待打卡" : "22:00前";
-    $("diaryStatusLbl").style.color = d.diaryDoneToday ? "var(--mint)" : "var(--coral)";
-
     renderChatDrawer(d);
+  }
+
+  function renderPermsCenter(h) {
+    const rows = [
+      { k: "a11y", name: "无障碍服务", ok: h.a11y && h.a11yAlive, warn: h.a11y && !h.a11yAlive, desc: h.a11y && !h.a11yAlive ? "开关已开但内核未绑定，点下方软重启" : "前后台拦截、防篡改与读屏的核心" },
+      { k: "notif", name: "通知读取权", ok: h.notif, desc: "读取语音通话状态并在专注期间静音非急通知" },
+      { k: "usage", name: "使用情况访问", ok: h.usage, desc: "精确统计各应用今日真实分钟数" },
+      { k: "overlay", name: "悬浮窗显示", ok: h.overlay, desc: "离线倒数提醒与低打扰浮条" },
+      { k: "battery", name: "忽略电池优化", ok: h.battery, desc: "防止后台守护被系统清理" },
+      { k: "shizuku", name: "Shizuku 高权限", ok: h.shizuku, warn: true, desc: "一键冻结娱乐应用与固化离线自愈权" },
+      { k: "a11y", name: "离线自愈权限", ok: h.secureWrite, warn: true, desc: "断网也能自动软重启无障碍服务" },
+      { k: "admin", name: "防卸载保护", ok: h.deviceAdmin, warn: true, desc: "防止冲动误删应用绕过守卫" },
+    ];
+    $("permCenterList").innerHTML = rows.map((r) => {
+      const cls = r.ok ? "ok" : r.warn ? "warn" : "bad";
+      const badge = r.ok ? "已开" : "去开";
+      return `<div class="perm-card"><div class="perm-info"><div class="perm-name"><span class="light-dot ${cls}" style="width:10px;height:10px;"></span><span>${r.name}</span></div><div class="perm-desc">${r.desc}</div></div><button class="mini-pill ${r.ok ? "" : "dark"}" data-perm="${r.k}">${badge}</button></div>`;
+    }).join("");
+    $("toggleA11yGuard").classList.toggle("on", h.a11yGuardEnabled !== false);
+    $("toggleAntiTamper").classList.toggle("on", h.antiTamperEnabled !== false);
+    const maint = Number(h.maintenanceRemainingSec || 0);
+    $("a11yHealStatusLbl").textContent = (maint > 0 ? `维护窗剩余 ${maint}s · ` : "") + (h.lastA11yHealStatus || "待检测");
   }
 
   function startFlipTicker(slot) {
     clearInterval(flipTimer);
     const update = () => {
       const remSec = Math.max(0, Math.floor(((Number(slot.endsMs || 0)) - Date.now()) / 1000));
-      const m = Math.floor(remSec / 60);
-      const s = remSec % 60;
-      $("flipMin").textContent = String(m).padStart(2, "0");
-      $("flipSec").textContent = String(s).padStart(2, "0");
+      $("flipMin").textContent = String(Math.floor(remSec / 60)).padStart(2, "0");
+      $("flipSec").textContent = String(remSec % 60).padStart(2, "0");
     };
     update();
     flipTimer = setInterval(update, 1000);
   }
 
   function renderChatDrawer(d) {
-    const mChips = `<button class="mini-pill ${!state.activeMatterId ? "dark" : ""}" data-chat-mid="">通用</button>`
+    $("chatMatterChips").innerHTML = `<button class="mini-pill ${!state.activeMatterId ? "dark" : ""}" data-chat-mid="">通用</button>`
       + (d.mainlines || []).map((m) => `<button class="mini-pill ${state.activeMatterId === m.id ? "dark" : ""}" data-chat-mid="${esc(m.id)}">${esc(m.title)}</button>`).join("");
-    $("chatMatterChips").innerHTML = mChips;
-    $("chatSessionCollapse").innerHTML = (d.chatSessions || []).slice(0, 6).map((s) =>
-      `<button class="mini-pill" data-sid="${esc(s.sessionId)}">${esc((s.sessionTitle || "对话").slice(0, 8))}</button>`
-    ).join("");
+    $("chatSessionCollapse").innerHTML = (d.chatSessions || []).slice(0, 6).map((s) => `<button class="mini-pill" data-sid="${esc(s.sessionId)}">${esc((s.sessionTitle || "对话").slice(0, 8))}</button>`).join("");
     $("chatMsgList").innerHTML = (d.sessionMessages || []).map((m) => {
       if (m.role === "user") return `<div class="bubble-user">${esc(m.content)}</div>`;
-      return `<div class="bubble-ai">${esc(m.content)}<div style="margin-top:8px;"><button class="mini-pill dark" data-relay="1">传给此刻 · 10m</button></div></div>`;
-    }).join("") || `<div style="text-align:center;color:var(--ink-3);font-size:13px;font-weight:700;padding:24px;">按事务隔离，新建不带旧全历史</div>`;
+      let cardsHtml = "";
+      try {
+        const cards = JSON.parse(m.actionCardsJson || "[]");
+        if (Array.isArray(cards) && cards.length) {
+          cardsHtml = `<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;">` + cards.slice(0, 3).map((c) =>
+            `<button class="mini-pill dark" data-card-type="${esc(c.action || "START_SLICE")}" data-card-val="${esc(c.value || c.duration_min || 10)}" data-card-mid="${esc(c.matter_id || "")}">${esc(c.label || "执行")}</button>`
+          ).join("") + `</div>`;
+        }
+      } catch (_) {}
+      return `<div class="bubble-ai">${esc(m.content)}${cardsHtml}</div>`;
+    }).join("") || `<div style="text-align:center;color:var(--ink-3);font-size:13px;font-weight:700;padding:24px;">按事务隔离，新建不带旧历史</div>`;
+  }
+
+  // Meditation engine (60fps smooth ring + Kotlin synthesized singing bowl + haptics)
+  function fmtMmSs(sec) {
+    const s = Math.max(0, Math.ceil(sec));
+    return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+  }
+  function stopMeditation(completed) {
+    cancelAnimationFrame(medRaf);
+    state.medRunning = false;
+    $("btnMedStartToggle").textContent = "开始静心";
+    try { B && B.setKeepScreenOn && B.setKeepScreenOn(false); } catch (_) {}
+    if (completed) {
+      $("breathPhaseLbl").textContent = "状态已就位";
+      $("breathClockLbl").textContent = "00:00";
+      $("breathHalo").style.transform = "scale(1.0)";
+      $("btnMedDoneRun15").classList.remove("hidden");
+      try { B && B.playMeditationCue && B.playMeditationCue("finish", state.medSound, state.medHaptic); } catch (_) {}
+      try { B && B.recordMeditationDone && B.recordMeditationDone(state.medDurationSec, MED_PRESETS[state.medPreset].name); } catch (_) {}
+    }
+  }
+  function startMeditation() {
+    state.medRunning = true;
+    medStartAt = performance.now();
+    medLastPhaseKey = "";
+    $("btnMedStartToggle").textContent = "结束静心";
+    $("btnMedDoneRun15").classList.add("hidden");
+    try { B && B.setKeepScreenOn && B.setKeepScreenOn(true); } catch (_) {}
+    try { B && B.playMeditationCue && B.playMeditationCue("start", state.medSound, state.medHaptic); } catch (_) {}
+    const preset = MED_PRESETS[state.medPreset] || MED_PRESETS.box;
+    const cycleSec = preset.phases.reduce((sum, p) => sum + p[1], 0);
+    const totalCirc = 678.6;
+    const tick = (now) => {
+      if (!state.medRunning) return;
+      const elapsed = (now - medStartAt) / 1000;
+      const rem = state.medDurationSec - elapsed;
+      if (rem <= 0) { stopMeditation(true); return; }
+      $("breathClockLbl").textContent = fmtMmSs(rem);
+      $("breathProgressArc").setAttribute("stroke-dashoffset", (totalCirc * (1 - elapsed / state.medDurationSec)).toFixed(1));
+      let t = elapsed % cycleSec;
+      let chosen = preset.phases[0];
+      for (const p of preset.phases) { if (t < p[1]) { chosen = p; break; } t -= p[1]; }
+      const phaseKey = `${Math.floor(elapsed / cycleSec)}_${chosen[0]}`;
+      if (phaseKey !== medLastPhaseKey) {
+        medLastPhaseKey = phaseKey;
+        $("breathPhaseLbl").textContent = chosen[0];
+        $("breathHalo").style.transform = `scale(${chosen[2]})`;
+        const cueKind = chosen[0].includes("吸") ? "inhale" : chosen[0].includes("呼") ? "exhale" : "hold";
+        try { B && B.playMeditationCue && B.playMeditationCue(cueKind, state.medSound, state.medHaptic); } catch (_) {}
+      }
+      medRaf = requestAnimationFrame(tick);
+    };
+    medRaf = requestAnimationFrame(tick);
+  }
+
+  // Global Fuzzy Search
+  function highlightTerms(text, terms) {
+    let out = esc(text);
+    (terms || []).filter((t) => t && t.length >= 1).slice(0, 4).forEach((t) => {
+      const re = new RegExp(`(${esc(t).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})`, "ig");
+      out = out.replace(re, `<mark class="search-mark">$1</mark>`);
+    });
+    return out;
+  }
+  function runFuzzySearch() {
+    const q = ($("inputGlobalSearch").value || "").trim();
+    try {
+      const raw = B ? B.globalFuzzySearchJson(q, state.searchCat) : "[]";
+      const hits = JSON.parse(raw || "[]");
+      $("searchResultsList").innerHTML = hits.map((h) =>
+        `<button class="search-hit" data-rt="${esc(h.routeType)}" data-rtg="${esc(h.routeTarget)}"><div class="search-hit-head"><strong style="font-size:14px;">${highlightTerms(h.title, h.matchedTerms)}</strong><span class="search-cat">${CAT_LABEL[h.category] || h.category}</span></div><div style="font-size:12px;color:var(--ink-3);font-weight:700;">${highlightTerms(String(h.snippet || "").slice(0, 68), h.matchedTerms)}</div></button>`
+      ).join("") || `<div style="text-align:center;color:var(--ink-3);padding:28px;font-weight:800;">未找到匹配内容</div>`;
+    } catch (_) {}
   }
 
   function shiftMonth(ym, delta) {
@@ -421,42 +475,29 @@
     const d = new Date(y, m - 1 + delta, 1);
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
   }
-
   function openCalendar(ymOverride) {
     openSheet("sheetCalendar");
     const ym = ymOverride || state.calYearMonth || (state.data && state.data.todayKey ? state.data.todayKey.slice(0, 7) : "2026-12");
     state.calYearMonth = ym;
     try {
-      const raw = B ? B.getCalendarMonthJson(ym) : "{}";
-      const cal = JSON.parse(raw || "{}");
+      const cal = JSON.parse((B && B.getCalendarMonthJson(ym)) || "{}");
       const outYm = cal.yearMonth || ym;
-      const yNum = Number(outYm.slice(0, 4));
-      const mNum = Number(outYm.slice(5, 7));
-      const realMin = Number(cal.totalRealMinutes != null ? cal.totalRealMinutes : 0);
-      $("calMonthTitle").textContent = `${yNum}年${mNum}月`;
+      $("calMonthTitle").textContent = `${Number(outYm.slice(0, 4))}年${Number(outYm.slice(5, 7))}月`;
+      const realMin = Number(cal.totalRealMinutes || 0);
       $("calMonthHours").textContent = realMin >= 60 ? `${Math.floor(realMin / 60)}h ${realMin % 60}m` : `${realMin}m`;
       $("calStreakPill").textContent = `连胜 ${cal.streakDays || 0}天`;
       $("calQualPill").textContent = `达标 ${cal.qualifiedDays || 0}日`;
       const empties = Array(cal.firstDowOffset || 0).fill(`<div class="pebble empty"></div>`).join("");
-      const cells = (cal.days || []).map((day) => {
-        const cls = ["pebble", day.level > 0 ? `lv${day.level}` : "", day.isToday ? "today" : "", day.hasDiary ? "diary" : ""].filter(Boolean).join(" ");
-        return `<button class="${cls}" data-dk="${esc(day.dayKey)}" aria-label="${esc(day.dayKey)}">${day.day}</button>`;
-      }).join("");
+      const cells = (cal.days || []).map((day) => `<button class="${["pebble", day.level > 0 ? `lv${day.level}` : "", day.isToday ? "today" : "", day.hasDiary ? "diary" : ""].filter(Boolean).join(" ")}" data-dk="${esc(day.dayKey)}">${day.day}</button>`).join("");
       $("pebbleGrid").innerHTML = empties + cells;
     } catch (_) {}
   }
-
   function showDayDetail(dayKey) {
     try {
       const detail = JSON.parse((B && B.getDayDetailJson(dayKey)) || "{}");
       $("dayDetailBox").classList.remove("hidden");
       $("dayDetailTitle").textContent = `${dayKey} 档案${detail.syncState === "SYNCED" ? " · 已同步" : ""}`;
-      if (detail.diaryThumb) {
-        $("dayDetailImg").src = detail.diaryThumb;
-        $("dayDetailImg").classList.remove("hidden");
-      } else {
-        $("dayDetailImg").classList.add("hidden");
-      }
+      if (detail.diaryThumb) { $("dayDetailImg").src = detail.diaryThumb; $("dayDetailImg").classList.remove("hidden"); } else $("dayDetailImg").classList.add("hidden");
       $("dayDetailText").textContent = detail.hasDiary ? detail.diaryText : "当日无独立日记";
       $("dayDetailItems").innerHTML = (detail.items || []).slice(0, 8).map((it) => `<div class="ledger-row"><span>${esc(it.summary)}</span></div>`).join("");
     } catch (_) {}
@@ -466,11 +507,10 @@
     const mid = state.activeMatterId || "";
     const dur = state.durationMin;
     try {
-      const raw = B ? B.checkThreeBallBrake(mid, dur) : '{"required":false}';
-      const info = JSON.parse(raw || "{}");
+      const info = JSON.parse((B && B.checkThreeBallBrake(mid, dur)) || '{"required":false}');
       if (info.required && info.card) {
         $("brakeDiceCode").textContent = info.card.diceCode || "M4";
-        $("brakeDiceName").textContent = `${info.card.diceCode || "M4"} · ${info.card.diceName || "提问"}`;
+        $("brakeDiceName").textContent = "起手三问 · 锁定实物";
         $("brakeQuestion").textContent = info.card.question || "";
         $("inputBrakeAnswer").value = "";
         $("brakeQuickReplies").innerHTML = (info.card.quickReplies || []).map((q) => `<button class="mini-pill" data-qrep="${esc(q)}">${esc(q.slice(0, 16))}</button>`).join("");
@@ -481,633 +521,451 @@
     } catch (_) {}
     commitStartSlice(dur);
   }
-
   function commitStartSlice(durOverride) {
     const dur = durOverride || state.durationMin;
     const d = state.data || {};
     const m = (d.mainlines || []).find((x) => x.id === state.activeMatterId) || (d.mainlines || [])[0] || {};
-    const posture = POSTURES[state.postureIdx].code;
-    const tier = dur >= 10 ? "FULL_10M" : "MICRO_3M";
     closeSheet("sheetBrake");
-    if (B) B.startSliceWithPosture(m.id || "", m.title || "找工作", dur, posture, tier, m.boundPkg || "");
+    if (B) B.startSliceWithPosture(m.id || "", m.title || "找工作", dur, POSTURES[state.postureIdx].code, dur >= 10 ? "FULL_10M" : "MICRO_3M", m.boundPkg || "");
     haptic("stamp");
   }
 
   function openAppsSheet(filterTier) {
     state.appsFilterTier = filterTier;
     state.appsOnlyTier = true;
-    $("appsSheetTitle").textContent = filterTier === "STUDY" ? "学习白名单" : filterTier === "HYBRID" ? "滑坡灰区" : filterTier === "BLACK" ? "纯娱乐黑名单" : "应用分级";
+    $("appsSheetTitle").textContent = filterTier === "STUDY" ? "学习白名单" : filterTier === "HYBRID" ? "滑坡灰区" : filterTier === "BLACK" ? "娱乐黑名单" : "应用分级";
     $("btnAppsFilterOnly").classList.add("dark");
     $("btnAppsFilterAll").classList.remove("dark");
-    try {
-      state.appsCache = JSON.parse((B && B.listInstalledAppsJson()) || "[]");
-    } catch (_) { state.appsCache = []; }
-    renderAppsList("");
     openSheet("sheetApps");
+    try { state.appsCache = JSON.parse((B && B.listInstalledAppsJson()) || "[]"); } catch (_) { state.appsCache = []; }
+    renderAppsList($("inputAppSearch").value || "");
   }
-
   function renderAppsList(q) {
     const kw = (q || "").trim().toLowerCase();
-    const list = state.appsCache.filter((a) => {
-      const matchTier = !state.appsOnlyTier || state.appsFilterTier === "ALL" || a.tier === state.appsFilterTier;
-      const matchKw = !kw || a.label.toLowerCase().includes(kw) || a.pkg.toLowerCase().includes(kw);
-      return matchTier && matchKw;
-    });
-    $("appsList").innerHTML = list.map((a) =>
-      `<div class="ledger-row">
-        <span>${esc(a.label)}</span>
-        <div style="display:flex;gap:4px;">
-          <button class="mini-pill ${a.tier === "STUDY" ? "dark" : ""}" data-app-pkg="${esc(a.pkg)}" data-set-tier="STUDY">白</button>
-          <button class="mini-pill ${a.tier === "HYBRID" ? "dark" : ""}" data-app-pkg="${esc(a.pkg)}" data-set-tier="HYBRID">灰</button>
-          <button class="mini-pill ${a.tier === "BLACK" ? "dark" : ""}" data-app-pkg="${esc(a.pkg)}" data-set-tier="BLACK">黑</button>
-        </div>
-      </div>`
-    ).join("") || `<div style="padding:18px;text-align:center;color:var(--ink-3);font-weight:700;">该档位暂无应用，切「全部应用」添加</div>`;
+    const rows = state.appsCache.filter((a) => (!kw || a.label.toLowerCase().includes(kw) || a.pkg.toLowerCase().includes(kw)) && (!state.appsOnlyTier || state.appsFilterTier === "ALL" || a.tier === state.appsFilterTier));
+    $("appsList").innerHTML = rows.map((a) => `<div class="ledger-row" style="gap:8px;"><span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(a.label)}</span><div style="display:flex;gap:4px;">${[["STUDY", "白"], ["HYBRID", "灰"], ["BLACK", "黑"], ["NONE", "免"]].map(([t, l]) => `<button class="mini-pill ${a.tier === t ? "dark" : ""}" data-app-pkg="${esc(a.pkg)}" data-app-tier="${t}">${l}</button>`).join("")}</div></div>`).join("") || `<div style="text-align:center;padding:24px;color:var(--ink-3);font-weight:700;">本档暂无应用，点「全部应用」勾选</div>`;
+  }
+
+  function openMatterDetail(mid) {
+    state.detailMatterId = mid;
+    const m = ((state.data && state.data.mainlines) || []).find((x) => x.id === mid) || {};
+    $("p05Title").textContent = m.title || "主线详情";
+    const dos = m.dossier || {};
+    $("inputP05Goal").value = dos.goal || "";
+    $("inputP05Redline").value = dos.redline || "";
+    $("inputP05Steps").value = (m.ladder || []).map((s) => s.title).join("\n");
+    openSheet("sheetP05");
+    try {
+      const det = JSON.parse((B && B.getMatterDetailJson(mid)) || "{}");
+      $("p05Timeline").innerHTML = (det.fragments || []).map((f) => `<div class="ledger-row" style="gap:8px;"><span style="flex:1;font-size:13px;">${esc(f.summary)}</span><button class="mini-pill" data-del-frag="${esc(f.id)}">删</button></div>`).join("") || `<div class="ledger-row" style="color:var(--ink-3);">暂无线索</div>`;
+    } catch (_) {}
+  }
+
+  function loadQuiz(track) {
+    try {
+      const t = track || state.quizTrack || "ALL";
+      state.quizTrack = t;
+      document.querySelectorAll("#quizTrackPills [data-qtrack]").forEach((b) => b.classList.toggle("dark", b.dataset.qtrack === t));
+      state.quizDeck = JSON.parse((B && B.getQuizDeckByTrackJson ? B.getQuizDeckByTrackJson(t) : (B ? B.getQuizDeckJson() : "[]")) || "[]");
+      state.quizIdx = 0; state.quizSolved = 0; state.quizWrong = 0; state.quizWrongStems = [];
+      $("quizResultBanner").classList.add("hidden");
+      renderQuizCard();
+    } catch (_) {}
+  }
+  function renderQuizCard() {
+    const q = state.quizDeck[state.quizIdx];
+    if (!q) { $("quizBody").innerHTML = `<div style="text-align:center;padding:24px;color:var(--ink-3);font-weight:700;">本组已完成</div>`; return; }
+    const opts = Array.isArray(q.options) ? q.options : [];
+    $("quizBody").innerHTML = `<div style="font-size:12px;font-weight:800;color:var(--ink-3);margin-bottom:4px;">${state.quizIdx + 1}/${Math.min(6, state.quizDeck.length)} · ${esc(q.topic || "")}</div><div style="font-size:16px;font-weight:900;line-height:1.45;margin-bottom:10px;">${esc(q.stem)}</div><div id="quizExplain" class="hidden" style="margin-bottom:8px;padding:8px 10px;border-radius:12px;background:#F3EFEA;font-size:12px;font-weight:700;color:var(--ink-2);"></div><div style="display:flex;flex-direction:column;gap:8px;">${opts.map((o, idx) => `<button class="btn-pill-soft" style="text-align:left;" data-qidx="${idx}">${esc(o)}</button>`).join("")}</div>`;
+  }
+  function renderFsrs() {
+    try {
+      const list = JSON.parse((B && B.getDueFsrsJson()) || "[]");
+      $("fsrsBody").innerHTML = list.map((f) => `<div class="stack-card" style="margin-bottom:10px;"><div style="font-size:16px;font-weight:900;margin-bottom:10px;">${esc(f.summary)}</div><div style="display:flex;gap:6px;">${[["again", "重来"], ["hard", "困难"], ["good", "掌握"], ["easy", "秒答"]].map(([r, l]) => `<button class="mini-pill ${r === "good" ? "dark" : ""}" data-fsrs-id="${esc(f.id)}" data-fsrs-r="${r}" style="flex:1;">${l}</button>`).join("")}</div></div>`).join("") || `<div style="text-align:center;padding:28px;color:var(--ink-3);font-weight:700;">今日无到期卡片</div>`;
+    } catch (_) {}
   }
 
   function openRedeemSheet() {
-    const d = state.data || {};
-    const rate = (d.guard && d.guard.busyRate) || 2.5;
-    $("redeemRateHint").textContent = `${d.dayModeLabel || ""} · 余额 ${d.breakBankMin || 0}/${d.breakBankMaxMin || 120} · 学习段 ${rate}:1 / 放松 1:1`;
-    let items = [];
-    try { items = JSON.parse((B && B.listRedeemableAppsJson()) || "[]"); } catch (_) {}
-    $("redeemAppsList").innerHTML = items.map((a) =>
-      `<div class="ledger-row">
-        <span>${esc(a.label)} <em style="font-style:normal;font-size:11px;color:var(--ink-3);">${a.tier === "HYBRID" ? "灰区" : "娱乐"}</em></span>
-        <div style="display:flex;gap:6px;">
-          <button class="mini-pill" data-rd-pkg="${esc(a.pkg)}" data-rd-min="5">5m</button>
-          <button class="mini-pill dark" data-rd-pkg="${esc(a.pkg)}" data-rd-min="10">10m</button>
-        </div>
-      </div>`
-    ).join("") || `<div style="padding:18px;text-align:center;color:var(--ink-3);font-weight:700;">暂无已安装的黑名单或灰区 App</div>`;
     openSheet("sheetRedeem");
-  }
-
-  function renderQuizCard() {
-    const box = $("quizBody");
-    const rb = $("quizResultBanner");
-    if (rb && state.quizIdx < state.quizDeck.length) rb.classList.add("hidden");
-    if (!state.quizDeck.length) {
-      box.innerHTML = `<div style="padding:18px 0;text-align:center;color:var(--ink-3);font-weight:700;">暂无题目，点下方拉取或 AI 生成</div>`;
-      return;
-    }
-    if (state.quizIdx >= state.quizDeck.length) {
-      if (B) B.settleQuizSprint(state.quizSolved, state.quizWrong, JSON.stringify(state.quizWrongStems), state.quizTrack);
-      box.innerHTML = `<div class="stack-card" style="text-align:center;"><div style="font-size:28px;font-weight:900;">${state.quizSolved}/${state.quizDeck.length}</div><button class="btn-pill-full" id="btnRestartQuiz" style="margin-top:12px;">再来一组</button></div>`;
-      return;
-    }
-    const q = state.quizDeck[state.quizIdx];
-    box.innerHTML = `<div class="stack-card"><div style="font-size:12px;font-weight:800;color:var(--ink-3);margin-bottom:6px;">${state.quizIdx + 1}/${state.quizDeck.length} · ${esc(q.track || "")}</div><div style="font-size:15px;font-weight:800;line-height:1.45;margin-bottom:12px;">${esc(q.stem)}</div>`
-      + (q.options || []).map((opt, idx) => `<button class="btn-pill-full ghost" data-qopt="${idx}" style="margin-top:8px;height:auto;min-height:44px;padding:10px 14px;text-align:left;font-size:14px;">${esc(opt)}</button>`).join("")
-      + `<div id="quizExplainBox" class="hidden" style="margin-top:10px;padding:10px;border-radius:12px;background:#F3EFEA;font-size:13px;font-weight:700;line-height:1.45;"></div>`
-      + `<button class="btn-pill-full hidden" id="btnQuizNext" style="margin-top:10px;height:44px;font-size:14px;">下一题</button></div>`;
-  }
-
-  function renderFsrsCard() {
-    let list = [];
-    try { list = JSON.parse((B && B.getDueFsrsJson()) || "[]"); } catch (_) {}
-    if (!list.length) {
-      $("fsrsBody").innerHTML = `<div style="padding:20px 0;text-align:center;color:var(--ink-3);font-weight:700;">今日无到期错因追杀</div>`;
-      return;
-    }
-    const card = list[0];
-    $("fsrsBody").innerHTML = `<div class="stack-card"><div style="font-size:17px;font-weight:800;line-height:1.45;margin-bottom:14px;">${esc(card.summary)}</div><div style="display:flex;gap:8px;"><button class="mini-pill" data-fsrs-id="${esc(card.id)}" data-fsrs-r="FORGOT" style="flex:1;background:#FAD4C8;">忘了</button><button class="mini-pill" data-fsrs-id="${esc(card.id)}" data-fsrs-r="GOOD" style="flex:1;background:#E2F0EA;">记住</button><button class="mini-pill dark" data-fsrs-id="${esc(card.id)}" data-fsrs-r="EASY" style="flex:1;">秒懂</button></div></div>`;
-  }
-
-  function bindEvents() {
-    document.querySelectorAll(".dock-tab").forEach((b) => b.addEventListener("click", () => switchTab(b.dataset.tab)));
-    document.querySelectorAll("[data-close]").forEach((b) => b.addEventListener("click", () => closeSheet(b.dataset.close)));
-    document.querySelectorAll(".sheet-backdrop").forEach((bg) => bg.addEventListener("click", (e) => { if (e.target === bg) closeSheet(bg.id); }));
-
-    $("btnOpenWheel").addEventListener("click", openWheel);
-    $("btnCloseWheel").addEventListener("click", closeWheel);
-    $("sheetWheel").addEventListener("click", (e) => { if (e.target.id === "sheetWheel") closeWheel(); });
-
-    document.querySelectorAll("#orbitStage .orbit-node").forEach((n) => {
-      n.addEventListener("click", () => {
-        const act = n.dataset.act;
-        closeWheel();
-        if (act === "quiz") { openSheet("sheetP07"); switchP07Tab("quiz"); loadQuiz(); }
-        else if (act === "fsrs") { openSheet("sheetP07"); switchP07Tab("fsrs"); renderFsrsCard(); }
-        else if (act === "warmup") { openSheet("sheetWarmup"); if (B) B.getWarmupCase(state.activeMatterId || ""); }
-        else if (act === "plan") { openSheet("sheetPlan"); }
-        else if (act === "chat") { openSheet("sheetChat"); }
-        else if (act === "live") { if (B) B.launchLiveWithModality("IGNITE"); }
-      });
-    });
-
-    $("btnOpenCalendar").addEventListener("click", () => openCalendar());
-    $("btnCalPrev").addEventListener("click", () => openCalendar(shiftMonth(state.calYearMonth || "2026-12", -1)));
-    $("btnCalNext").addEventListener("click", () => openCalendar(shiftMonth(state.calYearMonth || "2026-12", 1)));
-    $("btnQuickLive").addEventListener("click", () => { if (B) B.launchLiveWithModality("DESK_PEN"); haptic("tap"); });
-    $("btnCyclePosture").addEventListener("click", () => {
-      state.postureIdx = (state.postureIdx + 1) % POSTURES.length;
-      $("btnCyclePosture").textContent = POSTURES[state.postureIdx].label;
-      haptic("tick");
-    });
-    $("btnStartSlice").addEventListener("click", triggerStartClick);
-    $("btnConfirmBrakeStart").addEventListener("click", () => {
-      const ans = ($("inputBrakeAnswer").value || "").trim();
-      const nonWs = ans.replace(/\s+/g, "").length;
-      if (nonWs < 4) {
-        $("inputBrakeAnswer").focus();
-        return toast("先写至少 4 个实质字锁定契约，禁止空字跳过");
-      }
-      if (state.activeMatterId && B) {
-        B.addFragmentNote(state.activeMatterId, `契约：${ans}`);
-      }
-      commitStartSlice(state.durationMin);
-    });
-    $("brakeQuickReplies").addEventListener("click", (e) => {
-      const b = e.target.closest("[data-qrep]");
-      if (b) $("inputBrakeAnswer").value = b.dataset.qrep;
-    });
-    $("brakeClarityRow").addEventListener("click", (e) => {
-      const b = e.target.closest("[data-clarity]");
-      if (!b) return;
-      const idx = Number(b.dataset.clarity);
-      closeSheet("sheetBrake");
-      if (idx === 2) { if (B) B.launchLiveWithModality("STUCK_UNBLOCK"); }
-      else commitStartSlice(idx === 1 ? 3 : 5);
-    });
-
-    // P02
-    $("btnAddMatter").addEventListener("click", () => {
-      const sel = $("inputMatterBoundPkg");
-      let apps = [];
-      try { apps = JSON.parse((B && B.listInstalledAppsJson()) || "[]"); } catch (_) {}
-      sel.innerHTML = `<option value="">不绑定目标 App（静默单应用用）</option>` + apps.slice(0, 60).map((a) => `<option value="${esc(a.pkg)}">${esc(a.label)}</option>`).join("");
-      openSheet("sheetForm");
-    });
-    $("btnSaveMatter").addEventListener("click", () => {
-      const title = $("inputMatterTitle").value.trim();
-      if (!title) return toast("请输入主线名");
-      if (B) {
-        const res = JSON.parse(B.saveMatter(JSON.stringify({
-          lane: "MAINLINE",
-          title,
-          stage: $("inputMatterStage").value.trim(),
-          nextStep: $("inputMatterNext").value.trim(),
-          boundPkg: $("inputMatterBoundPkg").value || "",
-        })));
-        if (!res.ok) return toast(res.message);
-      }
-      $("inputMatterTitle").value = ""; $("inputMatterStage").value = ""; $("inputMatterNext").value = "";
-      closeSheet("sheetForm");
-    });
-    $("mainlineList").addEventListener("click", (e) => {
-      const item = e.target.closest(".origami-item");
-      const btn = e.target.closest("[data-act]");
-      if (!item || !btn) return;
-      const mid = item.dataset.mid;
-      const act = btn.dataset.act;
-      if (act === "fold") { state.openMatterId = state.openMatterId === mid ? "" : mid; renderState(state.data); haptic("tick"); }
-      else if (act === "run") { state.activeMatterId = mid; triggerStartClick(); }
-      else if (act === "chat") { state.activeMatterId = mid; if (B) B.createChatSession(mid, ""); openSheet("sheetChat"); }
-      else if (act === "scout") { if (B) B.runMatterScout(mid); toast("已生成 3 个待核问题"); }
-      else if (act === "detail") { openMatterDetail(mid); }
-    });
-    $("btnToggleUsageDetail").addEventListener("click", () => $("usageDetailDrawer").classList.toggle("hidden"));
-    $("btnToggleChores").addEventListener("click", () => { $("choreDrawer").classList.toggle("hidden"); $("achieveDrawer").classList.add("hidden"); });
-    $("btnToggleAchieve").addEventListener("click", () => { $("achieveDrawer").classList.toggle("hidden"); $("choreDrawer").classList.add("hidden"); });
-    $("btnQuickChoreAdd").addEventListener("click", () => {
-      const t = $("inputQuickChore").value.trim();
-      if (t && B) B.quickAddChore(t);
-      $("inputQuickChore").value = "";
-    });
-    $("choreListMini").addEventListener("click", (e) => {
-      const id = e.target.dataset.doneChore;
-      if (id && B) B.completeMatter(id);
-    });
-    $("btnOpenP06").addEventListener("click", () => {
-      const chores = (state.data && state.data.chores) || [];
-      $("p06List").innerHTML = chores.map((c) => `<div class="ledger-row"><span>${esc(c.title)}</span><button class="mini-pill dark" data-p06-done="${esc(c.id)}">清空</button></div>`).join("") || `<div style="padding:18px;text-align:center;color:var(--ink-3);">已清空</div>`;
-      openSheet("sheetP06");
-    });
-    $("p06List").addEventListener("click", (e) => {
-      const id = e.target.dataset.p06Done;
-      if (id && B) { B.completeMatter(id); e.target.closest(".ledger-row").remove(); }
-    });
-
-    // P03
-    document.querySelectorAll(".seg-btn[data-mode]").forEach((b) => b.addEventListener("click", () => {
-      if (B) B.setTimeModality(b.dataset.mode);
-      haptic("tap");
-    }));
-    $("toggleFreeze").addEventListener("click", () => {
-      const on = !$("toggleFreeze").classList.contains("on");
-      if (B) B.toggleFreeze(on);
-      haptic("tap");
-    });
-    $("btnDayModeChip").addEventListener("click", () => {
-      const cur = (state.data && state.data.dayModeOverride) || "auto_calendar";
-      const next = cur === "auto_calendar" ? "force_workday" : cur === "force_workday" ? "force_weekend" : "auto_calendar";
-      if (B) B.setDayModeOverride(next);
-      haptic("tap");
-    });
-    $("btnQuickRedeem").addEventListener("click", openRedeemSheet);
-    $("redeemAppsList").addEventListener("click", (e) => {
-      const btn = e.target.closest("[data-rd-pkg]");
-      if (!btn || !B) return;
-      B.redeemAppPass(btn.dataset.rdPkg, Number(btn.dataset.rdMin || 5));
-      closeSheet("sheetRedeem");
-    });
-    $("btnOpenWhiteApps").addEventListener("click", () => openAppsSheet("STUDY"));
-    $("btnOpenGreyApps").addEventListener("click", () => openAppsSheet("HYBRID"));
-    $("btnOpenBlackApps").addEventListener("click", () => openAppsSheet("BLACK"));
-    $("btnAppsFilterOnly").addEventListener("click", () => { state.appsOnlyTier = true; $("btnAppsFilterOnly").classList.add("dark"); $("btnAppsFilterAll").classList.remove("dark"); renderAppsList($("inputAppSearch").value); });
-    $("btnAppsFilterAll").addEventListener("click", () => { state.appsOnlyTier = false; $("btnAppsFilterAll").classList.add("dark"); $("btnAppsFilterOnly").classList.remove("dark"); renderAppsList($("inputAppSearch").value); });
-    $("btnOpenEngine").addEventListener("click", () => openSheet("sheetEngine"));
-
-    // P04 Focus
-    $("btnOpenBoundApp").addEventListener("click", () => { if (B) B.openBoundApp(""); });
-    $("btnMicroSave").addEventListener("click", () => {
-      $("inputMicroBookmark").value = "";
-      openSheet("sheetMicroSave");
-    });
-    $("btnConfirmMicroSave").addEventListener("click", () => {
-      const bm = ($("inputMicroBookmark").value || "").trim();
-      if (bm.length < 3) return toast("至少写 3 个字");
-      if (B) B.saveMicro3mBookmark(bm);
-      closeSheet("sheetMicroSave");
-    });
-    $("btnOpenVerifyFromP04").addEventListener("click", () => { openSheet("sheetP07"); switchP07Tab("boss"); });
-    $("btnAbortSlice").addEventListener("click", () => { if (B) B.abortSlice("用户中断"); });
-
-    // Calendar & Diary
-    $("pebbleGrid").addEventListener("click", (e) => {
-      const dk = e.target.dataset.dk;
-      if (dk) showDayDetail(dk);
-    });
-    $("btnDiaryCam").addEventListener("click", () => { if (B) B.pickDiaryPhoto(true); });
-    $("btnDiaryPick").addEventListener("click", () => { if (B) B.pickDiaryPhoto(false); });
-    $("btnSubmitDiary").addEventListener("click", () => { if (B) B.submitDailyDiary($("inputDiaryText").value); haptic("stamp"); });
-
-    // P07 Boss Ticket
-    document.querySelectorAll("[data-vtab]").forEach((b) => b.addEventListener("click", () => {
-      switchP07Tab(b.dataset.vtab);
-      if (b.dataset.vtab === "quiz") loadQuiz();
-      if (b.dataset.vtab === "fsrs") renderFsrsCard();
-    }));
-    $("btnPickShot").addEventListener("click", () => { if (B) B.pickScreenshot(); });
-    $("btnHarvestLive").addEventListener("click", () => {
-      if (!B) return;
-      const t = B.harvestGeminiReply();
-      if (t) $("inputVerifyReport").value = t.slice(-600);
-      else toast("未抓到 Live 文本，请复制最后回复粘贴");
-    });
-    $("btnAskBoss").addEventListener("click", () => {
-      const r = $("inputVerifyReport").value.trim();
-      if (r.length < 4) return toast("先写交付汇报再请 Boss 追问");
-      if (B) B.requestBossFollowUp(r);
-      toast("Boss 正在审阅...");
-    });
-    $("btnStampVerdict").addEventListener("click", () => {
-      $("p07StampSeal").classList.remove("hit");
-      void $("p07StampSeal").offsetWidth;
-      $("p07StampSeal").classList.add("hit");
-      haptic("stamp");
-      if (B) B.submitBossDefenseVerdict($("inputVerifyReport").value, state.bossQuestion, $("inputBossDefense").value, $("inputEndBookmark").value);
-    });
-    $("quizTrackPills").addEventListener("click", (e) => {
-      const b = e.target.closest("[data-qtrack]");
-      if (!b) return;
-      state.quizTrack = b.dataset.qtrack;
-      document.querySelectorAll("[data-qtrack]").forEach((x) => x.classList.toggle("dark", x.dataset.qtrack === state.quizTrack));
-      loadQuiz();
-    });
-    $("quizBody").addEventListener("click", (e) => {
-      if (e.target.id === "btnRestartQuiz") return loadQuiz();
-      if (e.target.id === "btnQuizNext") { state.quizIdx++; return renderQuizCard(); }
-      const idx = e.target.dataset.qopt;
-      if (idx === undefined) return;
-      const expBox = $("quizExplainBox");
-      if (expBox && !expBox.classList.contains("hidden")) return;
-      const q = state.quizDeck[state.quizIdx];
-      const ok = Number(idx) === Number(q.answerIdx);
-      if (ok) state.quizSolved++;
-      else { state.quizWrong++; state.quizWrongStems.push(q.stem); }
-      if (expBox) {
-        expBox.textContent = `${ok ? "答对！" : `正确答案：${String.fromCharCode(65 + Number(q.answerIdx))}`} ${q.explanation || ""}`.trim();
-        expBox.classList.remove("hidden");
-        $("btnQuizNext").classList.remove("hidden");
-      } else {
-        state.quizIdx++;
-        renderQuizCard();
-      }
-      haptic("tick");
-    });
-    $("btnSyncPcQuiz").addEventListener("click", () => { if (B) B.syncPcQuizBank(); });
-    $("btnGenAiQuiz").addEventListener("click", () => { if (B) B.generateAiQuiz("求职与行测"); });
-    $("fsrsBody").addEventListener("click", (e) => {
-      const id = e.target.dataset.fsrsId;
-      if (!id || !B) return;
-      B.rateFsrsCard(id, e.target.dataset.fsrsR);
-      renderFsrsCard();
-    });
-
-    // Plan
-    $("btnRunPlan").addEventListener("click", () => {
-      if (B) B.runDailyPlanRound($("inputPlanReply").value);
-      $("planDraftBox").textContent = "参谋推演中...";
-    });
-
-    // Chat
-    $("btnNewBlankChat").addEventListener("click", () => { if (B) B.createChatSession("", "空白对话"); });
-    $("chatMatterChips").addEventListener("click", (e) => {
-      const b = e.target.closest("[data-chat-mid]");
-      if (!b) return;
-      state.activeMatterId = b.dataset.chatMid;
-      if (B) B.createChatSession(state.activeMatterId, "");
-    });
-    $("chatSessionCollapse").addEventListener("click", (e) => {
-      const b = e.target.closest("[data-sid]");
-      if (b && B) B.switchChatSession(b.dataset.sid);
-    });
-    $("btnSendChat").addEventListener("click", () => {
-      const msg = $("inputChatMsg").value.trim();
-      if (!msg || !B) return;
-      const sid = (state.data && state.data.activeSessionId) || "default";
-      B.sendPartitionedChat(sid, state.activeMatterId || "", msg);
-      $("inputChatMsg").value = "";
-    });
-    $("chatMsgList").addEventListener("click", (e) => {
-      if (e.target.dataset.relay) { closeSheet("sheetChat"); setDuration(10, true); switchTab("p01"); haptic("tap"); }
-    });
-
-    // Engine drawer
-    $("btnSaveA2").addEventListener("click", () => {
-      if (!B) return;
-      B.saveAgent2ApiConfig(JSON.stringify({
-        baseUrl: $("cfgA2Url").value,
-        apiKey: $("cfgA2Key").value || "***KEEP***",
-        activeModel: $("cfgA2Model").value,
-        modelsChainCsv: $("cfgA2Chain").value,
-        backupEnabled: $("toggleBackupApi").classList.contains("on"),
-        backupBaseUrl: $("cfgBkUrl").value,
-        backupModel: $("cfgBkModel").value,
-        backupApiKey: $("cfgBkKey").value || "***KEEP***",
-        pcHubBaseUrl: $("cfgPcUrl").value,
-        pcHubToken: $("cfgPcToken").value || "***KEEP***",
-        pcSyncEnabled: $("togglePcSync").classList.contains("on"),
-        pcVaultBriefEnabled: $("togglePcBrief").classList.contains("on"),
-        deepTutorUrl: $("cfgDeepTutor").value,
-      }));
-    });
-    $("btnTestA2").addEventListener("click", () => { if (B) B.testAgent2ApiModels($("cfgA2Url").value, $("cfgA2Key").value || "***KEEP***"); });
-    $("toggleBackupApi").addEventListener("click", () => $("toggleBackupApi").classList.toggle("on"));
-    $("togglePcSync").addEventListener("click", () => $("togglePcSync").classList.toggle("on"));
-    $("togglePcBrief").addEventListener("click", () => $("togglePcBrief").classList.toggle("on"));
-    $("btnBindObs").addEventListener("click", () => { if (B) B.pickObsidianFolder(); });
-    $("btnReindexObs").addEventListener("click", () => { if (B) B.reindexObsidian(); });
-    $("btnExportReport").addEventListener("click", () => { if (B) B.exportTodayReportToObsidian(); });
-    $("btnSyncPcWallet").addEventListener("click", () => { if (B) B.syncPcWalletNow(); });
-    $("btnOpenDeepTutor").addEventListener("click", () => { if (B) B.openDeepTutor5g(); });
-    $("btnProbeGemini").addEventListener("click", () => { if (B) B.runGeminiProbe(); });
-    $("btnShareScreen").addEventListener("click", () => { if (B) B.triggerScreenShareNow(); });
-    $("btnDrop15").addEventListener("click", () => { state.dropThresh = 15; toast("切至 15s（点保存生效）"); });
-    $("btnDrop30").addEventListener("click", () => { state.dropThresh = 30; toast("切至 30s（点保存生效）"); });
-    $("toggleNightCurfew").addEventListener("click", () => $("toggleNightCurfew").classList.toggle("on"));
-    $("toggleAllDayLive").addEventListener("click", () => $("toggleAllDayLive").classList.toggle("on"));
-    $("toggleGrayscale").addEventListener("click", () => $("toggleGrayscale").classList.toggle("on"));
-    $("toggleBrick").addEventListener("click", () => $("toggleBrick").classList.toggle("on"));
-    $("toggleDaytimeQuiet").addEventListener("click", () => $("toggleDaytimeQuiet").classList.toggle("on"));
-    $("btnSaveGuardOpts").addEventListener("click", () => {
-      if (B && B.saveGuardOptionsV2) {
-        B.saveGuardOptionsV2(
-          state.dropThresh,
-          $("cfgWifiSsid").value,
-          $("toggleNightCurfew").classList.contains("on"),
-          $("toggleAllDayLive").classList.contains("on"),
-          $("toggleGrayscale").classList.contains("on"),
-          $("toggleBrick").classList.contains("on"),
-          Number($("cfgBrickThresh").value || 45),
-          Number($("cfgBrickDur").value || 12),
-          $("toggleDaytimeQuiet").classList.contains("on"),
-        );
-      } else if (B) {
-        B.saveGuardOptions(state.dropThresh, $("cfgWifiSsid").value, $("toggleNightCurfew").classList.contains("on"));
-      }
-    });
-    $("btnTriggerBrickNow").addEventListener("click", () => { if (B) B.triggerOffscreenBrickNow(Number($("cfgBrickDur").value || 10)); });
-    $("toggleTestMode").addEventListener("click", () => {
-      const on = !$("toggleTestMode").classList.contains("on");
-      $("toggleTestMode").classList.toggle("on", on);
-      $("testModePanel").classList.toggle("hidden", !on);
-      if (B) B.setTestModeConfig(on, on ? ((state.data && state.data.testMode && state.data.testMode.speedMultiplier) || 1) : 1, "");
-    });
-    $("testModePanel").addEventListener("click", (e) => {
-      const dm = e.target.closest("[data-tm-dm]");
-      if (dm && B) return B.setDayModeOverride(dm.dataset.tmDm);
-      const sp = e.target.closest("[data-tm-speed]");
-      if (sp && B) return B.setTestModeConfig(true, Number(sp.dataset.tmSpeed), "");
-      const pr = e.target.closest("[data-tm-preset]");
-      if (pr && B) return B.setTestModeConfig(true, ((state.data && state.data.testMode && state.data.testMode.speedMultiplier) || 1), pr.dataset.tmPreset);
-      const ig = e.target.closest("[data-ignite]");
-      if (ig && B) return B.testIgniteAction(ig.dataset.ignite);
-    });
-    $("btnRunTenCheck").addEventListener("click", () => {
-      if (!B) return;
-      try {
-        const list = JSON.parse(B.runTenPointSelfCheckJson() || "[]");
-        $("tenCheckList").innerHTML = list.map((it) =>
-          `<div class="check-row"><span><i class="check-dot ${it.ok ? "" : "fail"}"></i>${esc(it.name)}</span><span style="color:var(--ink-3);font-size:12px;">${esc(it.detail)}</span></div>`
-        ).join("");
-      } catch (_) {}
-    });
-    $("permGrid").addEventListener("click", (e) => {
-      const k = e.target.dataset.perm;
-      if (k && B) B.openPermissionSetting(k);
-    });
-    $("toggleDeviceAdmin").addEventListener("click", () => {
-      const on = !$("toggleDeviceAdmin").classList.contains("on");
-      if (B) B.toggleDeviceAdmin(on);
-    });
-    $("btnCopyCrash").addEventListener("click", () => { if (B) B.copyLastCrash(); });
-    $("btnClearCrash").addEventListener("click", () => { if (B) B.clearLastCrash(); toast("已清空崩溃日志"); });
-    $("policyVersionsList").addEventListener("click", (e) => {
-      const rb = e.target.dataset.rb;
-      if (rb && B) B.rollbackPolicyVersion(Number(rb));
-    });
-
-    // Apps tier drawer
-    $("inputAppSearch").addEventListener("input", (e) => renderAppsList(e.target.value));
-    $("appsList").addEventListener("click", (e) => {
-      const pkg = e.target.dataset.appPkg;
-      const tier = e.target.dataset.setTier;
-      if (!pkg) return;
-      const hit = state.appsCache.find((a) => a.pkg === pkg);
-      if (hit) hit.tier = hit.tier === tier ? "NONE" : tier;
-      renderAppsList($("inputAppSearch").value);
-    });
-    $("btnSaveApps").addEventListener("click", () => {
-      const blk = state.appsCache.filter((a) => a.tier === "BLACK").map((a) => a.pkg);
-      const hyb = state.appsCache.filter((a) => a.tier === "HYBRID").map((a) => a.pkg);
-      const stu = state.appsCache.filter((a) => a.tier === "STUDY").map((a) => a.pkg);
-      if (B) B.saveAppTiers(JSON.stringify(blk), JSON.stringify(hyb), JSON.stringify(stu));
-      closeSheet("sheetApps");
-    });
-
-    // P05 Detail
-    $("btnP05Run15").addEventListener("click", () => {
-      if (!state.detailMatterId) return;
-      state.activeMatterId = state.detailMatterId;
-      closeSheet("sheetP05");
-      setDuration(15, true);
-      triggerStartClick();
-    });
-    $("btnP05ExportGemini").addEventListener("click", () => {
-      if (state.detailMatterId && B) B.exportMatterToGemini(state.detailMatterId);
-    });
-    $("p05Timeline").addEventListener("click", (e) => {
-      const del = e.target.closest("[data-del-frag]");
-      if (!del || !B) return;
-      B.deleteFragment(del.dataset.delFrag);
-      openMatterDetail(state.detailMatterId);
-    });
-    $("btnAddFrag").addEventListener("click", () => {
-      const s = $("inputFragNote").value.trim();
-      if (s && B) { B.addFragmentNote(state.detailMatterId, s); $("inputFragNote").value = ""; openMatterDetail(state.detailMatterId); }
-    });
-    $("btnCompleteMatter").addEventListener("click", () => {
-      if (state.detailMatterId && B) { B.completeMatter(state.detailMatterId); closeSheet("sheetP05"); }
-    });
+    const d = state.data || {};
+    const bal = Number(d.breakBankMin || 0);
+    $("redeemRateHint").textContent = `当前余额 ${bal}/120 · 请选择要临时放行的单个应用`;
+    try {
+      const list = JSON.parse((B && B.listRedeemableAppsJson()) || "[]");
+      $("redeemAppsList").innerHTML = list.map((a) => `<div class="ledger-row" style="gap:8px;"><span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(a.label)}</span><button class="mini-pill dark" data-redeem-pkg="${esc(a.pkg)}" data-redeem-min="5">5m</button><button class="mini-pill" data-redeem-pkg="${esc(a.pkg)}" data-redeem-min="10">10m</button></div>`).join("") || `<div style="text-align:center;padding:24px;color:var(--ink-3);font-weight:700;">暂无可兑换应用</div>`;
+    } catch (_) {}
   }
 
   function switchP07Tab(vt) {
     const idx = vt === "quiz" ? 1 : vt === "fsrs" ? 2 : 0;
     $("p07SegThumb").style.transform = `translateX(${idx * 100}%)`;
-    document.querySelectorAll("[data-vtab]").forEach((b) => {
-      const active = b.dataset.vtab === vt;
-      b.style.color = active ? "var(--ink-1)" : "rgba(255,255,255,.9)";
-    });
+    document.querySelectorAll("[data-vtab]").forEach((b) => { b.classList.toggle("active", b.dataset.vtab === vt); b.style.color = b.dataset.vtab === vt ? "var(--ink-1)" : "rgba(255,255,255,.9)"; });
     $("vtabBoss").classList.toggle("hidden", vt !== "boss");
     $("vtabQuiz").classList.toggle("hidden", vt !== "quiz");
     $("vtabFsrs").classList.toggle("hidden", vt !== "fsrs");
+    if (vt === "quiz") loadQuiz();
+    if (vt === "fsrs") renderFsrs();
   }
 
-  function loadQuiz() {
-    try {
-      const raw = B && B.getQuizDeckByTrackJson ? B.getQuizDeckByTrackJson(state.quizTrack) : (B && B.getQuizDeckJson());
-      state.quizDeck = JSON.parse(raw || "[]");
-    } catch (_) { state.quizDeck = []; }
-    state.quizIdx = 0; state.quizSolved = 0; state.quizWrong = 0; state.quizWrongStems = [];
-    renderQuizCard();
-  }
+  function bindEvents() {
+    document.querySelectorAll(".dock-tab").forEach((b) => b.addEventListener("click", () => switchTab(b.dataset.tab)));
+    document.querySelectorAll("[data-close]").forEach((b) => b.addEventListener("click", () => closeSheet(b.dataset.close)));
+    document.querySelectorAll(".sheet-backdrop").forEach((s) => s.addEventListener("click", (e) => {
+      if (e.target === s) { if (s.id === "sheetMeditate") stopMeditation(false); closeSheet(s.id); }
+    }));
 
-  function openMatterDetail(mid) {
-    state.detailMatterId = mid;
-    const m = ((state.data && state.data.mainlines) || []).find((x) => x.id === mid);
-    $("p05Title").textContent = (m && m.title) || "主线详情";
-    try {
-      const det = JSON.parse((B && B.getMatterDetailJson(mid)) || "{}");
-      $("p05Timeline").innerHTML = (det.fragments || []).map((f) =>
-        `<div class="ledger-row" style="gap:8px;"><span style="flex:1;">${esc(f.summary)}</span><button class="mini-pill" data-del-frag="${esc(f.id)}">删</button></div>`
-      ).join("") || `<div style="padding:14px;color:var(--ink-3);">暂无挂载线索</div>`;
-    } catch (_) {}
-    openSheet("sheetP05");
-  }
-
-  window.__onNextAsync = function (ev, payload) {
-    if (ev === "refresh") return renderState(payload);
-    if (ev === "toast") return toast(payload && payload.message);
-    if (ev === "navigate") {
-      const tab = payload && payload.tab;
-      if (tab === "calendar") return openCalendar();
-      if (tab === "p04") return $("focusOverlay").classList.add("open");
-      if (tab === "p06") return $("btnOpenP06").click();
-      return switchTab(tab || "p01");
-    }
-    if (ev === "screenshot") {
-      if (payload && payload.ok && payload.thumb) {
-        $("p07ShotImg").src = payload.thumb;
-        $("p07ShotImg").classList.remove("hidden");
-      }
-      toast(payload && payload.reason);
-    }
-    if (ev === "diaryPhoto") {
-      if (payload && payload.ok && payload.thumb) {
-        $("diaryPreviewImg").src = payload.thumb;
-        $("diaryPreviewImg").classList.remove("hidden");
-        toast("独立新图就绪");
+    // Collapsible accordions
+    document.querySelectorAll("[data-acc]").forEach((btn) => btn.addEventListener("click", () => {
+      const target = $(btn.dataset.acc);
+      if (!target) return;
+      const inEngine = target.closest("#sheetEngine");
+      if (inEngine) {
+        const wasOpen = target.classList.contains("open");
+        inEngine.querySelectorAll(".acc-item").forEach((el) => el.classList.remove("open"));
+        if (!wasOpen) target.classList.add("open");
       } else {
-        toast((payload && payload.reason) || "请换一张独立新图");
+        target.classList.toggle("open");
       }
-    }
-    if (ev === "diaryResult") {
+      haptic("tick");
+    }));
+
+    // Tab 1 actions
+    $("btnCycleSlotTier").addEventListener("click", () => {
+      const cur = Number((state.data && state.data.journeyQuota && state.data.journeyQuota.targetSlots) || 6);
+      const next = cur <= 3 ? 6 : cur <= 6 ? 10 : 3;
+      B && B.setDailySlotTarget && B.setDailySlotTarget(next);
+    });
+    ["btnOpenSearch", "btnOpenSearchP02", "btnOpenSearchP03"].forEach((id) => $(id).addEventListener("click", () => {
+      openSheet("sheetSearch");
+      setTimeout(() => { $("inputGlobalSearch").focus(); runFuzzySearch(); }, 80);
+    }));
+    $("btnOpenMeditate").addEventListener("click", () => { $("breathClockLbl").textContent = fmtMmSs(state.medDurationSec); openSheet("sheetMeditate"); });
+    $("btnMeditateInline").addEventListener("click", () => { state.medDurationSec = 120; $("breathClockLbl").textContent = "02:00"; openSheet("sheetMeditate"); });
+    $("btnOpenCalendar").addEventListener("click", () => openCalendar());
+    $("btnQuickLive").addEventListener("click", () => B && B.launchLiveWithModality("DESK_PEN"));
+    $("btnGoPermsFromHome").addEventListener("click", () => openSheet("sheetPerms"));
+    $("btnStartChargeRest").addEventListener("click", () => B && B.triggerOffscreenBrickNow(20));
+    $("btnHarvestStep").addEventListener("click", () => B && B.applyGeminiHarvest("step"));
+    $("btnHarvestFrag").addEventListener("click", () => B && B.applyGeminiHarvest("fragment"));
+    $("btnHarvestDismiss").addEventListener("click", () => B && B.applyGeminiHarvest("dismiss"));
+    $("btnToggleDialDrawer").addEventListener("click", () => { $("dialDrawerWrap").classList.toggle("hidden"); haptic("tick"); });
+    $("btnCyclePosture").addEventListener("click", () => { state.postureIdx = (state.postureIdx + 1) % POSTURES.length; $("btnCyclePosture").textContent = POSTURES[state.postureIdx].label; haptic("tick"); });
+    $("btnStartSlice").addEventListener("click", triggerStartClick);
+    $("btnToggleStuck").addEventListener("click", () => { $("stuckMorphRow").classList.toggle("hidden"); haptic("tick"); });
+    $("stuckMorphRow").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-morph]");
+      if (b) B && B.morphStuckAction && B.morphStuckAction(state.activeMatterId, b.dataset.morph);
+    });
+    $("btnRewardTicket").addEventListener("click", openRedeemSheet);
+    $("btnToggleWaiting").addEventListener("click", () => $("journeyWaitingList").classList.toggle("hidden"));
+
+    // Orbital wheel
+    $("btnOpenWheel").addEventListener("click", openWheel);
+    $("btnCloseWheel").addEventListener("click", closeWheel);
+    $("sheetWheel").addEventListener("click", (e) => {
+      if (e.target === $("sheetWheel")) { closeWheel(); return; }
+      const n = e.target.closest(".orbit-node");
+      if (!n) return;
+      closeWheel();
+      const act = n.dataset.act;
+      if (act === "quiz") { openSheet("sheetP07"); switchP07Tab("quiz"); }
+      else if (act === "fsrs") { openSheet("sheetP07"); switchP07Tab("fsrs"); }
+      else if (act === "meditate") { $("breathClockLbl").textContent = fmtMmSs(state.medDurationSec); openSheet("sheetMeditate"); }
+      else if (act === "plan") openSheet("sheetPlan");
+      else if (act === "chat") openSheet("sheetChat");
+      else if (act === "live") B && B.launchLiveWithModality("DESK_PEN");
+    });
+
+    // Focus overlay
+    $("btnMicroSave").addEventListener("click", () => openSheet("sheetMicroSave"));
+    $("btnConfirmMicroSave").addEventListener("click", () => {
+      const bm = ($("inputMicroBookmark").value || "").trim();
+      if (bm.length < 3) { toast("停手书签至少 3 个字"); return; }
+      B && B.saveMicro3mBookmark(bm);
+      $("inputMicroBookmark").value = "";
+      closeSheet("sheetMicroSave");
+    });
+    $("btnOpenBoundApp").addEventListener("click", () => B && B.openBoundApp(""));
+    $("btnOpenVerifyFromP04").addEventListener("click", () => { openSheet("sheetP07"); switchP07Tab("boss"); });
+    $("btnAbortSlice").addEventListener("click", () => B && B.abortSlice("用户主动退出"));
+
+    // Tab 2: Mainline actions
+    $("btnAddMatter").addEventListener("click", () => {
+      try {
+        const apps = JSON.parse((B && B.listInstalledAppsJson()) || "[]");
+        $("inputMatterBoundPkg").innerHTML = `<option value="">不绑定目标 App</option>` + apps.map((a) => `<option value="${esc(a.pkg)}">${esc(a.label)}</option>`).join("");
+      } catch (_) {}
+      openSheet("sheetForm");
+    });
+    $("btnSaveMatter").addEventListener("click", () => {
+      const title = $("inputMatterTitle").value.trim();
+      if (!title) { toast("请输入主线名"); return; }
+      const res = JSON.parse((B && B.saveMatter(JSON.stringify({ lane: "MAINLINE", title, stage: $("inputMatterStage").value.trim(), nextStep: $("inputMatterNext").value.trim(), boundPkg: $("inputMatterBoundPkg").value }))) || "{}");
+      if (!res.ok) toast(res.message || "最多 3 条主线");
+      else { closeSheet("sheetForm"); $("inputMatterTitle").value = ""; $("inputMatterStage").value = ""; $("inputMatterNext").value = ""; }
+    });
+    $("mainlineList").addEventListener("click", (e) => {
+      const run = e.target.closest("[data-mrun]"); if (run) { state.activeMatterId = run.dataset.mrun; triggerStartClick(); return; }
+      const gem = e.target.closest("[data-mgem]"); if (gem) { B && B.exportMatterToGemini(gem.dataset.mgem); return; }
+      const chat = e.target.closest("[data-mchat]"); if (chat) { state.activeMatterId = chat.dataset.mchat; openSheet("sheetChat"); return; }
+      const adv = e.target.closest("[data-madv]"); if (adv) { B && B.advanceMatterReadyStep(adv.dataset.madv); return; }
+      const det = e.target.closest("[data-mdet],[data-detail-mid]"); if (det) openMatterDetail(det.dataset.mdet || det.dataset.detailMid);
+    });
+    $("btnToggleUsageDetail").addEventListener("click", () => $("usageDetailDrawer").classList.toggle("hidden"));
+    $("btnToggleChores").addEventListener("click", () => { $("choreDrawer").classList.toggle("hidden"); $("achieveDrawer").classList.add("hidden"); });
+    $("btnToggleAchieve").addEventListener("click", () => { $("achieveDrawer").classList.toggle("hidden"); $("choreDrawer").classList.add("hidden"); });
+    $("btnQuickChoreAdd").addEventListener("click", () => { const v = $("inputQuickChore").value.trim(); if (!v) return; B && B.quickAddChore(v); $("inputQuickChore").value = ""; });
+    $("choreListMini").addEventListener("click", (e) => { const b = e.target.closest("[data-done-chore]"); if (b) B && B.completeMatter(b.dataset.doneChore); });
+    $("btnOpenP06").addEventListener("click", () => {
+      $("p06List").innerHTML = ((state.data && state.data.chores) || []).map((c) => `<div class="ledger-row"><span>${esc(c.title)}</span><button class="mini-pill dark" data-p06-done="${esc(c.id)}">清空</button></div>`).join("") || `<div style="text-align:center;color:var(--ink-3);padding:20px;">杂事已清空</div>`;
+      openSheet("sheetP06");
+    });
+    $("p06List").addEventListener("click", (e) => { const b = e.target.closest("[data-p06-done]"); if (b) { B && B.completeMatter(b.dataset.p06Done); b.closest(".ledger-row").remove(); } });
+
+    // Tab 3: Guard
+    $("btnOpenPermsBar").addEventListener("click", () => openSheet("sheetPerms"));
+    $("btnOpenPermsFromEngine").addEventListener("click", () => openSheet("sheetPerms"));
+    $("btnOpenEngineAi").addEventListener("click", () => openEngineAtFold("foldAi"));
+    $("btnOpenEngineGuard").addEventListener("click", () => openEngineAtFold("foldGuard"));
+    $("btnOpenEngineSys").addEventListener("click", () => openEngineAtFold("foldSys"));
+    $("btnDayModeChip").addEventListener("click", () => {
+      const cur = (state.data && state.data.dayModeOverride) || "auto_calendar";
+      const next = cur === "auto_calendar" ? "force_workday" : cur === "force_workday" ? "force_weekend" : "auto_calendar";
+      B && B.setDayModeOverride(next);
+    });
+    $("btnQuickRedeem").addEventListener("click", openRedeemSheet);
+    $("redeemAppsList").addEventListener("click", (e) => { const b = e.target.closest("[data-redeem-pkg]"); if (b) { B && B.redeemAppPass(b.dataset.redeemPkg, Number(b.dataset.redeemMin || 5)); closeSheet("sheetRedeem"); } });
+    document.querySelectorAll(".seg-btn[data-mode]").forEach((b) => b.addEventListener("click", () => B && B.setTimeModality(b.dataset.mode)));
+    [["kcFreeze", "freeze"], ["kcBreath8s", "breath8s"], ["kcTamper", "antitamper"], ["kcBrick", "brick"]].forEach(([id, key]) => {
+      $(id).addEventListener("click", () => { const on = !$(id).classList.contains("on"); B && B.toggleQuickKeycap(key, on); haptic("tap"); });
+    });
+    $("toggleFreeze").addEventListener("click", () => B && B.toggleFreeze(!$("toggleFreeze").classList.contains("on")));
+    $("btnOpenWhiteApps").addEventListener("click", () => openAppsSheet("STUDY"));
+    $("btnOpenGreyApps").addEventListener("click", () => openAppsSheet("HYBRID"));
+    $("btnOpenBlackApps").addEventListener("click", () => openAppsSheet("BLACK"));
+    $("btnOpenCoreMemory").addEventListener("click", () => {
+      const cm = (state.data && state.data.coreMemory) || { human: [], goal: [], patterns: [], totalLines: 0 };
+      $("inputMemHuman").value = (cm.human || []).join("\n");
+      $("inputMemGoal").value = (cm.goal || []).join("\n");
+      $("inputMemPatterns").value = (cm.patterns || []).join("\n");
+      $("coreMemCountBadge").textContent = `${cm.totalLines || 0}/30 行`;
+      openSheet("sheetCoreMemory");
+    });
+    $("btnSaveCoreMemory").addEventListener("click", () => {
+      B && B.saveCoreMemoryBlock($("inputMemHuman").value, $("inputMemGoal").value, $("inputMemPatterns").value);
+      closeSheet("sheetCoreMemory");
+    });
+
+    // Permissions center actions
+    $("btnShizukuGrantAll").addEventListener("click", () => { toast("正在通过 Shizuku 执行提权与开启..."); B && B.grantAllPermissionsViaShizuku(); });
+    $("btnSoftRestartA11y").addEventListener("click", () => { toast("正在软重启无障碍..."); B && B.softRestartA11yNow(); });
+    $("btnMaintWin3m").addEventListener("click", () => B && B.openMaintenanceWindow3m());
+    $("toggleA11yGuard").addEventListener("click", () => B && B.setA11yGuardEnabled(!$("toggleA11yGuard").classList.contains("on")));
+    $("toggleAntiTamper").addEventListener("click", () => B && B.setSettingsAntiTamper(!$("toggleAntiTamper").classList.contains("on")));
+    $("permCenterList").addEventListener("click", (e) => { const b = e.target.closest("[data-perm]"); if (b) B && B.openPermissionSetting(b.dataset.perm); });
+    $("permGrid").addEventListener("click", (e) => { const b = e.target.closest("[data-perm]"); if (b) B && B.openPermissionSetting(b.dataset.perm); });
+
+    // Meditation events
+    $("btnCloseMeditate").addEventListener("click", () => { stopMeditation(false); closeSheet("sheetMeditate"); });
+    $("medPresetPills").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-mp]"); if (!b) return;
+      state.medPreset = b.dataset.mp;
+      document.querySelectorAll("#medPresetPills [data-mp]").forEach((x) => x.classList.toggle("dark", x.dataset.mp === state.medPreset));
+    });
+    $("medDurPills").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-md]"); if (!b) return;
+      state.medDurationSec = Number(b.dataset.md || 120);
+      $("breathClockLbl").textContent = fmtMmSs(state.medDurationSec);
+      document.querySelectorAll("#medDurPills [data-md]").forEach((x) => x.classList.toggle("dark", Number(x.dataset.md) === state.medDurationSec));
+    });
+    $("btnMedSound").addEventListener("click", () => {
+      state.medSound = !state.medSound;
+      $("btnMedSound").textContent = `钵声：${state.medSound ? "开" : "关"}`;
+      $("btnMedSound").classList.toggle("dark", state.medSound);
+      B && B.setMeditationPrefs(state.medSound, state.medHaptic);
+    });
+    $("btnMedHaptic").addEventListener("click", () => {
+      state.medHaptic = !state.medHaptic;
+      $("btnMedHaptic").textContent = `震动：${state.medHaptic ? "开" : "关"}`;
+      $("btnMedHaptic").classList.toggle("dark", state.medHaptic);
+      B && B.setMeditationPrefs(state.medSound, state.medHaptic);
+    });
+    $("btnMedStartToggle").addEventListener("click", () => { if (state.medRunning) stopMeditation(false); else startMeditation(); });
+    $("btnMedDoneRun15").addEventListener("click", () => { stopMeditation(false); closeSheet("sheetMeditate"); commitStartSlice(15); });
+
+    // Search events
+    $("inputGlobalSearch").addEventListener("input", () => { clearTimeout(searchTimer); searchTimer = setTimeout(runFuzzySearch, 110); });
+    $("searchCatPills").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-scat]"); if (!b) return;
+      state.searchCat = b.dataset.scat;
+      document.querySelectorAll("#searchCatPills [data-scat]").forEach((x) => x.classList.toggle("dark", x.dataset.scat === state.searchCat));
+      runFuzzySearch();
+    });
+    $("searchResultsList").addEventListener("click", (e) => {
+      const hit = e.target.closest(".search-hit"); if (!hit) return;
+      const rt = hit.dataset.rt, tg = hit.dataset.rtg;
+      closeSheet("sheetSearch");
+      if (rt === "matter") { switchTab("p02"); openMatterDetail(tg); }
+      else if (rt === "chat") { openSheet("sheetChat"); B && B.switchChatSession(tg); }
+      else if (rt === "sheet") { if (tg === "sheetCalendar") openCalendar(); else openSheet(tg); }
+      else if (rt === "engine_fold") openEngineAtFold(tg === "ai" ? "foldAi" : tg === "guard" ? "foldGuard" : "foldSys");
+      else if (rt === "apps") openAppsSheet(tg);
+      else if (rt === "quiz") { openSheet("sheetP07"); switchP07Tab("quiz"); }
+      else if (rt === "tab") switchTab(tg || "p01");
+    });
+
+    // Calendar & Diary
+    $("btnCalPrev").addEventListener("click", () => openCalendar(shiftMonth(state.calYearMonth || "2026-12", -1)));
+    $("btnCalNext").addEventListener("click", () => openCalendar(shiftMonth(state.calYearMonth || "2026-12", 1)));
+    $("pebbleGrid").addEventListener("click", (e) => { const b = e.target.closest("[data-dk]"); if (b) showDayDetail(b.dataset.dk); });
+    $("btnDiaryCam").addEventListener("click", () => B && B.pickDiaryPhoto(true));
+    $("btnDiaryPick").addEventListener("click", () => B && B.pickDiaryPhoto(false));
+    $("btnSubmitDiary").addEventListener("click", () => B && B.submitDailyDiary($("inputDiaryText").value));
+
+    // Brake, Plan, Chat, P07, P05, Engine
+    $("brakeQuickReplies").addEventListener("click", (e) => { const b = e.target.closest("[data-qrep]"); if (b) $("inputBrakeAnswer").value = b.dataset.qrep; });
+    $("brakeClarityRow").addEventListener("click", (e) => { const b = e.target.closest("[data-clarity]"); if (b) $("inputBrakeAnswer").value = b.textContent; });
+    $("btnConfirmBrakeStart").addEventListener("click", () => {
+      const nonWs = ($("inputBrakeAnswer").value || "").replace(/\s+/g, "").length;
+      if (nonWs < 4) { toast("请先写清对象与实物（至少 4 字）"); return; }
+      commitStartSlice(state.durationMin);
+    });
+    $("btnRunPlan").addEventListener("click", () => { B && B.runDailyPlanRound($("inputPlanReply").value); $("inputPlanReply").value = ""; });
+
+    $("btnNewBlankChat").addEventListener("click", () => { state.activeMatterId = ""; B && B.createChatSession("", "新对话"); });
+    $("chatMatterChips").addEventListener("click", (e) => { const b = e.target.closest("[data-chat-mid]"); if (b) { state.activeMatterId = b.dataset.chatMid; B && B.createChatSession(state.activeMatterId, b.textContent); } });
+    $("chatSessionCollapse").addEventListener("click", (e) => { const b = e.target.closest("[data-sid]"); if (b) B && B.switchChatSession(b.dataset.sid); });
+    $("btnSendChat").addEventListener("click", () => { const t = $("inputChatMsg").value.trim(); if (!t) return; B && B.sendPartitionedChat((state.data && state.data.activeSessionId) || "", state.activeMatterId, t); $("inputChatMsg").value = ""; });
+    $("chatMsgList").addEventListener("click", (e) => { const b = e.target.closest("[data-card-type]"); if (b) B && B.executeChatActionCard(b.dataset.cardType, String(b.dataset.cardVal || ""), b.dataset.cardMid || ""); });
+
+    document.querySelectorAll("[data-vtab]").forEach((b) => b.addEventListener("click", () => switchP07Tab(b.dataset.vtab)));
+    $("btnPickShot").addEventListener("click", () => B && B.pickScreenshot());
+    $("btnHarvestLive").addEventListener("click", () => { if (B) $("inputVerifyReport").value = (B.harvestGeminiReply() || "").slice(0, 600); });
+    $("btnAskBoss").addEventListener("click", () => B && B.requestBossFollowUp($("inputVerifyReport").value));
+    $("btnStampVerdict").addEventListener("click", () => {
+      if (state.bossQuestion) B && B.submitBossDefenseVerdict($("inputVerifyReport").value, state.bossQuestion, $("inputBossDefense").value, $("inputEndBookmark").value);
+      else B && B.submitFullVerdict($("inputVerifyReport").value, $("inputEndBookmark").value);
+    });
+    $("quizTrackPills").addEventListener("click", (e) => { const b = e.target.closest("[data-qtrack]"); if (b) loadQuiz(b.dataset.qtrack); });
+    $("quizBody").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-qidx]"); if (!b || b.dataset.locked) return;
+      const q = state.quizDeck[state.quizIdx]; if (!q) return;
+      const pick = Number(b.dataset.qidx); const ok = pick === Number(q.answerIdx || 0);
+      if (ok) state.quizSolved++; else { state.quizWrong++; state.quizWrongStems.push(q.stem); }
+      const ex = $("quizExplain"); if (ex && q.explanation) { ex.textContent = (ok ? "回答正确 · " : "正确答案不同 · ") + q.explanation; ex.classList.remove("hidden"); }
+      b.dataset.locked = "1";
+      setTimeout(() => { state.quizIdx++; if (state.quizIdx >= Math.min(6, state.quizDeck.length)) B && B.settleQuizSprint(state.quizSolved, state.quizWrong, JSON.stringify(state.quizWrongStems), q.topic || "快通"); else renderQuizCard(); }, ok ? 320 : 900);
+    });
+    $("btnSyncPcQuiz").addEventListener("click", () => B && B.syncPcQuizBank());
+    $("btnGenAiQuiz").addEventListener("click", () => B && B.generateAiQuiz("找工作与思维"));
+    $("fsrsBody").addEventListener("click", (e) => { const b = e.target.closest("[data-fsrs-id]"); if (b) { B && B.rateFsrsCard(b.dataset.fsrsId, b.dataset.fsrsR); setTimeout(renderFsrs, 120); } });
+
+    $("btnCompleteMatter").addEventListener("click", () => { B && B.completeMatter(state.detailMatterId); closeSheet("sheetP05"); });
+    $("btnP05Run15").addEventListener("click", () => { state.activeMatterId = state.detailMatterId; closeSheet("sheetP05"); commitStartSlice(15); });
+    $("btnP05ExportGemini").addEventListener("click", () => B && B.exportMatterToGemini(state.detailMatterId));
+    $("btnSaveP05Brief").addEventListener("click", () => {
+      const dos = JSON.stringify({ goal: $("inputP05Goal").value.trim(), redline: $("inputP05Redline").value.trim() });
+      const steps = $("inputP05Steps").value.split("\n").map((s) => s.trim()).filter(Boolean).map((t, i) => ({ id: `s_${i + 1}`, title: t, state: i === 0 ? "ready" : "waiting" }));
+      B && B.saveMatterDossierAndLadder(state.detailMatterId, dos, JSON.stringify(steps));
+    });
+    $("btnAddFrag").addEventListener("click", () => { const v = $("inputFragNote").value.trim(); if (!v) return; B && B.addFragmentNote(state.detailMatterId, v); $("inputFragNote").value = ""; setTimeout(() => openMatterDetail(state.detailMatterId), 150); });
+    $("p05Timeline").addEventListener("click", (e) => { const b = e.target.closest("[data-del-frag]"); if (b) { B && B.deleteFragment(b.dataset.delFrag); setTimeout(() => openMatterDetail(state.detailMatterId), 150); } });
+
+    $("btnAppsFilterOnly").addEventListener("click", () => { state.appsOnlyTier = true; $("btnAppsFilterOnly").classList.add("dark"); $("btnAppsFilterAll").classList.remove("dark"); renderAppsList($("inputAppSearch").value); });
+    $("btnAppsFilterAll").addEventListener("click", () => { state.appsOnlyTier = false; $("btnAppsFilterAll").classList.add("dark"); $("btnAppsFilterOnly").classList.remove("dark"); renderAppsList($("inputAppSearch").value); });
+    $("inputAppSearch").addEventListener("input", (e) => renderAppsList(e.target.value));
+    $("appsList").addEventListener("click", (e) => { const b = e.target.closest("[data-app-pkg]"); if (b) { const t = state.appsCache.find((x) => x.pkg === b.dataset.appPkg); if (t) { t.tier = b.dataset.appTier; renderAppsList($("inputAppSearch").value); } } });
+    $("btnSaveApps").addEventListener("click", () => {
+      B && B.saveAppTiers(JSON.stringify(state.appsCache.filter((a) => a.tier === "BLACK").map((a) => a.pkg)), JSON.stringify(state.appsCache.filter((a) => a.tier === "HYBRID").map((a) => a.pkg)), JSON.stringify(state.appsCache.filter((a) => a.tier === "STUDY").map((a) => a.pkg)));
+      closeSheet("sheetApps");
+    });
+
+    // Engine controls
+    $("btnTestA2").addEventListener("click", () => B && B.testAgent2ApiModels($("cfgA2Url").value, $("cfgA2Key").value || "***KEEP***"));
+    $("btnSaveA2").addEventListener("click", () => B && B.saveAgent2ApiConfig(JSON.stringify({ baseUrl: $("cfgA2Url").value, apiKey: $("cfgA2Key").value || "***KEEP***", activeModel: $("cfgA2Model").value, modelsChainCsv: $("cfgA2Chain").value, backupEnabled: $("toggleBackupApi").classList.contains("on"), backupBaseUrl: $("cfgBkUrl").value, backupModel: $("cfgBkModel").value, backupApiKey: $("cfgBkKey").value || "***KEEP***", pcHubBaseUrl: $("cfgPcUrl").value, pcHubToken: $("cfgPcToken").value || "***KEEP***", pcSyncEnabled: $("togglePcSync").classList.contains("on"), pcVaultBriefEnabled: $("togglePcBrief").classList.contains("on"), deepTutorUrl: $("cfgDeepTutor").value })));
+    $("toggleBackupApi").addEventListener("click", () => $("toggleBackupApi").classList.toggle("on"));
+    $("togglePcSync").addEventListener("click", () => $("togglePcSync").classList.toggle("on"));
+    $("togglePcBrief").addEventListener("click", () => $("togglePcBrief").classList.toggle("on"));
+    $("btnBindObs").addEventListener("click", () => B && B.pickObsidianFolder());
+    $("btnReindexObs").addEventListener("click", () => B && B.reindexObsidian());
+    $("btnExportReport").addEventListener("click", () => B && B.exportTodayReportToObsidian());
+    $("btnSyncPcWallet").addEventListener("click", () => B && B.syncPcWalletNow());
+    $("btnOpenDeepTutor").addEventListener("click", () => B && B.openDeepTutor5g());
+    $("btnProbeGemini").addEventListener("click", () => B && B.runGeminiProbe());
+    $("btnShareScreen").addEventListener("click", () => B && B.triggerScreenShareNow());
+    $("btnDrop15").addEventListener("click", () => { state.dropThresh = 15; renderState(state.data); });
+    $("btnDrop30").addEventListener("click", () => { state.dropThresh = 30; renderState(state.data); });
+    ["toggleAllDayLive", "toggleGrayscale", "toggleBrick", "toggleDaytimeQuiet", "toggleNightCurfew"].forEach((id) => $(id).addEventListener("click", () => $(id).classList.toggle("on")));
+    $("btnSaveGuardOpts").addEventListener("click", () => B && B.saveGuardOptionsV2(state.dropThresh, $("cfgWifiSsid").value, $("toggleNightCurfew").classList.contains("on"), $("toggleAllDayLive").classList.contains("on"), $("toggleGrayscale").classList.contains("on"), $("toggleBrick").classList.contains("on"), Number($("cfgBrickThresh").value || 45), Number($("cfgBrickDur").value || 12), $("toggleDaytimeQuiet").classList.contains("on")));
+    $("btnTriggerBrickNow").addEventListener("click", () => B && B.triggerOffscreenBrickNow(Number($("cfgBrickDur").value || 12)));
+    $("toggleDeviceAdmin").addEventListener("click", () => B && B.toggleDeviceAdmin(!$("toggleDeviceAdmin").classList.contains("on")));
+    $("btnCopyCrash").addEventListener("click", () => B && B.copyLastCrash());
+    $("btnClearCrash").addEventListener("click", () => B && B.clearLastCrash());
+    $("policyVersionsList").addEventListener("click", (e) => { const b = e.target.closest("[data-rb]"); if (b) B && B.rollbackPolicyVersion(Number(b.dataset.rb)); });
+    $("toggleTestMode").addEventListener("click", () => B && B.setTestModeConfig(!$("toggleTestMode").classList.contains("on"), 1, ""));
+    document.querySelectorAll("[data-tm-dm]").forEach((b) => b.addEventListener("click", () => B && B.setDayModeOverride(b.dataset.tmDm)));
+    document.querySelectorAll("[data-tm-speed]").forEach((b) => b.addEventListener("click", () => B && B.setTestModeConfig(true, Number(b.dataset.tmSpeed), "")));
+    document.querySelectorAll("[data-tm-preset]").forEach((b) => b.addEventListener("click", () => B && B.setTestModeConfig(true, Number((state.data && state.data.testMode && state.data.testMode.speedMultiplier) || 1), b.dataset.tmPreset)));
+    document.querySelectorAll("[data-ignite]").forEach((b) => b.addEventListener("click", () => B && B.testIgniteAction(b.dataset.ignite)));
+    $("btnRunTenCheck").addEventListener("click", () => {
+      try {
+        const list = JSON.parse((B && B.runTenPointSelfCheckJson()) || "[]");
+        $("tenCheckList").innerHTML = list.map((it) => `<div class="ledger-row" style="font-size:12px;"><span>${esc(it.name)}</span><span style="color:${it.ok ? "var(--emerald)" : "var(--coral)"};">${esc(it.detail)}</span></div>`).join("");
+      } catch (_) {}
+    });
+  }
+
+  // Native async callback handler
+  window.__onNextAsync = function (event, payload) {
+    if (event === "refresh") renderState(payload);
+    else if (event === "toast") toast(payload && payload.message);
+    else if (event === "navigate") {
+      const t = payload && payload.tab;
+      if (t === "calendar") openCalendar();
+      else if (t === "perms") openSheet("sheetPerms");
+      else if (t === "p04") $("focusOverlay").classList.add("open");
+      else if (t) switchTab(t);
+    } else if (event === "screenshot") {
+      if (payload && payload.ok) { $("p07ShotImg").src = payload.thumb || ""; $("p07ShotImg").classList.remove("hidden"); toast("证据图已通过检查"); }
+      else toast((payload && payload.reason) || "图片未通过");
+    } else if (event === "diaryPhoto") {
+      if (payload && payload.ok) { $("diaryPreviewImg").src = payload.thumb || ""; $("diaryPreviewImg").classList.remove("hidden"); }
+      else toast((payload && payload.reason) || "请选独立新图");
+    } else if (event === "diaryResult") {
       toast(payload && payload.message);
-      if (payload && payload.ok) {
-        $("inputDiaryText").value = "";
-        $("diaryPreviewImg").classList.add("hidden");
-        openCalendar();
-      }
-    }
-    if (ev === "bossChallenge") {
+      if (payload && payload.ok) { $("inputDiaryText").value = ""; $("diaryPreviewImg").classList.add("hidden"); }
+    } else if (event === "bossChallenge") {
       state.bossQuestion = (payload && payload.question) || "";
       $("bossChallengeText").textContent = state.bossQuestion;
       $("bossChallengeBox").classList.remove("hidden");
-    }
-    if (ev === "verdictResult") {
-      const v = payload || {};
-      const box = $("verdictBanner");
-      box.classList.remove("hidden");
-      box.textContent = v.tier === "PASS" ? `合格 +${v.bankDeltaMin} 积分 · ${v.rule || ""}` : v.tier === "CONVERGE" ? `收敛返工 5m · ${v.gap || ""}` : `${v.tier} · ${v.tip || ""}`;
-      if (v.tier === "PASS") {
-        $("bossChallengeBox").classList.add("hidden");
-        $("inputBossDefense").value = "";
-      }
-    }
-    if (ev === "planRoundResult") {
-      $("planDraftBox").textContent = (payload && payload.reply) || "";
-      state.lastPlanSlices = (payload && payload.slices) || [];
-      const rows = state.lastPlanSlices.map((s) => `<div class="ledger-row"><span>${esc(s.title)} · ${esc(s.next_step)}</span><span class="tabular">${s.duration_min || 15}m</span></div>`).join("");
-      $("planSlicesBox").innerHTML = rows + (state.lastPlanSlices.length ? `<button class="btn-pill-full" id="btnAdoptPlanSlices" style="margin-top:10px;">采纳写入主线</button>` : "");
-      const adoptBtn = $("btnAdoptPlanSlices");
-      if (adoptBtn) adoptBtn.addEventListener("click", () => {
-        if (B) B.importPlanJson(JSON.stringify(state.lastPlanSlices));
-        closeSheet("sheetPlan");
-      });
-    }
-    if (ev === "a2ModelsResult") {
-      toast((payload && payload.message) || "测通完成");
-      if (payload && payload.models && payload.models.length) {
-        $("cfgA2Chain").value = payload.models.slice(0, 6).join(",");
-      }
-    }
-    if (ev === "geminiProbe") toast((payload && payload.summary) || "诊断完成");
-    if (ev === "quizDeck") {
-      state.quizDeck = Array.isArray(payload) ? payload : [];
-      state.quizIdx = 0; state.quizSolved = 0; state.quizWrong = 0; state.quizWrongStems = [];
-      renderQuizCard();
-    }
-    if (ev === "quizResult") {
-      const rb = $("quizResultBanner");
-      if (rb) {
-        rb.textContent = (payload && payload.summary) || "结算完成";
-        rb.classList.remove("hidden");
-      }
-      toast((payload && payload.summary) || "快通结算完成");
-    }
-    if (ev === "chatSwitched") {
-      if (payload && payload.matterId !== undefined) state.activeMatterId = payload.matterId || "";
-      toast("已切换独立会话");
-    }
-    if (ev === "scoutResult") {
-      if (payload && payload.matterId && state.detailMatterId === payload.matterId) {
-        openMatterDetail(payload.matterId);
-      }
-    }
-    if (ev === "warmupCase") {
-      const w = payload || {};
-      $("warmupBody").innerHTML = `<div style="font-size:18px;font-weight:900;margin-bottom:12px;">${esc(w.prompt)}</div><button class="btn-pill-full ghost" style="margin-bottom:8px;" onclick="this.textContent='✓ ${esc(w.nudge)}'">A · ${esc(w.optionA)}</button><button class="btn-pill-full ghost" onclick="this.textContent='→ ${esc(w.nudge)}'">B · ${esc(w.optionB)}</button>`;
+    } else if (event === "verdictResult") {
+      const vb = $("verdictBanner");
+      vb.classList.remove("hidden");
+      vb.textContent = payload.tier === "PASS" ? `已盖章通过 · ${payload.rule || ""}` : (payload.tip || payload.gap || "请补充实质推进痕迹");
+      if (payload.tier === "PASS") { state.bossQuestion = ""; $("bossChallengeBox").classList.add("hidden"); haptic("stamp"); }
+    } else if (event === "a2ModelsResult") {
+      $("cfgA2Status").textContent = (payload && payload.message) || "";
+      if (payload && Array.isArray(payload.models) && payload.models.length) $("cfgA2Chain").value = payload.models.slice(0, 4).join(",");
+    } else if (event === "geminiProbe") {
+      toast((payload && payload.summary) || "诊断完成");
+    } else if (event === "planRoundResult") {
+      $("planDraftBox").textContent = (payload && payload.draft) || "";
+      $("planSlicesBox").innerHTML = ((payload && payload.slices) || []).map((s) => `<div class="ledger-row"><span>${esc(s.title || s)}</span></div>`).join("");
+    } else if (event === "quizDeck") {
+      state.quizDeck = Array.isArray(payload) ? payload : []; state.quizIdx = 0; state.quizSolved = 0; state.quizWrong = 0; state.quizWrongStems = []; renderQuizCard();
+    } else if (event === "quizResult") {
+      const b = $("quizResultBanner"); b.textContent = (payload && payload.summary) || "已完成"; b.classList.remove("hidden"); toast(b.textContent);
+    } else if (event === "chatSwitched") {
+      if (payload && payload.matterId !== undefined) state.activeMatterId = payload.matterId;
+      toast(`已切到新对话：${(payload && payload.title) || "通用"}`);
+    } else if (event === "scoutResult") {
+      toast(`侦察新增 ${(payload && payload.added) || 0} 条线索`);
     }
   };
 
-  buildDialTicks();
   buildScrubber();
   bindEvents();
   try {
-    const initial = B ? JSON.parse(B.getStateJson() || "{}") : null;
-    if (initial && initial.nowMs) renderState(initial);
+    if (B && B.getStateJson) renderState(JSON.parse(B.getStateJson() || "{}"));
   } catch (_) {}
 })();

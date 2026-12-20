@@ -135,6 +135,7 @@ class AnchorA11yService : AccessibilityService() {
 
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && now - lastTickMs < 2_500L) return
         lastTickMs = now
+        if (checkSettingsAntiTamper(this, pkg)) return
         evaluateForegroundLock(this, pkg, now)
     }
 
@@ -421,8 +422,34 @@ class AnchorA11yService : AccessibilityService() {
         if (Build.VERSION.SDK_INT < 33) runCatching { root.recycle() }
         if (pkg !in ProtectedAppPolicy.GEMINI_PACKAGES) return ""
         val text = collectScreenTextForHarvest()
-        if (text.length >= 6) NextPrefs.setLastGeminiReply(app, text.takeLast(8_000))
+        if (text.length >= 6) {
+            NextPrefs.setLastGeminiReply(app, text.takeLast(8_000))
+            val parsed = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiBridgeParser.extractLatestNaturalReply(text)
+            if (parsed != null && parsed.fingerprint != NextPrefs.lastDismissedGeminiHash(app)) {
+                NextPrefs.setPendingGeminiHarvestJson(app, io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorJson.encode(parsed.toMap()))
+            }
+        }
         return text
+    }
+
+    private fun checkSettingsAntiTamper(app: Context, frontPkg: String): Boolean {
+        if (!NextPrefs.settingsAntiTamperEnabled(app) || ownUiResumed || EnforcerGateActivity.isShowing) return false
+        if (frontPkg !in SETTINGS_TAMPER_PACKAGES) return false
+        val maintActive = System.currentTimeMillis() < NextPrefs.antiTamperMaintenanceUntilMs(app)
+        if (maintActive) return false
+        val text = collectScreenTextForHarvest(maxChars = 2_400, maxNodes = 80)
+        if (!isSettingsTamperTarget(frontPkg, text.lines(), maintActive)) return false
+        main.post {
+            runCatching { performGlobalAction(GLOBAL_ACTION_BACK) }
+            runCatching { performGlobalAction(GLOBAL_ACTION_HOME) }
+            EnforcerGateActivity.launchMode(
+                app,
+                mode = EnforcerGateActivity.MODE_A11Y_REPAIR,
+                label = "防篡改保护",
+                reason = "已拦截强停/停用/卸载操作。如需调整权限，请先回「权限中心」开启 3 分钟维护窗。",
+            )
+        }
+        return true
     }
 
     private fun collectBottomUpLines(
@@ -543,6 +570,31 @@ class AnchorA11yService : AccessibilityService() {
         /** On-demand screen text reader for any foreground screen. */
         fun captureCurrentScreenNow(): String =
             instance?.collectScreenTextForHarvest().orEmpty()
+
+        fun recentGreySwitchCount45m(nowMs: Long = System.currentTimeMillis()): Int {
+            val svc = instance ?: return 0
+            return svc.greyScrollTimestamps.values.sumOf { dq -> dq.count { nowMs - it <= 45 * 60_000L } }
+        }
+
+        val SETTINGS_TAMPER_PACKAGES: Set<String> = setOf(
+            "com.android.settings",
+            "com.vivo.permissionmanager",
+            "com.iqoo.secure",
+            "com.android.packageinstaller",
+            "com.google.android.packageinstaller",
+        )
+
+        private val OWN_APP_SIGNATURES = listOf("伴生", "语锚", "fish.anchor")
+        private val TAMPER_KEYWORDS = listOf("强行停止", "停用", "卸载", "禁用", "关闭服务", "取消激活", "force stop", "uninstall")
+
+        fun isSettingsTamperTarget(frontPkg: String, windowTexts: List<String>, maintenanceWindowActive: Boolean): Boolean {
+            if (maintenanceWindowActive || frontPkg.trim() !in SETTINGS_TAMPER_PACKAGES) return false
+            val joined = windowTexts.joinToString("\n")
+            if (joined.isBlank()) return false
+            val hitsOwn = OWN_APP_SIGNATURES.any { joined.contains(it, ignoreCase = true) }
+            val hitsAction = TAMPER_KEYWORDS.any { joined.contains(it, ignoreCase = true) }
+            return hitsOwn && hitsAction
+        }
 
         fun triggerGuidedVisionShortcut(context: Context): Pair<Boolean, String> {
             val app = context.applicationContext ?: context

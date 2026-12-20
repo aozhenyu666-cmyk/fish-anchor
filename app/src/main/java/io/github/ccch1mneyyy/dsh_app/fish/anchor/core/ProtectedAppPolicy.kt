@@ -331,16 +331,14 @@ object ProtectedAppPolicy {
     )
 
     val DEFAULT_L1_STUDY_TOOLS: List<String> = listOf(
-        "com.baidu.netdisk",
-        "com.fenbi.android.servant",
-        "com.fenbi.android.zhenti",
-        "com.huatu.handheld_huatu",
-        "com.ichi2.anki",
-        "com.anki.droid",
-        "md.obsidian",
-        "com.termux",
-        "cn.wps.moffice_eng",
+        "com.google.android.apps.bard",
         "com.hpbr.bosszhipin",
+        "md.obsidian",
+        "com.tencent.mm",
+        "com.android.chrome",
+        "com.tencent.androidqqmail",
+        "com.netease.mail",
+        "com.microsoft.office.outlook",
     )
 
     val DEFAULT_CONTROLLED_UTILITIES: List<String> = listOf(

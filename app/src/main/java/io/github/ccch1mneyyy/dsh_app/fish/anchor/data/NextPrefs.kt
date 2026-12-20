@@ -400,6 +400,37 @@ object NextPrefs {
         return next
     }
 
+    // ── v27.4: Core Memory, Self-Healer, Anti-Tamper, Gemini Harvest & Meditation ─
+    fun coreMemoryBlock(ctx: Context): io.github.ccch1mneyyy.dsh_app.fish.anchor.core.CoreMemoryBlock =
+        io.github.ccch1mneyyy.dsh_app.fish.anchor.core.CoreMemoryBlock.fromRawJson(sp(ctx).getString("core_memory_json", null))
+
+    fun setCoreMemoryBlock(ctx: Context, block: io.github.ccch1mneyyy.dsh_app.fish.anchor.core.CoreMemoryBlock) {
+        sp(ctx).edit().putString("core_memory_json", io.github.ccch1mneyyy.dsh_app.fish.anchor.core.CoreMemoryBlock.toJson(block)).apply()
+    }
+
+    fun settingsAntiTamperEnabled(ctx: Context): Boolean = sp(ctx).getBoolean("anti_tamper_enabled", true)
+    fun setSettingsAntiTamperEnabled(ctx: Context, on: Boolean) { sp(ctx).edit().putBoolean("anti_tamper_enabled", on).apply() }
+
+    fun antiTamperMaintenanceUntilMs(ctx: Context): Long = sp(ctx).getLong("anti_tamper_maint_until", 0L)
+    fun setAntiTamperMaintenanceUntilMs(ctx: Context, ms: Long) { sp(ctx).edit().putLong("anti_tamper_maint_until", ms).apply() }
+
+    fun lastA11ySelfHealStatus(ctx: Context): String = sp(ctx).getString("a11y_heal_status", "待检测").orEmpty()
+    fun setLastA11ySelfHealStatus(ctx: Context, msg: String) { sp(ctx).edit().putString("a11y_heal_status", msg.take(120)).apply() }
+
+    fun pendingGeminiHarvestJson(ctx: Context): String = sp(ctx).getString("pending_gemini_harvest", "").orEmpty()
+    fun setPendingGeminiHarvestJson(ctx: Context, json: String) { sp(ctx).edit().putString("pending_gemini_harvest", json.take(2400)).apply() }
+
+    fun lastDismissedGeminiHash(ctx: Context): String = sp(ctx).getString("dismissed_gemini_hash", "").orEmpty()
+    fun setLastDismissedGeminiHash(ctx: Context, hash: String) { sp(ctx).edit().putString("dismissed_gemini_hash", hash.take(80)).apply() }
+
+    fun brickReceiptLoggedForEndsMs(ctx: Context): Long = sp(ctx).getLong("brick_receipt_logged_ends", 0L)
+    fun setBrickReceiptLoggedForEndsMs(ctx: Context, endsMs: Long) { sp(ctx).edit().putLong("brick_receipt_logged_ends", endsMs).apply() }
+
+    fun meditationSoundEnabled(ctx: Context): Boolean = sp(ctx).getBoolean("meditate_sound_on", true)
+    fun setMeditationSoundEnabled(ctx: Context, on: Boolean) { sp(ctx).edit().putBoolean("meditate_sound_on", on).apply() }
+    fun meditationHapticEnabled(ctx: Context): Boolean = sp(ctx).getBoolean("meditate_haptic_on", true)
+    fun setMeditationHapticEnabled(ctx: Context, on: Boolean) { sp(ctx).edit().putBoolean("meditate_haptic_on", on).apply() }
+
     private fun decodeStringList(raw: String?): List<String>? {
         if (raw.isNullOrBlank()) return null
         val arr = runCatching { AnchorJson.parse(raw) as? List<*> }.getOrNull() ?: return null
