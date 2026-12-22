@@ -374,22 +374,10 @@ object NextPrefs {
     fun setBrickLastWarnMs(ctx: Context, ms: Long) { sp(ctx).edit().putLong("brick_last_warn_ms", ms).apply() }
 
     fun saveBrickSnapshot(ctx: Context, endsMs: Long, emergencyUsed: Boolean, emergencyEndsMs: Long, reason: String) {
-        sp(ctx).edit()
-            .putLong("brick_ends_ms", endsMs)
-            .putBoolean("brick_em_used", emergencyUsed)
-            .putLong("brick_em_ends_ms", emergencyEndsMs)
-            .putString("brick_reason", reason.take(120))
-            .apply()
+        sp(ctx).edit().putLong("brick_ends_ms", endsMs).putBoolean("brick_em_used", emergencyUsed).putLong("brick_em_ends_ms", emergencyEndsMs).putString("brick_reason", reason.take(120)).apply()
     }
-
     fun clearBrick(ctx: Context) {
-        sp(ctx).edit()
-            .putLong("brick_ends_ms", 0L)
-            .putBoolean("brick_em_used", false)
-            .putLong("brick_em_ends_ms", 0L)
-            .putString("brick_reason", "")
-            .putBoolean("brick_pending_after_slice", false)
-            .apply()
+        sp(ctx).edit().putLong("brick_ends_ms", 0L).putBoolean("brick_em_used", false).putLong("brick_em_ends_ms", 0L).putString("brick_reason", "").putBoolean("brick_pending_after_slice", false).apply()
     }
 
     fun bumpCompletedScreenSlicesToday(ctx: Context, dayKey: String): Int {
@@ -510,6 +498,14 @@ object NextPrefs {
     fun setLastNonSliceVerifyMs(ctx: Context, ms: Long) { sp(ctx).edit().putLong("last_nonslice_verify_ms", ms).apply() }
     fun outdoorPauseUntilMs(ctx: Context): Long = sp(ctx).getLong("outdoor_pause_until_ms", 0L)
     fun setOutdoorPauseUntilMs(ctx: Context, ms: Long) { sp(ctx).edit().putLong("outdoor_pause_until_ms", ms).apply() }
+
+    // v27.6.3 Phoenix keepalive heartbeat & FGS diagnostics
+    fun lastGuardianHeartbeatMs(ctx: Context): Long = sp(ctx).getLong("guardian_beat_ms", 0L)
+    fun setLastGuardianHeartbeatMs(ctx: Context, ms: Long) { sp(ctx).edit().putLong("guardian_beat_ms", ms).apply() }
+    fun lastGuardianReviveReason(ctx: Context): String = sp(ctx).getString("guardian_revive_reason", "").orEmpty()
+    fun setLastGuardianReviveReason(ctx: Context, tag: String) { sp(ctx).edit().putString("guardian_revive_reason", tag.take(40)).apply() }
+    fun lastFgsError(ctx: Context): String = sp(ctx).getString("guardian_fgs_err", "").orEmpty()
+    fun setLastFgsError(ctx: Context, msg: String) { sp(ctx).edit().putString("guardian_fgs_err", msg.take(80)).apply() }
 
     private fun decodeStringList(raw: String?): List<String>? {
         if (raw.isNullOrBlank()) return null

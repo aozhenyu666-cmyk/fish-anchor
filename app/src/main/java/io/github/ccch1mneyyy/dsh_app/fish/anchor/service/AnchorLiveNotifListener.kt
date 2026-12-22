@@ -24,6 +24,7 @@ class AnchorLiveNotifListener : NotificationListenerService() {
         super.onListenerConnected()
         connected = true
         refreshFromActive()
+        ensureGuardianMeshAlive("notif_connected")
     }
 
     override fun onListenerDisconnected() {
@@ -35,6 +36,17 @@ class AnchorLiveNotifListener : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         handleIncomingOrSnooze(sbn)
         refreshFromActive()
+        ensureGuardianMeshAlive("notif_posted")
+    }
+
+    private fun ensureGuardianMeshAlive(tag: String) {
+        val now = System.currentTimeMillis()
+        if (now - lastHostReviveMs < 60_000L) return
+        val app = applicationContext
+        if (!AnchorGuardianService.isAliveRecent(app, now) || AnchorA11yService.instance == null) {
+            lastHostReviveMs = now
+            ServiceRevivalCoordinator.reviveAllBackgroundMonitors(app, tag)
+        }
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
@@ -240,6 +252,7 @@ class AnchorLiveNotifListener : NotificationListenerService() {
         @Volatile private var liveMuteActionIntent: PendingIntent? = null
         @Volatile private var pausedResumeActionIntent: PendingIntent? = null
         @Volatile private var pausedContentIntent: PendingIntent? = null
+        @Volatile private var lastHostReviveMs: Long = 0L
 
         internal fun buildAutoCaptureUid(pkg: String, dayKey: String, summary: String): String {
             val norm = summary.trim().replace(Regex("\\s+"), " ")

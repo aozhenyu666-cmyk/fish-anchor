@@ -147,4 +147,28 @@ class V276MasterSchedulerAndClosureTest {
         assertEquals(1, parsed.size)
         assertEquals(25, parsed.first().durationMin)
     }
+
+    @Test
+    fun phoenixKeepaliveMeshAndSafeSelfHealerWired() {
+        val rx = File(srcRoot(), "service/RefreezeAlarmReceiver.kt").readText(Charsets.UTF_8)
+        assertTrue(rx.contains("goAsync()"))
+        assertTrue(rx.contains("setAlarmClockCompat(ctx, nowMs + 20 * 60_000L"))
+        assertTrue(rx.contains("PARTIAL_WAKE_LOCK"))
+
+        val healer = File(srcRoot(), "service/A11ySelfHealer.kt").readText(Charsets.UTF_8)
+        assertTrue(healer.contains("enableOnlyViaSecureSettings"))
+        assertTrue(healer.contains("PARTIAL_WAKE_LOCK"))
+        assertTrue(healer.contains("SYSTEM_EXEMPT_FROM_HIBERNATION"))
+
+        val app = File(srcRoot(), "YumaoApplication.kt").readText(Charsets.UTF_8)
+        assertTrue(app.contains("scheduleGuardianRevive"))
+        assertTrue(app.contains("app_cold_start"))
+
+        val notif = File(srcRoot(), "service/AnchorLiveNotifListener.kt").readText(Charsets.UTF_8)
+        assertTrue(notif.contains("ensureGuardianMeshAlive"))
+
+        val a11y = File(srcRoot(), "service/AnchorA11yService.kt").readText(Charsets.UTF_8)
+        assertTrue(a11y.contains("a11y_connected"))
+        assertTrue(a11y.contains("a11y_watchdog"))
+    }
 }

@@ -405,7 +405,9 @@
     $("toggleA11yGuard").classList.toggle("on", h.a11yGuardEnabled !== false);
     $("toggleAntiTamper").classList.toggle("on", h.antiTamperEnabled !== false);
     const maint = Number(h.maintenanceRemainingSec || 0);
-    $("a11yHealStatusLbl").textContent = (maint > 0 ? `维护窗剩余 ${maint}s · ` : "") + (h.lastA11yHealStatus || "待检测");
+    const gState = h.guardianAlive ? "守护：在线" : "守护：待唤醒";
+    const gExtra = h.lastFgsError ? ` · 异常:${h.lastFgsError}` : (h.lastGuardianReviveReason ? ` · ${h.lastGuardianReviveReason}` : "");
+    $("a11yHealStatusLbl").textContent = `${gState}${gExtra} · ` + (maint > 0 ? `维护窗剩余 ${maint}s · ` : "") + (h.lastA11yHealStatus || "待检测");
   }
 
   function startFlipTicker(slot) {

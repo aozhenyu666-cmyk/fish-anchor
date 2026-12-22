@@ -56,15 +56,22 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                     postNotification(app, 7203, "切片到点：${slot.title.ifBlank { "当前主线" }}", "点开留书签存盘或整块交卷验收。", openTab = "p04")
                 }
             }
-            ACTION_A11Y_HEARTBEAT -> {
-                AnchorGuardianService.startIfEnabled(app)
-                A11ySelfHealer.attemptAutoHealIfCooledDown(app, triggerTag = "heartbeat_20m")
-                scheduleA11yHeartbeatAlarm(app)
-            }
-            ACTION_GUARDIAN_REVIVE -> {
-                AnchorGuardianService.startIfEnabled(app)
-                A11ySelfHealer.attemptAutoHealIfCooledDown(app, triggerTag = "revive_5s")
-                scheduleA11yHeartbeatAlarm(app)
+            ACTION_A11Y_HEARTBEAT, ACTION_GUARDIAN_REVIVE -> {
+                val tag = if (action == ACTION_A11Y_HEARTBEAT) "heartbeat_20m" else "revive_5s"
+                val pending = goAsync()
+                Thread({
+                    val pm = app.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                    val wl = runCatching { pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "yumao:revive_rx")?.apply { setReferenceCounted(false); acquire(6_000L) } }.getOrNull()
+                    try {
+                        NextPrefs.setLastGuardianReviveReason(app, tag)
+                        AnchorGuardianService.startIfEnabled(app, if (tag == "revive_5s") "fgs_retry_alarm" else tag)
+                        A11ySelfHealer.attemptAutoHealIfCooledDown(app, triggerTag = tag)
+                        scheduleA11yHeartbeatAlarm(app)
+                    } finally {
+                        runCatching { if (wl?.isHeld == true) wl.release() }
+                        runCatching { pending.finish() }
+                    }
+                }, "PhoenixReviveRx").start()
             }
             ACTION_CHORE_SLOT_ALARM -> {
                 val dayKey = NextDb.todayKey()
@@ -192,9 +199,9 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
         fun scheduleHybridResearchEnd(ctx: Context, triggerMs: Long) = setExactCompat(ctx, triggerMs, pending(ctx, 8107, ACTION_HYBRID_RESEARCH_END))
         fun scheduleBrickEmergencyEnd(ctx: Context, triggerMs: Long) = setExactCompat(ctx, triggerMs, pending(ctx, 8109, ACTION_BRICK_EMERGENCY_END))
         fun scheduleA11yHeartbeatAlarm(ctx: Context, nowMs: Long = System.currentTimeMillis()) =
-            setExactCompat(ctx, nowMs + 20 * 60_000L, pending(ctx, 8110, ACTION_A11Y_HEARTBEAT))
+            setAlarmClockCompat(ctx, nowMs + 20 * 60_000L, pending(ctx, 8110, ACTION_A11Y_HEARTBEAT))
         fun scheduleGuardianRevive(ctx: Context, delayMs: Long = 5_000L) =
-            setExactCompat(ctx, System.currentTimeMillis() + delayMs.coerceIn(1_500L, 60_000L), pending(ctx, 8111, ACTION_GUARDIAN_REVIVE))
+            setAlarmClockCompat(ctx, System.currentTimeMillis() + delayMs.coerceIn(1_500L, 60_000L), pending(ctx, 8111, ACTION_GUARDIAN_REVIVE))
 
         private fun nextClockMs(nowMs: Long, minuteOfDay: Int): Long {
             val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai")).apply {

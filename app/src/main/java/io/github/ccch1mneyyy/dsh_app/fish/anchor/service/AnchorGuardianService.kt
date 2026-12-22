@@ -22,6 +22,7 @@ class AnchorGuardianService : Service() {
     private val main = Handler(Looper.getMainLooper())
     private var receiverRegistered = false
     private var lastGateMs = 0L
+    private var lastBeatSaveMs = 0L
 
     private val unlockReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -100,9 +101,13 @@ class AnchorGuardianService : Service() {
             YumaoApplication.recordThrowable(applicationContext, "guardian_fgs", it)
         }.isSuccess
         if (!started) {
+            isRunning = false
             runCatching { stopSelf() }
             return START_NOT_STICKY
         }
+        isRunning = true
+        NextPrefs.setLastGuardianHeartbeatMs(applicationContext, System.currentTimeMillis())
+        NextPrefs.setLastFgsError(applicationContext, "")
         main.removeCallbacks(guardianLoop)
         main.post(guardianLoop)
         runCatching { EntertainmentFreezeController.autoFreezeIfWorkMode(applicationContext, "guardian_start") }
@@ -110,6 +115,7 @@ class AnchorGuardianService : Service() {
     }
 
     override fun onDestroy() {
+        isRunning = false
         main.removeCallbacks(guardianLoop)
         if (receiverRegistered) {
             runCatching { unregisterReceiver(unlockReceiver) }
@@ -130,6 +136,7 @@ class AnchorGuardianService : Service() {
     private fun runGuardianTick() {
         val app = applicationContext
         val wallNow = System.currentTimeMillis()
+        if (wallNow - lastBeatSaveMs >= 30_000L) { lastBeatSaveMs = wallNow; NextPrefs.setLastGuardianHeartbeatMs(app, wallNow) }
         val now = TestClock.nowMs(app, wallNow)
         val speed = TestClock.speedMultiplier(app)
         val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
@@ -528,7 +535,7 @@ class AnchorGuardianService : Service() {
         )
         return Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_live)
-            .setContentTitle("伴生 · Next v27.5 守护中")
+            .setContentTitle("伴生 · 大肥鱼守护中")
             .setContentText("硬件 Live 判真 · 自动冻结 · 离屏变砖")
             .setOngoing(true)
             .setContentIntent(pi)
@@ -539,9 +546,21 @@ class AnchorGuardianService : Service() {
         private const val CHANNEL_ID = "companion_next_guardian"
         private const val NOTIF_ID = 7101
 
-        fun startIfEnabled(context: Context) {
+        @Volatile var isRunning: Boolean = false
+            private set
+
+        fun isAliveRecent(context: Context, nowMs: Long = System.currentTimeMillis()): Boolean =
+            isRunning && (nowMs - NextPrefs.lastGuardianHeartbeatMs(context)) <= 120_000L
+
+        fun startIfEnabled(context: Context, source: String = "auto") {
             val app = context.applicationContext ?: context
             runCatching { app.startForegroundService(Intent(app, AnchorGuardianService::class.java)) }
+                .onSuccess { NextPrefs.setLastFgsError(app, "") }
+                .onFailure { e ->
+                    NextPrefs.setLastFgsError(app, "$source:${e.javaClass.simpleName}")
+                    YumaoApplication.recordThrowable(app, "guardian_fgs_start:$source", e)
+                    if (source != "fgs_retry_alarm") runCatching { RefreezeAlarmReceiver.scheduleGuardianRevive(app, 30_000L) }
+                }
         }
     }
 }

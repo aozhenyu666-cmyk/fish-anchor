@@ -39,7 +39,9 @@ object A11ySelfHealer {
         append("cmd appops set $pkgName WAKE_LOCK allow >/dev/null 2>&1 || true; ")
         append("cmd appops set $pkgName BOOT_COMPLETED allow >/dev/null 2>&1 || true; ")
         append("cmd appops set $pkgName AUTO_START allow >/dev/null 2>&1 || true; ")
+        append("cmd appops set $pkgName SYSTEM_EXEMPT_FROM_HIBERNATION allow >/dev/null 2>&1 || true; ")
         append("cmd deviceidle whitelist +$pkgName >/dev/null 2>&1 || true; ")
+        append("dumpsys deviceidle whitelist +$pkgName >/dev/null 2>&1 || true; ")
         append("am set-standby-bucket $pkgName active >/dev/null 2>&1 || true; ")
         append("CUR=$(settings get secure enabled_accessibility_services 2>/dev/null); ")
         append("case \":\$CUR:\" in *\":$a11yComponentFlat:\"*) ;; *) ")
@@ -110,13 +112,15 @@ object A11ySelfHealer {
         }
         NextPrefs.setLastA11ySelfHealStatus(app, "正在软重启无障碍（$triggerReason）")
         exec.execute {
+            val pm = app.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+            val wl = runCatching { pm?.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "yumao:a11y_heal")?.apply { setReferenceCounted(false); acquire(8_000L) } }.getOrNull()
             try {
                 val cn = ComponentName(app, AnchorA11yService::class.java)
-                val flat = cn.flattenToString()
-                val short = cn.flattenToShortString()
+                val flat = cn.flattenToString(); val short = cn.flattenToShortString()
+                val settingsWereOn = AnchorA11yService.isEnabledInSettings(app)
                 var toggled = false
                 if (hasOfflineSecureWritePermission(app)) {
-                    toggled = toggleViaSecureSettings(app, flat, short)
+                    toggled = if (!settingsWereOn) enableOnlyViaSecureSettings(app, flat, short) else toggleViaSecureSettings(app, flat, short)
                 }
                 if (!toggled) {
                     val (shizukuOk, _) = ShizukuProbeClient.checkStatus()
@@ -124,7 +128,7 @@ object A11ySelfHealer {
                         val (out, _) = ShizukuProbeClient.runShellCommand(app, buildPermanentSelfHealGrantScript(app.packageName, flat))
                         toggled = out?.contains("SELF_HEAL_GRANT_OK") == true
                         if (hasOfflineSecureWritePermission(app)) {
-                            toggleViaSecureSettings(app, flat, short)
+                            if (!AnchorA11yService.isEnabledInSettings(app)) enableOnlyViaSecureSettings(app, flat, short) else toggleViaSecureSettings(app, flat, short)
                         }
                     }
                 }
@@ -143,6 +147,7 @@ object A11ySelfHealer {
                     onDone?.invoke(alive, msg)
                 }, 2_500L)
             } finally {
+                runCatching { if (wl?.isHeld == true) wl.release() }
                 healInFlight.set(false)
             }
         }
@@ -176,6 +181,14 @@ object A11ySelfHealer {
             }
         }
     }
+
+    private fun enableOnlyViaSecureSettings(app: Context, flat: String, short: String): Boolean = runCatching {
+        val cr = app.contentResolver
+        val cur = Settings.Secure.getString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+        Settings.Secure.putString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, buildUpdatedEnabledServicesList(cur, flat, short, enable = true))
+        Settings.Secure.putInt(cr, Settings.Secure.ACCESSIBILITY_ENABLED, 1)
+        true
+    }.getOrDefault(false)
 
     private fun toggleViaSecureSettings(app: Context, flat: String, short: String): Boolean = runCatching {
         val cr = app.contentResolver

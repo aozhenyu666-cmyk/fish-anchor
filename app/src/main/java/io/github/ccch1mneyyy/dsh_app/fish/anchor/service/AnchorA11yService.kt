@@ -25,6 +25,7 @@ class AnchorA11yService : AccessibilityService() {
     private var lastKickMs = 0L
     private var lastTickMs = 0L
     private var lastHelperRefreshMs = 0L
+    private var lastGuardianWatchMs = 0L
     private var homePackages: Set<String> = emptySet()
     private var detectedGeminiHelpers: Set<String> = emptySet()
     private var trailLiveSwitch: TrailLiveSwitch? = null
@@ -51,6 +52,13 @@ class AnchorA11yService : AccessibilityService() {
                     checkUtilityGentleReminder(applicationContext, pkg)
                     checkSilentSingleAppFence(applicationContext, pkg)
                 }
+                val nowWall = System.currentTimeMillis()
+                if (nowWall - lastGuardianWatchMs >= 120_000L) {
+                    lastGuardianWatchMs = nowWall
+                    if (!AnchorGuardianService.isAliveRecent(applicationContext, nowWall)) {
+                        ServiceRevivalCoordinator.reviveAllBackgroundMonitors(applicationContext, "a11y_watchdog")
+                    }
+                }
             }
             main.postDelayed(this, 2_000L)
         }
@@ -63,6 +71,7 @@ class AnchorA11yService : AccessibilityService() {
         homePackages = resolveInstalledHomePackages(this)
         refreshDynamicImePackages(this)
         refreshDynamicGeminiHelpersIfNeeded(this, true)
+        ServiceRevivalCoordinator.reviveAllBackgroundMonitors(applicationContext, "a11y_connected")
         main.removeCallbacks(stopwatchTicker)
         main.post(stopwatchTicker)
     }

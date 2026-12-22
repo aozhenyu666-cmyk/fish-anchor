@@ -23,6 +23,7 @@ class YumaoApplication : Application() {
         val prevHandler = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
             recordThrowable(this, "uncaught:${thread.name}", throwable)
+            runCatching { io.github.ccch1mneyyy.dsh_app.fish.anchor.service.RefreezeAlarmReceiver.scheduleGuardianRevive(this, 8_000L) }
             prevHandler?.uncaughtException(thread, throwable)
         }
         runCatching {
@@ -59,6 +60,9 @@ class YumaoApplication : Application() {
                 override fun onActivityDestroyed(activity: Activity) = Unit
             },
         )
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            runCatching { io.github.ccch1mneyyy.dsh_app.fish.anchor.service.ServiceRevivalCoordinator.reviveAllBackgroundMonitors(this, "app_cold_start") }
+        }, 1_500L)
     }
 
     companion object {
