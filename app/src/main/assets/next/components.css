@@ -2643,7 +2643,97 @@ button {
 .chat-empty-wrap { text-align: center; color: var(--ink-3); font-size: 13px; font-weight: 700; padding: 20px 10px; }
 .chat-cues-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 12px; }
 .apps-search-meta { display: flex; align-items: center; justify-content: space-between; min-height: 24px; font-size: 12px; font-weight: 800; color: var(--ink-3); margin: 0 2px 8px; }
-#btnSendChat:disabled, #btnRunPlan:disabled { opacity: 0.55; }
+#btnSendChat:disabled, #btnRunPlan:disabled, #btnSendHomeFish:disabled { opacity: 0.55; }
+
+/* Standalone dedicated 大肥鱼 chat zone on Tab 1 (outside timeline flow) */
+.fish-chat-zone {
+  margin: 12px 16px 28px;
+  padding: 14px;
+  border-radius: 22px;
+  background: #FFFFFF;
+  box-shadow: var(--shadow-soft);
+}
+.fish-zone-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+.fish-zone-title-wrap { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 900; color: var(--ink-1); }
+.fish-zone-actions { display: inline-flex; align-items: center; gap: 6px; }
+.fish-zone-expand { height: 28px; padding: 0 10px; font-size: 11.5px; }
+.fish-zone-preview { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; max-height: 210px; overflow-y: auto; }
+.fish-zone-preview .bubble-user, .fish-zone-preview .bubble-ai { font-size: 13px; padding: 9px 12px; line-height: 1.42; }
+.fish-zone-preview .bubble-ai { background: var(--paper-2); box-shadow: none; }
+.fish-zone-preview .chat-cues-row { justify-content: flex-start; margin-top: 2px; }
+.fish-zone-preview .mini-pill { height: 30px; padding: 0 11px; font-size: 12px; }
+.fish-zone-composer { display: flex; gap: 8px; align-items: center; }
+.fish-zone-input { flex: 1; min-width: 0; height: 42px; padding: 0 13px; font-size: 13px; }
+.fish-zone-send { min-width: 68px; height: 42px; padding: 0 14px; font-size: 13.5px; box-shadow: 0 6px 14px rgba(20, 23, 31, 0.16); }
+
+/* Tap-to-expand completed footprint / achievement blocks */
+.footprint-card {
+  width: 100%;
+  text-align: left;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.78);
+  transition: background 180ms ease, box-shadow 180ms ease;
+  overflow: hidden;
+}
+.footprint-card.open { background: #FFFFFF; box-shadow: var(--shadow-soft); }
+.footprint-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  text-align: left;
+  color: var(--ink-2);
+}
+.footprint-chevron {
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--ink-3);
+  line-height: 1;
+  transition: transform 180ms var(--spring);
+  margin-left: 2px;
+}
+.footprint-card.open .footprint-chevron, .ach-exp-row.open .footprint-chevron { transform: rotate(90deg); color: var(--ink-1); }
+.footprint-detail {
+  display: none;
+  padding: 0 12px 12px;
+  margin-top: -2px;
+  border-top: 1px solid var(--hairline);
+}
+.footprint-card.open .footprint-detail, .ach-exp-row.open .footprint-detail { display: block; padding-top: 9px; }
+.footprint-meta-pills { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 7px; }
+.footprint-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--paper-2);
+  color: var(--ink-2);
+  font-size: 11px;
+  font-weight: 800;
+}
+.footprint-pill.mint { background: #E2F0EA; color: #1D5C35; }
+.footprint-body-text {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ink-2);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.ach-exp-row { border-bottom: 1px solid var(--hairline); }
+.ach-exp-row:last-child { border-bottom: 0; }
+.ach-exp-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 2px;
+  text-align: left;
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--ink-1);
+}
+.ach-exp-row .footprint-detail { padding: 4px 2px 10px; border-top: 0; margin-top: 0; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {

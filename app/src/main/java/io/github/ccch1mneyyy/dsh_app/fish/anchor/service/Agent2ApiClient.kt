@@ -227,7 +227,7 @@ object Agent2ApiClient {
         val clean = userText.trim()
         val matter = matterId?.takeIf { it.isNotBlank() && it != "__GENERAL__" }?.let { db.getMatter(it) }
         val sid = sessionId.ifBlank { "s_${UUID.randomUUID().toString().take(8)}" }
-        val sessionTitle = matter?.title ?: clean.take(18).ifBlank { "大飞鱼调度" }
+        val sessionTitle = matter?.title ?: clean.take(18).ifBlank { "大肥鱼调度" }
         db.collapseOldSessionsExcept(sid)
         NextPrefs.setLastActiveSessionId(app, sid)
 
@@ -265,7 +265,7 @@ object Agent2ApiClient {
             appendLine("世界状态：${snap.toCompactPromptText()}")
             if (memTxt.isNotBlank()) appendLine(memTxt)
             if (matter != null) appendLine("当前事务：${matter.title} | 阶段：${matter.stage} | 书签：${matter.nextStep}")
-            else appendLine("当前为大飞鱼总调度对话")
+            else appendLine("当前为大肥鱼总调度对话")
             if (dossierRaw.isNotBlank()) appendLine("预设简报：$dossierRaw")
             if (notes.isNotBlank()) appendLine("相关笔记：$notes")
             if (dueFsrs.isNotBlank()) appendLine("到期盲区：$dueFsrs")
@@ -274,7 +274,7 @@ object Agent2ApiClient {
         }
 
         val sys = """
-            你是大飞鱼个人总调度参谋。
+            你是大肥鱼个人总调度参谋。
             只回 ≤3 句短话，直给 1 个具体动作，不说教。若我提到出行/骑车给 ENTER_OUTDOOR_PAUSE(value=分钟数)；若提到临时改排班给 REPLACE_PLAN_BLOCKS(value=JSON块)；若跑偏工具冲动给 PARK_IDEA_2130。
             尽量只输出 JSON：{"reply":"...","cards":[{"label":"按钮短名","action":"START_SLICE|ADD_STEP|REPLACE_PLAN_BLOCKS|ENTER_OUTDOOR_PAUSE|PARK_IDEA_2130|SET_SLOTS|OPEN_LIVE","value":"参数","duration_min":10,"matter_id":"${matter?.id.orEmpty()}"}]}
         """.trimIndent()
@@ -394,7 +394,7 @@ object Agent2ApiClient {
         val defaultBlocks = MasterSchedulerEngine.buildDefaultElasticBlocks(snap)
         val lm = ObsidianSafSyncService.buildCurrentLivingMemory(app)
         val sys = """
-            你是大飞鱼总调度参谋。按当前世界状态出 3 块弹性任务方块（不排死板 24h 时间表）。
+            你是大肥鱼总调度参谋。按当前世界状态出 3 块弹性任务方块（不排死板 24h 时间表）。
             只输出 JSON：{"reply":"≤50字排兵说明","blocks":[{"title":"短名","next_step":"第1步物理动作","duration_min":15,"posture":"LIVE_DESK|SILENT_SINGLE_APP|OUTDOOR_VOICE","need_gemini":false}]}
         """.trimIndent()
         val user = "世界状态：${snap.toCompactPromptText()}\n活记忆：\n$lm\n用户：${userInput.trim().ifBlank { "按当前状态排今天的 3 块弹性方块" }}"

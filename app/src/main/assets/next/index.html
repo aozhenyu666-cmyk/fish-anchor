@@ -102,13 +102,6 @@
               <button class="mini-pill" data-morph="switchNext">切次线</button>
               <button class="mini-pill" id="btnMeditateInline">先静心 2m</button>
             </div>
-            <button class="bigfish-chat-entry" id="btnOpenBigFishChat">
-              <span class="bigfish-chat-left">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-                <span>大飞鱼调度对话</span>
-              </span>
-              <span class="bigfish-chat-badge" id="bigFishChatBadge">重排 · 分诊 ›</span>
-            </button>
           </div>
         </div>
 
@@ -127,6 +120,25 @@
           <div class="waiting-list hidden" id="journeyWaitingList"></div>
         </div>
       </div>
+
+      <!-- Standalone dedicated AI chat zone (outside the task timeline flow) -->
+      <section class="fish-chat-zone" id="homeFishChatZone" aria-label="大肥鱼对话">
+        <div class="fish-zone-head">
+          <span class="fish-zone-title-wrap">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+            <span>大肥鱼对话</span>
+          </span>
+          <div class="fish-zone-actions">
+            <span class="bigfish-chat-badge hidden" id="bigFishChatBadge"></span>
+            <button class="mini-pill fish-zone-expand" id="btnOpenBigFishChat">展开全部 ›</button>
+          </div>
+        </div>
+        <div class="fish-zone-preview" id="homeFishPreview"></div>
+        <div class="fish-zone-composer">
+          <input class="field-input fish-zone-input" id="inputHomeFishMsg" placeholder="直接和大肥鱼说现状、排班或卡点" />
+          <button class="btn-pill-dark fish-zone-send" id="btnSendHomeFish">发送</button>
+        </div>
+      </section>
     </section>
 
     <!-- TAB 2: 事务 -->
@@ -531,7 +543,7 @@
   <div class="sheet-backdrop" id="sheetPlan">
     <div class="sheet-panel">
       <div class="grabber"></div>
-      <div class="sheet-head"><div class="sheet-title">大飞鱼计划方块</div><button class="btn-pill-soft" data-close="sheetPlan">关闭</button></div>
+      <div class="sheet-head"><div class="sheet-title">大肥鱼计划方块</div><button class="btn-pill-soft" data-close="sheetPlan">关闭</button></div>
       <div id="planDraftBox" class="bubble-ai" style="width:100%;max-width:100%;margin-bottom:10px;">点下方生成今日 3 块弹性任务方块</div>
       <div id="planSlicesBox" class="plan-blocks-list"></div>
       <button class="btn-pill-full ghost hidden" id="btnApplyAllPlanBlocks" style="margin:6px 0 10px;height:44px;font-size:14px;">一键全落入今日步骤链</button>
@@ -612,7 +624,7 @@
     <div class="sheet-panel">
       <div class="grabber"></div>
       <div class="sheet-head">
-        <div class="sheet-title">大飞鱼调度对话</div>
+        <div class="sheet-title">大肥鱼调度对话</div>
         <button class="btn-pill-soft" id="btnNewBlankChat">+ 新空白</button>
       </div>
       <div class="parking-lot-bar hidden" id="parkingLotBar"></div>

@@ -120,7 +120,7 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                 scheduleParkingLot2130Alarm(app)
             }
             ACTION_MORNING_PLAN_0830 -> {
-                postNotification(app, 7217, "08:30 大飞鱼今日排班已备好", "点开查看 3 块弹性任务方块，一键落入今日步骤链。", openTab = "plan")
+                postNotification(app, 7217, "08:30 大肥鱼今日排班已备好", "点开查看 3 块弹性任务方块，一键落入今日步骤链。", openTab = "plan")
                 scheduleMorningPlan0830Alarm(app)
             }
             ACTION_PENDING_AI_BATCH -> {

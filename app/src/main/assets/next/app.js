@@ -42,6 +42,7 @@
     medSound: true,
     medHaptic: true,
     medRunning: false,
+    expandedAchIds: new Set(),
     data: null,
   };
 
@@ -178,7 +179,8 @@
     if ($("guardHdBadge")) $("guardHdBadge").textContent = `短视频 ${eb.highDopamineUsedMin}/${eb.highDopamineCapMin}m`;
     const pkList = d.parkingLot || [];
     if ($("bigFishChatBadge")) {
-      $("bigFishChatBadge").textContent = pkList.length > 0 ? `暂存 ${pkList.length} 条 ›` : "重排 · 分诊 ›";
+      $("bigFishChatBadge").textContent = pkList.length > 0 ? `暂存 ${pkList.length} 条` : "";
+      $("bigFishChatBadge").classList.toggle("hidden", pkList.length === 0);
       $("bigFishChatBadge").classList.toggle("hot", pkList.length > 0);
     }
 
@@ -200,14 +202,12 @@
     if (d.homeHookActive && d.outdoorBookmark) { hook.textContent = `回屋起手：${d.outdoorBookmark}`; hook.classList.remove("hidden"); }
     else hook.classList.add("hidden");
 
-    // Completed footprints
+    // Completed expandable footprints ("点开方块看当时干了什么")
+    const mainlines = d.mainlines || [];
     const ach = d.achievements || [];
-    $("journeyDoneList").innerHTML = ach.slice(0, 3).map((a, idx) =>
-      `<div class="journey-node"><div class="footprint-row"><img class="footprint-thumb" src="img/stamp_note.webp" alt=""/><div class="footprint-meta"><div class="footprint-sub">槽 ${idx + 1}</div><div class="footprint-title">${esc(String(a.summary || "").replace(/^\[[^\]]+\]\s*/, ""))}</div></div><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#2D9C76" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></div></div>`
-    ).join("");
+    $("journeyDoneList").innerHTML = ach.slice(0, 8).map((a, idx) => buildFootprintCardHtml(a, idx, mainlines)).join("");
 
     // Current Hero Stop Card
-    const mainlines = d.mainlines || [];
     const rec = d.recommendation || {};
     const topMain = mainlines.find((m) => m.id === rec.matterId) || mainlines[0] || null;
     state.activeMatterId = (topMain && topMain.id) || rec.matterId || "";
@@ -269,7 +269,7 @@
     $("btnToggleChores").textContent = `杂事 · ${chores.length}`;
     $("btnToggleAchieve").textContent = `实绩 · ${ach.length}`;
     $("choreListMini").innerHTML = chores.slice(0, 5).map((c) => `<div class="ledger-row"><span>${esc(c.title)}</span><button class="mini-pill" data-done-chore="${esc(c.id)}">清</button></div>`).join("");
-    $("achieveDrawer").innerHTML = ach.map((a) => `<div class="ledger-row"><span>${esc(a.summary)}</span></div>`).join("") || `<div class="ledger-row" style="color:var(--ink-3);">暂无实绩</div>`;
+    $("achieveDrawer").innerHTML = ach.map((a, idx) => buildAchDrawerRowHtml(a, idx, mainlines)).join("") || `<div class="ledger-row" style="color:var(--ink-3);">暂无实绩</div>`;
 
     // Tab 3: Guard
     const bal = Number(d.breakBankMin || 0);
@@ -371,6 +371,7 @@
     $("policyVersionsList").innerHTML = (g.policyVersions || []).slice(0, 8).map((v) => { const ver = typeof v === "object" ? v.version : v; return `<button class="mini-pill" data-rb="${ver}">v${ver}</button>`; }).join("");
     $("diaryStatusLbl").textContent = d.diaryDoneToday ? "已打卡" : d.diaryPendingNow ? "待打卡" : "22:00前";
     renderChatDrawer(d);
+    renderHomeFishZone(d);
   }
 
   function renderPermsCenter(h, healLogs) {
@@ -418,13 +419,119 @@
     flipTimer = setInterval(update, 1000);
   }
 
+  function parseAchMeta(a, mainlines) {
+    const sum = String((a && a.summary) || "");
+    const raw = String((a && a.rawContent) || "");
+    const cleanTitle = sum.replace(/^\[[^\]]+\]\s*/, "").trim() || sum || "完成记录";
+    const ms = Number((a && a.createdMs) || 0);
+    const dt = ms > 0 ? new Date(ms) : null;
+    const timeStr = (dt && !isNaN(dt.getTime())) ? `${String(dt.getHours()).padStart(2, "0")}:${String(dt.getMinutes()).padStart(2, "0")}` : "";
+    const durMatch = raw.match(/DURATION_MIN:(\d+)/i);
+    const durMin = durMatch ? Number(durMatch[1]) : 0;
+    const bankMatch = raw.match(/BANK:([+-]?\d+m?)/i);
+    const bankStr = bankMatch ? bankMatch[1] : "";
+    let kindLabel = "实绩记录";
+    if (/FULL_10M|FULL_15M|FULL_/i.test(sum)) kindLabel = "整块交付";
+    else if (/MICRO_3M/i.test(sum)) kindLabel = "3m 书签";
+    else if (/CONVERGE_5M/i.test(sum)) kindLabel = "5m 修补";
+    else if (/AUTO_CAPTURE/i.test(sum) || a.source === "auto_capture") kindLabel = "求职抓账";
+    else if (/\[汇报\]/.test(sum) || a.source === "micro_ping") kindLabel = "及时汇报";
+    else if (/MEDITATION/i.test(sum)) kindLabel = "沉浸静心";
+    else if (/OFFSCREEN_BRICK/i.test(sum)) kindLabel = "离屏静默";
+    else if (/6题快通/.test(sum)) kindLabel = "6题快通";
+    const mObj = (mainlines || []).find((m) => m.id && m.id === a.matterId);
+    const cleanedLines = raw.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !/^DURATION_MIN:\d+$/i.test(l) && !/^BANK:[+-]?\d+m?$/i.test(l));
+    const detailText = cleanedLines.join("\n") || "已完成并归档；当时记录内容见上方标题。";
+    return { cleanTitle, timeStr, durMin, bankStr, kindLabel, matterTitle: mObj ? mObj.title : "", detailText, rawSum: sum };
+  }
+  function achKeyOf(a, idx) {
+    return String((a && a.id) || `ach_${idx}_${(a && a.createdMs) || 0}_${String((a && a.summary) || "").slice(0, 12)}`);
+  }
+  function buildAchDetailInner(meta) {
+    const pills = [
+      `<span class="footprint-pill">${esc(meta.kindLabel)}</span>`,
+      meta.durMin > 0 ? `<span class="footprint-pill">${meta.durMin}m</span>` : "",
+      meta.bankStr ? `<span class="footprint-pill mint">${esc(meta.bankStr)}</span>` : "",
+      meta.matterTitle ? `<span class="footprint-pill">${esc(meta.matterTitle)}</span>` : "",
+    ].filter(Boolean).join("");
+    return `<div class="footprint-meta-pills">${pills}</div><div class="footprint-body-text">${esc(meta.detailText)}</div>`;
+  }
+  function buildFootprintCardHtml(a, idx, mainlines) {
+    const key = achKeyOf(a, idx);
+    const isOpen = state.expandedAchIds.has(key);
+    const meta = parseAchMeta(a, mainlines);
+    const subParts = [`槽 ${idx + 1}`, meta.timeStr, meta.durMin > 0 ? `${meta.durMin}m` : ""].filter(Boolean).join(" · ");
+    return `<div class="journey-node"><div class="footprint-card ${isOpen ? "open" : ""}" data-ach-key="${esc(key)}"><button class="footprint-head" type="button" data-toggle-ach="${esc(key)}"><img class="footprint-thumb" src="img/stamp_note.webp" alt=""/><div class="footprint-meta"><div class="footprint-sub">${esc(subParts)}</div><div class="footprint-title">${esc(meta.cleanTitle)}</div></div><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#2D9C76" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg><span class="footprint-chevron">›</span></button><div class="footprint-detail">${buildAchDetailInner(meta)}</div></div></div>`;
+  }
+  function buildAchDrawerRowHtml(a, idx, mainlines) {
+    const key = `drw_${achKeyOf(a, idx)}`;
+    const isOpen = state.expandedAchIds.has(key);
+    const meta = parseAchMeta(a, mainlines);
+    return `<div class="ach-exp-row ${isOpen ? "open" : ""}" data-ach-key="${esc(key)}"><button class="ach-exp-head" type="button" data-toggle-ach="${esc(key)}"><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${meta.timeStr ? `${meta.timeStr} · ` : ""}${esc(meta.cleanTitle)}</span><span class="footprint-chevron">›</span></button><div class="footprint-detail">${buildAchDetailInner(meta)}</div></div>`;
+  }
+  function toggleAchCard(container, key) {
+    if (!key) return;
+    if (state.expandedAchIds.has(key)) state.expandedAchIds.delete(key);
+    else state.expandedAchIds.add(key);
+    const el = container.querySelector(`[data-ach-key="${key.replace(/"/g, '\\"')}"]`);
+    if (el) el.classList.toggle("open", state.expandedAchIds.has(key));
+    haptic("tick");
+  }
+  function buildActionCardsHtml(cardsJson) {
+    try {
+      const cards = JSON.parse(cardsJson || "[]");
+      if (Array.isArray(cards) && cards.length) {
+        return `<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;">` + cards.slice(0, 3).map((c, ci) => {
+          const rawVal = (c.value !== undefined && c.value !== null)
+            ? (typeof c.value === "object" ? JSON.stringify(c.value) : String(c.value))
+            : String(c.duration_min || 10);
+          return `<button class="mini-pill ${ci === 0 ? "dark" : ""}" data-card-type="${esc(c.action || "START_SLICE")}" data-card-val="${esc(rawVal)}" data-card-mid="${esc(c.matter_id || "")}">${esc(c.label || "执行")}</button>`;
+        }).join("") + `</div>`;
+      }
+    } catch (_) {}
+    return "";
+  }
+  function renderHomeFishZone(d) {
+    const btn = $("btnSendHomeFish");
+    if (btn) { btn.disabled = false; btn.textContent = "发送"; }
+    const box = $("homeFishPreview");
+    if (!box) return;
+    const recent = (d.sessionMessages || []).slice(-2);
+    if (!recent.length) {
+      box.innerHTML = `<div class="chat-cues-row"><button class="mini-pill" data-home-cue="我刚想改工具">我刚想改工具</button><button class="mini-pill" data-home-cue="外出 40 分钟免看屏">外出 40m 免看屏</button><button class="mini-pill" data-home-cue="帮我排今天 3 块">排今天 3 块</button></div>`;
+      return;
+    }
+    box.innerHTML = recent.map((m) => m.role === "user"
+      ? `<div class="bubble-user">${esc(m.content)}</div>`
+      : `<div class="bubble-ai">${esc(m.content)}${buildActionCardsHtml(m.actionCardsJson)}</div>`
+    ).join("");
+    box.scrollTop = box.scrollHeight;
+  }
+  function sendHomeFishMessage(rawText) {
+    const t = String(rawText || "").trim();
+    if (!t) return;
+    const box = $("homeFishPreview");
+    if (box) {
+      const cues = box.querySelector(".chat-cues-row");
+      if (cues) cues.remove();
+      box.insertAdjacentHTML("beforeend", `<div class="bubble-user">${esc(t)}</div><div class="bubble-ai thinking">大肥鱼思考中...</div>`);
+      box.scrollTop = box.scrollHeight;
+    }
+    const btn = $("btnSendHomeFish");
+    if (btn) { btn.disabled = true; btn.textContent = "发送中"; }
+    clearTimeout(chatPendingTimer);
+    chatPendingTimer = setTimeout(() => { resetChatSendBtn(); if (btn) { btn.disabled = false; btn.textContent = "发送"; } }, 12000);
+    if ($("inputHomeFishMsg")) $("inputHomeFishMsg").value = "";
+    if (B && B.sendPartitionedChat) B.sendPartitionedChat((state.data && state.data.activeSessionId) || "", state.activeMatterId, t);
+  }
+
   function openPlanSheet(autoRun) {
     openSheet("sheetPlan");
     if (autoRun && !lastPlanBlocks.length && B && B.runDailyPlanRound) triggerDailyPlanRound("");
   }
   function triggerDailyPlanRound(userText) {
     const btn = $("btnRunPlan");
-    if ($("planDraftBox")) $("planDraftBox").textContent = userText ? "大飞鱼正在重排弹性方块..." : "大飞鱼正在按当前脑力排块...";
+    if ($("planDraftBox")) $("planDraftBox").textContent = userText ? "大肥鱼正在重排弹性方块..." : "大肥鱼正在按当前脑力排块...";
     if (btn) { btn.disabled = true; btn.textContent = "排块中"; }
     clearTimeout(planPendingTimer);
     planPendingTimer = setTimeout(() => { if (btn) { btn.disabled = false; btn.textContent = "生成"; } }, 12000);
@@ -442,7 +549,7 @@
     if (list) {
       const empty = list.querySelector(".chat-empty-wrap");
       if (empty) empty.remove();
-      list.insertAdjacentHTML("beforeend", `<div class="bubble-user">${esc(t)}</div><div class="bubble-ai thinking">大飞鱼思考中...</div>`);
+      list.insertAdjacentHTML("beforeend", `<div class="bubble-user">${esc(t)}</div><div class="bubble-ai thinking">大肥鱼思考中...</div>`);
       list.scrollTop = list.scrollHeight;
     }
     const btn = $("btnSendChat");
@@ -469,19 +576,7 @@
     const list = $("chatMsgList");
     list.innerHTML = (d.sessionMessages || []).map((m) => {
       if (m.role === "user") return `<div class="bubble-user">${esc(m.content)}</div>`;
-      let cardsHtml = "";
-      try {
-        const cards = JSON.parse(m.actionCardsJson || "[]");
-        if (Array.isArray(cards) && cards.length) {
-          cardsHtml = `<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;">` + cards.slice(0, 3).map((c, ci) => {
-            const rawVal = (c.value !== undefined && c.value !== null)
-              ? (typeof c.value === "object" ? JSON.stringify(c.value) : String(c.value))
-              : String(c.duration_min || 10);
-            return `<button class="mini-pill ${ci === 0 ? "dark" : ""}" data-card-type="${esc(c.action || "START_SLICE")}" data-card-val="${esc(rawVal)}" data-card-mid="${esc(c.matter_id || "")}">${esc(c.label || "执行")}</button>`;
-          }).join("") + `</div>`;
-        }
-      } catch (_) {}
-      return `<div class="bubble-ai">${esc(m.content)}${cardsHtml}</div>`;
+      return `<div class="bubble-ai">${esc(m.content)}${buildActionCardsHtml(m.actionCardsJson)}</div>`;
     }).join("") || `<div class="chat-empty-wrap">按事务隔离，新建不带旧历史<div class="chat-cues-row"><button class="mini-pill" data-chat-cue="我刚想改工具">我刚想改工具</button><button class="mini-pill" data-chat-cue="外出 40 分钟免看屏">外出 40m 免看屏</button><button class="mini-pill" data-chat-cue="帮我排今天 3 块">排今天 3 块</button></div></div>`;
     if ($("sheetChat") && $("sheetChat").classList.contains("open") && (d.sessionMessages || []).length) list.scrollTop = list.scrollHeight;
   }
@@ -594,7 +689,8 @@
       $("dayDetailTitle").textContent = `${dayKey} 档案${detail.syncState === "SYNCED" ? " · 已同步" : ""}`;
       if (detail.diaryThumb) { $("dayDetailImg").src = detail.diaryThumb; $("dayDetailImg").classList.remove("hidden"); } else $("dayDetailImg").classList.add("hidden");
       $("dayDetailText").textContent = detail.hasDiary ? detail.diaryText : "当日无独立日记";
-      $("dayDetailItems").innerHTML = (detail.items || []).slice(0, 8).map((it) => `<div class="ledger-row"><span>${esc(it.summary)}</span></div>`).join("");
+      const mainlines = (state.data && state.data.mainlines) || [];
+      $("dayDetailItems").innerHTML = (detail.items || []).slice(0, 12).map((it, idx) => buildAchDrawerRowHtml(it, idx, mainlines)).join("");
     } catch (_) {}
   }
 
@@ -790,6 +886,26 @@
     $("btnHarvestFrag").addEventListener("click", () => B && B.applyGeminiHarvest("memory"));
     $("btnHarvestDismiss").addEventListener("click", () => B && B.applyGeminiHarvest("dismiss"));
     if ($("btnOpenBigFishChat")) $("btnOpenBigFishChat").addEventListener("click", () => openSheet("sheetChat"));
+    if ($("btnSendHomeFish")) $("btnSendHomeFish").addEventListener("click", () => sendHomeFishMessage($("inputHomeFishMsg").value));
+    if ($("inputHomeFishMsg")) $("inputHomeFishMsg").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); sendHomeFishMessage($("inputHomeFishMsg").value); } });
+    if ($("homeFishPreview")) $("homeFishPreview").addEventListener("click", (e) => {
+      const cue = e.target.closest("[data-home-cue]");
+      if (cue) { sendHomeFishMessage(cue.dataset.homeCue); return; }
+      const b = e.target.closest("[data-card-type]");
+      if (b && B && B.executeChatActionCard) B.executeChatActionCard(b.dataset.cardType, String(b.dataset.cardVal || ""), b.dataset.cardMid || "");
+    });
+    if ($("journeyDoneList")) $("journeyDoneList").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-toggle-ach]");
+      if (b) toggleAchCard($("journeyDoneList"), b.dataset.toggleAch);
+    });
+    if ($("achieveDrawer")) $("achieveDrawer").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-toggle-ach]");
+      if (b) toggleAchCard($("achieveDrawer"), b.dataset.toggleAch);
+    });
+    if ($("dayDetailItems")) $("dayDetailItems").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-toggle-ach]");
+      if (b) toggleAchCard($("dayDetailItems"), b.dataset.toggleAch);
+    });
     if ($("btnOpenPlanFromP02")) $("btnOpenPlanFromP02").addEventListener("click", () => openPlanSheet(true));
     if ($("parkingLotBar")) $("parkingLotBar").addEventListener("click", (e) => { const b = e.target.closest("[data-pk-id]"); if (b && B && B.resolveParkingLotItem) B.resolveParkingLotItem(b.dataset.pkId, b.dataset.pkAct); });
     if ($("planSlicesBox")) $("planSlicesBox").addEventListener("click", (e) => {
