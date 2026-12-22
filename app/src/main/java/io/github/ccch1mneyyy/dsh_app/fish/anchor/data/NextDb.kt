@@ -7,50 +7,23 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ConvergentVerdictEngine
 import java.text.SimpleDateFormat
-import java.util.Calendar
-import java.util.Date
-import java.util.Locale
-import java.util.TimeZone
-import java.util.UUID
+import java.util.*
 
 data class MatterRow(
     val id: String,
     val lane: String, // MAINLINE | CHORE
     val category: String = "CORE_GOAL", // CORE_GOAL | TOOL_MOD | LIFE
-    val title: String,
-    val stage: String = "",
-    val nextStep: String = "",
-    val boundPkg: String = "",
-    val dueMs: Long = 0L,
-    val lastTouchedMs: Long,
-    val decayScore: Double = 0.0,
-    val progressSlots: Int = 0,
-    val weeklyQuotaPct: Int = 0,
-    val failStreak: Int = 0,
-    val dossierJson: String = "{}",
-    val ladderJson: String = "{}",
+    val title: String, val stage: String = "", val nextStep: String = "", val boundPkg: String = "", val dueMs: Long = 0L,
+    val lastTouchedMs: Long, val decayScore: Double = 0.0, val progressSlots: Int = 0, val weeklyQuotaPct: Int = 0,
+    val failStreak: Int = 0, val dossierJson: String = "{}", val ladderJson: String = "{}",
     val status: String = "ACTIVE", // ACTIVE | BLOCKED | DONE
-    val createdMs: Long,
-    val updatedMs: Long,
+    val createdMs: Long, val updatedMs: Long,
 ) {
     fun toMap(): Map<String, Any?> = linkedMapOf(
-        "id" to id,
-        "lane" to lane,
-        "category" to category,
-        "title" to title,
-        "stage" to stage,
-        "nextStep" to nextStep,
-        "boundPkg" to boundPkg,
-        "dueMs" to dueMs,
-        "lastTouchedMs" to lastTouchedMs,
-        "decayScore" to decayScore,
-        "progressSlots" to progressSlots,
-        "weeklyQuotaPct" to weeklyQuotaPct,
-        "failStreak" to failStreak,
-        "dossierJson" to dossierJson,
-        "ladderJson" to ladderJson,
-        "status" to status,
-        "createdMs" to createdMs,
+        "id" to id, "lane" to lane, "category" to category, "title" to title, "stage" to stage, "nextStep" to nextStep,
+        "boundPkg" to boundPkg, "dueMs" to dueMs, "lastTouchedMs" to lastTouchedMs, "decayScore" to decayScore,
+        "progressSlots" to progressSlots, "weeklyQuotaPct" to weeklyQuotaPct, "failStreak" to failStreak,
+        "dossierJson" to dossierJson, "ladderJson" to ladderJson, "status" to status, "createdMs" to createdMs,
         "updatedMs" to updatedMs,
     )
 }
@@ -59,113 +32,58 @@ data class FragmentRow(
     val id: String,
     val matterId: String?, // NULL == INBOX
     val source: String, // voice | notif | echo_flaw | user_note | slot_receipt | quiz_wrong | obsidian_sync
-    val externalUid: String? = null,
-    val summary: String,
-    val rawContent: String = "",
-    val isResolved: Boolean = false,
-    val dueMs: Long = 0L,
-    val intervalDays: Int = 1,
-    val reps: Int = 0,
+    val externalUid: String? = null, val summary: String, val rawContent: String = "", val isResolved: Boolean = false,
+    val dueMs: Long = 0L, val intervalDays: Int = 1, val reps: Int = 0,
     val syncState: String = "LOCAL", // LOCAL | PENDING_AI | SYNCED
-    val obsidianPath: String = "",
-    val createdMs: Long,
+    val obsidianPath: String = "", val createdMs: Long,
 ) {
     fun toMap(): Map<String, Any?> = linkedMapOf(
-        "id" to id,
-        "matterId" to matterId,
-        "source" to source,
-        "externalUid" to externalUid,
-        "summary" to summary,
-        "rawContent" to rawContent,
-        "isResolved" to isResolved,
-        "dueMs" to dueMs,
-        "intervalDays" to intervalDays,
-        "reps" to reps,
-        "syncState" to syncState,
-        "obsidianPath" to obsidianPath,
-        "createdMs" to createdMs,
+        "id" to id, "matterId" to matterId, "source" to source, "externalUid" to externalUid, "summary" to summary,
+        "rawContent" to rawContent, "isResolved" to isResolved, "dueMs" to dueMs, "intervalDays" to intervalDays, "reps" to reps,
+        "syncState" to syncState, "obsidianPath" to obsidianPath, "createdMs" to createdMs,
     )
 }
 
 data class ActiveSlotRow(
-    val id: Int = 1,
-    val matterId: String? = null,
+    val id: Int = 1, val matterId: String? = null,
     val slotMode: String = "MAINLINE_SLICE", // MAINLINE_SLICE | CHORE_BATCH | FIX_5M
     val postureMode: String = "LIVE_DESK", // LIVE_DESK | OUTDOOR_VOICE | SILENT_SINGLE_APP | CHORE_BATCH
     val tierKind: String = "FULL_10M", // MICRO_3M | FULL_10M | CONVERGE_5M
-    val title: String = "",
-    val boundPkg: String = "",
-    val durationMin: Int = 15,
-    val verifyHint: String = "",
+    val title: String = "", val boundPkg: String = "", val durationMin: Int = 15, val verifyHint: String = "",
     val endBookmark: String = "",
     val status: String = "IDLE", // IDLE | RUNNING | VERIFYING | DONE
     val retryCount: Int = 0,
     val verdictTier: String = "", // "" | PASS | CONVERGE | RETRY | CHAT_ONLY | MICRO_SAVED
-    val startedMs: Long = 0L,
-    val endsMs: Long = 0L,
+    val startedMs: Long = 0L, val endsMs: Long = 0L,
 ) {
     fun toMap(): Map<String, Any?> = linkedMapOf(
-        "id" to id,
-        "matterId" to matterId,
-        "slotMode" to slotMode,
-        "postureMode" to postureMode,
-        "tierKind" to tierKind,
-        "title" to title,
-        "boundPkg" to boundPkg,
-        "durationMin" to durationMin,
-        "verifyHint" to verifyHint,
-        "endBookmark" to endBookmark,
-        "status" to status,
-        "retryCount" to retryCount,
-        "verdictTier" to verdictTier,
-        "startedMs" to startedMs,
-        "endsMs" to endsMs,
+        "id" to id, "matterId" to matterId, "slotMode" to slotMode, "postureMode" to postureMode, "tierKind" to tierKind,
+        "title" to title, "boundPkg" to boundPkg, "durationMin" to durationMin, "verifyHint" to verifyHint,
+        "endBookmark" to endBookmark, "status" to status, "retryCount" to retryCount, "verdictTier" to verdictTier,
+        "startedMs" to startedMs, "endsMs" to endsMs,
     )
 }
 
 data class PingPongRow(
-    val id: String,
-    val dayKey: String,
-    val sessionId: String = "default",
-    val sessionTitle: String = "",
-    val matterId: String? = null,
+    val id: String, val dayKey: String, val sessionId: String = "default", val sessionTitle: String = "", val matterId: String? = null,
     val role: String, // user | assistant | system
-    val content: String,
-    val actionCardsJson: String = "[]",
-    val isCollapsed: Boolean = false,
-    val syncState: String = "LOCAL",
+    val content: String, val actionCardsJson: String = "[]", val isCollapsed: Boolean = false, val syncState: String = "LOCAL",
     val createdMs: Long,
 ) {
     fun toMap(): Map<String, Any?> = linkedMapOf(
-        "id" to id,
-        "dayKey" to dayKey,
-        "sessionId" to sessionId,
-        "sessionTitle" to sessionTitle,
-        "matterId" to matterId,
-        "role" to role,
-        "content" to content,
-        "actionCardsJson" to actionCardsJson,
-        "isCollapsed" to isCollapsed,
-        "syncState" to syncState,
-        "createdMs" to createdMs,
+        "id" to id, "dayKey" to dayKey, "sessionId" to sessionId, "sessionTitle" to sessionTitle, "matterId" to matterId,
+        "role" to role, "content" to content, "actionCardsJson" to actionCardsJson, "isCollapsed" to isCollapsed,
+        "syncState" to syncState, "createdMs" to createdMs,
     )
 }
 
 data class ChatSessionSummary(
-    val sessionId: String,
-    val sessionTitle: String,
-    val matterId: String?,
-    val isCollapsed: Boolean,
-    val msgCount: Int,
+    val sessionId: String, val sessionTitle: String, val matterId: String?, val isCollapsed: Boolean, val msgCount: Int,
     val lastMs: Long,
 ) {
     fun toMap(): Map<String, Any?> = linkedMapOf(
-        "sessionId" to sessionId,
-        "sessionTitle" to sessionTitle,
-        "matterId" to matterId,
-        "isCollapsed" to isCollapsed,
-        "msgCount" to msgCount,
-        "lastMs" to lastMs,
+        "sessionId" to sessionId, "sessionTitle" to sessionTitle, "matterId" to matterId, "isCollapsed" to isCollapsed,
+        "msgCount" to msgCount, "lastMs" to lastMs,
     )
 }
 
@@ -209,12 +127,27 @@ class NextDb private constructor(context: Context) :
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        if (oldVersion < 2) {
-            migrateV1ToV2(db)
-        }
-        if (oldVersion < 3) {
-            migrateV2ToV3(db)
-        }
+        if (oldVersion < 2) migrateV1ToV2(db)
+        if (oldVersion < 3) migrateV2ToV3(db)
+        if (oldVersion < 4) migrateV3ToV4(db)
+    }
+
+    private fun migrateV3ToV4(db: SQLiteDatabase) {
+        db.execSQL("PRAGMA foreign_keys = OFF")
+        db.beginTransaction()
+        try {
+            db.execSQL("DROP TABLE IF EXISTS matter_fragments_v4")
+            db.execSQL(SQL_CREATE_FRAGMENTS.replace("IF NOT EXISTS matter_fragments", "matter_fragments_v4"))
+            db.execSQL(
+                """INSERT INTO matter_fragments_v4 (id,matter_id,source,external_uid,summary,raw_content,is_resolved,due_ms,interval_days,reps,sync_state,obsidian_path,created_ms)
+                   SELECT id,matter_id,CASE WHEN source IN ('voice','notif','echo_flaw','user_note','slot_receipt','quiz_wrong','obsidian_sync','diary_entry','micro_ping','auto_capture','parking_lot','schedule_log') THEN source ELSE 'user_note' END,
+                   external_uid,summary,raw_content,is_resolved,due_ms,interval_days,reps,sync_state,obsidian_path,created_ms FROM matter_fragments""",
+            )
+            db.execSQL("DROP TABLE matter_fragments")
+            db.execSQL("ALTER TABLE matter_fragments_v4 RENAME TO matter_fragments")
+            db.execSQL(SQL_IDX_FRAGMENTS); db.execSQL(SQL_IDX_FRAGMENTS_DEDUP); db.execSQL(SQL_IDX_FRAGMENTS_FSRS); db.execSQL(SQL_IDX_FRAGMENTS_SYNC)
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction(); db.execSQL("PRAGMA foreign_keys = ON") }
     }
 
     private fun migrateV2ToV3(db: SQLiteDatabase) {
@@ -274,19 +207,9 @@ class NextDb private constructor(context: Context) :
         if (count > 0) return
         upsertMatter(
             MatterRow(
-                id = "m_job_hunt",
-                lane = "MAINLINE",
-                category = "CORE_GOAL",
-                title = "找工作",
-                stage = "拆解JD与简历证据",
-                nextStep = "挑 1 个目标岗位 JD 标出 3 条硬要求",
-                boundPkg = "com.hpbr.bosszhipin",
-                lastTouchedMs = nowMs,
-                decayScore = 55.0,
-                weeklyQuotaPct = 70,
-                status = "ACTIVE",
-                createdMs = nowMs,
-                updatedMs = nowMs,
+                id = "m_job_hunt", lane = "MAINLINE", category = "CORE_GOAL", title = "找工作", stage = "拆解JD与简历证据",
+                nextStep = "挑 1 个目标岗位 JD 标出 3 条硬要求", boundPkg = "com.hpbr.bosszhipin", lastTouchedMs = nowMs, decayScore = 55.0,
+                weeklyQuotaPct = 70, status = "ACTIVE", createdMs = nowMs, updatedMs = nowMs,
             ),
         )
     }
@@ -455,24 +378,19 @@ class NextDb private constructor(context: Context) :
     fun upsertMatter(row: MatterRow) {
         val safeQuota = if (row.category == "TOOL_MOD") row.weeklyQuotaPct.coerceIn(0, 15) else row.weeklyQuotaPct.coerceIn(0, 100)
         val cv = ContentValues().apply {
-            put("id", row.id)
-            put("lane", row.lane)
-            put("category", row.category)
+            put("id", row.id); put("lane", row.lane); put("category", row.category)
             put("title", row.title.trim().take(28))
             put("stage", row.stage.trim().take(40))
             put("next_step", row.nextStep.trim().take(120))
             put("bound_pkg", row.boundPkg.trim())
-            put("due_ms", row.dueMs)
-            put("last_touched_ms", row.lastTouchedMs)
+            put("due_ms", row.dueMs); put("last_touched_ms", row.lastTouchedMs)
             put("decay_score", row.decayScore.coerceIn(0.0, 100.0))
             put("progress_slots", row.progressSlots.coerceAtLeast(0))
             put("weekly_quota_pct", safeQuota)
             put("fail_streak", row.failStreak.coerceAtLeast(0))
             put("dossier_json", row.dossierJson.ifBlank { "{}" })
             put("ladder_json", row.ladderJson.ifBlank { "{}" })
-            put("status", row.status)
-            put("created_ms", row.createdMs)
-            put("updated_ms", row.updatedMs)
+            put("status", row.status); put("created_ms", row.createdMs); put("updated_ms", row.updatedMs)
         }
         val existing = getMatter(row.id)
         if (existing == null) writableDatabase.insertOrThrow("matters", null, cv)
@@ -531,12 +449,7 @@ class NextDb private constructor(context: Context) :
     }
 
     fun setMatterStatus(id: String, status: String, nowMs: Long = System.currentTimeMillis()) {
-        writableDatabase.update(
-            "matters",
-            ContentValues().apply { put("status", status); put("updated_ms", nowMs) },
-            "id = ?",
-            arrayOf(id),
-        )
+        writableDatabase.update("matters", ContentValues().apply { put("status", status); put("updated_ms", nowMs) }, "id = ?", arrayOf(id))
     }
 
     fun countWeeklyToolModSharePct(): Int {
@@ -562,8 +475,7 @@ class NextDb private constructor(context: Context) :
             put("interval_days", row.intervalDays.coerceAtLeast(1))
             put("reps", row.reps.coerceAtLeast(0))
             put("sync_state", row.syncState.takeIf { it in setOf("LOCAL", "PENDING_AI", "SYNCED") } ?: "LOCAL")
-            put("obsidian_path", row.obsidianPath)
-            put("created_ms", row.createdMs)
+            put("obsidian_path", row.obsidianPath); put("created_ms", row.createdMs)
         }
         return writableDatabase.insertWithOnConflict("matter_fragments", null, cv, SQLiteDatabase.CONFLICT_IGNORE) != -1L
     }
@@ -595,11 +507,24 @@ class NextDb private constructor(context: Context) :
         val end = start + 86_400_000L
         val out = ArrayList<FragmentRow>()
         readableDatabase.rawQuery(
-            "SELECT * FROM matter_fragments WHERE source = 'slot_receipt' AND created_ms >= ? AND created_ms < ? ORDER BY created_ms DESC LIMIT 40",
+            "SELECT * FROM matter_fragments WHERE source IN ('slot_receipt', 'auto_capture') AND created_ms >= ? AND created_ms < ? ORDER BY created_ms DESC LIMIT 40",
             arrayOf(start.toString(), end.toString()),
         ).use { c -> while (c.moveToNext()) out.add(readFragment(c)) }
         return out
     }
+
+    fun listTodayAutoCaptures(dayKey: String = todayKey(), limit: Int = 10): List<FragmentRow> {
+        val start = dayStartMs(dayKey); val end = start + 86_400_000L
+        val out = ArrayList<FragmentRow>()
+        readableDatabase.rawQuery(
+            "SELECT * FROM matter_fragments WHERE source = 'auto_capture' AND created_ms >= ? AND created_ms < ? ORDER BY created_ms DESC LIMIT ?",
+            arrayOf(start.toString(), end.toString(), limit.coerceIn(1, 30).toString()),
+        ).use { c -> while (c.moveToNext()) out.add(readFragment(c)) }
+        return out
+    }
+
+    fun listPendingParkingLot(limit: Int = 20): List<FragmentRow> =
+        listFragments(source = "parking_lot", onlyUnresolved = true, limit = limit)
 
     fun listBookmarkHistory(matterId: String, limit: Int = 8): List<FragmentRow> =
         listFragments(matterId = matterId, source = "slot_receipt", limit = limit)
@@ -618,9 +543,7 @@ class NextDb private constructor(context: Context) :
             .use { c -> if (c.moveToFirst()) readFragment(c) else null } ?: return
         val (due, interval, reps) = ConvergentVerdictEngine.nextFsrsSchedule(cur.intervalDays, cur.reps, rating, nowMs)
         val cv = ContentValues().apply {
-            put("due_ms", due)
-            put("interval_days", interval)
-            put("reps", reps)
+            put("due_ms", due); put("interval_days", interval); put("reps", reps)
             if (rating.equals("EASY", true) && reps >= 2) put("is_resolved", 1)
         }
         writableDatabase.update("matter_fragments", cv, "id = ?", arrayOf(fragmentId))
@@ -655,11 +578,40 @@ class NextDb private constructor(context: Context) :
     fun deleteFragment(fragmentId: String): Boolean =
         writableDatabase.delete("matter_fragments", "id = ?", arrayOf(fragmentId)) > 0
 
-    fun hasFragmentSummary(matterId: String, summary: String): Boolean {
+    fun hasFragmentSummary(matterId: String, summary: String): Boolean = hasNormalizedFragmentSummary(matterId, summary)
+
+    fun hasNormalizedFragmentSummary(matterId: String, summary: String): Boolean {
+        val target = normalizeScoutKey(summary)
+        if (target.isEmpty()) return false
         readableDatabase.rawQuery(
-            "SELECT 1 FROM matter_fragments WHERE matter_id = ? AND summary = ? LIMIT 1",
-            arrayOf(matterId, summary.trim().take(180)),
-        ).use { c -> return c.moveToFirst() }
+            "SELECT summary FROM matter_fragments WHERE matter_id = ?",
+            arrayOf(matterId),
+        ).use { c ->
+            while (c.moveToNext()) { if (normalizeScoutKey(c.getString(0).orEmpty()) == target) return true }
+        }
+        return false
+    }
+
+    fun sanitizePollutedFragments(db: SQLiteDatabase = writableDatabase): Int {
+        var removed = 0
+        val clauses = POLLUTION_MARKERS.joinToString(" OR ") { "summary LIKE ? OR raw_content LIKE ?" }
+        val args = POLLUTION_MARKERS.flatMap { listOf("%$it%", "%$it%") }.toTypedArray()
+        removed += db.delete("matter_fragments", clauses, args)
+        val seen = HashSet<String>()
+        val dupIds = ArrayList<String>()
+        db.rawQuery(
+            "SELECT id, matter_id, summary FROM matter_fragments WHERE summary LIKE '待查%' ORDER BY created_ms ASC",
+            null,
+        ).use { c ->
+            while (c.moveToNext()) {
+                val id = c.getString(0) ?: continue
+                val mid = if (c.isNull(1)) "" else c.getString(1).orEmpty()
+                val key = "$mid|${normalizeScoutKey(c.getString(2).orEmpty())}"
+                if (!seen.add(key)) dupIds.add(id)
+            }
+        }
+        dupIds.forEach { removed += db.delete("matter_fragments", "id = ?", arrayOf(it)) }
+        return removed
     }
 
     fun countValidationErrorPollution(): Int {
@@ -732,9 +684,7 @@ class NextDb private constructor(context: Context) :
         val cv = ContentValues().apply {
             put("id", 1)
             if (row.matterId.isNullOrBlank()) putNull("matter_id") else put("matter_id", row.matterId)
-            put("slot_mode", row.slotMode)
-            put("posture_mode", row.postureMode)
-            put("tier_kind", row.tierKind)
+            put("slot_mode", row.slotMode); put("posture_mode", row.postureMode); put("tier_kind", row.tierKind)
             put("title", row.title.trim().take(80))
             put("bound_pkg", row.boundPkg.trim())
             put("duration_min", row.durationMin.coerceIn(2, 60))
@@ -742,9 +692,7 @@ class NextDb private constructor(context: Context) :
             put("end_bookmark", row.endBookmark.trim().take(120))
             put("status", row.status)
             put("retry_count", row.retryCount.coerceIn(0, 1))
-            put("verdict_tier", row.verdictTier)
-            put("started_ms", row.startedMs)
-            put("ends_ms", row.endsMs)
+            put("verdict_tier", row.verdictTier); put("started_ms", row.startedMs); put("ends_ms", row.endsMs)
         }
         writableDatabase.insertWithOnConflict("active_slot", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
     }
@@ -761,8 +709,7 @@ class NextDb private constructor(context: Context) :
             put("content", row.content.take(2000))
             put("action_cards_json", row.actionCardsJson.ifBlank { "[]" })
             put("is_collapsed", if (row.isCollapsed) 1 else 0)
-            put("sync_state", row.syncState)
-            put("created_ms", row.createdMs)
+            put("sync_state", row.syncState); put("created_ms", row.createdMs)
         }
         writableDatabase.insertWithOnConflict("pingpong_threads", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
     }
@@ -782,9 +729,7 @@ class NextDb private constructor(context: Context) :
         }
         val args = if (!matterIdFilter.isNullOrBlank() && matterIdFilter != "__GENERAL__") {
             arrayOf(matterIdFilter, limit.coerceIn(1, 50).toString())
-        } else {
-            arrayOf(limit.coerceIn(1, 50).toString())
-        }
+        } else { arrayOf(limit.coerceIn(1, 50).toString()) }
         val out = ArrayList<ChatSessionSummary>()
         readableDatabase.rawQuery(
             "SELECT session_id, MAX(session_title), MAX(matter_id), MIN(is_collapsed), COUNT(*), MAX(created_ms) FROM pingpong_threads $where GROUP BY session_id ORDER BY MAX(created_ms) DESC LIMIT ?",
@@ -899,39 +844,48 @@ class NextDb private constructor(context: Context) :
 
     companion object {
         const val DB_NAME = "companion_next.db"
-        const val DB_VERSION = 3
+        const val DB_VERSION = 4
 
         private val VALID_FRAGMENT_SOURCES = setOf(
-            "voice", "notif", "echo_flaw", "user_note", "slot_receipt", "quiz_wrong", "obsidian_sync", "diary_entry", "micro_ping",
+            "voice", "notif", "echo_flaw", "user_note", "slot_receipt", "quiz_wrong", "obsidian_sync",
+            "diary_entry", "micro_ping", "auto_capture", "parking_lot", "schedule_log",
         )
 
         @Volatile private var instance: NextDb? = null
 
         fun get(context: Context): NextDb =
             instance ?: synchronized(this) {
-                instance ?: NextDb(context.applicationContext ?: context).also { instance = it }
+                instance ?: NextDb(context.applicationContext ?: context).also { db ->
+                    instance = db
+                    val app = context.applicationContext ?: context
+                    runCatching {
+                        if (!NextPrefs.dbHygieneV275Done(app)) {
+                            db.sanitizePollutedFragments(db.writableDatabase)
+                            NextPrefs.setDbHygieneV275Done(app, true)
+                        }
+                    }
+                }
             }
 
-        private val POLLUTION_MARKERS = listOf(
-            "离线验收需新鲜截图",
-            "去掉标题后至少",
-            "冷却墙",
-            "请先留 1 句",
-            "未满 3 分钟",
-        )
+        private val SCOUT_STRIP_RE = Regex("[\\s\\p{Punct}，。！？、；：“”‘’（）【】《》…—·]+")
+
+        fun normalizeScoutKey(raw: String): String =
+            SCOUT_STRIP_RE.replace(raw.trim().removePrefix("待查：").removePrefix("待查:"), "").lowercase()
+
+        private val POLLUTION_MARKERS = listOf("离线验收需新鲜截图", "去掉标题后至少", "冷却墙", "请先留 1 句", "未满 3 分钟")
 
         private val DURATION_MIN_RE = Regex("""DURATION_MIN:(\d+)""")
 
         fun parseReceiptMinutes(summary: String, rawContent: String): Int {
-            DURATION_MIN_RE.find(rawContent)?.groupValues?.get(1)?.toIntOrNull()?.let {
-                return it.coerceIn(0, 180)
-            }
+            DURATION_MIN_RE.find(rawContent)?.groupValues?.get(1)?.toIntOrNull()?.let { return it.coerceIn(0, 180) }
             return when {
                 summary.contains("[CHAT_ONLY]") -> 0
                 summary.contains("[MICRO_3M]") -> 3
                 summary.contains("[CONVERGE_5M]") -> 5
                 summary.contains("[6题快通]") -> 5
                 summary.contains("[OFFSCREEN_BRICK]") -> 12
+                summary.contains("[MEDITATION]") -> 2
+                summary.contains("[AUTO_CAPTURE]") -> 5
                 summary.contains("[FULL_10M") -> 15
                 else -> 0
             }
@@ -1007,7 +961,7 @@ class NextDb private constructor(context: Context) :
             CREATE TABLE IF NOT EXISTS matter_fragments (
                 id TEXT PRIMARY KEY,
                 matter_id TEXT DEFAULT NULL REFERENCES matters(id) ON DELETE SET NULL,
-                source TEXT NOT NULL CHECK (source IN ('voice', 'notif', 'echo_flaw', 'user_note', 'slot_receipt', 'quiz_wrong', 'obsidian_sync', 'diary_entry', 'micro_ping')),
+                source TEXT NOT NULL CHECK (source IN ('voice', 'notif', 'echo_flaw', 'user_note', 'slot_receipt', 'quiz_wrong', 'obsidian_sync', 'diary_entry', 'micro_ping', 'auto_capture', 'parking_lot', 'schedule_log')),
                 external_uid TEXT DEFAULT NULL,
                 summary TEXT NOT NULL,
                 raw_content TEXT NOT NULL DEFAULT '',

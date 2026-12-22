@@ -4,13 +4,8 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorJson
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ObsidianIndexEngine
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ObsidianIndexRow
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.FragmentRow
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.NextDb
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.NextPrefs
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.RuntimePolicyStore
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.*
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.*
 import java.io.File
 import java.util.UUID
 
@@ -130,12 +125,10 @@ object ObsidianSafSyncService {
             NextDb.get(app).insertFragmentIgnoreDup(
                 FragmentRow(
                     id = "ob_${UUID.randomUUID().toString().take(8)}",
-                    matterId = matterId,
-                    source = "obsidian_sync",
+                    matterId = matterId, source = "obsidian_sync",
                     summary = "待回写笔记：$title".take(120),
                     rawContent = md.take(6000),
-                    syncState = "LOCAL",
-                    obsidianPath = relPath,
+                    syncState = "LOCAL", obsidianPath = relPath,
                     createdMs = System.currentTimeMillis(),
                 ),
             )
@@ -285,7 +278,7 @@ object ObsidianSafSyncService {
         val assetRel = "${cfg.obsidianSync.inboxFolder}/assets/$photoFileName"
         val receipts = NextDb.get(app).listTodayAchievements(dayKey).map { it.summary }
         val usage = UsageStatsCollector.collectToday(app)
-        val usageLine = "用时：学习 ${usage.studyMin}m · AI ${usage.aiMin}m · 娱乐 ${usage.entertainmentMin}m · 积分 ${NextPrefs.breakBankMin(app)}/120"
+        val usageLine = "用时：学习 ${usage.studyMin}m · AI ${usage.aiMin}m · 娱乐 ${usage.entertainmentMin}m · 积分 ${NextPrefs.breakBankMin(app)}/${NextPrefs.BANK_MAX_MIN}"
         val mdName = "${dayKey}_今朝日记.md"
         val md = ObsidianIndexEngine.buildDiaryNoteMarkdown(dayKey, timeLabel, diaryText, assetRel, receipts, usageLine)
         val lm = buildCurrentLivingMemory(app)

@@ -1,17 +1,10 @@
 package io.github.ccch1mneyyy.dsh_app.fish.anchor.service
 
 import android.content.Context
-import android.media.AudioAttributes
-import android.media.AudioFormat
-import android.media.AudioTrack
-import android.os.Build
-import android.os.VibrationEffect
-import android.os.Vibrator
-import android.os.VibratorManager
+import android.media.*
+import android.os.*
 import java.util.concurrent.Executors
-import kotlin.math.PI
-import kotlin.math.exp
-import kotlin.math.sin
+import kotlin.math.*
 
 /**
  * Offline synthesized Tibetan singing-bowl cues + gentle breathing haptic waveforms.
@@ -29,13 +22,15 @@ object MeditationCuePlayer {
         val app = context.applicationContext ?: context
         if (hapticOn) triggerHaptic(app, kind)
         if (!soundOn) return
+        val am = runCatching { app.getSystemService(Context.AUDIO_SERVICE) as? AudioManager }.getOrNull()
+        if (am?.mode == AudioManager.MODE_IN_CALL || LiveHardwareSensor.lastSnapshot.liveOnline) return
         val (freq, durMs, gain) = when (kind) {
-            "start" -> Triple(256.0, 1250, 0.30)
-            "finish" -> Triple(288.0, 1500, 0.34)
-            "inhale" -> Triple(396.0, 520, 0.22)
-            "hold" -> Triple(440.0, 260, 0.14)
-            "exhale" -> Triple(330.0, 680, 0.22)
-            else -> Triple(330.0, 320, 0.16)
+            "start" -> Triple(256.0, 1250, 0.68)
+            "finish" -> Triple(288.0, 1500, 0.72)
+            "inhale" -> Triple(396.0, 520, 0.60)
+            "hold" -> Triple(440.0, 260, 0.55)
+            "exhale" -> Triple(330.0, 680, 0.62)
+            else -> Triple(330.0, 320, 0.56)
         }
         audioExec.execute { playBowlTone(freq, durMs, gain) }
     }

@@ -1,13 +1,13 @@
 package io.github.ccch1mneyyy.dsh_app.fish.anchor.core
 
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.NextPrefs
+
 /**
  * Distilled 5-scenario Gemini Live Trigger Packet Engine.
  * Removes legacy assumptions about phone Gemini calling PC MCP tools directly.
  */
 enum class GeminiTriggerScenario(
-    val code: String,
-    val label: String,
-    val shortTag: String,
+    val code: String, val label: String, val shortTag: String,
 ) {
     FIXED_PLAN_IGNITE("fixed_plan_ignite", "固定计划点火", "点火"),
     STUCK_UNBLOCK("stuck_unblock", "卡壳拆骨", "拆骨"),
@@ -29,17 +29,9 @@ enum class GeminiTriggerScenario(
 }
 
 data class GeminiTriggerContext(
-    val dayKey: String,
-    val mainlineTitle: String,
-    val nextStepBookmark: String,
-    val durationMin: Int = 15,
-    val dueFsrsHint: String = "",
-    val livingMemorySnippet: String = "",
-    val noteSnippet: String = "",
-    val todayStudyMin: Int = 0,
-    val todayEntMin: Int = 0,
-    val breakBankMin: Int = 0,
-    val extraDraft: String = "",
+    val dayKey: String, val mainlineTitle: String, val nextStepBookmark: String, val durationMin: Int = 15,
+    val dueFsrsHint: String = "", val livingMemorySnippet: String = "", val noteSnippet: String = "", val todayStudyMin: Int = 0,
+    val todayEntMin: Int = 0, val breakBankMin: Int = 0, val extraDraft: String = "",
 )
 
 object GeminiTriggerPacketEngine {
@@ -53,7 +45,7 @@ object GeminiTriggerPacketEngine {
             appendLine("活记忆：")
             appendLine(ctx.livingMemorySnippet.lines().take(12).joinToString("\n"))
         }
-        appendLine("今日客观：学习 ${ctx.todayStudyMin}m · 娱乐 ${ctx.todayEntMin}m · 积分 ${ctx.breakBankMin}/120")
+        appendLine("今日客观：学习 ${ctx.todayStudyMin}m · 娱乐 ${ctx.todayEntMin}m · 积分 ${ctx.breakBankMin}/${NextPrefs.BANK_MAX_MIN}")
         if (ctx.extraDraft.isNotBlank()) appendLine("现场补充：${ctx.extraDraft.take(160)}")
         appendLine()
         append(

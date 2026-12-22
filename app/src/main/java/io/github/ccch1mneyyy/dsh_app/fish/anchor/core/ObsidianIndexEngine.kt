@@ -5,24 +5,12 @@ package io.github.ccch1mneyyy.dsh_app.fish.anchor.core
  * Distilled from main:ObsidianIndexEngine.kt (119L) with zero external dependencies.
  */
 data class ObsidianIndexRow(
-    val docUri: String,
-    val relPath: String,
-    val title: String,
-    val tagsCsv: String,
-    val projectTag: String,
-    val keywordsText: String,
-    val summarySnippet: String,
-    val updatedMs: Long,
+    val docUri: String, val relPath: String, val title: String, val tagsCsv: String, val projectTag: String, val keywordsText: String,
+    val summarySnippet: String, val updatedMs: Long,
 ) {
     fun toMap(): Map<String, Any?> = linkedMapOf(
-        "docUri" to docUri,
-        "relPath" to relPath,
-        "title" to title,
-        "tagsCsv" to tagsCsv,
-        "projectTag" to projectTag,
-        "keywordsText" to keywordsText,
-        "summarySnippet" to summarySnippet,
-        "updatedMs" to updatedMs,
+        "docUri" to docUri, "relPath" to relPath, "title" to title, "tagsCsv" to tagsCsv, "projectTag" to projectTag,
+        "keywordsText" to keywordsText, "summarySnippet" to summarySnippet, "updatedMs" to updatedMs,
     )
 
     companion object {
@@ -104,14 +92,8 @@ object ObsidianIndexEngine {
         }.take(180)
         val keywords = tokenize("$title $tagsCsv $projectTag $snippet").joinToString(" ")
         return ObsidianIndexRow(
-            docUri = docUri,
-            relPath = relPath,
-            title = title,
-            tagsCsv = tagsCsv,
-            projectTag = projectTag,
-            keywordsText = keywords,
-            summarySnippet = snippet,
-            updatedMs = updatedMs,
+            docUri = docUri, relPath = relPath, title = title, tagsCsv = tagsCsv, projectTag = projectTag, keywordsText = keywords,
+            summarySnippet = snippet, updatedMs = updatedMs,
         )
     }
 

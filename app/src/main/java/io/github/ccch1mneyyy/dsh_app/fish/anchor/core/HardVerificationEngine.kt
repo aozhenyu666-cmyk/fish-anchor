@@ -6,24 +6,18 @@ package io.github.ccch1mneyyy.dsh_app.fish.anchor.core
  * Legacy keyword debate traps and random 1-Box audits are intentionally removed.
  */
 data class PhysicalProofInput(
-    val hasScreenshot: Boolean,
-    val screenshotSha256: String = "",
-    val screenshotAHash: String = "",
-    val screenshotModifiedWallMs: Long = 0L,
-    val recentSha256s: List<String> = emptyList(),
-    val recentAHashes: List<String> = emptyList(),
-    val lastVerifyWallMs: Long = 0L,
-    val enforceCooldownWall: Boolean = false,
+    val hasScreenshot: Boolean, val screenshotSha256: String = "", val screenshotAHash: String = "",
+    val screenshotModifiedWallMs: Long = 0L, val recentSha256s: List<String> = emptyList(),
+    val recentAHashes: List<String> = emptyList(), val lastVerifyWallMs: Long = 0L, val enforceCooldownWall: Boolean = false,
     val nowWallMs: Long = System.currentTimeMillis(),
 )
 
 data class PhysicalProofResult(
-    val passed: Boolean,
-    val reason: String,
+    val passed: Boolean, val reason: String,
 )
 
 object HardVerificationEngine {
-    const val MIN_ELAPSED_WALL_MIN = 9
+    const val MIN_ELAPSED_WALL_MIN = 7
     const val MAX_SCREENSHOT_AGE_MIN = 20
     const val MIN_AHASH_HAMMING_DISTANCE = 5
 
@@ -58,7 +52,7 @@ object HardVerificationEngine {
                 val remSec = ((needMs - elapsedMs) / 1000L).coerceAtLeast(1L)
                 return PhysicalProofResult(
                     passed = false,
-                    reason = "距上次验收未满 9 分钟，还需 ${remSec / 60}分${remSec % 60}秒。",
+                    reason = "距上次验收未满 7 分钟，还需 ${remSec / 60}分${remSec % 60}秒。",
                 )
             }
         }
@@ -68,8 +62,7 @@ object HardVerificationEngine {
         val sha = input.screenshotSha256.trim()
         if (sha.isNotEmpty() && input.recentSha256s.any { it.equals(sha, ignoreCase = true) }) {
             return PhysicalProofResult(
-                passed = false,
-                reason = "这张截图与近期已交凭证完全重复，请换一张新图。",
+                passed = false, reason = "这张截图与近期已交凭证完全重复，请换一张新图。",
             )
         }
         if (input.screenshotModifiedWallMs > 0L) {
@@ -90,8 +83,7 @@ object HardVerificationEngine {
             }
             if (tooClose) {
                 return PhysicalProofResult(
-                    passed = false,
-                    reason = "画面与上一张凭证过于相似（aHash 差距 < $MIN_AHASH_HAMMING_DISTANCE），请展示新进展。",
+                    passed = false, reason = "画面与上一张凭证过于相似（aHash 差距 < $MIN_AHASH_HAMMING_DISTANCE），请展示新进展。",
                 )
             }
         }

@@ -6,16 +6,10 @@ package io.github.ccch1mneyyy.dsh_app.fish.anchor.core
  * requiring rigid square-bracket markup.
  */
 data class ParsedGeminiHarvest(
-    val summary: String,
-    val fullText: String,
-    val suggestedStep: String,
-    val fingerprint: String,
+    val summary: String, val fullText: String, val suggestedStep: String, val fingerprint: String,
 ) {
     fun toMap(): Map<String, Any?> = linkedMapOf(
-        "summary" to summary,
-        "fullText" to fullText,
-        "suggestedStep" to suggestedStep,
-        "fingerprint" to fingerprint,
+        "summary" to summary, "fullText" to fullText, "suggestedStep" to suggestedStep, "fingerprint" to fingerprint,
     )
 }
 
@@ -61,9 +55,7 @@ object GeminiBridgeParser {
         val fp = summary.lowercase().replace(Regex("[^\\p{L}\\p{N}]"), "").take(48)
         if (fp.length < 6) return null
         return ParsedGeminiHarvest(
-            summary = summary,
-            fullText = full,
-            suggestedStep = stepMatch,
+            summary = summary, fullText = full, suggestedStep = stepMatch,
             fingerprint = "${fp}_${summary.length}",
         )
     }

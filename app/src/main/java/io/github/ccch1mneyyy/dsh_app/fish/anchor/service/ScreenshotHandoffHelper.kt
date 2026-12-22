@@ -1,9 +1,7 @@
 package io.github.ccch1mneyyy.dsh_app.fish.anchor.service
 
 import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.Color
+import android.graphics.*
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Base64
@@ -14,13 +12,8 @@ import java.security.MessageDigest
 import kotlin.math.max
 
 data class ScreenshotFingerprint(
-    val uri: String,
-    val displayName: String,
-    val sha256: String,
-    val aHash64: String,
-    val modifiedWallMs: Long,
-    val jpegBytes: ByteArray? = null,
-    val thumbBase64: String = "",
+    val uri: String, val displayName: String, val sha256: String, val aHash64: String, val modifiedWallMs: Long,
+    val jpegBytes: ByteArray? = null, val thumbBase64: String = "",
 )
 
 /**
@@ -58,12 +51,7 @@ object ScreenshotHandoffHelper {
         val thumb = if (compressed != null) makeThumbnailBase64(compressed, 320) else makeThumbnailBase64(bytes, 240)
         return ScreenshotFingerprint(
             uri = uri.toString(),
-            displayName = name,
-            sha256 = sha,
-            aHash64 = aHash,
-            modifiedWallMs = modifiedMs,
-            jpegBytes = compressed,
-            thumbBase64 = thumb,
+            displayName = name, sha256 = sha, aHash64 = aHash, modifiedWallMs = modifiedMs, jpegBytes = compressed, thumbBase64 = thumb,
         )
     }
 

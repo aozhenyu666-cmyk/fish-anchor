@@ -1,10 +1,7 @@
 package io.github.ccch1mneyyy.dsh_app.fish.anchor.service
 
 import android.app.KeyguardManager
-import android.os.Build
-import android.os.Handler
-import android.os.Looper
-import android.os.SystemClock
+import android.os.*
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Toast
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LiveHandoff
@@ -64,12 +61,9 @@ internal class TrailLiveSwitch(private val service: AnchorA11yService) {
                 }
                 button = buttons.singleOrNull()
                 LiveHandoff.ViewState(
-                    window = root.windowId,
-                    draft = draft,
-                    posted = posted,
+                    window = root.windowId, draft = draft, posted = posted,
                     emptyComposer = button != null && hasEmptyComposer(root, nodes),
-                    liveButtons = buttons.size,
-                    liveUi = AnchorA11yService.latestGeminiFullscreenLiveUi,
+                    liveButtons = buttons.size, liveUi = AnchorA11yService.latestGeminiFullscreenLiveUi,
                 )
             } else {
                 null

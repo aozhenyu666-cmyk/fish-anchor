@@ -1,22 +1,35 @@
 package io.github.ccch1mneyyy.dsh_app.fish.anchor.service
 
-import android.app.job.JobInfo
-import android.app.job.JobParameters
-import android.app.job.JobScheduler
-import android.app.job.JobService
+import android.app.job.*
 import android.content.ComponentName
 import android.content.Context
+import java.util.concurrent.Executors
 
+/** Persisted OS-level JobScheduler watchdog (survives OEM kills & device reboots). */
 class YumaoKeepAliveJobService : JobService() {
+    private val exec = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "YumaoJobWatchdog").apply { isDaemon = true }
+    }
+
     override fun onStartJob(params: JobParameters?): Boolean {
-        runCatching {
-            AnchorGuardianService.startIfEnabled(applicationContext)
-            RefreezeAlarmReceiver.scheduleDailyChoreSlotAlarm(applicationContext)
-            RefreezeAlarmReceiver.scheduleNightCurfewAlarms(applicationContext)
-            RefreezeAlarmReceiver.schedulePendingAiBatchAlarm(applicationContext)
+        val app = applicationContext ?: this
+        exec.execute {
+            try {
+                val now = System.currentTimeMillis()
+                AnchorGuardianService.startIfEnabled(app)
+                A11ySelfHealer.attemptAutoHealIfCooledDown(app, now, "job_watchdog")
+                EntertainmentFreezeController.autoFreezeIfWorkMode(app, "job_watchdog")
+                RefreezeAlarmReceiver.scheduleA11yHeartbeatAlarm(app, now)
+                RefreezeAlarmReceiver.scheduleDailyChoreSlotAlarm(app, now)
+                RefreezeAlarmReceiver.scheduleNightCurfewAlarms(app, now)
+                RefreezeAlarmReceiver.schedulePendingAiBatchAlarm(app, now)
+                RefreezeAlarmReceiver.scheduleParkingLot2130Alarm(app, now)
+                RefreezeAlarmReceiver.scheduleMorningPlan0830Alarm(app, now)
+            } finally {
+                jobFinished(params, false)
+            }
         }
-        jobFinished(params, false)
-        return false
+        return true
     }
 
     override fun onStopJob(params: JobParameters?): Boolean = true

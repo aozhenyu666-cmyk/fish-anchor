@@ -8,18 +8,11 @@ enum class LiveSessionState(val label: String) {
 }
 
 data class LiveQuotaSnapshot(
-    val todayLiveSec: Int,
-    val todayGeminiTextUsedSec: Int,
-    val earnedTextSec: Int,
-    val remainingTextSec: Int,
-    val blocked: Boolean,
+    val todayLiveSec: Int, val todayGeminiTextUsedSec: Int, val earnedTextSec: Int, val remainingTextSec: Int, val blocked: Boolean,
 ) {
     fun toMap(): Map<String, Any?> = linkedMapOf(
-        "todayLiveSec" to todayLiveSec,
-        "todayGeminiTextUsedSec" to todayGeminiTextUsedSec,
-        "earnedTextSec" to earnedTextSec,
-        "remainingTextSec" to remainingTextSec,
-        "blocked" to blocked,
+        "todayLiveSec" to todayLiveSec, "todayGeminiTextUsedSec" to todayGeminiTextUsedSec, "earnedTextSec" to earnedTextSec,
+        "remainingTextSec" to remainingTextSec, "blocked" to blocked,
     )
 }
 
@@ -31,22 +24,12 @@ enum class DraftBatonPhase(val code: String, val label: String) {
 }
 
 data class DraftBatonDecision(
-    val phase: DraftBatonPhase,
-    val textStreakSec: Int,
-    val remainingDraftSec: Int,
-    val shouldSoftNudge: Boolean,
-    val shouldForceLiveHandoff: Boolean,
-    val headline: String,
-    val actionHint: String,
+    val phase: DraftBatonPhase, val textStreakSec: Int, val remainingDraftSec: Int, val shouldSoftNudge: Boolean,
+    val shouldForceLiveHandoff: Boolean, val headline: String, val actionHint: String,
 ) {
     fun toMap(): Map<String, Any?> = linkedMapOf(
-        "phase" to phase.code,
-        "label" to phase.label,
-        "textStreakSec" to textStreakSec,
-        "remainingDraftSec" to remainingDraftSec,
-        "shouldSoftNudge" to shouldSoftNudge,
-        "shouldForceLiveHandoff" to shouldForceLiveHandoff,
-        "headline" to headline,
+        "phase" to phase.code, "label" to phase.label, "textStreakSec" to textStreakSec, "remainingDraftSec" to remainingDraftSec,
+        "shouldSoftNudge" to shouldSoftNudge, "shouldForceLiveHandoff" to shouldForceLiveHandoff, "headline" to headline,
         "actionHint" to actionHint,
     )
 }
@@ -112,10 +95,7 @@ object LiveCompanionEngine {
             .coerceAtMost(maxDailyEarnedCapSec.coerceAtLeast(coldStartGraceSec))
         val remaining = (earned - textSafe).coerceAtLeast(0)
         return LiveQuotaSnapshot(
-            todayLiveSec = liveSafe,
-            todayGeminiTextUsedSec = textSafe,
-            earnedTextSec = earned,
-            remainingTextSec = remaining,
+            todayLiveSec = liveSafe, todayGeminiTextUsedSec = textSafe, earnedTextSec = earned, remainingTextSec = remaining,
             blocked = remaining <= 0,
         )
     }
@@ -131,35 +111,23 @@ object LiveCompanionEngine {
         val streak = continuousTextStreakSec.coerceAtLeast(0)
         if (liveOnline) {
             return DraftBatonDecision(
-                phase = DraftBatonPhase.LIVE_ACTIVE,
-                textStreakSec = 0,
-                remainingDraftSec = draftWindowSec,
-                shouldSoftNudge = false,
-                shouldForceLiveHandoff = false,
-                headline = "Live 在线 · 已重置文字备稿",
-                actionHint = "语音伴航中，不计文字滞留",
+                phase = DraftBatonPhase.LIVE_ACTIVE, textStreakSec = 0, remainingDraftSec = draftWindowSec, shouldSoftNudge = false,
+                shouldForceLiveHandoff = false, headline = "Live 在线 · 已重置文字备稿", actionHint = "语音伴航中，不计文字滞留",
             )
         }
         val win = draftWindowSec.coerceIn(120, 600)
         val warn = softWarnSec.coerceIn(60, win - 15)
         if (!enabled) {
             return DraftBatonDecision(
-                phase = DraftBatonPhase.DRAFTING_ALLOWED,
-                textStreakSec = streak,
+                phase = DraftBatonPhase.DRAFTING_ALLOWED, textStreakSec = streak,
                 remainingDraftSec = (win - streak).coerceAtLeast(0),
-                shouldSoftNudge = false,
-                shouldForceLiveHandoff = false,
-                headline = "文字备稿放行",
-                actionHint = "随时可交棒转入 Live",
+                shouldSoftNudge = false, shouldForceLiveHandoff = false, headline = "文字备稿放行", actionHint = "随时可交棒转入 Live",
             )
         }
         val rem = (win - streak).coerceAtLeast(0)
         if (streak >= win) {
             return DraftBatonDecision(
-                phase = DraftBatonPhase.BATON_DUE,
-                textStreakSec = streak,
-                remainingDraftSec = 0,
-                shouldSoftNudge = false,
+                phase = DraftBatonPhase.BATON_DUE, textStreakSec = streak, remainingDraftSec = 0, shouldSoftNudge = false,
                 shouldForceLiveHandoff = true,
                 headline = "文字备稿满 ${win / 60}m · 请转 Live",
                 actionHint = "简报已就绪，切入 Live 开口过招",
@@ -167,20 +135,14 @@ object LiveCompanionEngine {
         }
         if (streak >= warn) {
             return DraftBatonDecision(
-                phase = DraftBatonPhase.SOFT_HANDOFF_WARNING,
-                textStreakSec = streak,
-                remainingDraftSec = rem,
-                shouldSoftNudge = true,
+                phase = DraftBatonPhase.SOFT_HANDOFF_WARNING, textStreakSec = streak, remainingDraftSec = rem, shouldSoftNudge = true,
                 shouldForceLiveHandoff = false,
                 headline = "备稿余 ${rem}s · 准备转 Live",
                 actionHint = "发完当前这条就切 Live 实操",
             )
         }
         return DraftBatonDecision(
-            phase = DraftBatonPhase.DRAFTING_ALLOWED,
-            textStreakSec = streak,
-            remainingDraftSec = rem,
-            shouldSoftNudge = false,
+            phase = DraftBatonPhase.DRAFTING_ALLOWED, textStreakSec = streak, remainingDraftSec = rem, shouldSoftNudge = false,
             shouldForceLiveHandoff = false,
             headline = "文字备稿窗（余 ${(rem + 59) / 60}m）",
             actionHint = "先用文字备稿，满 4m 交棒 Live",

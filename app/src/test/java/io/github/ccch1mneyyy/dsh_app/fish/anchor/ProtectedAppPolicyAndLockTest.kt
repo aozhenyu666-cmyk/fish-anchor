@@ -103,7 +103,7 @@ class ProtectedAppPolicyAndLockTest {
             nowMs = 1_734_660_000_000L,
         )
         assertTrue(busyQuote.allowed)
-        assertEquals(13, busyQuote.bankCostMin)
+        assertEquals(8, busyQuote.bankCostMin)
 
         val idleQuote = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RewardRedemptionEngine.quote(
             requestedPassMin = 5,

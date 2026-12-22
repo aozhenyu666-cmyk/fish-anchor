@@ -23,9 +23,7 @@ enum class EnergyMode {
 }
 
 data class RawUsageEvent(
-    val pkg: String,
-    val type: Int,
-    val timestampWall: Long,
+    val pkg: String, val type: Int, val timestampWall: Long,
 ) {
     companion object {
         const val TYPE_RESUMED = 1
@@ -38,34 +36,16 @@ data class RawUsageEvent(
 }
 
 data class AppDailyUsage(
-    val day: String,
-    val pkg: String,
-    val appLabel: String,
-    val bucket: UsageBucket,
-    val foregroundMin: Int,
-    val foregroundSec: Int = foregroundMin * 60,
-    val launchesOrHits: Int = 0,
-    val exemptedMin: Int = 0,
+    val day: String, val pkg: String, val appLabel: String, val bucket: UsageBucket, val foregroundMin: Int,
+    val foregroundSec: Int = foregroundMin * 60, val launchesOrHits: Int = 0, val exemptedMin: Int = 0,
 )
 
 data class DailyUsageSummary(
-    val day: String,
-    val studyMin: Int,
-    val aiMin: Int,
-    val rawGreyZoneMin: Int,
-    val exemptedWorkdayGreyMin: Int,
-    val entertainmentMin: Int,
-    val blacklistAttempts: Int,
-    val topApps: List<AppDailyUsage>,
-    val unlockCount: Int = 0,
-    val appSwitchCount: Int = 0,
-    val longestStudyBlockMin: Int = 0,
-    val firstActiveHhmm: String = "",
-    val lastActiveHhmm: String = "",
-    val hourlyStudyMin: List<Int> = List(24) { 0 },
-    val hourlyGreyMin: List<Int> = List(24) { 0 },
-    val hourlyTotalMin: List<Int> = List(24) { 0 },
-    val hourlyAiMin: List<Int> = List(24) { 0 },
+    val day: String, val studyMin: Int, val aiMin: Int, val rawGreyZoneMin: Int, val exemptedWorkdayGreyMin: Int,
+    val entertainmentMin: Int, val blacklistAttempts: Int, val topApps: List<AppDailyUsage>, val unlockCount: Int = 0,
+    val appSwitchCount: Int = 0, val longestStudyBlockMin: Int = 0, val firstActiveHhmm: String = "", val lastActiveHhmm: String = "",
+    val hourlyStudyMin: List<Int> = List(24) { 0 }, val hourlyGreyMin: List<Int> = List(24) { 0 },
+    val hourlyTotalMin: List<Int> = List(24) { 0 }, val hourlyAiMin: List<Int> = List(24) { 0 },
     val hourlyEntMin: List<Int> = List(24) { 0 },
 ) {
     val effectiveGreyZoneMin: Int
@@ -275,11 +255,9 @@ object UsageModels {
             if (min > 0 || bucket == UsageBucket.L4_ENTERTAINMENT) {
                 appRows.add(
                     AppDailyUsage(
-                        day = day,
-                        pkg = pkg,
+                        day = day, pkg = pkg,
                         appLabel = labelsByPkg[pkg]?.takeIf { it.isNotBlank() } ?: pkg.substringAfterLast('.'),
-                        bucket = bucket,
-                        foregroundMin = min,
+                        bucket = bucket, foregroundMin = min,
                         foregroundSec = sec.toInt(),
                         launchesOrHits = hits,
                         exemptedMin = ((exemptedSecByPkg[pkg] ?: 0L) / 60L).toInt(),

@@ -74,9 +74,9 @@ class V272FinalClosureTest {
 
         val good = MicroPingCheckinEngine.verifyAndCredit(MicroPingVerifyInput("刚改完后端简历第2段并投了3家公司", emptyList(), 0, 0L, 10_000_000L))
         assertTrue(good.passed)
-        assertEquals(2, good.earnedPoints)
+        assertEquals(4, good.earnedPoints)
 
-        val capped = MicroPingCheckinEngine.verifyAndCredit(MicroPingVerifyInput("又做了资料分析第15页的4道题", emptyList(), 2, 0L, 10_000_000L))
+        val capped = MicroPingCheckinEngine.verifyAndCredit(MicroPingVerifyInput("又做了资料分析第15页的4道题", emptyList(), 4, 0L, 10_000_000L))
         assertEquals(0, capped.earnedPoints)
 
         (0..20).forEach { idx ->
@@ -93,7 +93,7 @@ class V272FinalClosureTest {
         }
         val mode = DayModeTruthEngine.resolve(policy, cal2030.timeInMillis)
         assertTrue("20:30 must be in 20:00-22:00 evening study window", mode.isBusyWindow)
-        assertEquals(75, policy.threeTier.workdayEntDailyHardCapMin)
+        assertEquals(180, policy.threeTier.workdayEntDailyHardCapMin)
 
         val wechat = ThreeTierLockEngine.evaluate(
             ThreeTierLockInput("com.tencent.mm", isUtilityGentle = true, dayMode = mode, policy = policy),
@@ -126,8 +126,8 @@ class V272FinalClosureTest {
         assertTrue(DualModeStrategistEngine.shouldRequireThreeBallBrake(10, "", 0))
         assertTrue(DualModeStrategistEngine.shouldRequireThreeBallBrake(10, "改写第2段", 1))
 
-        assertEquals(15, ConvergentVerdictEngine.passBonusForDuration(15))
-        assertEquals(45, ConvergentVerdictEngine.passBonusForDuration(45))
+        assertEquals(25, ConvergentVerdictEngine.passBonusForDuration(15))
+        assertEquals(90, ConvergentVerdictEngine.passBonusForDuration(45))
 
         val lm = ObsidianIndexEngine.buildLivingMemoryMarkdown(
             "2026-12-20",

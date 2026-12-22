@@ -24,16 +24,12 @@ enum class TimeModality(val code: String, val label: String) {
  */
 object NextPrefs {
     private const val PREF_NAME = "companion_next_prefs"
-    const val BANK_MAX_MIN = 120
-    const val BANK_DEFAULT_MIN = 10
+    const val BANK_MAX_MIN = 240
+    const val BANK_DEFAULT_MIN = 20
 
     val DEFAULT_HYBRID_BUFFER_PACKAGES: List<String> = listOf(
-        "tv.danmaku.bili",
-        "tv.danmaku.bilibilihd",
-        "com.zhihu.android",
-        "com.xingin.xhs",
-        "com.baidu.tieba",
-    )
+        "tv.danmaku.bili", "tv.danmaku.bilibilihd", "com.zhihu.android", "com.xingin.xhs", "com.baidu.tieba",
+    ) + ProtectedAppPolicy.DEFAULT_CONTROLLED_UTILITIES
 
     val DEFAULT_PURE_ENTERTAINMENT_PACKAGES: List<String> =
         ProtectedAppPolicy.DEFAULT_L4_BLACKLIST.filterNot { it in DEFAULT_HYBRID_BUFFER_PACKAGES }
@@ -92,6 +88,10 @@ object NextPrefs {
 
     fun extraSafePackages(ctx: Context): List<String> =
         decodeStringList(sp(ctx).getString("extra_safe_pkgs", null)) ?: emptyList()
+
+    fun setExtraSafePackages(ctx: Context, list: Collection<String>) {
+        sp(ctx).edit().putString("extra_safe_pkgs", AnchorJson.encode(ProtectedAppPolicy.sanitizePackageList(list))).apply()
+    }
 
     // ── Guard & Shizuku flags ──────────────────────────────────────────────────
     fun shizukuFreezeEnabled(ctx: Context): Boolean = sp(ctx).getBoolean("shizuku_freeze_enabled", true)
@@ -430,6 +430,86 @@ object NextPrefs {
     fun setMeditationSoundEnabled(ctx: Context, on: Boolean) { sp(ctx).edit().putBoolean("meditate_sound_on", on).apply() }
     fun meditationHapticEnabled(ctx: Context): Boolean = sp(ctx).getBoolean("meditate_haptic_on", true)
     fun setMeditationHapticEnabled(ctx: Context, on: Boolean) { sp(ctx).edit().putBoolean("meditate_haptic_on", on).apply() }
+
+    // ── v27.5: A11y heal logs, vitality/L0, forced meditation, unlock serve, hygiene ─
+    fun a11yHealLogsJson(ctx: Context): String = sp(ctx).getString("a11y_heal_logs_json", "[]").orEmpty()
+    fun appendA11yHealLog(ctx: Context, source: String, ok: Boolean, detail: String, nowMs: Long = System.currentTimeMillis()) {
+        val cur = (runCatching { AnchorJson.parse(a11yHealLogsJson(ctx)) as? List<*> }.getOrNull().orEmpty())
+            .mapNotNull { it as? Map<*, *> }.toMutableList()
+        cur.add(0, linkedMapOf("ts" to nowMs, "source" to source.take(24), "ok" to ok, "detail" to detail.take(80)))
+        sp(ctx).edit().putString("a11y_heal_logs_json", AnchorJson.encode(cur.take(5))).apply()
+    }
+    fun a11yHealFailStreak(ctx: Context): Int = sp(ctx).getInt("a11y_heal_fail_streak", 0)
+    fun setA11yHealFailStreak(ctx: Context, cnt: Int) { sp(ctx).edit().putInt("a11y_heal_fail_streak", cnt.coerceAtLeast(0)).apply() }
+
+    fun voiceSpeakerEnabled(ctx: Context): Boolean = sp(ctx).getBoolean("voice_speaker_on", true)
+    fun setVoiceSpeakerEnabled(ctx: Context, on: Boolean) { sp(ctx).edit().putBoolean("voice_speaker_on", on).apply() }
+
+    fun micro3mRewardedToday(ctx: Context, dayKey: String): Int =
+        if (sp(ctx).getString("micro3m_rew_day", "") == dayKey) sp(ctx).getInt("micro3m_rew_cnt", 0) else 0
+    fun bumpMicro3mRewardedToday(ctx: Context, dayKey: String): Int {
+        val n = micro3mRewardedToday(ctx, dayKey) + 1
+        sp(ctx).edit().putString("micro3m_rew_day", dayKey).putInt("micro3m_rew_cnt", n).apply(); return n
+    }
+    fun completedFullBlocksToday(ctx: Context, dayKey: String): Int =
+        if (sp(ctx).getString("full_blk_day", "") == dayKey) sp(ctx).getInt("full_blk_cnt", 0) else 0
+    fun bumpCompletedFullBlocksToday(ctx: Context, dayKey: String): Int {
+        val n = completedFullBlocksToday(ctx, dayKey) + 1
+        sp(ctx).edit().putString("full_blk_day", dayKey).putInt("full_blk_cnt", n).apply(); return n
+    }
+
+    fun vitalityDay(ctx: Context): String = sp(ctx).getString("vitality_day", "").orEmpty()
+    fun mentalEnergy(ctx: Context): Int = sp(ctx).getInt("mental_energy", 90).coerceIn(0, 100)
+    fun bodyVitality(ctx: Context): Int = sp(ctx).getInt("body_vitality", 90).coerceIn(0, 100)
+    fun setVitality(ctx: Context, dayKey: String, mental: Int, body: Int) {
+        sp(ctx).edit().putString("vitality_day", dayKey).putInt("mental_energy", mental.coerceIn(0, 100)).putInt("body_vitality", body.coerceIn(0, 100)).apply()
+    }
+    fun keptCurfewYesterday(ctx: Context, todayKey: String): Boolean = sp(ctx).getString("curfew_broken_day", "") != todayKey
+    fun markCurfewBrokenDay(ctx: Context, dayKey: String) { sp(ctx).edit().putString("curfew_broken_day", dayKey).apply() }
+
+    fun l0RecoveryUntilMs(ctx: Context): Long = sp(ctx).getLong("l0_recovery_until_ms", 0L)
+    fun setL0RecoveryUntilMs(ctx: Context, ms: Long) { sp(ctx).edit().putLong("l0_recovery_until_ms", ms).apply() }
+    fun l0RecoverySettledForMs(ctx: Context): Long = sp(ctx).getLong("l0_settled_for_ms", 0L)
+    fun setL0RecoverySettledForMs(ctx: Context, ms: Long) { sp(ctx).edit().putLong("l0_settled_for_ms", ms).apply() }
+
+    fun bodyDrainTickSec(ctx: Context): Int = sp(ctx).getInt("body_drain_sec", 0)
+    fun setBodyDrainTickSec(ctx: Context, sec: Int) { sp(ctx).edit().putInt("body_drain_sec", sec.coerceAtLeast(0)).apply() }
+    fun greySlipTickSec(ctx: Context): Int = sp(ctx).getInt("grey_slip_sec", 0)
+    fun setGreySlipTickSec(ctx: Context, sec: Int) { sp(ctx).edit().putInt("grey_slip_sec", sec.coerceAtLeast(0)).apply() }
+    fun middayRestDoneDay(ctx: Context): String = sp(ctx).getString("midday_rest_day", "").orEmpty()
+    fun setMiddayRestDoneDay(ctx: Context, dayKey: String) { sp(ctx).edit().putString("midday_rest_day", dayKey).apply() }
+    fun manualSlotTierDay(ctx: Context): String = sp(ctx).getString("manual_slot_day", "").orEmpty()
+    fun setManualSlotTierDay(ctx: Context, dayKey: String) { sp(ctx).edit().putString("manual_slot_day", dayKey).apply() }
+
+    fun meditationEndsMs(ctx: Context): Long = sp(ctx).getLong("med_lock_ends_ms", 0L)
+    fun meditationEmergencyUsed(ctx: Context): Boolean = sp(ctx).getBoolean("med_em_used", false)
+    fun meditationEmergencyEndsMs(ctx: Context): Long = sp(ctx).getLong("med_em_ends_ms", 0L)
+    fun setMeditationLock(ctx: Context, endsMs: Long, emUsed: Boolean = false, emEndsMs: Long = 0L) {
+        sp(ctx).edit().putLong("med_lock_ends_ms", endsMs).putBoolean("med_em_used", emUsed).putLong("med_em_ends_ms", emEndsMs).apply()
+    }
+    fun clearMeditationLock(ctx: Context) { setMeditationLock(ctx, 0L, false, 0L) }
+    fun lastForcedMeditationMs(ctx: Context): Long = sp(ctx).getLong("last_forced_med_ms", 0L)
+    fun setLastForcedMeditationMs(ctx: Context, ms: Long) { sp(ctx).edit().putLong("last_forced_med_ms", ms).apply() }
+    fun meditationPendingAfterTwoBlocks(ctx: Context): Boolean = sp(ctx).getBoolean("med_pending_2blk", false)
+    fun setMeditationPendingAfterTwoBlocks(ctx: Context, on: Boolean) { sp(ctx).edit().putBoolean("med_pending_2blk", on).apply() }
+
+    fun lastUnlockServeMs(ctx: Context): Long = sp(ctx).getLong("last_unlock_serve_ms", 0L)
+    fun setLastUnlockServeMs(ctx: Context, ms: Long) { sp(ctx).edit().putLong("last_unlock_serve_ms", ms).apply() }
+    fun lastScreenOffWallMs(ctx: Context): Long = sp(ctx).getLong("last_screen_off_wall_ms", 0L)
+    fun setLastScreenOffWallMs(ctx: Context, ms: Long) { sp(ctx).edit().putLong("last_screen_off_wall_ms", ms).apply() }
+
+    fun dbHygieneV275Done(ctx: Context): Boolean = sp(ctx).getBoolean("db_hygiene_v275_done", false)
+    fun setDbHygieneV275Done(ctx: Context, done: Boolean) { sp(ctx).edit().putBoolean("db_hygiene_v275_done", done).apply() }
+
+    fun autoCaptureHourlyPts(ctx: Context, hourKey: String): Int = if (sp(ctx).getString("ac_hr_k", "") == hourKey) sp(ctx).getInt("ac_hr_p", 0) else 0
+    fun addAutoCaptureHourlyPts(ctx: Context, hourKey: String, pts: Int) {
+        val next = (autoCaptureHourlyPts(ctx, hourKey) + pts).coerceAtMost(15)
+        sp(ctx).edit().putString("ac_hr_k", hourKey).putInt("ac_hr_p", next).apply()
+    }
+    fun lastNonSliceVerifyMs(ctx: Context): Long = sp(ctx).getLong("last_nonslice_verify_ms", 0L)
+    fun setLastNonSliceVerifyMs(ctx: Context, ms: Long) { sp(ctx).edit().putLong("last_nonslice_verify_ms", ms).apply() }
+    fun outdoorPauseUntilMs(ctx: Context): Long = sp(ctx).getLong("outdoor_pause_until_ms", 0L)
+    fun setOutdoorPauseUntilMs(ctx: Context, ms: Long) { sp(ctx).edit().putLong("outdoor_pause_until_ms", ms).apply() }
 
     private fun decodeStringList(raw: String?): List<String>? {
         if (raw.isNullOrBlank()) return null

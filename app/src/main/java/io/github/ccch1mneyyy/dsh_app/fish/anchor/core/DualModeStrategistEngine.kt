@@ -6,33 +6,20 @@ import kotlin.math.abs
 
 data class ThinkingCard(
     val diceCode: String, // M1..M6
-    val diceName: String,
-    val question: String,
-    val quickReplies: List<String>,
-    val clarityOptions: List<String>,
+    val diceName: String, val question: String, val quickReplies: List<String>, val clarityOptions: List<String>,
 ) {
     fun toMap(): Map<String, Any?> = linkedMapOf(
-        "diceCode" to diceCode,
-        "diceName" to diceName,
-        "question" to question,
-        "quickReplies" to quickReplies,
+        "diceCode" to diceCode, "diceName" to diceName, "question" to question, "quickReplies" to quickReplies,
         "clarityOptions" to clarityOptions,
     )
 }
 
 data class BlindBoxEvent(
     val kind: String, // MEDITATE_3M | BOSS_POP_QUIZ | OLD_ACCOUNT_FOLLOWUP
-    val title: String,
-    val prompt: String,
-    val durationMin: Int,
-    val refId: String = "",
+    val title: String, val prompt: String, val durationMin: Int, val refId: String = "",
 ) {
     fun toMap(): Map<String, Any?> = linkedMapOf(
-        "kind" to kind,
-        "title" to title,
-        "prompt" to prompt,
-        "durationMin" to durationMin,
-        "refId" to refId,
+        "kind" to kind, "title" to title, "prompt" to prompt, "durationMin" to durationMin, "refId" to refId,
     )
 }
 
@@ -70,9 +57,7 @@ object DualModeStrategistEngine {
         val (code, name, q) = DICE_POOL[idx]
         val cleanNext = nextStep.trim().ifBlank { matterTitle.trim().ifBlank { "这一步" } }
         return ThinkingCard(
-            diceCode = code,
-            diceName = name,
-            question = q,
+            diceCode = code, diceName = name, question = q,
             quickReplies = listOf("材料已齐，直接干：$cleanNext", "只交付 1 个丑陋初稿"),
             clarityOptions = listOf("缺材料 · 改派 5m 补齐", "脑子乱 · 改派 3m 冥想", "卡思路 · 开 5m Live 拆解"),
         )
@@ -92,24 +77,19 @@ object DualModeStrategistEngine {
         val bucket = abs("${cal.get(Calendar.DAY_OF_YEAR)}#${cal.get(Calendar.HOUR_OF_DAY)}#${cal.get(Calendar.MINUTE) / 15}".hashCode()) % 100
         if (failStreak >= 1 || bucket < 25) {
             return BlindBoxEvent(
-                kind = "MEDITATE_3M",
-                title = "3 分钟放空清脑",
-                prompt = "放下手机闭眼深呼吸，打断惯性冲动后再回到 1 个丑陋初稿。",
-                durationMin = 3,
+                kind = "MEDITATE_3M", title = "3 分钟放空清脑", prompt = "放下手机闭眼深呼吸，打断惯性冲动后再回到 1 个丑陋初稿。", durationMin = 3,
             )
         }
         if (dueFsrsCount > 0 && dueFsrsSummary.isNotBlank() && bucket < 65) {
             return BlindBoxEvent(
-                kind = "BOSS_POP_QUIZ",
-                title = "突击 1 题闭卷抽查",
+                kind = "BOSS_POP_QUIZ", title = "突击 1 题闭卷抽查",
                 prompt = "合上资料口述复现：${dueFsrsSummary.take(80)}",
                 durationMin = 2,
             )
         }
         if (oldFragmentSummary.isNotBlank() && bucket < 85) {
             return BlindBoxEvent(
-                kind = "OLD_ACCOUNT_FOLLOWUP",
-                title = "随机翻旧账一问",
+                kind = "OLD_ACCOUNT_FOLLOWUP", title = "随机翻旧账一问",
                 prompt = "之前记下「${oldFragmentSummary.take(60)}」，今天收口还是删掉？",
                 durationMin = 2,
             )

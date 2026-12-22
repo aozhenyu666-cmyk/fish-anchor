@@ -31,6 +31,9 @@ object ServiceRevivalCoordinator {
                 RefreezeAlarmReceiver.scheduleDiaryCheckinAlarm(app, now)
                 RefreezeAlarmReceiver.scheduleNightCurfewAlarms(app, now)
                 RefreezeAlarmReceiver.schedulePendingAiBatchAlarm(app, now)
+                RefreezeAlarmReceiver.scheduleA11yHeartbeatAlarm(app, now)
+                RefreezeAlarmReceiver.scheduleParkingLot2130Alarm(app, now)
+                RefreezeAlarmReceiver.scheduleMorningPlan0830Alarm(app, now)
                 ok.add("闹钟与批处理")
             }
             runCatching {
@@ -38,7 +41,7 @@ object ServiceRevivalCoordinator {
                 ok.add("保活Job")
             }
             runCatching {
-                A11ySelfHealer.attemptAutoHealIfCooledDown(app, now)
+                A11ySelfHealer.attemptAutoHealIfCooledDown(app, now, "revival_coord")
                 ok.add("无障碍自愈")
             }
             onDone?.invoke("已恢复 ${ok.size}/4（$sourceTag）")

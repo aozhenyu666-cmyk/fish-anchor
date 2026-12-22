@@ -1,12 +1,8 @@
 package io.github.ccch1mneyyy.dsh_app.fish.anchor.core
 
 data class KernelLiveProbeResult(
-    val available: Boolean = false,
-    val micRunning: Boolean = false,
-    val cameraRunning: Boolean = false,
-    val screenRunning: Boolean = false,
-    val fgsLiveRunning: Boolean = false,
-    val matchedPackage: String = "",
+    val available: Boolean = false, val micRunning: Boolean = false, val cameraRunning: Boolean = false,
+    val screenRunning: Boolean = false, val fgsLiveRunning: Boolean = false, val matchedPackage: String = "",
     val sourceSummary: String = "",
 )
 
@@ -209,23 +205,16 @@ object ShizukuLiveDumpParser {
         }
 
         return KernelLiveProbeResult(
-            available = true,
-            micRunning = micRunning,
-            cameraRunning = cameraRunning,
-            screenRunning = screenRunning,
-            fgsLiveRunning = fgsLiveRunning,
-            matchedPackage = matchedPkg,
+            available = true, micRunning = micRunning, cameraRunning = cameraRunning, screenRunning = screenRunning,
+            fgsLiveRunning = fgsLiveRunning, matchedPackage = matchedPkg,
             sourceSummary = tags.joinToString("+"),
         )
     }
 }
 
 data class GeminiNotifSignal(
-    val liveActive: Boolean = false,
-    val screenShareActive: Boolean = false,
-    val cameraActive: Boolean = false,
-    val pausedResumable: Boolean = false,
-    val muted: Boolean = false,
+    val liveActive: Boolean = false, val screenShareActive: Boolean = false, val cameraActive: Boolean = false,
+    val pausedResumable: Boolean = false, val muted: Boolean = false,
 )
 
 /**
@@ -311,20 +300,13 @@ object GeminiNotifSignalParser {
         val cameraActive = callIsVideoExtra || CAMERA_KEYWORDS.any { joined.contains(it) }
         val muted = MUTED_MARKERS.any { joined.contains(it) }
         return GeminiNotifSignal(
-            liveActive = true,
-            screenShareActive = screenShareActive,
-            cameraActive = cameraActive,
-            pausedResumable = false,
-            muted = muted,
+            liveActive = true, screenShareActive = screenShareActive, cameraActive = cameraActive, pausedResumable = false, muted = muted,
         )
     }
 }
 
 data class LiveTruthVerdict(
-    val liveOnline: Boolean,
-    val screenShareOnline: Boolean,
-    val cameraOnline: Boolean,
-    val ghostNotificationSuspected: Boolean,
+    val liveOnline: Boolean, val screenShareOnline: Boolean, val cameraOnline: Boolean, val ghostNotificationSuspected: Boolean,
     val diagnosticReason: String,
 )
 
@@ -362,37 +344,25 @@ object LiveTruthArbiter {
         if (!hwAudio && !hwScreen && !hwCamera) {
             if (recordingDropObserved && idleWithoutHardwareSec >= 3) {
                 return LiveTruthVerdict(
-                    liveOnline = false,
-                    screenShareOnline = false,
-                    cameraOnline = false,
-                    ghostNotificationSuspected = hasSoftResidual,
+                    liveOnline = false, screenShareOnline = false, cameraOnline = false, ghostNotificationSuspected = hasSoftResidual,
                     diagnosticReason = "录音通道已中断且无硬信号，3秒内确认手动关闭/离线",
                 )
             }
             if (guidedVisionButtonState == GuidedVisionButtonState.READY_OFF) {
                 return LiveTruthVerdict(
-                    liveOnline = false,
-                    screenShareOnline = false,
-                    cameraOnline = false,
-                    ghostNotificationSuspected = hasSoftResidual,
+                    liveOnline = false, screenShareOnline = false, cameraOnline = false, ghostNotificationSuspected = hasSoftResidual,
                     diagnosticReason = "视界显示「关」且麦/屏硬件均停，判定已离线（拦截状态栏幽灵残留）",
                 )
             }
             if (shizukuKernelUsed && idleWithoutHardwareSec >= 8) {
                 return LiveTruthVerdict(
-                    liveOnline = false,
-                    screenShareOnline = false,
-                    cameraOnline = false,
-                    ghostNotificationSuspected = hasSoftResidual,
+                    liveOnline = false, screenShareOnline = false, cameraOnline = false, ghostNotificationSuspected = hasSoftResidual,
                     diagnosticReason = "Shizuku 内核核验麦/屏/摄连续 ${idleWithoutHardwareSec}s 全停，判定幽灵通知残留",
                 )
             }
             if (!a11yGeminiOverlay && idleWithoutHardwareSec >= 10) {
                 return LiveTruthVerdict(
-                    liveOnline = false,
-                    screenShareOnline = false,
-                    cameraOnline = false,
-                    ghostNotificationSuspected = hasSoftResidual,
+                    liveOnline = false, screenShareOnline = false, cameraOnline = false, ghostNotificationSuspected = hasSoftResidual,
                     diagnosticReason = "仅通知栏残留且无任何麦克风/音频/投屏硬件活动超 ${idleWithoutHardwareSec}s，强制判定已离线",
                 )
             }
@@ -410,10 +380,7 @@ object LiveTruthArbiter {
             else -> "Live 未开启"
         }
         return LiveTruthVerdict(
-            liveOnline = liveOnline,
-            screenShareOnline = screenOnline,
-            cameraOnline = camOnline,
-            ghostNotificationSuspected = false,
+            liveOnline = liveOnline, screenShareOnline = screenOnline, cameraOnline = camOnline, ghostNotificationSuspected = false,
             diagnosticReason = reason,
         )
     }

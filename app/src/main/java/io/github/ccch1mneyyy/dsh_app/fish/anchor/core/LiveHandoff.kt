@@ -5,12 +5,8 @@ class LiveHandoff(val marker: String, private val armedAt: Long) {
     enum class Action { WAIT, CLICK_ONCE, MANUAL, STOP }
 
     data class ViewState(
-        val window: Int,
-        val draft: Boolean = false,
-        val posted: Boolean = false,
-        val emptyComposer: Boolean = false,
-        val liveButtons: Int = 0,
-        val liveUi: Boolean = false,
+        val window: Int, val draft: Boolean = false, val posted: Boolean = false, val emptyComposer: Boolean = false,
+        val liveButtons: Int = 0, val liveUi: Boolean = false,
     )
 
     private var draftWindow: Int? = null

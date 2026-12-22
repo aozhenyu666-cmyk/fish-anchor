@@ -9,10 +9,7 @@ import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiNotifSignalParser
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.FragmentRow
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.MatterRow
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.NextDb
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.NextPrefs
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.*
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -56,6 +53,40 @@ class AnchorLiveNotifListener : NotificationListenerService() {
             ?: extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()).orEmpty().trim()
         val combined = listOf(title, body).filter { it.isNotBlank() }.joinToString("：")
 
+        // Auto-capture real job-hunting / interview notifications (+5 pts, capped +15/hour)
+        val jobHit = matchJobAutoCapture(pkg, title, body)
+        if (jobHit != null) {
+            val now = System.currentTimeMillis()
+            val db = runCatching { NextDb.get(applicationContext) }.getOrNull()
+            val topMain = db?.listMatters(lane = "MAINLINE")?.firstOrNull()
+            val uid = "ac_${pkg}_${sbn.postTime}_${jobHit.summary.hashCode()}"
+            val inserted = db?.insertFragmentIgnoreDup(
+                FragmentRow(
+                    id = "ac_${UUID.randomUUID().toString().take(8)}",
+                    matterId = topMain?.id, source = "auto_capture", externalUid = uid,
+                    summary = "[AUTO_CAPTURE] ${jobHit.summary}".take(80),
+                    rawContent = "DURATION_MIN:5\n[$pkg] ${jobHit.summary}", isResolved = true, createdMs = now,
+                ),
+            ) == true
+            if (inserted) {
+                val hk = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MicroPingCheckinEngine.hourBucketKey(now)
+                val usedPts = NextPrefs.autoCaptureHourlyPts(applicationContext, hk)
+                val grant = (15 - usedPts).coerceIn(0, 5)
+                if (grant > 0) {
+                    NextPrefs.addAutoCaptureHourlyPts(applicationContext, hk, grant)
+                    NextPrefs.addBreakBankMin(applicationContext, grant)
+                }
+                NextPrefs.setLastProductiveWorkMs(applicationContext, io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TestClock.nowMs(applicationContext, now))
+                if (jobHit.isInterviewOrTest && topMain != null) {
+                    db.insertFragmentIgnoreDup(
+                        FragmentRow("iv_${UUID.randomUUID().toString().take(8)}", topMain.id, "user_note", summary = "待排班 · 面试前模拟追问：${jobHit.summary}".take(100), rawContent = jobHit.summary, createdMs = now),
+                    )
+                }
+                Thread { runCatching { ObsidianSafSyncService.writeToInbox(applicationContext, "自动抓账_${NextDb.todayKey(now)}", "求职自动记账", listOf("auto-capture"), "事件：${jobHit.summary}\n奖励：+${grant}m", topMain?.id) } }.start()
+            }
+            return
+        }
+
         // Snooze non-urgent / blacklisted notifications during active RUNNING slice
         val slot = runCatching { NextDb.get(applicationContext).getActiveSlot() }.getOrNull()
         val isEnt = pkg in NextPrefs.blacklistPackages(applicationContext) || pkg in NextPrefs.bufferHybridPackages(applicationContext)
@@ -72,9 +103,7 @@ class AnchorLiveNotifListener : NotificationListenerService() {
                 NextDb.get(applicationContext).insertFragmentIgnoreDup(
                     FragmentRow(
                         id = "nf_${UUID.randomUUID().toString().take(8)}",
-                        matterId = null,
-                        source = "notif",
-                        externalUid = uid,
+                        matterId = null, source = "notif", externalUid = uid,
                         summary = combined.take(80),
                         rawContent = "[$pkg] $combined".take(1000),
                         syncState = "PENDING_AI",
@@ -119,10 +148,7 @@ class AnchorLiveNotifListener : NotificationListenerService() {
             val extras = n.extras
             val actions = n.actions.orEmpty()
             val sig = GeminiNotifSignalParser.parse(
-                pkg = pkg,
-                channelId = n.channelId,
-                category = n.category,
-                isOngoing = isOngoing,
+                pkg = pkg, channelId = n.channelId, category = n.category, isOngoing = isOngoing,
                 title = extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString(),
                 text = extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString(),
                 actionTitles = actions.mapNotNull { it.title?.toString() },
@@ -171,6 +197,22 @@ class AnchorLiveNotifListener : NotificationListenerService() {
     }
 
     companion object {
+        val JOB_CAPTURE_PACKAGES: Set<String> = setOf(
+            "com.hpbr.bosszhipin", "com.lietou.mishu", "com.zhaopin.social", "com.nowcoder.app.florida",
+            "com.tencent.androidqqmail", "com.netease.mail", "com.microsoft.office.outlook", "com.google.android.gm", "com.tencent.mm",
+        )
+        private val JOB_CAPTURE_RE = Regex("(投递成功|已投递|面试邀约|邀请您面试|预约面试|笔试通知|笔试邀请|HR.*回复|新消息.*招聘|简历被查看|通过初筛)", RegexOption.IGNORE_CASE)
+        private val INTERVIEW_TEST_RE = Regex("(面试邀约|预约面试|笔试)")
+
+        data class JobCaptureMatch(val summary: String, val isInterviewOrTest: Boolean)
+
+        fun matchJobAutoCapture(pkg: String, title: String, body: String): JobCaptureMatch? {
+            if (pkg.trim() !in JOB_CAPTURE_PACKAGES) return null
+            val combined = listOf(title.trim(), body.trim()).filter { it.isNotBlank() }.joinToString("：")
+            if (combined.length < 4 || !JOB_CAPTURE_RE.containsMatchIn(combined)) return null
+            return JobCaptureMatch(combined.replace(Regex("\\s+"), " ").take(48), INTERVIEW_TEST_RE.containsMatchIn(combined))
+        }
+
         val MONITORED_NOTIF_PACKAGES: Set<String> = setOf(
             "com.tencent.mm",
             "com.tencent.mobileqq",
@@ -210,14 +252,9 @@ class AnchorLiveNotifListener : NotificationListenerService() {
                     db.upsertMatter(
                         MatterRow(
                             id = "c_${UUID.randomUUID().toString().take(8)}",
-                            lane = "CHORE",
-                            category = "LIFE",
+                            lane = "CHORE", category = "LIFE",
                             title = msg.take(26),
-                            stage = "切片延后",
-                            nextStep = msg,
-                            lastTouchedMs = now,
-                            createdMs = now,
-                            updatedMs = now,
+                            stage = "切片延后", nextStep = msg, lastTouchedMs = now, createdMs = now, updatedMs = now,
                         ),
                     )
                 }

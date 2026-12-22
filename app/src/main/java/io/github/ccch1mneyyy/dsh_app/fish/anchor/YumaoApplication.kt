@@ -8,9 +8,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.NextPrefs
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorA11yService
 import java.io.File
 import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
-import java.util.TimeZone
+import java.util.*
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -28,20 +26,20 @@ class YumaoApplication : Application() {
             prevHandler?.uncaughtException(thread, throwable)
         }
         runCatching {
-            if (NextPrefs.agent2ApiKey(this).isBlank() && BuildConfig.PRESET_API_KEY.isNotBlank()) {
-                val cur = io.github.ccch1mneyyy.dsh_app.fish.anchor.data.RuntimePolicyStore.load(this)
-                val nextA2 = cur.agent2Api.copy(
-                    baseUrl = BuildConfig.PRESET_API_BASE_URL.ifBlank { cur.agent2Api.baseUrl },
-                    activeModel = BuildConfig.PRESET_API_MODEL.ifBlank { cur.agent2Api.activeModel },
-                )
-                NextPrefs.setAgent2ApiKey(this, BuildConfig.PRESET_API_KEY)
-                io.github.ccch1mneyyy.dsh_app.fish.anchor.data.RuntimePolicyStore.save(
-                    this,
-                    cur.copy(agent2Api = nextA2),
-                    "preset",
-                    "初始化预置网关",
-                )
+            val cur = io.github.ccch1mneyyy.dsh_app.fish.anchor.data.RuntimePolicyStore.load(this)
+            var a2 = cur.agent2Api; var changed = false
+            if (BuildConfig.PRESET_API_KEY.isNotBlank() && (NextPrefs.agent2ApiKey(this).isBlank() || a2.baseUrl.isBlank() || a2.activeModel == "gemini-3-flash")) {
+                val m = BuildConfig.PRESET_API_MODEL.ifBlank { a2.activeModel }
+                a2 = a2.copy(baseUrl = BuildConfig.PRESET_API_BASE_URL.ifBlank { a2.baseUrl }, activeModel = m, modelsChain = (listOf(m, "GLM-5.3-Flash", "hy4flash-free") + a2.modelsChain).distinct().take(6))
+                NextPrefs.setAgent2ApiKey(this, BuildConfig.PRESET_API_KEY); changed = true
             }
+            if (BuildConfig.PRESET_PC_TOKEN.isNotBlank() && (NextPrefs.pcHubToken(this).isBlank() || a2.pcHubBaseUrl.isBlank())) {
+                val host = BuildConfig.PRESET_PC_PRIMARY_HOST.trim()
+                val pcUrl = if (host.startsWith("http")) host else "https://$host"
+                a2 = a2.copy(pcHubBaseUrl = pcUrl, pcVaultBriefEnabled = true, pcSyncEnabled = true, deepTutorUrl = a2.deepTutorUrl.ifBlank { "http://100.77.226.124:3782" })
+                NextPrefs.setPcHubToken(this, BuildConfig.PRESET_PC_TOKEN); changed = true
+            }
+            if (changed) io.github.ccch1mneyyy.dsh_app.fish.anchor.data.RuntimePolicyStore.save(this, cur.copy(agent2Api = a2), "preset", "初始化预置网关")
         }
         registerActivityLifecycleCallbacks(
             object : ActivityLifecycleCallbacks {

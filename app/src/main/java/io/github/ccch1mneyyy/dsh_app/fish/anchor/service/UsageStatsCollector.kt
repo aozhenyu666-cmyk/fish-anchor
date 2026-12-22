@@ -5,10 +5,7 @@ import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Build
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AppDailyUsage
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DailyUsageSummary
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UsageBucket
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UsageModels
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.*
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.NextDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.NextPrefs
 import java.util.Calendar
@@ -101,8 +98,7 @@ object UsageStatsCollector {
             }
             apps.add(
                 AppDailyUsage(
-                    day = dayKey,
-                    pkg = pkg,
+                    day = dayKey, pkg = pkg,
                     appLabel = resolveLabel(pm, pkg),
                     bucket = bucket,
                     foregroundMin = ((sec + 29L) / 60L).toInt().coerceAtLeast(1),
@@ -141,13 +137,8 @@ object UsageStatsCollector {
         else (((metaMin + aiChat) * 100) / realStudy).coerceIn(0, 300)
 
         return linkedMapOf(
-            "studyMin" to realStudy,
-            "metaToolMin" to metaMin,
-            "aiChatMin" to aiChat,
-            "commMin" to commMin,
-            "hybridMin" to hybridMin,
-            "entMin" to ent,
-            "avoidancePct" to avoidancePct,
+            "studyMin" to realStudy, "metaToolMin" to metaMin, "aiChatMin" to aiChat, "commMin" to commMin,
+            "hybridMin" to hybridMin, "entMin" to ent, "avoidancePct" to avoidancePct,
             "totalMin" to (realStudy + metaMin + aiChat + commMin + hybridMin + ent),
             "topApps" to summary.topApps.take(8).map {
                 val tag = when {
@@ -184,6 +175,13 @@ object UsageStatsCollector {
         val a11y = A11yUsageStopwatch.getTodayTotalEntertainmentSec(context, blk)
         val summary = collectToday(context)
         val usm = summary.topApps.filter { it.pkg in blk }.sumOf { it.foregroundSec }
+        return maxOf(a11y, usm)
+    }
+
+    fun getTodayHighDopamineSec(context: Context, nowMs: Long = System.currentTimeMillis()): Int {
+        val hd = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy.HIGH_DOPAMINE_PACKAGES
+        val a11y = A11yUsageStopwatch.getTodayTotalEntertainmentSec(context, hd)
+        val usm = collectToday(context, nowMs).topApps.filter { it.pkg in hd }.sumOf { it.foregroundSec }
         return maxOf(a11y, usm)
     }
 }

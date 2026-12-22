@@ -1,25 +1,13 @@
 package io.github.ccch1mneyyy.dsh_app.fish.anchor.service
 
-import android.app.AlarmManager
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.PendingIntent
-import android.content.BroadcastReceiver
-import android.content.Context
-import android.content.Intent
+import android.app.*
+import android.content.*
 import android.media.RingtoneManager
-import android.os.Build
-import android.os.VibrationEffect
-import android.os.Vibrator
-import android.os.VibratorManager
+import android.os.*
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.R
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchGovernor
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MatterSchedulerEngine
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.NextDb
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.NextPrefs
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.RuntimePolicyStore
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.TimeModality
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.*
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.EnforcerGateActivity
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.MainActivity
 import java.util.Calendar
@@ -64,8 +52,19 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                     db.upsertActiveSlot(slot.copy(status = "VERIFYING"))
                     AnchorLiveNotifListener.flushSnoozedIntoChores(app)
                     triggerGentleChimeAndVibrate(app)
+                    YumaoVoiceSpeaker.speakShort(app, "切片到点，停笔留书签")
                     postNotification(app, 7203, "切片到点：${slot.title.ifBlank { "当前主线" }}", "点开留书签存盘或整块交卷验收。", openTab = "p04")
                 }
+            }
+            ACTION_A11Y_HEARTBEAT -> {
+                AnchorGuardianService.startIfEnabled(app)
+                A11ySelfHealer.attemptAutoHealIfCooledDown(app, triggerTag = "heartbeat_20m")
+                scheduleA11yHeartbeatAlarm(app)
+            }
+            ACTION_GUARDIAN_REVIVE -> {
+                AnchorGuardianService.startIfEnabled(app)
+                A11ySelfHealer.attemptAutoHealIfCooledDown(app, triggerTag = "revive_5s")
+                scheduleA11yHeartbeatAlarm(app)
             }
             ACTION_CHORE_SLOT_ALARM -> {
                 val dayKey = NextDb.todayKey()
@@ -109,10 +108,20 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                     EnforcerGateActivity.launchMode(
                         app,
                         EnforcerGateActivity.MODE_OFFSCREEN_BRICK,
-                        label = "强制离屏",
-                        reason = "1 分钟紧急口已用完，继续完成离屏静默。",
+                        label = "强制离屏", reason = "1 分钟紧急口已用完，继续完成离屏静默。",
                     )
                 }
+            }
+            ACTION_PARKING_LOT_2130 -> {
+                val pendingCount = NextDb.get(app).listPendingParkingLot(20).size
+                if (pendingCount > 0) {
+                    postNotification(app, 7216, "21:30 冲动暂存箱回推（$pendingCount 条）", "点开决定转记忆或作废，并顺手定明日 3 块弹性方块。", openTab = "chat")
+                }
+                scheduleParkingLot2130Alarm(app)
+            }
+            ACTION_MORNING_PLAN_0830 -> {
+                postNotification(app, 7217, "08:30 大飞鱼今日排班已备好", "点开查看 3 块弹性任务方块，一键落入今日步骤链。", openTab = "plan")
+                scheduleMorningPlan0830Alarm(app)
             }
             ACTION_PENDING_AI_BATCH -> {
                 val pending = goAsync()
@@ -140,6 +149,10 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
         const val ACTION_HYBRID_RESEARCH_END = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_HYBRID_RESEARCH_END"
         const val ACTION_DIARY_CHECKIN_2200 = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_DIARY_CHECKIN_2200"
         const val ACTION_BRICK_EMERGENCY_END = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_BRICK_EMERGENCY_END"
+        const val ACTION_A11Y_HEARTBEAT = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_A11Y_HEARTBEAT"
+        const val ACTION_GUARDIAN_REVIVE = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_GUARDIAN_REVIVE"
+        const val ACTION_PARKING_LOT_2130 = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_PARKING_LOT_2130"
+        const val ACTION_MORNING_PLAN_0830 = "io.github.ccch1mneyyy.dsh_app.fish.anchor.ACTION_MORNING_PLAN_0830"
 
         private const val ALERT_CHANNEL_ID = "companion_next_alerts"
 
@@ -162,11 +175,26 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
             }
         }
 
-        fun scheduleRefreezeAlarm(ctx: Context, triggerMs: Long) = setExactCompat(ctx, triggerMs, pending(ctx, 8101, ACTION_REFREEZE_ALARM))
-        fun scheduleMicroBlockAlarm(ctx: Context, triggerMs: Long) = setExactCompat(ctx, triggerMs, pending(ctx, 8102, ACTION_MICRO_BLOCK_DONE))
+        private fun setAlarmClockCompat(ctx: Context, triggerMs: Long, pi: PendingIntent) {
+            val mgr = am(ctx) ?: return
+            val showPi = PendingIntent.getActivity(
+                ctx, 8199,
+                Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            val ok = runCatching { mgr.setAlarmClock(AlarmManager.AlarmClockInfo(triggerMs, showPi), pi); true }.getOrDefault(false)
+            if (!ok) setExactCompat(ctx, triggerMs, pi)
+        }
+
+        fun scheduleRefreezeAlarm(ctx: Context, triggerMs: Long) = setAlarmClockCompat(ctx, triggerMs, pending(ctx, 8101, ACTION_REFREEZE_ALARM))
+        fun scheduleMicroBlockAlarm(ctx: Context, triggerMs: Long) = setAlarmClockCompat(ctx, triggerMs, pending(ctx, 8102, ACTION_MICRO_BLOCK_DONE))
         fun cancelMicroBlockAlarm(ctx: Context) { am(ctx)?.cancel(pending(ctx, 8102, ACTION_MICRO_BLOCK_DONE)) }
         fun scheduleHybridResearchEnd(ctx: Context, triggerMs: Long) = setExactCompat(ctx, triggerMs, pending(ctx, 8107, ACTION_HYBRID_RESEARCH_END))
         fun scheduleBrickEmergencyEnd(ctx: Context, triggerMs: Long) = setExactCompat(ctx, triggerMs, pending(ctx, 8109, ACTION_BRICK_EMERGENCY_END))
+        fun scheduleA11yHeartbeatAlarm(ctx: Context, nowMs: Long = System.currentTimeMillis()) =
+            setExactCompat(ctx, nowMs + 20 * 60_000L, pending(ctx, 8110, ACTION_A11Y_HEARTBEAT))
+        fun scheduleGuardianRevive(ctx: Context, delayMs: Long = 5_000L) =
+            setExactCompat(ctx, System.currentTimeMillis() + delayMs.coerceIn(1_500L, 60_000L), pending(ctx, 8111, ACTION_GUARDIAN_REVIVE))
 
         private fun nextClockMs(nowMs: Long, minuteOfDay: Int): Long {
             val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai")).apply {
@@ -185,7 +213,7 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
 
         fun scheduleNightCurfewAlarms(ctx: Context, nowMs: Long = System.currentTimeMillis()) {
             setExactCompat(ctx, nextClockMs(nowMs, 22 * 60 + 30), pending(ctx, 8105, ACTION_NIGHT_CURFEW_WARN))
-            setExactCompat(ctx, nextClockMs(nowMs, 23 * 60 + 30), pending(ctx, 8106, ACTION_NIGHT_CURFEW_LOCK))
+            setAlarmClockCompat(ctx, nextClockMs(nowMs, 23 * 60 + 30), pending(ctx, 8106, ACTION_NIGHT_CURFEW_LOCK))
         }
 
         fun schedulePendingAiBatchAlarm(ctx: Context, nowMs: Long = System.currentTimeMillis()) =
@@ -193,6 +221,10 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
 
         fun scheduleDiaryCheckinAlarm(ctx: Context, nowMs: Long = System.currentTimeMillis()) =
             setExactCompat(ctx, nextClockMs(nowMs, RuntimePolicyStore.load(ctx).diaryCheckinMinute), pending(ctx, 8109, ACTION_DIARY_CHECKIN_2200))
+        fun scheduleParkingLot2130Alarm(ctx: Context, nowMs: Long = System.currentTimeMillis()) =
+            setExactCompat(ctx, nextClockMs(nowMs, 21 * 60 + 30), pending(ctx, 8112, ACTION_PARKING_LOT_2130))
+        fun scheduleMorningPlan0830Alarm(ctx: Context, nowMs: Long = System.currentTimeMillis()) =
+            setExactCompat(ctx, nextClockMs(nowMs, 8 * 60 + 30), pending(ctx, 8113, ACTION_MORNING_PLAN_0830))
 
         fun triggerGentleChimeAndVibrate(ctx: Context) {
             runCatching {

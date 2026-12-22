@@ -64,7 +64,7 @@ object A11ySelfHealer {
         return items.joinToString(":")
     }
 
-    fun attemptAutoHealIfCooledDown(context: Context, nowMs: Long = System.currentTimeMillis()): Boolean {
+    fun attemptAutoHealIfCooledDown(context: Context, nowMs: Long = System.currentTimeMillis(), triggerTag: String = "auto"): Boolean {
         val app = context.applicationContext ?: context
         if (!NextPrefs.a11yGuardEnabled(app)) return false
         val settingsOn = AnchorA11yService.isEnabledInSettings(app)
@@ -73,7 +73,8 @@ object A11ySelfHealer {
         val last = NextPrefs.lastA11yHealWallMs(app)
         if (last > 0L && nowMs - last < COOLDOWN_MS) return false
         NextPrefs.setLastA11yHealWallMs(app, nowMs)
-        attemptSoftRestartA11y(app, triggerReason = if (!settingsOn) "settings_off" else "zombie_bind", onDone = null)
+        val reason = "$triggerTag:${if (!settingsOn) "off" else "zombie"}"
+        attemptSoftRestartA11y(app, triggerReason = reason, onDone = null)
         return true
     }
 
@@ -128,19 +129,50 @@ object A11ySelfHealer {
                     }
                 }
                 if (!toggled) {
-                    val msg = "缺少离线自愈权且 Shizuku 离线，请点「去开启」手动打开无障碍"
+                    val msg = "缺少离线自愈权且 Shizuku 离线，请手动开启无障碍"
                     NextPrefs.setLastA11ySelfHealStatus(app, msg)
+                    recordHealOutcome(app, triggerReason, false, msg)
                     main.post { onDone?.invoke(false, msg) }
                     return@execute
                 }
                 main.postDelayed({
                     val alive = AnchorA11yService.instance != null
-                    val msg = if (alive) "自愈成功：无障碍内核已上线" else "开关已重切，等待系统绑定（若仍未亮请手动重开一次）"
+                    val msg = if (alive) "自愈成功：无障碍内核已上线" else "开关已重切，但内核仍未绑定"
                     NextPrefs.setLastA11ySelfHealStatus(app, msg)
+                    recordHealOutcome(app, triggerReason, alive, msg)
                     onDone?.invoke(alive, msg)
-                }, 2_200L)
+                }, 2_500L)
             } finally {
                 healInFlight.set(false)
+            }
+        }
+    }
+
+    private fun recordHealOutcome(app: Context, source: String, ok: Boolean, detail: String) {
+        NextPrefs.appendA11yHealLog(app, source, ok, detail)
+        if (ok) {
+            NextPrefs.setA11yHealFailStreak(app, 0)
+            return
+        }
+        val streak = NextPrefs.a11yHealFailStreak(app) + 1
+        NextPrefs.setA11yHealFailStreak(app, streak)
+        if (streak >= 2) {
+            runCatching {
+                val nm = app.getSystemService(android.app.NotificationManager::class.java) ?: return
+                val ch = "companion_next_alerts"
+                if (nm.getNotificationChannel(ch) == null) {
+                    nm.createNotificationChannel(android.app.NotificationChannel(ch, "伴生提醒", android.app.NotificationManager.IMPORTANCE_HIGH))
+                }
+                val pi = android.app.PendingIntent.getActivity(
+                    app, 7215,
+                    android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                    android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE,
+                )
+                nm.notify(7215, android.app.Notification.Builder(app, ch)
+                    .setSmallIcon(io.github.ccch1mneyyy.dsh_app.fish.anchor.R.drawable.ic_stat_live)
+                    .setContentTitle("无障碍自愈连续失败（${streak}次）")
+                    .setContentText("点击直达系统无障碍设置手动重开「伴生」")
+                    .setAutoCancel(true).setContentIntent(pi).build())
             }
         }
     }
@@ -150,7 +182,7 @@ object A11ySelfHealer {
         val cur = Settings.Secure.getString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
         val without = buildUpdatedEnabledServicesList(cur, flat, short, enable = false)
         Settings.Secure.putString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, without)
-        Thread.sleep(550L)
+        Thread.sleep(1_200L)
         val withSvc = buildUpdatedEnabledServicesList(without, flat, short, enable = true)
         Settings.Secure.putString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, withSvc)
         Settings.Secure.putInt(cr, Settings.Secure.ACCESSIBILITY_ENABLED, 1)

@@ -5,33 +5,20 @@ import java.util.TimeZone
 import kotlin.math.abs
 
 data class BrickConfig(
-    val enabled: Boolean = true,
-    val continuousScreenOnMin: Int = 45,
-    val screenOffResetMin: Int = 10,
-    val brickDurationMin: Int = 12,
-    val postSliceInterval: Int = 2,
-    val postSliceRandomPct: Int = 40,
-    val daytimeQuietSlotEnabled: Boolean = true,
+    val enabled: Boolean = true, val continuousScreenOnMin: Int = 45, val screenOffResetMin: Int = 10, val brickDurationMin: Int = 12,
+    val postSliceInterval: Int = 2, val postSliceRandomPct: Int = 40, val daytimeQuietSlotEnabled: Boolean = true,
     val emergencySec: Int = 60,
 )
 
 data class BrickStateSnapshot(
-    val active: Boolean = false,
-    val endsMs: Long = 0L,
-    val emergencyUsed: Boolean = false,
-    val emergencyEndsMs: Long = 0L,
-    val reason: String = "",
-    val continuousScreenOnSec: Int = 0,
-    val pendingAfterSlice: Boolean = false,
+    val active: Boolean = false, val endsMs: Long = 0L, val emergencyUsed: Boolean = false, val emergencyEndsMs: Long = 0L,
+    val reason: String = "", val continuousScreenOnSec: Int = 0, val pendingAfterSlice: Boolean = false,
 )
 
 data class BrickTriggerDecision(
-    val shouldTrigger: Boolean,
-    val deferAfterSlice: Boolean = false,
-    val shouldAdvanceWarn: Boolean = false,
+    val shouldTrigger: Boolean, val deferAfterSlice: Boolean = false, val shouldAdvanceWarn: Boolean = false,
     val triggerKind: String = "", // SCREEN_ON_OVERLOAD | POST_SLICE_RANDOM | DAYTIME_QUIET
-    val durationMin: Int = 12,
-    val reason: String = "",
+    val durationMin: Int = 12, val reason: String = "",
 )
 
 /**
@@ -75,11 +62,7 @@ object OffscreenBrickEngine {
     ): BrickStateSnapshot = BrickStateSnapshot(
         active = true,
         endsMs = nowMs + durationMs.coerceAtLeast(3_000L),
-        emergencyUsed = false,
-        emergencyEndsMs = 0L,
-        reason = reason,
-        continuousScreenOnSec = 0,
-        pendingAfterSlice = false,
+        emergencyUsed = false, emergencyEndsMs = 0L, reason = reason, continuousScreenOnSec = 0, pendingAfterSlice = false,
     )
 
     /** Grants the single 60s emergency hatch; returns null if already used or not active. */
@@ -117,8 +100,7 @@ object OffscreenBrickEngine {
                 BrickTriggerDecision(false, deferAfterSlice = true)
             } else {
                 BrickTriggerDecision(
-                    shouldTrigger = true,
-                    triggerKind = "POST_SLICE_RANDOM",
+                    shouldTrigger = true, triggerKind = "POST_SLICE_RANDOM",
                     durationMin = cfg.brickDurationMin.coerceIn(5, 25),
                     reason = "刚结束屏幕任务，进入强制离屏变砖护眼休息",
                 )
@@ -132,8 +114,7 @@ object OffscreenBrickEngine {
                 BrickTriggerDecision(false, deferAfterSlice = true, reason = "连续亮屏已达阈值，当前任务结束后接上变砖")
             } else {
                 BrickTriggerDecision(
-                    shouldTrigger = true,
-                    triggerKind = "SCREEN_ON_OVERLOAD",
+                    shouldTrigger = true, triggerKind = "SCREEN_ON_OVERLOAD",
                     durationMin = cfg.brickDurationMin.coerceIn(5, 25),
                     reason = "连续亮屏满 ${cfg.continuousScreenOnMin}m，强制静默变砖离屏",
                 )
@@ -148,10 +129,7 @@ object OffscreenBrickEngine {
             val diffMin = curMin - quietMin
             if (diffMin == -1 && cal.get(Calendar.SECOND) >= 0) {
                 return BrickTriggerDecision(
-                    shouldTrigger = false,
-                    shouldAdvanceWarn = true,
-                    triggerKind = "DAYTIME_QUIET",
-                    durationMin = 10,
+                    shouldTrigger = false, shouldAdvanceWarn = true, triggerKind = "DAYTIME_QUIET", durationMin = 10,
                     reason = "随机静默离屏将在 1 分钟内开始，请先放下手头刷屏",
                 )
             }
@@ -160,10 +138,7 @@ object OffscreenBrickEngine {
                     BrickTriggerDecision(false, deferAfterSlice = true)
                 } else {
                     BrickTriggerDecision(
-                        shouldTrigger = true,
-                        triggerKind = "DAYTIME_QUIET",
-                        durationMin = 10,
-                        reason = "白天随机静默时间已到，手机扣放桌面 10 分钟",
+                        shouldTrigger = true, triggerKind = "DAYTIME_QUIET", durationMin = 10, reason = "白天随机静默时间已到，手机扣放桌面 10 分钟",
                     )
                 }
             }

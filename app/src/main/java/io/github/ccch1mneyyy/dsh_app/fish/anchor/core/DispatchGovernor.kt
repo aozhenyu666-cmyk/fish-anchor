@@ -4,9 +4,7 @@ import java.util.Calendar
 import java.util.TimeZone
 
 data class GovernorDecision(
-    val allowed: Boolean,
-    val reason: String,
-    val gateMode: String = "",
+    val allowed: Boolean, val reason: String, val gateMode: String = "",
 )
 
 /**

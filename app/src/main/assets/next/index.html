@@ -36,14 +36,22 @@
               </button>
             </div>
           </div>
-          <div style="display:flex;align-items:center;gap:10px;margin-top:12px;flex-wrap:wrap;">
+          <div class="canopy-sub-row">
             <button class="slot-tier-pill" id="btnCycleSlotTier">常态 · 0/6 槽</button>
-            <div class="pebble-slots-row" id="pebbleSlotsRow" style="margin-top:0;"></div>
+            <div class="vital-pills" id="vitalPills">
+              <button class="vital-pill" id="btnVitalMental" aria-label="脑力"><span>脑 <strong id="mentalVal">90</strong></span><span class="vital-micro-track"><i class="vital-micro-fill mental" id="mentalFill" style="width:90%;"></i></span></button>
+              <button class="vital-pill" id="btnVitalBody" aria-label="活力"><span>活 <strong id="bodyVal">90</strong></span><span class="vital-micro-track"><i class="vital-micro-fill body" id="bodyFill" style="width:90%;"></i></span></button>
+            </div>
           </div>
+          <div class="pebble-slots-row" id="pebbleSlotsRow" style="margin-top:8px;flex-wrap:nowrap;"></div>
         </div>
       </div>
 
       <!-- Conditional calm strips -->
+      <div class="alert-strip hidden" id="l0RecoveryStrip" style="background:#E2F0EA;color:#1D5C35;">
+        <span class="alert-strip-text" id="l0RecoveryText">L0 无罪恢复期 · 静音催促</span>
+        <button class="mini-pill" id="btnL0StatusDone">恢复中</button>
+      </div>
       <div class="alert-strip perm hidden" id="permAlertStrip">
         <span class="alert-strip-text" id="permAlertText">无障碍等核心权限未开启</span>
         <button class="mini-pill dark" id="btnGoPermsFromHome">去开启</button>
@@ -55,12 +63,12 @@
       <div class="alert-strip harvest hidden" id="geminiHarvestStrip">
         <span class="alert-strip-text" id="geminiHarvestText">Gemini 新结论</span>
         <div class="alert-strip-btns">
-          <button class="mini-pill dark" id="btnHarvestStep">存步骤</button>
-          <button class="mini-pill" id="btnHarvestFrag">碎片</button>
+          <button class="mini-pill dark" id="btnHarvestStep">落为方块</button>
+          <button class="mini-pill" id="btnHarvestFrag">存规律</button>
           <button class="mini-pill" id="btnHarvestDismiss">忽略</button>
         </div>
       </div>
-      <div class="home-hook-strip hidden" id="homeHookBanner"></div>
+      <div class="home-hook-strip hidden" id="homeHookBanner" data-dismissible="1"></div>
 
       <!-- Journey timeline -->
       <div class="journey-feed">
@@ -94,19 +102,29 @@
               <button class="mini-pill" data-morph="switchNext">切次线</button>
               <button class="mini-pill" id="btnMeditateInline">先静心 2m</button>
             </div>
+            <button class="bigfish-chat-entry" id="btnOpenBigFishChat">
+              <span class="bigfish-chat-left">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+                <span>大飞鱼调度对话</span>
+              </span>
+              <span class="bigfish-chat-badge" id="bigFishChatBadge">重排 · 分诊 ›</span>
+            </button>
           </div>
         </div>
 
         <div class="journey-node reward">
           <button class="reward-ticket-card" id="btnRewardTicket" style="width:100%;text-align:left;">
             <img class="footprint-thumb" src="img/stamp_note.webp" alt="" style="width:32px;height:32px;border-radius:8px;" />
-            <span id="rewardTicketText">再完 3 槽 · 解锁 15m 放风票</span>
+            <div class="reward-ticket-copy">
+              <span id="rewardTicketText">再完 2 槽 · 解锁 15m 放风票</span>
+              <span class="reward-ticket-sub" id="rewardTicketSub">银行 20/240m · 闸门 ≤15m</span>
+            </div>
           </button>
         </div>
 
         <div class="journey-node">
           <button class="waiting-toggle-btn" id="btnToggleWaiting">前方待启程 · 还有 0 步 ›</button>
-          <div class="hidden" id="journeyWaitingList" style="display:flex;flex-direction:column;gap:6px;margin-top:4px;"></div>
+          <div class="waiting-list hidden" id="journeyWaitingList"></div>
         </div>
       </div>
     </section>
@@ -120,6 +138,10 @@
           <div class="canopy-title-row">
             <h1 class="page-title">事务</h1>
             <div class="top-actions compact">
+              <button class="mode-chip-top plan-top-chip" id="btnOpenPlanFromP02" aria-label="计划与方块拆解">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="3"/><line x1="8" y1="9" x2="16" y2="9"/><line x1="8" y1="13" x2="14" y2="13"/></svg>
+                <span>计划方块</span>
+              </button>
               <button class="glass-orb-btn sm" id="btnOpenSearchP02" aria-label="搜索">
                 <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><line x1="16.65" y1="16.65" x2="21" y2="21"/></svg>
               </button>
@@ -173,11 +195,17 @@
               <button class="mode-chip-top" id="btnDayModeChip">学习时段</button>
             </div>
           </div>
-          <div class="bank-big" style="margin-top:10px;">
-            <strong id="bankVal">10</strong>
-            <span id="bankMax">/120</span>
+          <div class="guard-bank-row">
+            <div class="bank-big">
+              <strong id="bankVal">20</strong>
+              <span id="bankMax">/240</span>
+            </div>
+            <div class="guard-micro-badges">
+              <span class="guard-badge" id="guardGateBadge">闸门 ≤15m</span>
+              <span class="guard-badge" id="guardHdBadge">短视频 0/90m</span>
+            </div>
           </div>
-          <div class="ticket-ribbon" id="btnQuickRedeem" style="margin:6px 0 0;">
+          <div class="ticket-ribbon" id="btnQuickRedeem" style="margin:8px 0 0;">
             <div class="ticket-inner">
               <div class="ticket-fill" id="bankFill" style="width:8%;"></div>
             </div>
@@ -203,12 +231,11 @@
         <button class="keycap-btn on" id="kcBrick"><span class="keycap-led"></span><span>离屏砖</span></button>
       </div>
 
-      <!-- 3 modality slider -->
-      <div class="seg-wrap">
-        <div class="seg-thumb" id="segThumb"></div>
-        <button class="seg-btn active" data-mode="WORK">学习</button>
-        <button class="seg-btn" data-mode="FRAGMENT">碎片</button>
-        <button class="seg-btn" data-mode="LEISURE">放风</button>
+      <!-- 2 modality slider (clock auto-switches busy/relaxed; manual infinite leisure removed) -->
+      <div class="seg-wrap two-col">
+        <div class="seg-thumb two-col" id="segThumb"></div>
+        <button class="seg-btn active" data-mode="WORK">自动严守</button>
+        <button class="seg-btn" data-mode="FRAGMENT">户外碎片</button>
       </div>
 
       <!-- Core memory summary (<=30 lines) -->
@@ -278,9 +305,7 @@
       <button class="orbit-node c1" data-act="quiz">快通</button>
       <button class="orbit-node c2" data-act="fsrs">抽背</button>
       <button class="orbit-node c3" data-act="meditate">静心</button>
-      <button class="orbit-node c4" data-act="plan">计划</button>
-      <button class="orbit-node c5" data-act="chat">对话</button>
-      <button class="orbit-node c6" data-act="live">Live</button>
+      <button class="orbit-node c4" data-act="live">Live</button>
       <button class="orbit-core" id="btnCloseWheel">
         <span id="wheelCoreMin">15m</span>
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
@@ -341,9 +366,15 @@
           <button class="switch on" id="toggleAntiTamper"><div class="switch-knob"></div></button>
         </div>
         <div id="a11yHealStatusLbl" style="font-size:12px;font-weight:700;color:var(--ink-3);margin-bottom:10px;">待检测</div>
-        <div style="display:flex;gap:8px;">
+        <div style="display:flex;gap:8px;margin-bottom:8px;">
           <button class="btn-pill-soft" id="btnSoftRestartA11y" style="flex:1;">软重启无障碍</button>
           <button class="btn-pill-soft" id="btnMaintWin3m" style="flex:1;">维护窗 3m</button>
+        </div>
+        <div class="acc-item" id="accHealLogs" style="margin-top:2px;">
+          <button class="acc-head heal-log-toggle" data-acc="accHealLogs"><span id="healLogsToggleLbl">最近自愈记录 (0)</span><span class="acc-chevron">›</span></button>
+          <div class="acc-body">
+            <div id="a11yHealLogsList" class="heal-timeline">暂无自愈记录</div>
+          </div>
         </div>
       </div>
     </div>
@@ -358,11 +389,11 @@
           <div class="sheet-title">静心入定</div>
           <button class="btn-pill-soft" id="btnCloseMeditate">收起</button>
         </div>
-        <div style="display:flex;flex-wrap:wrap;gap:6px;justify-content:center;margin-bottom:8px;" id="medPresetPills">
-          <button class="mini-pill dark" data-mp="box">盒式 4-4-4-4</button>
+        <div class="med-preset-row" id="medPresetPills">
+          <button class="mini-pill dark" data-mp="box">盒式 4-4</button>
           <button class="mini-pill" data-mp="steady">深稳 5-5</button>
-          <button class="mini-pill" data-mp="calm">放空 4-7-8</button>
-          <button class="mini-pill" data-mp="silent">静音数息</button>
+          <button class="mini-pill" data-mp="calm">4-7-8</button>
+          <button class="mini-pill" data-mp="silent">数息</button>
         </div>
         <div style="display:flex;gap:6px;justify-content:center;" id="medDurPills">
           <button class="mini-pill" data-md="60">1分</button>
@@ -385,11 +416,16 @@
       </div>
 
       <div>
-        <div style="display:flex;gap:8px;justify-content:center;margin-bottom:14px;">
+        <div style="display:flex;gap:8px;justify-content:center;margin-bottom:10px;">
           <button class="mini-pill dark" id="btnMedSound">钵声：开</button>
           <button class="mini-pill dark" id="btnMedHaptic">震动：开</button>
+          <button class="mini-pill dark" id="btnMedVoice">人声：开</button>
         </div>
-        <button class="btn-pill-full" id="btnMedStartToggle">开始静心</button>
+        <div class="med-mode-seg" id="medModeSeg">
+          <button class="med-mode-btn active" data-mmode="forced">锁屏沉浸 +3分</button>
+          <button class="med-mode-btn" data-mmode="free">自由练习</button>
+        </div>
+        <button class="btn-pill-full" id="btnMedPrimaryAction">开始沉浸静心</button>
         <button class="btn-pill-full ghost hidden" id="btnMedDoneRun15" style="margin-top:8px;">状态已就位 · 开跑 15m</button>
       </div>
     </div>
@@ -495,12 +531,13 @@
   <div class="sheet-backdrop" id="sheetPlan">
     <div class="sheet-panel">
       <div class="grabber"></div>
-      <div class="sheet-head"><div class="sheet-title">每日计划局</div><button class="btn-pill-soft" data-close="sheetPlan">关闭</button></div>
-      <div id="planDraftBox" class="bubble-ai" style="width:100%;max-width:100%;margin-bottom:12px;">点下方生成今日弹性计划草案</div>
-      <div id="planSlicesBox" style="margin-bottom:10px;"></div>
+      <div class="sheet-head"><div class="sheet-title">大飞鱼计划方块</div><button class="btn-pill-soft" data-close="sheetPlan">关闭</button></div>
+      <div id="planDraftBox" class="bubble-ai" style="width:100%;max-width:100%;margin-bottom:10px;">点下方生成今日 3 块弹性任务方块</div>
+      <div id="planSlicesBox" class="plan-blocks-list"></div>
+      <button class="btn-pill-full ghost hidden" id="btnApplyAllPlanBlocks" style="margin:6px 0 10px;height:44px;font-size:14px;">一键全落入今日步骤链</button>
       <div style="display:flex;gap:8px;">
-        <input class="field-input" id="inputPlanReply" placeholder="哪里要改？（如：先投简历再改项目）" />
-        <button class="btn-pill-dark" id="btnRunPlan" style="min-width:78px;padding:0 16px;font-size:14px;">推进</button>
+        <input class="field-input" id="inputPlanReply" placeholder="哪里要改？（如：下午有面试）" />
+        <button class="btn-pill-dark" id="btnRunPlan" style="min-width:78px;padding:0 16px;font-size:14px;">生成</button>
       </div>
     </div>
   </div>
@@ -541,6 +578,10 @@
             <input class="field-input" id="inputBossDefense" placeholder="1 句话正面回答依据或反例" style="background:#FFFFFF;" />
           </div>
           <div id="verdictBanner" class="hidden" style="margin-top:12px;font-size:14px;font-weight:800;color:var(--emerald);"></div>
+          <div id="verdictFollowActions" class="verdict-follow hidden">
+            <button class="btn-pill-dark" id="btnChainNextBlock">×1.25 立即接第 2 棒</button>
+            <button class="btn-pill-soft hidden" id="btnEnterL0Recovery">10m 无罪恢复</button>
+          </div>
           <div style="display:flex;gap:10px;margin-top:14px;">
             <button class="btn-pill-soft" id="btnAskBoss" style="flex:1;">追问核验</button>
             <button class="btn-pill-dark" id="btnStampVerdict" style="flex:1.4;">盖章核销</button>
@@ -554,6 +595,7 @@
             <button class="mini-pill" data-qtrack="STREET">人性局</button>
           </div>
           <div id="quizBody"></div>
+          <div id="quizExplain" class="quiz-explain-card hidden"></div>
           <div id="quizResultBanner" class="hidden" style="margin-top:10px;padding:10px 12px;border-radius:14px;background:#E2F0EA;font-size:13px;font-weight:800;color:#1D5C35;"></div>
           <div style="display:flex;gap:8px;margin-top:12px;">
             <button class="btn-pill-soft" id="btnSyncPcQuiz" style="flex:1;">PC 题库</button>
@@ -570,9 +612,10 @@
     <div class="sheet-panel">
       <div class="grabber"></div>
       <div class="sheet-head">
-        <div class="sheet-title">3球乒乓</div>
+        <div class="sheet-title">大飞鱼调度对话</div>
         <button class="btn-pill-soft" id="btnNewBlankChat">+ 新空白</button>
       </div>
+      <div class="parking-lot-bar hidden" id="parkingLotBar"></div>
       <div class="alert-strip battery hidden" id="chatBatteryBanner" style="margin:0 0 8px;">
         <span class="alert-strip-text" id="chatBatteryText">电量偏低 · 留书签后进充电槽</span>
       </div>
@@ -736,8 +779,26 @@
     <div class="sheet-panel">
       <div class="grabber"></div>
       <div class="sheet-head"><div class="sheet-title">兑换临时放行</div><button class="btn-pill-soft" data-close="sheetRedeem">关闭</button></div>
-      <div id="redeemRateHint" style="font-size:13px;font-weight:800;color:var(--ink-3);margin-bottom:10px;"></div>
-      <div id="redeemAppsList" style="max-height:54vh;overflow-y:auto;"></div>
+      <div class="reservoir-card" id="redeemReservoirCard">
+        <div class="reservoir-head">
+          <span id="redeemBankTitle">时间银行 20/240m</span>
+          <span class="reservoir-rate-pill" id="redeemRatePill">学习时段 1.5:1</span>
+        </div>
+        <div class="reservoir-row">
+          <div class="reservoir-meta"><span>本时段分仓限额</span><strong id="resWinVal">0 / 15m</strong></div>
+          <div class="reservoir-track"><div class="reservoir-fill win" id="resWinFill" style="width:0%;"></div></div>
+        </div>
+        <div class="reservoir-row">
+          <div class="reservoir-meta"><span>全天娱乐总额</span><strong id="resTotalVal">0 / 180m</strong></div>
+          <div class="reservoir-track"><div class="reservoir-fill total" id="resTotalFill" style="width:0%;"></div></div>
+        </div>
+        <div class="reservoir-row">
+          <div class="reservoir-meta"><span>短视频子池隔离（单次 ≤15m）</span><strong id="resHdVal">0 / 90m</strong></div>
+          <div class="reservoir-track"><div class="reservoir-fill hd" id="resHdFill" style="width:0%;"></div></div>
+        </div>
+        <div class="reservoir-foot" id="redeemRateHint" data-dismissible="1">请选择要临时放行的单个应用</div>
+      </div>
+      <div id="redeemAppsList" style="max-height:46vh;overflow-y:auto;"></div>
     </div>
   </div>
 
@@ -746,9 +807,13 @@
     <div class="sheet-panel">
       <div class="grabber"></div>
       <div class="sheet-head"><div class="sheet-title" id="appsSheetTitle">应用分级</div><button class="btn-pill-dark" id="btnSaveApps" style="height:40px;min-width:74px;padding:0 16px;font-size:14px;">保存</button></div>
-      <div style="display:flex;gap:6px;margin-bottom:8px;">
-        <button class="mini-pill dark" id="btnAppsFilterOnly">仅本档</button>
-        <button class="mini-pill" id="btnAppsFilterAll">全部应用</button>
+      <div class="apps-seg-bar six-grid" id="appsFilterTabs">
+        <button class="apps-seg-btn" data-atab="ALL" id="tabAppsAll">全部</button>
+        <button class="apps-seg-btn" data-atab="NONE" id="tabAppsUnclassified">未分类(0)</button>
+        <button class="apps-seg-btn" data-atab="HYBRID" id="tabAppsGrey">灰区</button>
+        <button class="apps-seg-btn" data-atab="BLACK" id="tabAppsBlack">黑区</button>
+        <button class="apps-seg-btn" data-atab="STUDY" id="tabAppsWhite">白区</button>
+        <button class="apps-seg-btn" data-atab="GENTLE" id="tabAppsGentle">免打扰</button>
       </div>
       <input class="field-input" id="inputAppSearch" placeholder="搜索应用名或包名" style="margin-bottom:10px;" />
       <div id="appsList" style="max-height:58vh;overflow-y:auto;"></div>

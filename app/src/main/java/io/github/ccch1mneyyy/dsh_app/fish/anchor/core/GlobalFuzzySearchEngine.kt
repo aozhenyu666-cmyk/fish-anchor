@@ -7,26 +7,17 @@ package io.github.ccch1mneyyy.dsh_app.fish.anchor.core
 data class SearchDoc(
     val id: String,
     val category: String, // "MATTER" | "FRAGMENT" | "CHAT" | "NOTE" | "SETTING" | "QUIZ"
-    val title: String,
-    val snippet: String,
+    val title: String, val snippet: String,
     val routeType: String, // "matter" | "chat" | "sheet" | "engine_fold" | "tab" | "quiz"
     val routeTarget: String,
 )
 
 data class SearchHit(
-    val doc: SearchDoc,
-    val score: Int,
-    val matchedTerms: List<String>,
+    val doc: SearchDoc, val score: Int, val matchedTerms: List<String>,
 ) {
     fun toMap(): Map<String, Any?> = linkedMapOf(
-        "id" to doc.id,
-        "category" to doc.category,
-        "title" to doc.title,
-        "snippet" to doc.snippet,
-        "routeType" to doc.routeType,
-        "routeTarget" to doc.routeTarget,
-        "score" to score,
-        "matchedTerms" to matchedTerms,
+        "id" to doc.id, "category" to doc.category, "title" to doc.title, "snippet" to doc.snippet, "routeType" to doc.routeType,
+        "routeTarget" to doc.routeTarget, "score" to score, "matchedTerms" to matchedTerms,
     )
 }
 

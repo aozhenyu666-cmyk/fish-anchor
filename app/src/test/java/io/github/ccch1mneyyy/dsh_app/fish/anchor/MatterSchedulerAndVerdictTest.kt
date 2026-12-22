@@ -83,10 +83,10 @@ class MatterSchedulerAndVerdictTest {
         assertEquals("先看分母", pass.rule)
 
         val fullPass = ConvergentVerdictEngine.reconcile(pass, currentRetryCount = 0, isFullSlot = true, isNightNoReward = false, durationMin = 15)
-        assertEquals(15, fullPass.bankDeltaMin)
+        assertEquals(25, fullPass.bankDeltaMin)
 
         val deepPass = ConvergentVerdictEngine.reconcile(pass, currentRetryCount = 0, isFullSlot = true, isNightNoReward = false, durationMin = 45)
-        assertEquals(45, deepPass.bankDeltaMin)
+        assertEquals(90, deepPass.bankDeltaMin)
 
         val microPass = ConvergentVerdictEngine.reconcile(pass, currentRetryCount = 0, isFullSlot = false, isNightNoReward = false)
         assertEquals(0, microPass.bankDeltaMin)
@@ -121,7 +121,7 @@ class MatterSchedulerAndVerdictTest {
         assertEquals(0, v2.bankDeltaMin)
         val vPass = ConvergentVerdictEngine.fallbackEvaluate("完成了资料分析第14页全部两组计时材料并记录了误差", hasFreshScreenshot = false, currentRetryCount = 0, targetTitle = "资料分析", durationMin = 15)
         assertEquals(VerdictTier.PASS, vPass.tier)
-        assertEquals(15, vPass.bankDeltaMin)
+        assertEquals(25, vPass.bankDeltaMin)
     }
 
     @Test

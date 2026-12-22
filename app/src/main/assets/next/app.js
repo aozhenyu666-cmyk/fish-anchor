@@ -51,6 +51,8 @@
   let medRaf = null;
   let medStartAt = 0;
   let medLastPhaseKey = "";
+  let quizNextTimer = null;
+  let lastPlanBlocks = [];
 
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s || "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c]));
@@ -128,10 +130,11 @@
 
   function renderOrbitalPositions(open) {
     const nodes = document.querySelectorAll("#orbitStage .orbit-node");
+    const step = nodes.length > 0 ? 360 / nodes.length : 90;
     nodes.forEach((n, i) => {
-      const ang = (-90 + i * 60) * Math.PI / 180;
-      const x = Math.cos(ang) * 106;
-      const y = Math.sin(ang) * 106;
+      const ang = (-90 + i * step) * Math.PI / 180;
+      const x = Math.cos(ang) * 96;
+      const y = Math.sin(ang) * 96;
       if (open) setTimeout(() => { n.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) scale(1)`; }, i * 28);
       else n.style.transform = "translate(0, 0) scale(0.3)";
     });
@@ -152,12 +155,30 @@
     $("diaryDot").classList.toggle("hidden", !d.diaryPendingNow);
     $("btnCycleSlotTier").textContent = `${jq.tierLabel} · ${jq.completedSlots}/${jq.targetSlots} 槽`;
     const beads = [];
-    const totalBeads = Math.min(10, jq.targetSlots || 6);
+    const totalBeads = Math.min(8, jq.targetSlots || 6);
     for (let i = 1; i <= totalBeads; i++) {
-      const isTicket = (i % (jq.slotsPerPass || 3) === 0);
+      const isTicket = (i % (jq.slotsPerPass || 2) === 0);
       beads.push(`<span class="slot-bead ${i <= jq.completedSlots ? "done" : isTicket ? "ticket" : ""}"></span>`);
     }
     $("pebbleSlotsRow").innerHTML = beads.join("");
+
+    // Vitality glass micro-pills & L0 guilt-free recovery strip + calm ticket subtitle
+    const vit = d.vitality || { mentalEnergy: 90, bodyVitality: 90, bandLabel: "冲刺", defaultSliceMin: 25, l0Active: false, l0RemainingSec: 0 };
+    if ($("mentalFill")) { $("mentalFill").style.width = `${vit.mentalEnergy || 0}%`; $("mentalVal").textContent = String(vit.mentalEnergy || 0); }
+    if ($("bodyFill")) { $("bodyFill").style.width = `${vit.bodyVitality || 0}%`; $("bodyVal").textContent = String(vit.bodyVitality || 0); }
+    if ($("l0RecoveryStrip")) {
+      $("l0RecoveryStrip").classList.toggle("hidden", !vit.l0Active);
+      if (vit.l0Active) $("l0RecoveryText").textContent = `L0 无罪恢复中 · 剩 ${Math.ceil((vit.l0RemainingSec || 0) / 60)}m · 免扣银行静音催促`;
+    }
+    const eb = d.entBudget || { bankMin: d.breakBankMin || 20, bankMax: 240, singleGateMaxMin: 15, usedTodayMin: 0, dailyCapMin: 180, windowCapMin: 15, windowCapRemainMin: 15, highDopamineUsedMin: 0, highDopamineCapMin: 90, rateLabel: "学习时段 1.5:1" };
+    if ($("rewardTicketSub")) $("rewardTicketSub").textContent = `银行 ${eb.bankMin}/${eb.bankMax}m · 本时段剩 ${eb.windowCapRemainMin !== undefined ? eb.windowCapRemainMin : eb.dailyCapMin}m · 今日 ${eb.usedTodayMin}/${eb.dailyCapMin}m`;
+    if ($("guardGateBadge")) $("guardGateBadge").textContent = `闸门 ≤${eb.singleGateMaxMin}m`;
+    if ($("guardHdBadge")) $("guardHdBadge").textContent = `短视频 ${eb.highDopamineUsedMin}/${eb.highDopamineCapMin}m`;
+    const pkList = d.parkingLot || [];
+    if ($("bigFishChatBadge")) {
+      $("bigFishChatBadge").textContent = pkList.length > 0 ? `暂存 ${pkList.length} 条 ›` : "重排 · 分诊 ›";
+      $("bigFishChatBadge").classList.toggle("hot", pkList.length > 0);
+    }
 
     // Conditional calm strips
     const missing = Number(h.missingCount || 0);
@@ -224,7 +245,7 @@
         if (s.state === "ready") return `<div class="step-row ready"><div style="flex:1;min-width:0;"><div style="font-size:15px;font-weight:900;color:var(--ink-1);margin-bottom:8px;">${idx + 1}. ${esc(s.title)}</div><div style="display:flex;flex-wrap:wrap;gap:6px;"><button class="mini-pill dark" data-mrun="${esc(m.id)}">开跑</button><button class="mini-pill" data-mgem="${esc(m.id)}">带简报进 Gemini</button><button class="mini-pill" data-mchat="${esc(m.id)}">对话</button><button class="mini-pill" data-mdet="${esc(m.id)}">详情</button></div></div><img class="step-stamp" src="img/stamp_note.webp" alt=""/></div>`;
         return `<div class="step-row waiting"><span style="flex:1;font-size:13px;font-weight:700;">${idx + 1}. ${esc(s.title)}</span><span style="font-size:11px;font-weight:800;color:var(--ink-3);">待解锁</span></div>`;
       }).join("");
-      return `<div style="margin:0 16px 14px;">${briefHtml.replace('margin: 0 16px 12px;', 'margin:0 0 8px;')}<div style="display:flex;align-items:center;justify-content:space-between;padding:0 4px 4px;"><span style="font-size:18px;font-weight:900;">${esc(m.title)}</span><button class="mini-pill" data-madv="${esc(m.id)}">完成当前步</button></div><div class="step-chain">${stepRows || `<div class="step-row ready"><button class="mini-pill dark" data-mdet="${esc(m.id)}">添加步骤链</button></div>`}</div></div>`;
+      return `<div style="margin:0 16px 14px;">${briefHtml}<div style="display:flex;align-items:center;justify-content:space-between;padding:0 4px 4px;"><span style="font-size:18px;font-weight:900;">${esc(m.title)}</span><button class="mini-pill" data-madv="${esc(m.id)}">完成当前步</button></div><div class="step-chain">${stepRows || `<div class="step-row ready"><button class="mini-pill dark" data-mdet="${esc(m.id)}">添加步骤链</button></div>`}</div></div>`;
     }).join("") || `<div style="margin:0 16px;padding:18px;border-radius:20px;background:#FFF;text-align:center;color:var(--ink-3);font-weight:800;">点右上 + 建立第 1 条主线</div>`;
 
     // Usage & Chores
@@ -250,11 +271,11 @@
 
     // Tab 3: Guard
     const bal = Number(d.breakBankMin || 0);
-    const maxB = Number(d.breakBankMaxMin || 120);
+    const maxB = Number(d.breakBankMaxMin || 240);
     $("bankVal").textContent = String(bal);
     $("bankMax").textContent = `/${maxB}`;
     $("bankFill").style.width = `${Math.max(4, Math.min(100, Math.round(bal * 100 / maxB)))}%`;
-    $("btnDayModeChip").textContent = d.isWeekend ? "放松时段" : "学习时段";
+    $("btnDayModeChip").textContent = d.isWeekend ? "周末放松" : eb.isRelaxed ? "闲时放松" : "学习时段";
 
     const setLt = (id, ok, warn) => { $(id).className = `light-dot ${ok ? "ok" : warn ? "warn" : "bad"}`; };
     setLt("ltA11y", h.a11y && h.a11yAlive, h.a11y && !h.a11yAlive);
@@ -269,9 +290,9 @@
     $("kcTamper").classList.toggle("on", g.settingsAntiTamperEnabled !== false);
     $("kcBrick").classList.toggle("on", g.offscreenBrickEnabled !== false);
 
-    const modIdx = d.timeModality === "FRAGMENT" ? 1 : d.timeModality === "LEISURE" ? 2 : 0;
+    const modIdx = d.timeModality === "FRAGMENT" ? 1 : 0;
     $("segThumb").style.transform = `translateX(${modIdx * 100}%)`;
-    document.querySelectorAll(".seg-btn[data-mode]").forEach((b) => b.classList.toggle("active", b.dataset.mode === d.timeModality));
+    document.querySelectorAll(".seg-btn[data-mode]").forEach((b) => b.classList.toggle("active", b.dataset.mode === (d.timeModality === "FRAGMENT" ? "FRAGMENT" : "WORK")));
 
     const cm = d.coreMemory || { human: [], goal: [], patterns: [], totalLines: 0 };
     $("coreMemHeadTitle").textContent = `核心记忆 · ${cm.totalLines || 0}/30 行`;
@@ -294,9 +315,14 @@
     $("btnMedSound").classList.toggle("dark", state.medSound);
     $("btnMedHaptic").textContent = `震动：${state.medHaptic ? "开" : "关"}`;
     $("btnMedHaptic").classList.toggle("dark", state.medHaptic);
+    if ($("btnMedVoice")) {
+      const vOn = d.voiceSpeakerEnabled !== false;
+      $("btnMedVoice").textContent = `人声：${vOn ? "开" : "关"}`;
+      $("btnMedVoice").classList.toggle("dark", vOn);
+    }
 
-    // Permissions Center
-    renderPermsCenter(h);
+    // Permissions Center & last 5 auto-heal logs
+    renderPermsCenter(h, d.healLogs || []);
 
     // Engine hydration
     if (g.agent2Api) {
@@ -345,7 +371,19 @@
     renderChatDrawer(d);
   }
 
-  function renderPermsCenter(h) {
+  function renderPermsCenter(h, healLogs) {
+    const logs = Array.isArray(healLogs) ? healLogs : [];
+    if ($("healLogsToggleLbl")) $("healLogsToggleLbl").textContent = `最近自愈记录 (${Math.min(5, logs.length)})`;
+    if ($("a11yHealLogsList")) {
+      $("a11yHealLogsList").innerHTML = logs.length
+        ? logs.slice(0, 5).map((l) => {
+          const dt = new Date(Number(l.ts || 0));
+          const ts = isNaN(dt.getTime()) ? "--:--" : `${String(dt.getHours()).padStart(2, "0")}:${String(dt.getMinutes()).padStart(2, "0")}`;
+          const dotColor = l.ok ? "#10B981" : "#E04F33";
+          return `<div class="heal-timeline-row"><span style="display:flex;align-items:center;gap:6px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><i class="heal-timeline-dot" style="background:${dotColor};"></i>${ts} · ${esc(l.detail || l.source || "auto")}</span><strong style="color:${dotColor};flex-shrink:0;">${l.ok ? "成" : "败"}</strong></div>`;
+        }).join("")
+        : "暂无自愈记录";
+    }
     const rows = [
       { k: "a11y", name: "无障碍服务", ok: h.a11y && h.a11yAlive, warn: h.a11y && !h.a11yAlive, desc: h.a11y && !h.a11yAlive ? "开关已开但内核未绑定，点下方软重启" : "前后台拦截、防篡改与读屏的核心" },
       { k: "notif", name: "通知读取权", ok: h.notif, desc: "读取语音通话状态并在专注期间静音非急通知" },
@@ -379,6 +417,11 @@
   }
 
   function renderChatDrawer(d) {
+    const pk = d.parkingLot || [];
+    if ($("parkingLotBar")) {
+      $("parkingLotBar").classList.toggle("hidden", pk.length === 0);
+      $("parkingLotBar").innerHTML = pk.length ? `<div style="font-size:11.5px;font-weight:900;color:#9A4F2F;">21:30 冲动暂存箱（${pk.length} 条）</div>` + pk.slice(0, 5).map((p) => `<div class="parking-lot-row"><span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(p.summary)}</span><button class="mini-pill" style="height:26px;padding:0 8px;font-size:11px;" data-pk-id="${esc(p.id)}" data-pk-act="keep">转记忆</button><button class="mini-pill" style="height:26px;padding:0 8px;font-size:11px;" data-pk-id="${esc(p.id)}" data-pk-act="discard">作废</button></div>`).join("") : "";
+    }
     $("chatMatterChips").innerHTML = `<button class="mini-pill ${!state.activeMatterId ? "dark" : ""}" data-chat-mid="">通用</button>`
       + (d.mainlines || []).map((m) => `<button class="mini-pill ${state.activeMatterId === m.id ? "dark" : ""}" data-chat-mid="${esc(m.id)}">${esc(m.title)}</button>`).join("");
     $("chatSessionCollapse").innerHTML = (d.chatSessions || []).slice(0, 6).map((s) => `<button class="mini-pill" data-sid="${esc(s.sessionId)}">${esc((s.sessionTitle || "对话").slice(0, 8))}</button>`).join("");
@@ -402,10 +445,16 @@
     const s = Math.max(0, Math.ceil(sec));
     return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
   }
+  function syncMedPrimaryLabel() {
+    const btn = $("btnMedPrimaryAction");
+    if (!btn) return;
+    if (state.medRunning) btn.textContent = "结束练习";
+    else btn.textContent = state.medMode === "free" ? "开始自由练习" : "开始沉浸静心";
+  }
   function stopMeditation(completed) {
     cancelAnimationFrame(medRaf);
     state.medRunning = false;
-    $("btnMedStartToggle").textContent = "开始静心";
+    syncMedPrimaryLabel();
     try { B && B.setKeepScreenOn && B.setKeepScreenOn(false); } catch (_) {}
     if (completed) {
       $("breathPhaseLbl").textContent = "状态已就位";
@@ -420,7 +469,7 @@
     state.medRunning = true;
     medStartAt = performance.now();
     medLastPhaseKey = "";
-    $("btnMedStartToggle").textContent = "结束静心";
+    syncMedPrimaryLabel();
     $("btnMedDoneRun15").classList.add("hidden");
     try { B && B.setKeepScreenOn && B.setKeepScreenOn(true); } catch (_) {}
     try { B && B.playMeditationCue && B.playMeditationCue("start", state.medSound, state.medHaptic); } catch (_) {}
@@ -531,19 +580,27 @@
   }
 
   function openAppsSheet(filterTier) {
-    state.appsFilterTier = filterTier;
+    state.appsFilterTier = filterTier || "NONE";
     state.appsOnlyTier = true;
     $("appsSheetTitle").textContent = filterTier === "STUDY" ? "学习白名单" : filterTier === "HYBRID" ? "滑坡灰区" : filterTier === "BLACK" ? "娱乐黑名单" : "应用分级";
-    $("btnAppsFilterOnly").classList.add("dark");
-    $("btnAppsFilterAll").classList.remove("dark");
     openSheet("sheetApps");
     try { state.appsCache = JSON.parse((B && B.listInstalledAppsJson()) || "[]"); } catch (_) { state.appsCache = []; }
+    updateAppsFilterTabCounts();
     renderAppsList($("inputAppSearch").value || "");
+  }
+  function updateAppsFilterTabCounts() {
+    const un = state.appsCache.filter((a) => a.tier === "NONE").length;
+    if ($("tabAppsUnclassified")) $("tabAppsUnclassified").textContent = `未分类(${un})`;
+    document.querySelectorAll("#appsFilterTabs [data-atab]").forEach((b) => b.classList.toggle("active", b.dataset.atab === state.appsFilterTier));
   }
   function renderAppsList(q) {
     const kw = (q || "").trim().toLowerCase();
-    const rows = state.appsCache.filter((a) => (!kw || a.label.toLowerCase().includes(kw) || a.pkg.toLowerCase().includes(kw)) && (!state.appsOnlyTier || state.appsFilterTier === "ALL" || a.tier === state.appsFilterTier));
-    $("appsList").innerHTML = rows.map((a) => `<div class="ledger-row" style="gap:8px;"><span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(a.label)}</span><div style="display:flex;gap:4px;">${[["STUDY", "白"], ["HYBRID", "灰"], ["BLACK", "黑"], ["NONE", "免"]].map(([t, l]) => `<button class="mini-pill ${a.tier === t ? "dark" : ""}" data-app-pkg="${esc(a.pkg)}" data-app-tier="${t}">${l}</button>`).join("")}</div></div>`).join("") || `<div style="text-align:center;padding:24px;color:var(--ink-3);font-weight:700;">本档暂无应用，点「全部应用」勾选</div>`;
+    const rows = state.appsCache.filter((a) => {
+      const hitKw = !kw || a.label.toLowerCase().includes(kw) || a.pkg.toLowerCase().includes(kw);
+      if (kw) return hitKw;
+      return state.appsFilterTier === "ALL" || a.tier === state.appsFilterTier;
+    });
+    $("appsList").innerHTML = rows.map((a) => `<div class="ledger-row" style="gap:8px;"><span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(a.label)}</span><div style="display:flex;gap:4px;">${[["STUDY", "白"], ["GENTLE", "免"], ["HYBRID", "灰"], ["BLACK", "黑"]].map(([t, l]) => `<button class="mini-pill ${a.tier === t ? "dark" : ""}" data-app-pkg="${esc(a.pkg)}" data-app-tier="${t}">${l}</button>`).join("")}</div></div>`).join("") || `<div style="text-align:center;padding:24px;color:var(--ink-3);font-weight:700;">本栏暂无应用，切换顶部筛选或直接搜索</div>`;
   }
 
   function openMatterDetail(mid) {
@@ -574,9 +631,10 @@
   }
   function renderQuizCard() {
     const q = state.quizDeck[state.quizIdx];
+    const ex = $("quizExplain"); if (ex) { ex.textContent = ""; ex.classList.add("hidden"); }
     if (!q) { $("quizBody").innerHTML = `<div style="text-align:center;padding:24px;color:var(--ink-3);font-weight:700;">本组已完成</div>`; return; }
     const opts = Array.isArray(q.options) ? q.options : [];
-    $("quizBody").innerHTML = `<div style="font-size:12px;font-weight:800;color:var(--ink-3);margin-bottom:4px;">${state.quizIdx + 1}/${Math.min(6, state.quizDeck.length)} · ${esc(q.topic || "")}</div><div style="font-size:16px;font-weight:900;line-height:1.45;margin-bottom:10px;">${esc(q.stem)}</div><div id="quizExplain" class="hidden" style="margin-bottom:8px;padding:8px 10px;border-radius:12px;background:#F3EFEA;font-size:12px;font-weight:700;color:var(--ink-2);"></div><div style="display:flex;flex-direction:column;gap:8px;">${opts.map((o, idx) => `<button class="btn-pill-soft" style="text-align:left;" data-qidx="${idx}">${esc(o)}</button>`).join("")}</div>`;
+    $("quizBody").innerHTML = `<div style="font-size:12px;font-weight:800;color:var(--ink-3);margin-bottom:4px;">${state.quizIdx + 1}/${Math.min(6, state.quizDeck.length)} · ${esc(q.topic || "")}</div><div style="font-size:16px;font-weight:900;line-height:1.45;margin-bottom:10px;">${esc(q.stem)}</div><div style="display:flex;flex-direction:column;gap:8px;">${opts.map((o, idx) => `<button class="btn-pill-soft" style="text-align:left;" data-qidx="${idx}">${esc(o)}</button>`).join("")}</div>`;
   }
   function renderFsrs() {
     try {
@@ -588,11 +646,24 @@
   function openRedeemSheet() {
     openSheet("sheetRedeem");
     const d = state.data || {};
-    const bal = Number(d.breakBankMin || 0);
-    $("redeemRateHint").textContent = `当前余额 ${bal}/120 · 请选择要临时放行的单个应用`;
+    const eb = d.entBudget || { bankMin: d.breakBankMin || 0, bankMax: 240, singleGateMaxMin: 15, isRelaxed: false, rateLabel: "学习时段 1.5:1", usedTodayMin: 0, dailyCapMin: 180, highDopamineUsedMin: 0, highDopamineCapMin: 90 };
+    if ($("redeemBankTitle")) $("redeemBankTitle").textContent = `时间银行 ${eb.bankMin}/${eb.bankMax}m`;
+    if ($("redeemRatePill")) $("redeemRatePill").textContent = eb.rateLabel;
+    if ($("resWinVal")) $("resWinVal").textContent = `${eb.usedTodayMin || 0} / ${eb.windowCapMin !== undefined ? eb.windowCapMin : eb.dailyCapMin}m`;
+    if ($("resWinFill")) $("resWinFill").style.width = `${Math.min(100, Math.round((eb.usedTodayMin || 0) * 100 / Math.max(1, eb.windowCapMin !== undefined ? eb.windowCapMin : 15)))}%`;
+    if ($("resTotalVal")) $("resTotalVal").textContent = `${eb.usedTodayMin} / ${eb.dailyCapMin}m`;
+    if ($("resTotalFill")) $("resTotalFill").style.width = `${Math.min(100, Math.round((eb.usedTodayMin || 0) * 100 / Math.max(1, eb.dailyCapMin || 180)))}%`;
+    if ($("resHdVal")) $("resHdVal").textContent = `${eb.highDopamineUsedMin || 0} / ${eb.highDopamineCapMin || 90}m`;
+    if ($("resHdFill")) $("resHdFill").style.width = `${Math.min(100, Math.round((eb.highDopamineUsedMin || 0) * 100 / Math.max(1, eb.highDopamineCapMin || 90)))}%`;
+    $("redeemRateHint").textContent = `当前单次闸门 ≤${eb.singleGateMaxMin}m · 选择要临时放行的单个应用`;
+    const o1 = eb.isRelaxed ? 15 : 5, o2 = eb.isRelaxed ? 35 : 15;
     try {
       const list = JSON.parse((B && B.listRedeemableAppsJson()) || "[]");
-      $("redeemAppsList").innerHTML = list.map((a) => `<div class="ledger-row" style="gap:8px;"><span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(a.label)}</span><button class="mini-pill dark" data-redeem-pkg="${esc(a.pkg)}" data-redeem-min="5">5m</button><button class="mini-pill" data-redeem-pkg="${esc(a.pkg)}" data-redeem-min="10">10m</button></div>`).join("") || `<div style="text-align:center;padding:24px;color:var(--ink-3);font-weight:700;">暂无可兑换应用</div>`;
+      $("redeemAppsList").innerHTML = list.map((a) => {
+        const a1 = a.highDopamine ? 5 : o1, a2 = a.highDopamine ? 15 : o2;
+        const tag = a.highDopamine ? `<span class="hd-tag">短视频</span>` : "";
+        return `<div class="ledger-row" style="gap:8px;"><span style="display:flex;align-items:center;gap:6px;flex:1;min-width:0;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(a.label)}</span>${tag}</span><button class="mini-pill dark" data-redeem-pkg="${esc(a.pkg)}" data-redeem-min="${a1}">${a1}m</button><button class="mini-pill" data-redeem-pkg="${esc(a.pkg)}" data-redeem-min="${a2}">${a2}m</button></div>`;
+      }).join("") || `<div style="text-align:center;padding:24px;color:var(--ink-3);font-weight:700;">暂无可兑换应用</div>`;
     } catch (_) {}
   }
 
@@ -632,8 +703,26 @@
     // Tab 1 actions
     $("btnCycleSlotTier").addEventListener("click", () => {
       const cur = Number((state.data && state.data.journeyQuota && state.data.journeyQuota.targetSlots) || 6);
-      const next = cur <= 3 ? 6 : cur <= 6 ? 10 : 3;
+      const next = cur <= 3 ? 6 : cur <= 6 ? 8 : 3;
       B && B.setDailySlotTarget && B.setDailySlotTarget(next);
+    });
+    document.addEventListener("click", (e) => {
+      const dis = e.target.closest('[data-dismissible="1"]');
+      if (dis) { dis.classList.add("hidden"); haptic("tick"); }
+    });
+    if ($("btnL0StatusDone")) $("btnL0StatusDone").addEventListener("click", () => {
+      const rem = Math.max(1, Math.ceil(((state.data && state.data.vitality && state.data.vitality.l0RemainingSec) || 0) / 60));
+      toast(`L0 无罪恢复中 · 剩 ${rem} 分钟，到期自动回暖`);
+    });
+    if ($("btnVitalMental")) $("btnVitalMental").addEventListener("click", () => {
+      const vit = (state.data && state.data.vitality) || {};
+      const recMin = Number(vit.defaultSliceMin || 15);
+      setDuration(recMin, true);
+      toast(`脑力 ${vit.mentalEnergy || 90} · 已同步 ${vit.bandLabel || "常态"} ${recMin}m 切片`);
+    });
+    if ($("btnVitalBody")) $("btnVitalBody").addEventListener("click", () => {
+      const vit = (state.data && state.data.vitality) || {};
+      toast(`活力 ${vit.bodyVitality || 90} · 连续亮屏 35m 自动护眼静心`);
     });
     ["btnOpenSearch", "btnOpenSearchP02", "btnOpenSearchP03"].forEach((id) => $(id).addEventListener("click", () => {
       openSheet("sheetSearch");
@@ -646,8 +735,22 @@
     $("btnGoPermsFromHome").addEventListener("click", () => openSheet("sheetPerms"));
     $("btnStartChargeRest").addEventListener("click", () => B && B.triggerOffscreenBrickNow(20));
     $("btnHarvestStep").addEventListener("click", () => B && B.applyGeminiHarvest("step"));
-    $("btnHarvestFrag").addEventListener("click", () => B && B.applyGeminiHarvest("fragment"));
+    $("btnHarvestFrag").addEventListener("click", () => B && B.applyGeminiHarvest("memory"));
     $("btnHarvestDismiss").addEventListener("click", () => B && B.applyGeminiHarvest("dismiss"));
+    if ($("btnOpenBigFishChat")) $("btnOpenBigFishChat").addEventListener("click", () => openSheet("sheetChat"));
+    if ($("btnOpenPlanFromP02")) $("btnOpenPlanFromP02").addEventListener("click", () => { openSheet("sheetPlan"); if (!lastPlanBlocks.length && B && B.runDailyPlanRound) B.runDailyPlanRound(""); });
+    if ($("parkingLotBar")) $("parkingLotBar").addEventListener("click", (e) => { const b = e.target.closest("[data-pk-id]"); if (b && B && B.resolveParkingLotItem) B.resolveParkingLotItem(b.dataset.pkId, b.dataset.pkAct); });
+    if ($("planSlicesBox")) $("planSlicesBox").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-pb-act]"); if (!b) return;
+      const blk = lastPlanBlocks[Number(b.dataset.pbIdx || 0)]; if (!blk) return;
+      const act = b.dataset.pbAct;
+      if (act === "add" && B && B.applyPlanBlocksToMainline) B.applyPlanBlocksToMainline(JSON.stringify([blk]), false);
+      else if (act === "run") { closeSheet("sheetPlan"); if (B) B.startSliceWithPosture(state.activeMatterId || "", blk.title || "找工作", Number(blk.duration_min || blk.durationMin || 15), blk.posture || "LIVE_DESK", Number(blk.duration_min || 15) >= 10 ? "FULL_10M" : "MICRO_3M", ""); }
+      else if (act === "gemini" && B && B.launchBlockIntoGemini) B.launchBlockIntoGemini(blk.title || "", blk.next_step || blk.nextStep || "");
+    });
+    if ($("btnApplyAllPlanBlocks")) $("btnApplyAllPlanBlocks").addEventListener("click", () => {
+      if (lastPlanBlocks.length && B && B.applyPlanBlocksToMainline) { B.applyPlanBlocksToMainline(JSON.stringify(lastPlanBlocks), false); closeSheet("sheetPlan"); }
+    });
     $("btnToggleDialDrawer").addEventListener("click", () => { $("dialDrawerWrap").classList.toggle("hidden"); haptic("tick"); });
     $("btnCyclePosture").addEventListener("click", () => { state.postureIdx = (state.postureIdx + 1) % POSTURES.length; $("btnCyclePosture").textContent = POSTURES[state.postureIdx].label; haptic("tick"); });
     $("btnStartSlice").addEventListener("click", triggerStartClick);
@@ -790,7 +893,21 @@
       $("btnMedHaptic").classList.toggle("dark", state.medHaptic);
       B && B.setMeditationPrefs(state.medSound, state.medHaptic);
     });
-    $("btnMedStartToggle").addEventListener("click", () => { if (state.medRunning) stopMeditation(false); else startMeditation(); });
+    state.medMode = state.medMode || "forced";
+    if ($("medModeSeg")) $("medModeSeg").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-mmode]"); if (!b) return;
+      state.medMode = b.dataset.mmode;
+      document.querySelectorAll("#medModeSeg [data-mmode]").forEach((x) => x.classList.toggle("active", x.dataset.mmode === state.medMode));
+      syncMedPrimaryLabel();
+    });
+    if ($("btnMedPrimaryAction")) $("btnMedPrimaryAction").addEventListener("click", () => {
+      if (state.medRunning) { stopMeditation(false); return; }
+      if (state.medMode === "free") startMeditation();
+      else { stopMeditation(false); closeSheet("sheetMeditate"); B && B.launchNativeForcedMeditation && B.launchNativeForcedMeditation(Math.max(60, state.medDurationSec || 90)); }
+    });
+    if ($("btnMedVoice")) $("btnMedVoice").addEventListener("click", () => { const cur = !(state.data && state.data.voiceSpeakerEnabled === false); B && B.setVoiceSpeakerEnabled && B.setVoiceSpeakerEnabled(!cur); });
+    if ($("btnChainNextBlock")) $("btnChainNextBlock").addEventListener("click", () => { closeSheet("sheetP07"); commitStartSlice(state.durationMin >= 15 ? state.durationMin : 15); });
+    if ($("btnEnterL0Recovery")) $("btnEnterL0Recovery").addEventListener("click", () => { closeSheet("sheetP07"); B && B.activateL0Recovery10m && B.activateL0Recovery10m(); });
     $("btnMedDoneRun15").addEventListener("click", () => { stopMeditation(false); closeSheet("sheetMeditate"); commitStartSlice(15); });
 
     // Search events
@@ -854,7 +971,15 @@
       if (ok) state.quizSolved++; else { state.quizWrong++; state.quizWrongStems.push(q.stem); }
       const ex = $("quizExplain"); if (ex && q.explanation) { ex.textContent = (ok ? "回答正确 · " : "正确答案不同 · ") + q.explanation; ex.classList.remove("hidden"); }
       b.dataset.locked = "1";
-      setTimeout(() => { state.quizIdx++; if (state.quizIdx >= Math.min(6, state.quizDeck.length)) B && B.settleQuizSprint(state.quizSolved, state.quizWrong, JSON.stringify(state.quizWrongStems), q.topic || "快通"); else renderQuizCard(); }, ok ? 320 : 900);
+      const advanceQuiz = () => {
+        clearTimeout(quizNextTimer); quizNextTimer = null;
+        state.quizIdx++;
+        if (state.quizIdx >= Math.min(6, state.quizDeck.length)) B && B.settleQuizSprint(state.quizSolved, state.quizWrong, JSON.stringify(state.quizWrongStems), q.topic || "快通");
+        else renderQuizCard();
+      };
+      if (ex) ex.onclick = advanceQuiz;
+      clearTimeout(quizNextTimer);
+      quizNextTimer = setTimeout(advanceQuiz, ok ? 450 : 2400);
     });
     $("btnSyncPcQuiz").addEventListener("click", () => B && B.syncPcQuizBank());
     $("btnGenAiQuiz").addEventListener("click", () => B && B.generateAiQuiz("找工作与思维"));
@@ -871,12 +996,21 @@
     $("btnAddFrag").addEventListener("click", () => { const v = $("inputFragNote").value.trim(); if (!v) return; B && B.addFragmentNote(state.detailMatterId, v); $("inputFragNote").value = ""; setTimeout(() => openMatterDetail(state.detailMatterId), 150); });
     $("p05Timeline").addEventListener("click", (e) => { const b = e.target.closest("[data-del-frag]"); if (b) { B && B.deleteFragment(b.dataset.delFrag); setTimeout(() => openMatterDetail(state.detailMatterId), 150); } });
 
-    $("btnAppsFilterOnly").addEventListener("click", () => { state.appsOnlyTier = true; $("btnAppsFilterOnly").classList.add("dark"); $("btnAppsFilterAll").classList.remove("dark"); renderAppsList($("inputAppSearch").value); });
-    $("btnAppsFilterAll").addEventListener("click", () => { state.appsOnlyTier = false; $("btnAppsFilterAll").classList.add("dark"); $("btnAppsFilterOnly").classList.remove("dark"); renderAppsList($("inputAppSearch").value); });
+    $("appsFilterTabs").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-atab]"); if (!b) return;
+      state.appsFilterTier = b.dataset.atab;
+      updateAppsFilterTabCounts();
+      renderAppsList($("inputAppSearch").value);
+    });
     $("inputAppSearch").addEventListener("input", (e) => renderAppsList(e.target.value));
-    $("appsList").addEventListener("click", (e) => { const b = e.target.closest("[data-app-pkg]"); if (b) { const t = state.appsCache.find((x) => x.pkg === b.dataset.appPkg); if (t) { t.tier = b.dataset.appTier; renderAppsList($("inputAppSearch").value); } } });
+    $("appsList").addEventListener("click", (e) => { const b = e.target.closest("[data-app-pkg]"); if (b) { const t = state.appsCache.find((x) => x.pkg === b.dataset.appPkg); if (t) { t.tier = b.dataset.appTier; updateAppsFilterTabCounts(); renderAppsList($("inputAppSearch").value); } } });
     $("btnSaveApps").addEventListener("click", () => {
-      B && B.saveAppTiers(JSON.stringify(state.appsCache.filter((a) => a.tier === "BLACK").map((a) => a.pkg)), JSON.stringify(state.appsCache.filter((a) => a.tier === "HYBRID").map((a) => a.pkg)), JSON.stringify(state.appsCache.filter((a) => a.tier === "STUDY").map((a) => a.pkg)));
+      const blk = JSON.stringify(state.appsCache.filter((a) => a.tier === "BLACK").map((a) => a.pkg));
+      const hyb = JSON.stringify(state.appsCache.filter((a) => a.tier === "HYBRID").map((a) => a.pkg));
+      const stu = JSON.stringify(state.appsCache.filter((a) => a.tier === "STUDY").map((a) => a.pkg));
+      const gen = JSON.stringify(state.appsCache.filter((a) => a.tier === "GENTLE").map((a) => a.pkg));
+      if (B && B.saveAppTiersV2) B.saveAppTiersV2(blk, hyb, stu, gen);
+      else B && B.saveAppTiers(blk, hyb, stu);
       closeSheet("sheetApps");
     });
 
@@ -923,6 +1057,8 @@
       const t = payload && payload.tab;
       if (t === "calendar") openCalendar();
       else if (t === "perms") openSheet("sheetPerms");
+      else if (t === "plan") openSheet("sheetPlan");
+      else if (t === "chat") openSheet("sheetChat");
       else if (t === "p04") $("focusOverlay").classList.add("open");
       else if (t) switchTab(t);
     } else if (event === "screenshot") {
@@ -941,7 +1077,12 @@
     } else if (event === "verdictResult") {
       const vb = $("verdictBanner");
       vb.classList.remove("hidden");
-      vb.textContent = payload.tier === "PASS" ? `已盖章通过 · ${payload.rule || ""}` : (payload.tip || payload.gap || "请补充实质推进痕迹");
+      vb.textContent = payload.tier === "PASS" ? `已盖章通过（+${payload.bankDeltaMin || 0} 积分）· ${payload.rule || ""}` : (payload.tip || payload.gap || "请补充实质推进痕迹");
+      const fa = $("verdictFollowActions");
+      if (fa) {
+        fa.classList.toggle("hidden", payload.tier !== "PASS");
+        if ($("btnEnterL0Recovery")) $("btnEnterL0Recovery").classList.toggle("hidden", !payload.l0Eligible);
+      }
       if (payload.tier === "PASS") { state.bossQuestion = ""; $("bossChallengeBox").classList.add("hidden"); haptic("stamp"); }
     } else if (event === "a2ModelsResult") {
       $("cfgA2Status").textContent = (payload && payload.message) || "";
@@ -949,8 +1090,16 @@
     } else if (event === "geminiProbe") {
       toast((payload && payload.summary) || "诊断完成");
     } else if (event === "planRoundResult") {
-      $("planDraftBox").textContent = (payload && payload.draft) || "";
-      $("planSlicesBox").innerHTML = ((payload && payload.slices) || []).map((s) => `<div class="ledger-row"><span>${esc(s.title || s)}</span></div>`).join("");
+      $("planDraftBox").textContent = (payload && (payload.reply || payload.draft)) || "";
+      const blks = (payload && (payload.blocks || payload.slices)) || [];
+      lastPlanBlocks = Array.isArray(blks) ? blks : [];
+      if ($("btnApplyAllPlanBlocks")) $("btnApplyAllPlanBlocks").classList.toggle("hidden", lastPlanBlocks.length === 0);
+      $("planSlicesBox").innerHTML = lastPlanBlocks.map((s, idx) => {
+        const title = s.title || s;
+        const step = s.next_step || s.nextStep || "";
+        const dur = Number(s.duration_min || s.durationMin || 15);
+        return `<div class="plan-block-card"><div class="plan-block-head"><span class="plan-block-title">${esc(title)}</span><span class="plan-block-dur">${dur}m</span></div>${step ? `<div class="plan-block-step">${esc(step)}</div>` : ""}<div class="plan-block-actions"><button class="mini-pill" data-pb-idx="${idx}" data-pb-act="add">+ 写入步骤</button><button class="mini-pill dark" data-pb-idx="${idx}" data-pb-act="run">立刻开跑</button><button class="mini-pill" data-pb-idx="${idx}" data-pb-act="gemini">交棒 Gemini</button></div></div>`;
+      }).join("");
     } else if (event === "quizDeck") {
       state.quizDeck = Array.isArray(payload) ? payload : []; state.quizIdx = 0; state.quizSolved = 0; state.quizWrong = 0; state.quizWrongStems = []; renderQuizCard();
     } else if (event === "quizResult") {

@@ -1,11 +1,7 @@
 package io.github.ccch1mneyyy.dsh_app.fish.anchor.core
 
 import android.content.Context
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.FragmentRow
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.MatterRow
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.NextDb
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.RuntimePolicyStore
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.TimeModality
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.*
 import java.util.Calendar
 import java.util.TimeZone
 import kotlin.math.max
@@ -13,25 +9,12 @@ import kotlin.math.roundToInt
 
 data class FocusRecommendation(
     val kind: String, // MAINLINE_SLICE | CHORE_BATCH | ECHO_FLAW | CHORE_QUICK | REST_SILENT
-    val matterId: String? = null,
-    val fragmentId: String? = null,
-    val title: String,
-    val subtitle: String,
-    val durationMin: Int,
-    val decayScore: Double = 0.0,
-    val boundPkg: String = "",
-    val verifyHint: String = "",
+    val matterId: String? = null, val fragmentId: String? = null, val title: String, val subtitle: String, val durationMin: Int,
+    val decayScore: Double = 0.0, val boundPkg: String = "", val verifyHint: String = "",
 ) {
     fun toMap(): Map<String, Any?> = linkedMapOf(
-        "kind" to kind,
-        "matterId" to matterId,
-        "fragmentId" to fragmentId,
-        "title" to title,
-        "subtitle" to subtitle,
-        "durationMin" to durationMin,
-        "decayScore" to decayScore,
-        "boundPkg" to boundPkg,
-        "verifyHint" to verifyHint,
+        "kind" to kind, "matterId" to matterId, "fragmentId" to fragmentId, "title" to title, "subtitle" to subtitle,
+        "durationMin" to durationMin, "decayScore" to decayScore, "boundPkg" to boundPkg, "verifyHint" to verifyHint,
     )
 }
 
@@ -113,10 +96,7 @@ object MatterSchedulerEngine {
         val updated = mainlines.map { m ->
             val intelCnt = db.countRecentIntelForMatter(m.id, since24h)
             val score = computeDecayScore(
-                matter = m,
-                nowMs = nowMs,
-                isoDayOfWeek = isoDow,
-                recentUnresolvedIntelCount = intelCnt,
+                matter = m, nowMs = nowMs, isoDayOfWeek = isoDow, recentUnresolvedIntelCount = intelCnt,
                 weeklyToolModSharePct = toolShare,
             )
             db.updateMatterDecay(m.id, score, nowMs)
@@ -142,40 +122,27 @@ object MatterSchedulerEngine {
     ): FocusRecommendation {
         if (timeMode == TimeModality.LEISURE) {
             return FocusRecommendation(
-                kind = "REST_SILENT",
-                title = "纯娱乐放风时段",
-                subtitle = "已彻底解冻，AI 闭嘴零打扰",
-                durationMin = 0,
+                kind = "REST_SILENT", title = "纯娱乐放风时段", subtitle = "已彻底解冻，AI 闭嘴零打扰", durationMin = 0,
             )
         }
         if (timeMode == TimeModality.FRAGMENT) {
             val flaw = unresolvedFlaws.firstOrNull()
             if (flaw != null) {
                 return FocusRecommendation(
-                    kind = "ECHO_FLAW",
-                    matterId = flaw.matterId,
-                    fragmentId = flaw.id,
-                    title = "复测 1 条盲区口诀",
-                    subtitle = flaw.summary,
-                    durationMin = 2,
-                    verifyHint = "闭眼默念一遍，记住了就标已解决",
+                    kind = "ECHO_FLAW", matterId = flaw.matterId, fragmentId = flaw.id, title = "复测 1 条盲区口诀", subtitle = flaw.summary,
+                    durationMin = 2, verifyHint = "闭眼默念一遍，记住了就标已解决",
                 )
             }
             val chore = chores.firstOrNull()
             if (chore != null) {
                 return FocusRecommendation(
-                    kind = "CHORE_QUICK",
-                    matterId = chore.id,
-                    title = chore.title,
-                    subtitle = "碎片时间顺手清 1 件 2 分钟杂事",
-                    durationMin = 2,
+                    kind = "CHORE_QUICK", matterId = chore.id, title = chore.title, subtitle = "碎片时间顺手清 1 件 2 分钟杂事", durationMin = 2,
                 )
             }
         }
         if (isChoreSlotDue && chores.isNotEmpty()) {
             return FocusRecommendation(
-                kind = "CHORE_BATCH",
-                title = "15 分钟杂事清淤槽",
+                kind = "CHORE_BATCH", title = "15 分钟杂事清淤槽",
                 subtitle = "杂事池积压 ${chores.size} 件，现在一口气连刷清空",
                 durationMin = 15,
             )
@@ -190,21 +157,13 @@ object MatterSchedulerEngine {
                 ""
             }
             return FocusRecommendation(
-                kind = "MAINLINE_SLICE",
-                matterId = top.id,
-                title = top.title,
+                kind = "MAINLINE_SLICE", matterId = top.id, title = top.title,
                 subtitle = "${dueHint}停滞 ${idleDays} 天 · ${top.nextStep.ifBlank { top.stage.ifBlank { "推进 1 个最小物理动作" } }}",
-                durationMin = 15,
-                decayScore = top.decayScore,
-                boundPkg = top.boundPkg,
-                verifyHint = "交 1 张近 20 分钟新图，或口述本轮真实推进点",
+                durationMin = 15, decayScore = top.decayScore, boundPkg = top.boundPkg, verifyHint = "交 1 张近 20 分钟新图，或口述本轮真实推进点",
             )
         }
         return FocusRecommendation(
-            kind = "MAINLINE_SLICE",
-            title = "先建立 1 条主线事务",
-            subtitle = "前往「事务」页添加你的第 1 条核心大事件（最多 3 条）",
-            durationMin = 10,
+            kind = "MAINLINE_SLICE", title = "先建立 1 条主线事务", subtitle = "前往「事务」页添加你的第 1 条核心大事件（最多 3 条）", durationMin = 10,
         )
     }
 }

@@ -10,30 +10,17 @@ import kotlin.math.ceil
  */
 data class DayModeSnapshot(
     val isoDayOfWeek: Int, // 1=Mon .. 7=Sun
-    val minuteOfDay: Int,
-    val isWeekend: Boolean,
-    val isBusyWindow: Boolean,
-    val isNightCurfewWindow: Boolean,
-    val isCurfewExemptNight: Boolean,
-    val overrideActive: Boolean,
-    val modeLabel: String,
-    val windowLabel: String,
+    val minuteOfDay: Int, val isWeekend: Boolean, val isBusyWindow: Boolean, val isNightCurfewWindow: Boolean,
+    val isCurfewExemptNight: Boolean, val overrideActive: Boolean, val modeLabel: String, val windowLabel: String,
 ) {
     val isWorkday: Boolean get() = !isWeekend
     val isRedeemBusyRate: Boolean get() = !isWeekend && isBusyWindow
 
     fun toMap(): Map<String, Any?> = mapOf(
-        "isoDayOfWeek" to isoDayOfWeek,
-        "minuteOfDay" to minuteOfDay,
-        "isWeekend" to isWeekend,
-        "isWorkday" to isWorkday,
-        "isBusyWindow" to isBusyWindow,
-        "isNightCurfewWindow" to isNightCurfewWindow,
-        "isCurfewExemptNight" to isCurfewExemptNight,
-        "overrideActive" to overrideActive,
-        "modeLabel" to modeLabel,
-        "windowLabel" to windowLabel,
-        "isRedeemBusyRate" to isRedeemBusyRate,
+        "isoDayOfWeek" to isoDayOfWeek, "minuteOfDay" to minuteOfDay, "isWeekend" to isWeekend, "isWorkday" to isWorkday,
+        "isBusyWindow" to isBusyWindow, "isNightCurfewWindow" to isNightCurfewWindow,
+        "isCurfewExemptNight" to isCurfewExemptNight, "overrideActive" to overrideActive, "modeLabel" to modeLabel,
+        "windowLabel" to windowLabel, "isRedeemBusyRate" to isRedeemBusyRate,
     )
 }
 
@@ -86,15 +73,9 @@ object DayModeTruthEngine {
             else -> "日间闲时"
         }
         return DayModeSnapshot(
-            isoDayOfWeek = isoDow,
-            minuteOfDay = minuteOfDay,
-            isWeekend = isWeekend,
-            isBusyWindow = isBusy,
-            isNightCurfewWindow = inNightClock && !isCurfewExempt,
-            isCurfewExemptNight = isCurfewExempt,
-            overrideActive = overrideValid,
-            modeLabel = modeLabel,
-            windowLabel = windowLabel,
+            isoDayOfWeek = isoDow, minuteOfDay = minuteOfDay, isWeekend = isWeekend, isBusyWindow = isBusy,
+            isNightCurfewWindow = inNightClock && !isCurfewExempt, isCurfewExemptNight = isCurfewExempt, overrideActive = overrideValid,
+            modeLabel = modeLabel, windowLabel = windowLabel,
         )
     }
 }
@@ -123,42 +104,25 @@ enum class ThreeTierDecisionKind {
 }
 
 data class ThreeTierLockInput(
-    val frontPackage: String,
-    val ownPackage: String = ProtectedAppPolicy.OWN_PACKAGE,
-    val ownUiResumed: Boolean = false,
-    val cameraHardwareInUse: Boolean = false,
-    val isImeOrSystemEssential: Boolean = false,
-    val isHomeLauncher: Boolean = false,
-    val isStudyOrExtraSafe: Boolean = false,
-    val isUtilityGentle: Boolean = false,
-    val isBufferUtility: Boolean = false,
-    val isEntertainmentBlacklist: Boolean = false,
-    val diaryCheckinBlocked: Boolean = false,
-    val dayMode: DayModeSnapshot,
-    val policy: RuntimePolicyConfig,
+    val frontPackage: String, val ownPackage: String = ProtectedAppPolicy.OWN_PACKAGE, val ownUiResumed: Boolean = false,
+    val cameraHardwareInUse: Boolean = false, val isImeOrSystemEssential: Boolean = false, val isHomeLauncher: Boolean = false,
+    val isStudyOrExtraSafe: Boolean = false, val isUtilityGentle: Boolean = false, val isBufferUtility: Boolean = false,
+    val isEntertainmentBlacklist: Boolean = false, val isUnclassifiedThirdParty: Boolean = false,
+    val isHighDopaminePkg: Boolean = false, val highDopamineTodaySec: Int = 0, val diaryCheckinBlocked: Boolean = false,
+    val dayMode: DayModeSnapshot, val policy: RuntimePolicyConfig,
     /** Real cumulative foreground seconds today for `frontPackage` (max of UsageStats & A11yStopwatch). */
     val pkgUsedTodaySec: Int = 0,
     /** Real cumulative entertainment seconds today across ALL entertainment blacklist apps. */
     val entTotalTodaySec: Int = 0,
     /** Real foreground seconds accumulated in blacklisted apps over the rolling 10-minute window (anti hop-bypass). */
-    val rolling10mEntHopSec: Int = 0,
-    val activePassPkg: String = "",
-    val activePassUntilMs: Long = 0L,
-    val bufferPassesUsedToday: Int = 0,
-    val sameAppLastPassEndMs: Long = 0L,
-    val globalRedeemCooldownUntilMs: Long = 0L,
-    val isRestOrPaused: Boolean = false,
-    val nowMs: Long = System.currentTimeMillis(),
+    val rolling10mEntHopSec: Int = 0, val activePassPkg: String = "", val activePassUntilMs: Long = 0L,
+    val bufferPassesUsedToday: Int = 0, val sameAppLastPassEndMs: Long = 0L, val globalRedeemCooldownUntilMs: Long = 0L,
+    val isRestOrPaused: Boolean = false, val dailyGoalReached: Boolean = false, val nowMs: Long = System.currentTimeMillis(),
 )
 
 data class ThreeTierLockDecision(
-    val kind: ThreeTierDecisionKind,
-    val tier: LockTier,
-    val reason: String,
-    val shouldKickHome: Boolean = false,
-    val bypassCircuitBreaker: Boolean = false,
-    val remainingCapSec: Int = 0,
-    val suggestedPassMin: Int = 5,
+    val kind: ThreeTierDecisionKind, val tier: LockTier, val reason: String, val shouldKickHome: Boolean = false,
+    val bypassCircuitBreaker: Boolean = false, val remainingCapSec: Int = 0, val suggestedPassMin: Int = 5,
 )
 
 object ThreeTierLockEngine {
@@ -173,16 +137,13 @@ object ThreeTierLockEngine {
         input.isEntertainmentBlacklist -> LockTier.ENTERTAINMENT_BLACKLIST
         input.isBufferUtility -> LockTier.BUFFER_TIMED
         input.isUtilityGentle -> LockTier.UTILITY_GENTLE
-        // Unclassified general apps (WeChat, browsers, office tools, etc.) route to gentle utility tier (never 5m hard-kick).
-        else -> LockTier.UTILITY_GENTLE
+        else -> if (input.policy.defaultStrictClassify) LockTier.BUFFER_TIMED else LockTier.UTILITY_GENTLE
     }
 
     fun evaluate(input: ThreeTierLockInput): ThreeTierLockDecision {
         if (input.isRestOrPaused) {
             return ThreeTierLockDecision(
-                kind = ThreeTierDecisionKind.ALLOW,
-                tier = LockTier.ABSOLUTE_WHITELIST,
-                reason = "休息日/暂停状态放行",
+                kind = ThreeTierDecisionKind.ALLOW, tier = LockTier.ABSOLUTE_WHITELIST, reason = "休息日/暂停状态放行",
             )
         }
         val tier = classify(input)
@@ -191,152 +152,126 @@ object ThreeTierLockEngine {
         // Tier 0: Absolute Whitelist (System, Camera U0.1, IME, Study Tools, Own UI) — NEVER block
         if (tier == LockTier.ABSOLUTE_WHITELIST) {
             return ThreeTierLockDecision(
-                kind = ThreeTierDecisionKind.ALLOW,
-                tier = LockTier.ABSOLUTE_WHITELIST,
+                kind = ThreeTierDecisionKind.ALLOW, tier = LockTier.ABSOLUTE_WHITELIST,
                 reason = if (input.cameraHardwareInUse) "摄像头/扫码硬件运行中，最高优先级免疫放行" else "绝对白名单/系统与学习工具放行",
             )
         }
 
         if (tier == LockTier.UTILITY_GENTLE) {
             return ThreeTierLockDecision(
-                kind = ThreeTierDecisionKind.ALLOW_UTILITY_GENTLE,
-                tier = LockTier.UTILITY_GENTLE,
-                reason = "办事/通讯/浏览器放行（连续停留 ≥15m 仅轻提醒）",
+                kind = ThreeTierDecisionKind.ALLOW_UTILITY_GENTLE, tier = LockTier.UTILITY_GENTLE, reason = "办事/通讯/浏览器放行（连续停留 ≥15m 仅轻提醒）",
             )
         }
 
         val hasActivePass = input.activePassPkg == input.frontPackage && input.nowMs < input.activePassUntilMs
+        val dailyCapSec = (if (input.dayMode.isWeekend) cfg.weekendEntDailyHardCapMin else cfg.workdayEntDailyHardCapMin) * 60
+        val winCapMin = MasterSchedulerEngine.windowCumulativeCapMin(input.dayMode, input.dayMode.minuteOfDay, input.dailyGoalReached, cfg)
+        val effectiveCapSec = minOf(dailyCapSec, winCapMin * 60)
+        val sharedRemain = (effectiveCapSec - input.entTotalTodaySec).coerceAtLeast(0)
 
-        // Tier 2: Entertainment Blacklist — real UsageStats cumulative hard cap + hop-bypass defense + 22:00 diary gate
+        // High-dopamine short-video sub-pool cap (e.g. Douyin/Kuaishou/XHS <= 90m/day inside 180-240m total reservoir)
+        if (input.isHighDopaminePkg && input.highDopamineTodaySec >= cfg.highDopamineDailyCapMin * 60) {
+            return ThreeTierLockDecision(
+                kind = ThreeTierDecisionKind.HARD_BLOCK_CAP_EXCEEDED, tier = tier,
+                reason = "高毒短视频子池今日已满 ${cfg.highDopamineDailyCapMin}m（实计 ${input.highDopamineTodaySec / 60}m），剩余总额请留给长视频/慢娱乐",
+                shouldKickHome = true, bypassCircuitBreaker = true, remainingCapSec = 0,
+            )
+        }
+
+        // Tier 2: Entertainment Blacklist — real UsageStats cumulative hard cap + window cap + hop-bypass defense + 22:00 diary gate
         if (tier == LockTier.ENTERTAINMENT_BLACKLIST) {
             if (input.diaryCheckinBlocked && !hasActivePass) {
                 return ThreeTierLockDecision(
-                    kind = ThreeTierDecisionKind.HARD_BLOCK_DIARY_PENDING,
-                    tier = LockTier.ENTERTAINMENT_BLACKLIST,
-                    reason = "22:00 今朝独立图文日记尚未完成，先拍新图写 ≥15 字再娱乐",
-                    shouldKickHome = true,
-                    bypassCircuitBreaker = true,
-                    remainingCapSec = 0,
+                    kind = ThreeTierDecisionKind.HARD_BLOCK_DIARY_PENDING, tier = LockTier.ENTERTAINMENT_BLACKLIST,
+                    reason = "22:00 今朝独立图文日记尚未完成，先拍新图写 ≥15 字再娱乐", shouldKickHome = true, bypassCircuitBreaker = true, remainingCapSec = 0,
                 )
             }
-            val dailyCapSec = (if (input.dayMode.isWeekend) cfg.weekendEntDailyHardCapMin else cfg.workdayEntDailyHardCapMin) * 60
-            val entRemain = (dailyCapSec - input.entTotalTodaySec).coerceAtLeast(0)
-
-            // Even with a pass, exceeding the real daily hard cap triggers forced pullback!
-            if (input.entTotalTodaySec >= dailyCapSec) {
+            if (input.entTotalTodaySec >= effectiveCapSec) {
+                val capHint = if (winCapMin * 60 < dailyCapSec) "本时段分仓上限 ${winCapMin}m（下个时段解封）" else "${input.dayMode.modeLabel}硬上限 ${dailyCapSec / 60}m"
                 return ThreeTierLockDecision(
-                    kind = ThreeTierDecisionKind.HARD_BLOCK_CAP_EXCEEDED,
-                    tier = LockTier.ENTERTAINMENT_BLACKLIST,
-                    reason = "今日娱乐累计 ${input.entTotalTodaySec / 60}m 已达${input.dayMode.modeLabel}硬上限 ${dailyCapSec / 60}m，强制收回",
-                    shouldKickHome = true,
-                    bypassCircuitBreaker = true,
-                    remainingCapSec = 0,
+                    kind = ThreeTierDecisionKind.HARD_BLOCK_CAP_EXCEEDED, tier = LockTier.ENTERTAINMENT_BLACKLIST,
+                    reason = "今日娱乐累计 ${input.entTotalTodaySec / 60}m 已达$capHint，强制收回",
+                    shouldKickHome = true, bypassCircuitBreaker = true, remainingCapSec = 0,
                 )
             }
-
             if (hasActivePass) {
                 return ThreeTierLockDecision(
-                    kind = ThreeTierDecisionKind.ALLOW_PASS_ACTIVE,
-                    tier = LockTier.ENTERTAINMENT_BLACKLIST,
+                    kind = ThreeTierDecisionKind.ALLOW_PASS_ACTIVE, tier = LockTier.ENTERTAINMENT_BLACKLIST,
                     reason = "单 App 兑换通行证生效中（剩 ${((input.activePassUntilMs - input.nowMs) / 1000L).coerceAtLeast(1)}s）",
-                    bypassCircuitBreaker = true,
-                    remainingCapSec = entRemain,
+                    bypassCircuitBreaker = true, remainingCapSec = sharedRemain,
                 )
             }
-
-            // Anti hop-bypass: opening 10s -> desktop -> opening 10s across blacklisted apps
             if (input.rolling10mEntHopSec >= cfg.rolling10mEntHopCapSec) {
                 return ThreeTierLockDecision(
-                    kind = ThreeTierDecisionKind.HARD_BLOCK_HOP_BYPASS,
-                    tier = LockTier.ENTERTAINMENT_BLACKLIST,
+                    kind = ThreeTierDecisionKind.HARD_BLOCK_HOP_BYPASS, tier = LockTier.ENTERTAINMENT_BLACKLIST,
                     reason = "检测到近 10 分钟内碎切娱乐累计 ${input.rolling10mEntHopSec}s（阈值 ${cfg.rolling10mEntHopCapSec}s），已封堵绕过",
-                    shouldKickHome = true,
-                    bypassCircuitBreaker = true,
-                    remainingCapSec = entRemain,
+                    shouldKickHome = true, bypassCircuitBreaker = true, remainingCapSec = sharedRemain,
                 )
             }
-
             if (input.nowMs < input.globalRedeemCooldownUntilMs) {
                 val cdMin = ((input.globalRedeemCooldownUntilMs - input.nowMs + 59_999L) / 60_000L).toInt().coerceAtLeast(1)
                 return ThreeTierLockDecision(
-                    kind = ThreeTierDecisionKind.HARD_BLOCK_COOLDOWN,
-                    tier = LockTier.ENTERTAINMENT_BLACKLIST,
+                    kind = ThreeTierDecisionKind.HARD_BLOCK_COOLDOWN, tier = LockTier.ENTERTAINMENT_BLACKLIST,
                     reason = "全局兑换停滞期生效中（剩 ${cdMin}m），防止连续叠兑绕过",
-                    shouldKickHome = true,
-                    bypassCircuitBreaker = true,
-                    remainingCapSec = entRemain,
+                    shouldKickHome = true, bypassCircuitBreaker = true, remainingCapSec = sharedRemain,
                 )
             }
-
             return ThreeTierLockDecision(
-                kind = ThreeTierDecisionKind.HARD_BLOCK_BLACKLIST,
-                tier = LockTier.ENTERTAINMENT_BLACKLIST,
-                reason = "娱乐黑名单受控（今日已用 ${input.entTotalTodaySec / 60}m / 上限 ${dailyCapSec / 60}m）：可用存款按${input.dayMode.windowLabel}倍率兑换临时放行",
-                shouldKickHome = true,
-                bypassCircuitBreaker = true,
-                remainingCapSec = entRemain,
+                kind = ThreeTierDecisionKind.HARD_BLOCK_BLACKLIST, tier = LockTier.ENTERTAINMENT_BLACKLIST,
+                reason = "娱乐黑名单受控（今日 ${input.entTotalTodaySec / 60}m · 本时段剩 ${sharedRemain / 60}m）：可用积分按${input.dayMode.windowLabel}倍率兑换",
+                shouldKickHome = true, bypassCircuitBreaker = true, remainingCapSec = sharedRemain,
             )
         }
 
-        // Tier 1: Buffer Timed Tier (common but time-consuming apps)
+        // Tier 1: Buffer Timed Tier — 1 free emergency pass, then shares 180/240m total reservoir & window cap
         val bufferDailyCapSec = cfg.bufferDailyCapMin * 60
-        val bufferRemain = (bufferDailyCapSec - input.pkgUsedTodaySec).coerceAtLeast(0)
+        if (input.entTotalTodaySec >= effectiveCapSec) {
+            return ThreeTierLockDecision(
+                kind = ThreeTierDecisionKind.HARD_BLOCK_CAP_EXCEEDED, tier = LockTier.BUFFER_TIMED,
+                reason = "今日娱乐与灰区共享分仓已满 ${winCapMin}m（实计 ${input.entTotalTodaySec / 60}m），下个时段解封",
+                shouldKickHome = true, remainingCapSec = 0,
+            )
+        }
         if (hasActivePass) {
             if (input.pkgUsedTodaySec >= bufferDailyCapSec) {
                 return ThreeTierLockDecision(
-                    kind = ThreeTierDecisionKind.HARD_BLOCK_CAP_EXCEEDED,
-                    tier = LockTier.BUFFER_TIMED,
+                    kind = ThreeTierDecisionKind.HARD_BLOCK_CAP_EXCEEDED, tier = LockTier.BUFFER_TIMED,
                     reason = "该缓冲应用今日累计 ${input.pkgUsedTodaySec / 60}m 已达上限 ${cfg.bufferDailyCapMin}m，强制拉回",
-                    shouldKickHome = true,
-                    remainingCapSec = 0,
+                    shouldKickHome = true, remainingCapSec = 0,
                 )
             }
             return ThreeTierLockDecision(
-                kind = ThreeTierDecisionKind.ALLOW_PASS_ACTIVE,
-                tier = LockTier.BUFFER_TIMED,
-                reason = "缓冲限时放行生效中",
-                remainingCapSec = bufferRemain,
+                kind = ThreeTierDecisionKind.ALLOW_PASS_ACTIVE, tier = LockTier.BUFFER_TIMED, reason = "缓冲限时放行生效中",
+                remainingCapSec = sharedRemain,
             )
         }
-
         if (input.pkgUsedTodaySec >= bufferDailyCapSec) {
             return ThreeTierLockDecision(
-                kind = ThreeTierDecisionKind.HARD_BLOCK_CAP_EXCEEDED,
-                tier = LockTier.BUFFER_TIMED,
+                kind = ThreeTierDecisionKind.HARD_BLOCK_CAP_EXCEEDED, tier = LockTier.BUFFER_TIMED,
                 reason = "缓冲档今日已满 ${cfg.bufferDailyCapMin}m 上限（实际 ${input.pkgUsedTodaySec / 60}m）",
-                shouldKickHome = true,
-                remainingCapSec = 0,
+                shouldKickHome = true, remainingCapSec = 0,
             )
         }
-
         val cooldownMs = cfg.bufferSameAppCooldownMin * 60_000L
         if (input.sameAppLastPassEndMs > 0L && (input.nowMs - input.sameAppLastPassEndMs) in 0L until cooldownMs) {
             val rem = ((cooldownMs - (input.nowMs - input.sameAppLastPassEndMs) + 59_999L) / 60_000L).toInt().coerceAtLeast(1)
             return ThreeTierLockDecision(
-                kind = ThreeTierDecisionKind.HARD_BLOCK_COOLDOWN,
-                tier = LockTier.BUFFER_TIMED,
+                kind = ThreeTierDecisionKind.HARD_BLOCK_COOLDOWN, tier = LockTier.BUFFER_TIMED,
                 reason = "缓冲冷却中（剩 ${rem}m 再可申请）",
-                shouldKickHome = true,
-                remainingCapSec = bufferRemain,
+                shouldKickHome = true, remainingCapSec = sharedRemain,
             )
         }
-
         if (input.bufferPassesUsedToday >= cfg.bufferDailyMaxPasses) {
             return ThreeTierLockDecision(
-                kind = ThreeTierDecisionKind.HARD_BLOCK_CAP_EXCEEDED,
-                tier = LockTier.BUFFER_TIMED,
-                reason = "今日免费缓冲放行次数已满（${input.bufferPassesUsedToday}/${cfg.bufferDailyMaxPasses}）",
-                shouldKickHome = true,
-                remainingCapSec = bufferRemain,
+                kind = ThreeTierDecisionKind.HARD_BLOCK_BLACKLIST, tier = LockTier.BUFFER_TIMED,
+                reason = "今日 ${cfg.bufferDailyMaxPasses} 次免费应急已用，可花积分共享大水库兑换（本时段剩 ${sharedRemain / 60}m）",
+                shouldKickHome = true, remainingCapSec = sharedRemain,
             )
         }
-
         return ThreeTierLockDecision(
-            kind = ThreeTierDecisionKind.PROMPT_BUFFER_PASS,
-            tier = LockTier.BUFFER_TIMED,
-            reason = "限额缓冲档：可申请 ${cfg.bufferSinglePassMin}m 临时放行（今日已用 ${input.pkgUsedTodaySec / 60}/${cfg.bufferDailyCapMin}m · 剩 ${cfg.bufferDailyMaxPasses - input.bufferPassesUsedToday} 次）",
-            remainingCapSec = bufferRemain,
-            suggestedPassMin = cfg.bufferSinglePassMin,
+            kind = ThreeTierDecisionKind.PROMPT_BUFFER_PASS, tier = LockTier.BUFFER_TIMED,
+            reason = "限额缓冲档：可领 ${cfg.bufferSinglePassMin}m 免费应急（剩 ${cfg.bufferDailyMaxPasses - input.bufferPassesUsedToday} 次），或积分共享兑（本时段剩 ${sharedRemain / 60}m）",
+            remainingCapSec = sharedRemain, suggestedPassMin = cfg.bufferSinglePassMin,
         )
     }
 }
@@ -345,13 +280,8 @@ object ThreeTierLockEngine {
  * Busy/Idle Dynamic Reward Redemption Engine with global anti-stacking cooldown.
  */
 data class RedemptionQuote(
-    val allowed: Boolean,
-    val grantedPassMin: Int,
-    val bankCostMin: Int,
-    val costMultiplier: Double,
-    val cooldownAfterMin: Int,
-    val rateLabel: String,
-    val rejectReason: String = "",
+    val allowed: Boolean, val grantedPassMin: Int, val bankCostMin: Int, val costMultiplier: Double, val cooldownAfterMin: Int,
+    val rateLabel: String, val rejectReason: String = "",
 )
 
 object RewardRedemptionEngine {
@@ -364,43 +294,40 @@ object RewardRedemptionEngine {
         globalRedeemCooldownUntilMs: Long,
         nowMs: Long = System.currentTimeMillis(),
         diaryRequiredPending: Boolean = false,
+        dailyQuotaMet: Boolean = false,
+        isHighDopaminePkg: Boolean = false,
+        highDopamineTodaySec: Int = 0,
     ): RedemptionQuote {
         val rCfg = policy.redemption.normalized()
         val gCfg = policy.threeTier.normalized()
-        val isBusy = dayMode.isRedeemBusyRate
-        val mult = if (isBusy) rCfg.busyCostMultiplier else rCfg.idleCostMultiplier
-        val singleMax = when {
+        val isRelaxed = dayMode.isWeekend || !dayMode.isBusyWindow || (rCfg.daytimeIdleAutoRelaxEnabled && dailyQuotaMet)
+        val isBusy = !isRelaxed
+        val mult = if (isRelaxed) rCfg.idleCostMultiplier else rCfg.busyCostMultiplier
+        val baseMax = when {
             dayMode.isWeekend -> rCfg.weekendSinglePassMaxMin
-            isBusy -> rCfg.busySinglePassMaxMin
-            else -> rCfg.idleSinglePassMaxMin
+            isRelaxed -> rCfg.idleSinglePassMaxMin
+            else -> rCfg.busySinglePassMaxMin
         }
-        val cooldownMin = if (isBusy) rCfg.busyGlobalCooldownMin else rCfg.idleGlobalCooldownMin
+        val singleMax = if (isHighDopaminePkg) minOf(baseMax, 15) else baseMax
+        val cooldownMin = if (isRelaxed) rCfg.idleGlobalCooldownMin else rCfg.busyGlobalCooldownMin
         val rateLabel = when {
-            dayMode.isWeekend -> "周末闲时 ${fmtRatio(mult)}:1（单次≤${singleMax}m · 冷却${cooldownMin}m）"
-            isBusy -> "学习段 ${fmtRatio(mult)}:1（单次≤${singleMax}m · 冷却${cooldownMin}m）"
-            else -> "放松段 ${fmtRatio(mult)}:1（单次≤${singleMax}m · 冷却${cooldownMin}m）"
+            dayMode.isWeekend -> "周末放松 ${fmtRatio(mult)}:1（单次≤${singleMax}m · 冷却${cooldownMin}m）"
+            isBusy -> "学习时段 ${fmtRatio(mult)}:1（单次≤${singleMax}m · 冷却${cooldownMin}m）"
+            dailyQuotaMet -> "达标放松 ${fmtRatio(mult)}:1（单次≤${singleMax}m · 冷却${cooldownMin}m）"
+            else -> "放松时段 ${fmtRatio(mult)}:1（单次≤${singleMax}m · 冷却${cooldownMin}m）"
         }
 
         if (diaryRequiredPending) {
             return RedemptionQuote(
-                allowed = false,
-                grantedPassMin = 0,
-                bankCostMin = 0,
-                costMultiplier = mult,
-                cooldownAfterMin = cooldownMin,
-                rateLabel = rateLabel,
-                rejectReason = "先完成 22:00 今朝独立图文日记打卡再兑换娱乐",
+                allowed = false, grantedPassMin = 0, bankCostMin = 0, costMultiplier = mult, cooldownAfterMin = cooldownMin,
+                rateLabel = rateLabel, rejectReason = "先完成 22:00 今朝独立图文日记打卡再兑换娱乐",
             )
         }
 
         if (rCfg.antiStackingEnabled && nowMs < globalRedeemCooldownUntilMs) {
             val rem = ((globalRedeemCooldownUntilMs - nowMs + 59_999L) / 60_000L).toInt().coerceAtLeast(1)
             return RedemptionQuote(
-                allowed = false,
-                grantedPassMin = 0,
-                bankCostMin = 0,
-                costMultiplier = mult,
-                cooldownAfterMin = cooldownMin,
+                allowed = false, grantedPassMin = 0, bankCostMin = 0, costMultiplier = mult, cooldownAfterMin = cooldownMin,
                 rateLabel = rateLabel,
                 rejectReason = "防连兑停滞期内：还需等待 ${rem} 分钟才能再次兑换任何娱乐/缓冲放行",
             )
@@ -410,36 +337,40 @@ object RewardRedemptionEngine {
         val remainCapMin = ((dailyCapSec - entTotalTodaySec) / 60).coerceAtLeast(0)
         if (remainCapMin <= 0) {
             return RedemptionQuote(
-                allowed = false,
-                grantedPassMin = 0,
-                bankCostMin = 0,
-                costMultiplier = mult,
-                cooldownAfterMin = cooldownMin,
-                rateLabel = rateLabel,
+                allowed = false, grantedPassMin = 0, bankCostMin = 0, costMultiplier = mult,
+                cooldownAfterMin = cooldownMin, rateLabel = rateLabel,
                 rejectReason = "今日娱乐累计已达上限（${dailyCapSec / 60}m），明日再兑换",
             )
         }
-
-        val granted = requestedPassMin.coerceIn(1, minOf(singleMax, remainCapMin))
+        val windowCapMin = MasterSchedulerEngine.windowCumulativeCapMin(dayMode, dayMode.minuteOfDay, dailyQuotaMet, gCfg)
+        val windowRemainMin = ((windowCapMin * 60 - entTotalTodaySec) / 60).coerceAtLeast(0)
+        if (windowRemainMin <= 0) {
+            return RedemptionQuote(
+                allowed = false, grantedPassMin = 0, bankCostMin = 0, costMultiplier = mult,
+                cooldownAfterMin = cooldownMin, rateLabel = rateLabel,
+                rejectReason = "当前时段分仓限额（${windowCapMin}m）已用完，下个时段自动解封",
+            )
+        }
+        val hdRemainMin = if (isHighDopaminePkg) ((gCfg.highDopamineDailyCapMin * 60 - highDopamineTodaySec) / 60).coerceAtLeast(0) else Int.MAX_VALUE
+        if (isHighDopaminePkg && hdRemainMin <= 0) {
+            return RedemptionQuote(
+                allowed = false, grantedPassMin = 0, bankCostMin = 0, costMultiplier = mult,
+                cooldownAfterMin = cooldownMin, rateLabel = rateLabel,
+                rejectReason = "高毒短视频子池已达今日 ${gCfg.highDopamineDailyCapMin}m 上限，请改用长视频/慢娱乐",
+            )
+        }
+        val granted = requestedPassMin.coerceIn(1, minOf(singleMax, remainCapMin, windowRemainMin, hdRemainMin))
         val cost = ceil(granted * mult).toInt().coerceAtLeast(1)
         if (currentBankMin < cost) {
             return RedemptionQuote(
-                allowed = false,
-                grantedPassMin = granted,
-                bankCostMin = cost,
-                costMultiplier = mult,
-                cooldownAfterMin = cooldownMin,
+                allowed = false, grantedPassMin = granted, bankCostMin = cost, costMultiplier = mult, cooldownAfterMin = cooldownMin,
                 rateLabel = rateLabel,
                 rejectReason = "时间银行不足：当前 ${currentBankMin}m，按$rateLabel 需 ${cost}m（先完成 1 块专注或验收再兑）",
             )
         }
 
         return RedemptionQuote(
-            allowed = true,
-            grantedPassMin = granted,
-            bankCostMin = cost,
-            costMultiplier = mult,
-            cooldownAfterMin = cooldownMin,
+            allowed = true, grantedPassMin = granted, bankCostMin = cost, costMultiplier = mult, cooldownAfterMin = cooldownMin,
             rateLabel = rateLabel,
         )
     }

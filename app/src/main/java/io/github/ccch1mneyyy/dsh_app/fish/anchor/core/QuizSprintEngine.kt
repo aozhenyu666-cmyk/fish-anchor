@@ -6,19 +6,10 @@ package io.github.ccch1mneyyy.dsh_app.fish.anchor.core
  * backed by 6 tiny reasoning warmup questions (< 2 KB) so it works offline immediately.
  */
 data class QuizItem(
-    val id: String,
-    val track: String,
-    val stem: String,
-    val options: List<String>,
-    val answerIdx: Int,
-    val explanation: String = "",
+    val id: String, val track: String, val stem: String, val options: List<String>, val answerIdx: Int, val explanation: String = "",
 ) {
     fun toMap(): Map<String, Any?> = linkedMapOf(
-        "id" to id,
-        "track" to track,
-        "stem" to stem,
-        "options" to options,
-        "answerIdx" to answerIdx,
+        "id" to id, "track" to track, "stem" to stem, "options" to options, "answerIdx" to answerIdx,
         "explanation" to explanation,
     )
 
@@ -46,20 +37,11 @@ data class QuizItem(
 }
 
 data class QuizSprintVerdict(
-    val passed: Boolean,
-    val solvedCount: Int,
-    val wrongCount: Int,
-    val accuracyPct: Int,
-    val bankAwardMin: Int,
-    val summary: String,
+    val passed: Boolean, val solvedCount: Int, val wrongCount: Int, val accuracyPct: Int, val bankAwardMin: Int, val summary: String,
 ) {
     fun toMap(): Map<String, Any?> = linkedMapOf(
-        "passed" to passed,
-        "solvedCount" to solvedCount,
-        "wrongCount" to wrongCount,
-        "accuracyPct" to accuracyPct,
-        "bankAwardMin" to bankAwardMin,
-        "summary" to summary,
+        "passed" to passed, "solvedCount" to solvedCount, "wrongCount" to wrongCount, "accuracyPct" to accuracyPct,
+        "bankAwardMin" to bankAwardMin, "summary" to summary,
     )
 }
 

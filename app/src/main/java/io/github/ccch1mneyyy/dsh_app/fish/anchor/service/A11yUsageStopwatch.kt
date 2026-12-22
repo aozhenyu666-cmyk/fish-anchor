@@ -4,11 +4,7 @@ import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Build
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorJson
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AppDailyUsage
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DailyUsageSummary
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UsageBucket
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.UsageModels
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.*
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.NextDb
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.NextPrefs
 import java.util.Calendar
@@ -175,10 +171,7 @@ object A11yUsageStopwatch {
             }.getOrDefault(pkg.substringAfterLast('.'))
             appStats.add(
                 AppDailyUsage(
-                    day = dayKey,
-                    pkg = pkg,
-                    appLabel = label,
-                    bucket = bucket,
+                    day = dayKey, pkg = pkg, appLabel = label, bucket = bucket,
                     foregroundMin = ((sec + 29L) / 60L).toInt().coerceAtLeast(1),
                     foregroundSec = sec.toInt().coerceAtLeast(1),
                     launchesOrHits = 0,
@@ -193,10 +186,7 @@ object A11yUsageStopwatch {
             rawGreyZoneMin = ((greySec + 29L) / 60L).toInt(),
             exemptedWorkdayGreyMin = 0,
             entertainmentMin = ((entSec + 29L) / 60L).toInt(),
-            blacklistAttempts = 0,
-            topApps = sortedApps,
-            unlockCount = 0,
-            appSwitchCount = 0,
+            blacklistAttempts = 0, topApps = sortedApps, unlockCount = 0, appSwitchCount = 0,
             hourlyStudyMin = hStudy.toList(),
             hourlyGreyMin = hGrey.toList(),
             hourlyTotalMin = hTot.toList(),

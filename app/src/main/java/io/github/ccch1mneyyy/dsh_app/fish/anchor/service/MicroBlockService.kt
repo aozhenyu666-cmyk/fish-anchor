@@ -1,17 +1,10 @@
 package io.github.ccch1mneyyy.dsh_app.fish.anchor.service
 
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.PendingIntent
-import android.app.Service
+import android.app.*
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.os.Build
-import android.os.Handler
-import android.os.IBinder
-import android.os.Looper
+import android.os.*
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.R
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.YumaoApplication
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.NextDb
@@ -151,17 +144,10 @@ class MicroBlockService : Service() {
                 val end = now + io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TestClock.scaleDurationMs(app, safeDur * 60_000L, minMs = 3_000L)
                 db.upsertActiveSlot(
                     existing.copy(
-                        matterId = matterId,
-                        slotMode = slotMode,
+                        matterId = matterId, slotMode = slotMode,
                         title = title.ifBlank { "专注切片" },
-                        boundPkg = boundPkg,
-                        durationMin = safeDur,
-                        verifyHint = verifyHint,
-                        status = "RUNNING",
-                        retryCount = 0,
-                        verdictTier = "",
-                        startedMs = now,
-                        endsMs = end,
+                        boundPkg = boundPkg, durationMin = safeDur, verifyHint = verifyHint, status = "RUNNING", retryCount = 0,
+                        verdictTier = "", startedMs = now, endsMs = end,
                     ),
                 )
                 RefreezeAlarmReceiver.scheduleMicroBlockAlarm(app, end)

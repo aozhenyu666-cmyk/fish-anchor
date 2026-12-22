@@ -5,8 +5,7 @@ package io.github.ccch1mneyyy.dsh_app.fish.anchor.core
  * diagnostic non-reactance nudge engine (SILENT when on track; Fact + Goal + Low-friction Step when drifting).
  */
 data class CoreMemoryBlock(
-    val human: List<String> = listOf("拿到半截易开跑，捧着手机易滑走"),
-    val goal: List<String> = listOf("当前 30 天头号主线：拿到真实面试邀约"),
+    val human: List<String> = listOf("拿到半截易开跑，捧着手机易滑走"), val goal: List<String> = listOf("当前 30 天头号主线：拿到真实面试邀约"),
     val patterns: List<String> = listOf("先写 1 句对象和卡点，再开跑 15m"),
 ) {
     val totalLines: Int get() = human.size + goal.size + patterns.size
@@ -18,11 +17,7 @@ data class CoreMemoryBlock(
     }.trim()
 
     fun toMap(): Map<String, Any?> = linkedMapOf(
-        "human" to human,
-        "goal" to goal,
-        "patterns" to patterns,
-        "totalLines" to totalLines,
-        "maxLines" to MAX_TOTAL_LINES,
+        "human" to human, "goal" to goal, "patterns" to patterns, "totalLines" to totalLines, "maxLines" to MAX_TOTAL_LINES,
     )
 
     companion object {
@@ -72,23 +67,14 @@ data class CoreMemoryBlock(
 }
 
 data class SensorSnapshot(
-    val greySwitchCount45m: Int = 0,
-    val idleMinInStudy: Int = 0,
-    val completedSlotsToday: Int = 0,
-    val targetSlotsToday: Int = 6,
-    val topMainlineTitle: String = "",
-    val topMainlineNextStep: String = "",
-    val topMainlineIdleDays: Double = 0.0,
-    val batteryPct: Int = 100,
-    val isCharging: Boolean = false,
+    val greySwitchCount45m: Int = 0, val idleMinInStudy: Int = 0, val completedSlotsToday: Int = 0, val targetSlotsToday: Int = 6,
+    val topMainlineTitle: String = "", val topMainlineNextStep: String = "", val topMainlineIdleDays: Double = 0.0,
+    val batteryPct: Int = 100, val isCharging: Boolean = false,
 )
 
 data class DiagnosticNudge(
     val kind: String, // "SILENT" | "LOW_BATTERY" | "NUDGE"
-    val observation: String = "",
-    val goal: String = "",
-    val stepLabel: String = "",
-    val actionCode: String = "",
+    val observation: String = "", val goal: String = "", val stepLabel: String = "", val actionCode: String = "",
 ) {
     fun formatCompact(): String = when (kind) {
         "SILENT" -> ""
@@ -104,8 +90,7 @@ object ContextNudgeEngine {
                 kind = "LOW_BATTERY",
                 observation = "电量仅 ${snap.batteryPct}% 且未插电，不硬催正事",
                 goal = mem.goal.firstOrNull().orEmpty().ifBlank { "先保住状态与收口" },
-                stepLabel = "留 1 句停手书签，进 20m 离屏充电槽",
-                actionCode = "CHARGE_REST",
+                stepLabel = "留 1 句停手书签，进 20m 离屏充电槽", actionCode = "CHARGE_REST",
             )
         }
         val mainTitle = snap.topMainlineTitle.ifBlank { "当前主线" }
@@ -126,11 +111,7 @@ object ContextNudgeEngine {
             else -> "「$mainTitle」已停滞 ${"%.1f".format(snap.topMainlineIdleDays)} 天，今日 ${snap.completedSlotsToday}/${snap.targetSlotsToday} 槽"
         }
         return DiagnosticNudge(
-            kind = "NUDGE",
-            observation = obs,
-            goal = goalLine,
-            stepLabel = "先干 3m：$stepHint，或开语音理线 2m",
-            actionCode = "MICRO_3M",
+            kind = "NUDGE", observation = obs, goal = goalLine, stepLabel = "先干 3m：$stepHint，或开语音理线 2m", actionCode = "MICRO_3M",
         )
     }
 }

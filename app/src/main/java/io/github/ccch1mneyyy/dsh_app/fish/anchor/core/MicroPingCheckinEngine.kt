@@ -5,37 +5,21 @@ import java.util.TimeZone
 import kotlin.math.abs
 
 data class MicroPingScheduleInput(
-    val enabled: Boolean,
-    val hardCurfewActive: Boolean,
-    val activeFocusRunning: Boolean,
-    val geminiLiveOnline: Boolean,
-    val activeBreakRunning: Boolean,
-    val ownUiActive: Boolean,
-    val screenInteractive: Boolean,
-    val inStudyWindow: Boolean = true,
+    val enabled: Boolean, val hardCurfewActive: Boolean, val activeFocusRunning: Boolean, val geminiLiveOnline: Boolean,
+    val activeBreakRunning: Boolean, val ownUiActive: Boolean, val screenInteractive: Boolean, val inStudyWindow: Boolean = true,
 )
 
 data class MicroPingScheduleDecision(
-    val shouldTriggerNow: Boolean,
-    val reasonCode: String,
-    val nextDelayMin: Int = 15,
+    val shouldTriggerNow: Boolean, val reasonCode: String, val nextDelayMin: Int = 15,
 )
 
 data class MicroPingVerifyInput(
-    val rawReply: String,
-    val recentReplies: List<String>,
-    val hourlyEarnedCount: Int,
-    val lastEarnedWallMs: Long,
-    val nowWallMs: Long,
+    val rawReply: String, val recentReplies: List<String>, val hourlyEarnedCount: Int, val lastEarnedWallMs: Long, val nowWallMs: Long,
     val fromIntelHandled: Boolean = false,
 )
 
 data class MicroPingVerifyVerdict(
-    val passed: Boolean,
-    val earnedPoints: Int,
-    val hourlyEarnedAfter: Int,
-    val reason: String,
-    val normalizedReply: String,
+    val passed: Boolean, val earnedPoints: Int, val hourlyEarnedAfter: Int, val reason: String, val normalizedReply: String,
 )
 
 /**
@@ -46,8 +30,8 @@ data class MicroPingVerifyVerdict(
 object MicroPingCheckinEngine {
     const val JITTER_MIN = 12
     const val JITTER_MAX = 22
-    const val REWARD_POINTS = 2
-    const val MAX_EARNED_MIN_PER_HOUR = 2
+    const val REWARD_POINTS = 4
+    const val MAX_EARNED_MIN_PER_HOUR = 4
     const val MIN_EARN_GAP_MS = 45 * 60_000L
     const val MIN_SUBSTANTIVE_CHARS = 8
     const val MAX_DUPLICATE_JACCARD = 0.55
@@ -136,11 +120,8 @@ object MicroPingCheckinEngine {
             return MicroPingVerifyVerdict(true, 0, hourSafe, "已留档（每小时仅发 1 次 +$REWARD_POINTS 积分）", raw)
         }
         return MicroPingVerifyVerdict(
-            passed = true,
-            earnedPoints = REWARD_POINTS,
-            hourlyEarnedAfter = MAX_EARNED_MIN_PER_HOUR,
-            reason = "汇报入账 +$REWARD_POINTS 积分（本小时已封顶）",
-            normalizedReply = raw,
+            passed = true, earnedPoints = REWARD_POINTS, hourlyEarnedAfter = MAX_EARNED_MIN_PER_HOUR,
+            reason = "汇报入账 +$REWARD_POINTS 积分（本小时已封顶）", normalizedReply = raw,
         )
     }
 

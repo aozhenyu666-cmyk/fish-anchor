@@ -44,8 +44,8 @@ class V273EndToEndWorkflowTest {
         )
         val mode = DayModeTruthEngine.resolve(policy, mon2030)
         assertTrue(mode.isBusyWindow)
-        assertEquals(75, policy.threeTier.workdayEntDailyHardCapMin)
-        assertEquals(2.5, policy.redemption.busyCostMultiplier, 0.001)
+        assertEquals(180, policy.threeTier.workdayEntDailyHardCapMin)
+        assertEquals(1.5, policy.redemption.busyCostMultiplier, 0.001)
     }
 
     @Test
@@ -123,7 +123,7 @@ class V273EndToEndWorkflowTest {
             isNightNoReward = false,
             durationMin = 15,
         )
-        assertEquals(15, v15.bankDeltaMin)
+        assertEquals(25, v15.bankDeltaMin)
 
         val v45 = ConvergentVerdictEngine.reconcile(
             ConvergentVerdictEngine.parseTag("[YUMAO_VERDICT|TIER=PASS|RULE=深度完成|NEXT=整理复盘]")!!,
@@ -132,7 +132,7 @@ class V273EndToEndWorkflowTest {
             isNightNoReward = false,
             durationMin = 45,
         )
-        assertEquals(45, v45.bankDeltaMin)
+        assertEquals(90, v45.bankDeltaMin)
 
         val dbKt = File(srcRoot(), "data/NextDb.kt").readText(Charsets.UTF_8)
         assertTrue("upsertActiveSlot must allow up to 60m", dbKt.contains("coerceIn(2, 60)"))
@@ -148,7 +148,7 @@ class V273EndToEndWorkflowTest {
 
         val qBusy = RewardRedemptionEngine.quote(10, 50, busyMode, policy, 0, 0L, mon2030)
         assertTrue(qBusy.allowed)
-        assertEquals(25, qBusy.bankCostMin) // 10 * 2.5
+        assertEquals(15, qBusy.bankCostMin) // 10 * 1.5
 
         val qIdle = RewardRedemptionEngine.quote(10, 50, idleMode, policy, 0, 0L, mon1900)
         assertTrue(qIdle.allowed)

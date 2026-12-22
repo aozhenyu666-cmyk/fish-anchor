@@ -3,26 +3,16 @@ package io.github.ccch1mneyyy.dsh_app.fish.anchor.service
 import android.content.Context
 import android.hardware.camera2.CameraManager
 import android.hardware.display.DisplayManager
-import android.media.AudioAttributes
-import android.media.AudioManager
-import android.media.AudioPlaybackConfiguration
-import android.media.AudioRecordingConfiguration
+import android.media.*
 import android.os.Build
 import android.view.Display
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GuidedVisionButtonState
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.KernelLiveProbeResult
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LiveTruthArbiter
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ShizukuLiveDumpParser
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.*
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 data class HardwareLiveSnapshot(
-    val liveOnline: Boolean = false,
-    val screenShareOnline: Boolean = false,
-    val cameraOnline: Boolean = false,
-    val inPhoneCall: Boolean = false,
-    val ghostNotifSuspected: Boolean = false,
-    val reason: String = "Live 未开启",
+    val liveOnline: Boolean = false, val screenShareOnline: Boolean = false, val cameraOnline: Boolean = false,
+    val inPhoneCall: Boolean = false, val ghostNotifSuspected: Boolean = false, val reason: String = "Live 未开启",
 )
 
 /**
@@ -127,33 +117,19 @@ object LiveHardwareSensor {
         val idleSec = if (lastHardwareActiveMs > 0L) ((nowMs - lastHardwareActiveMs) / 1000L).toInt().coerceAtLeast(0) else 999
 
         val verdict = LiveTruthArbiter.resolveHardwareVerifiedLive(
-            kernelMicActive = kernel.micRunning,
-            kernelCameraActive = kernel.cameraRunning,
-            kernelScreenActive = kernel.screenRunning,
-            kernelFgsLiveActive = kernel.fgsLiveRunning,
-            shizukuKernelUsed = kernel.available,
-            micRecording = micRec,
-            voicePlayback = voicePlay,
-            audioInComm = audioInComm,
-            cameraBusy = cameraBusyFlag,
-            virtualDisplayActive = virtualDisp,
-            a11yShareChip = AnchorA11yService.latestShareChipActive,
-            a11yGeminiOverlay = AnchorA11yService.latestGeminiOverlayActive,
+            kernelMicActive = kernel.micRunning, kernelCameraActive = kernel.cameraRunning, kernelScreenActive = kernel.screenRunning,
+            kernelFgsLiveActive = kernel.fgsLiveRunning, shizukuKernelUsed = kernel.available, micRecording = micRec,
+            voicePlayback = voicePlay, audioInComm = audioInComm, cameraBusy = cameraBusyFlag, virtualDisplayActive = virtualDisp,
+            a11yShareChip = AnchorA11yService.latestShareChipActive, a11yGeminiOverlay = AnchorA11yService.latestGeminiOverlayActive,
             notifLiveActive = AnchorLiveNotifListener.liveNotificationActive,
             notifScreenShareActive = AnchorLiveNotifListener.notifScreenShareActive,
-            notifCameraActive = AnchorLiveNotifListener.notifCameraActive,
-            guidedVisionButtonState = GuidedVisionButtonState.ABSENT,
-            idleWithoutHardwareSec = idleSec,
-            recordingDropObserved = !micRec && kernel.available && !kernel.micRunning,
+            notifCameraActive = AnchorLiveNotifListener.notifCameraActive, guidedVisionButtonState = GuidedVisionButtonState.ABSENT,
+            idleWithoutHardwareSec = idleSec, recordingDropObserved = !micRec && kernel.available && !kernel.micRunning,
         )
 
         val snap = HardwareLiveSnapshot(
-            liveOnline = verdict.liveOnline,
-            screenShareOnline = verdict.screenShareOnline,
-            cameraOnline = verdict.cameraOnline,
-            inPhoneCall = inCall,
-            ghostNotifSuspected = verdict.ghostNotificationSuspected,
-            reason = verdict.diagnosticReason,
+            liveOnline = verdict.liveOnline, screenShareOnline = verdict.screenShareOnline, cameraOnline = verdict.cameraOnline,
+            inPhoneCall = inCall, ghostNotifSuspected = verdict.ghostNotificationSuspected, reason = verdict.diagnosticReason,
         )
         lastSnapshot = snap
         return snap

@@ -17,9 +17,7 @@ enum class DayModeOverride(val code: String, val label: String) {
 }
 
 data class BusyWindow(
-    val startMin: Int,
-    val endMin: Int,
-    val label: String = "专注忙时",
+    val startMin: Int, val endMin: Int, val label: String = "专注忙时",
 ) {
     fun contains(minuteOfDay: Int): Boolean =
         if (startMin <= endMin) minuteOfDay in startMin until endMin
@@ -37,8 +35,7 @@ data class BusyWindow(
 }
 
 data class DayModeTruthConfig(
-    val mode: DayModeOverride = DayModeOverride.AUTO_CALENDAR,
-    val overrideUntilMs: Long = 0L,
+    val mode: DayModeOverride = DayModeOverride.AUTO_CALENDAR, val overrideUntilMs: Long = 0L,
     val weekendIsoDays: List<Int> = listOf(6, 7),
     val busyWindows: List<BusyWindow> = listOf(
         BusyWindow(8 * 60 + 30, 12 * 60, "上午学习段"),
@@ -46,19 +43,13 @@ data class DayModeTruthConfig(
         BusyWindow(20 * 60, 22 * 60, "晚间学习段"),
     ),
     val curfewExemptNightIsoDays: List<Int> = listOf(5, 6),
-    val windDownStartMin: Int = 22 * 60 + 30,
-    val hardCurfewStartMin: Int = 23 * 60 + 30,
-    val wakeEndMin: Int = 6 * 60 + 30,
+    val windDownStartMin: Int = 22 * 60 + 30, val hardCurfewStartMin: Int = 23 * 60 + 30, val wakeEndMin: Int = 6 * 60 + 30,
 ) {
     fun toMap(): Map<String, Any?> = mapOf(
-        "mode" to mode.code,
-        "overrideUntilMs" to overrideUntilMs,
-        "weekendIsoDays" to weekendIsoDays,
+        "mode" to mode.code, "overrideUntilMs" to overrideUntilMs, "weekendIsoDays" to weekendIsoDays,
         "busyWindows" to busyWindows.map { it.toMap() },
-        "curfewExemptNightIsoDays" to curfewExemptNightIsoDays,
-        "windDownStartMin" to windDownStartMin,
-        "hardCurfewStartMin" to hardCurfewStartMin,
-        "wakeEndMin" to wakeEndMin,
+        "curfewExemptNightIsoDays" to curfewExemptNightIsoDays, "windDownStartMin" to windDownStartMin,
+        "hardCurfewStartMin" to hardCurfewStartMin, "wakeEndMin" to wakeEndMin,
     )
 
     companion object {
@@ -73,9 +64,7 @@ data class DayModeTruthConfig(
             return DayModeTruthConfig(
                 mode = DayModeOverride.fromCode(m["mode"] as? String),
                 overrideUntilMs = (m["overrideUntilMs"] as? Number)?.toLong() ?: 0L,
-                weekendIsoDays = wk,
-                busyWindows = bw,
-                curfewExemptNightIsoDays = ex,
+                weekendIsoDays = wk, busyWindows = bw, curfewExemptNightIsoDays = ex,
                 windDownStartMin = ((m["windDownStartMin"] as? Number)?.toInt() ?: (22 * 60 + 30)).coerceIn(18 * 60, 23 * 60 + 50),
                 hardCurfewStartMin = ((m["hardCurfewStartMin"] as? Number)?.toInt() ?: (23 * 60 + 30)).coerceIn(20 * 60, 23 * 60 + 59),
                 wakeEndMin = ((m["wakeEndMin"] as? Number)?.toInt() ?: (6 * 60 + 30)).coerceIn(4 * 60, 10 * 60),
@@ -85,33 +74,26 @@ data class DayModeTruthConfig(
 }
 
 data class ThreeTierGuardConfig(
-    val bufferSinglePassMin: Int = 5,
-    val bufferDailyMaxPasses: Int = 4,
-    val bufferSameAppCooldownMin: Int = 15,
-    val bufferDailyCapMin: Int = 25,
-    val workdayEntDailyHardCapMin: Int = 75,
-    val weekendEntDailyHardCapMin: Int = 90,
-    val rolling10mEntHopCapSec: Int = 90,
-    val forceRefreezeOnCap: Boolean = true,
+    val bufferSinglePassMin: Int = 5, val bufferDailyMaxPasses: Int = 1, val bufferSameAppCooldownMin: Int = 15,
+    val bufferDailyCapMin: Int = 180, val workdayEntDailyHardCapMin: Int = 180, val weekendEntDailyHardCapMin: Int = 240,
+    val highDopamineDailyCapMin: Int = 90, val rolling10mEntHopCapSec: Int = 90, val forceRefreezeOnCap: Boolean = true,
 ) {
     fun normalized(): ThreeTierGuardConfig = copy(
         bufferSinglePassMin = bufferSinglePassMin.coerceIn(2, 15),
         bufferDailyMaxPasses = bufferDailyMaxPasses.coerceIn(1, 12),
         bufferSameAppCooldownMin = bufferSameAppCooldownMin.coerceIn(5, 60),
-        bufferDailyCapMin = bufferDailyCapMin.coerceIn(5, 90),
-        workdayEntDailyHardCapMin = workdayEntDailyHardCapMin.coerceIn(5, 120),
-        weekendEntDailyHardCapMin = weekendEntDailyHardCapMin.coerceIn(10, 240),
+        bufferDailyCapMin = bufferDailyCapMin.coerceIn(15, 240),
+        workdayEntDailyHardCapMin = workdayEntDailyHardCapMin.coerceIn(30, 240),
+        weekendEntDailyHardCapMin = weekendEntDailyHardCapMin.coerceIn(30, 300),
+        highDopamineDailyCapMin = highDopamineDailyCapMin.coerceIn(15, 180),
         rolling10mEntHopCapSec = rolling10mEntHopCapSec.coerceIn(30, 300),
     )
 
     fun toMap(): Map<String, Any?> = mapOf(
-        "bufferSinglePassMin" to bufferSinglePassMin,
-        "bufferDailyMaxPasses" to bufferDailyMaxPasses,
-        "bufferSameAppCooldownMin" to bufferSameAppCooldownMin,
-        "bufferDailyCapMin" to bufferDailyCapMin,
-        "workdayEntDailyHardCapMin" to workdayEntDailyHardCapMin,
-        "weekendEntDailyHardCapMin" to weekendEntDailyHardCapMin,
-        "rolling10mEntHopCapSec" to rolling10mEntHopCapSec,
+        "bufferSinglePassMin" to bufferSinglePassMin, "bufferDailyMaxPasses" to bufferDailyMaxPasses,
+        "bufferSameAppCooldownMin" to bufferSameAppCooldownMin, "bufferDailyCapMin" to bufferDailyCapMin,
+        "workdayEntDailyHardCapMin" to workdayEntDailyHardCapMin, "weekendEntDailyHardCapMin" to weekendEntDailyHardCapMin,
+        "highDopamineDailyCapMin" to highDopamineDailyCapMin, "rolling10mEntHopCapSec" to rolling10mEntHopCapSec,
         "forceRefreezeOnCap" to forceRefreezeOnCap,
     )
 
@@ -120,11 +102,12 @@ data class ThreeTierGuardConfig(
             if (m == null) return ThreeTierGuardConfig()
             return ThreeTierGuardConfig(
                 bufferSinglePassMin = (m["bufferSinglePassMin"] as? Number)?.toInt() ?: 5,
-                bufferDailyMaxPasses = (m["bufferDailyMaxPasses"] as? Number)?.toInt() ?: 4,
+                bufferDailyMaxPasses = (m["bufferDailyMaxPasses"] as? Number)?.toInt() ?: 1,
                 bufferSameAppCooldownMin = (m["bufferSameAppCooldownMin"] as? Number)?.toInt() ?: 15,
-                bufferDailyCapMin = (m["bufferDailyCapMin"] as? Number)?.toInt() ?: 25,
-                workdayEntDailyHardCapMin = (m["workdayEntDailyHardCapMin"] as? Number)?.toInt() ?: 75,
-                weekendEntDailyHardCapMin = (m["weekendEntDailyHardCapMin"] as? Number)?.toInt() ?: 90,
+                bufferDailyCapMin = (m["bufferDailyCapMin"] as? Number)?.toInt() ?: 180,
+                workdayEntDailyHardCapMin = (m["workdayEntDailyHardCapMin"] as? Number)?.toInt() ?: 180,
+                weekendEntDailyHardCapMin = (m["weekendEntDailyHardCapMin"] as? Number)?.toInt() ?: 240,
+                highDopamineDailyCapMin = (m["highDopamineDailyCapMin"] as? Number)?.toInt() ?: 90,
                 rolling10mEntHopCapSec = (m["rolling10mEntHopCapSec"] as? Number)?.toInt() ?: 90,
                 forceRefreezeOnCap = (m["forceRefreezeOnCap"] as? Boolean) ?: true,
             ).normalized()
@@ -133,48 +116,41 @@ data class ThreeTierGuardConfig(
 }
 
 data class RewardRedemptionConfig(
-    val busyCostMultiplier: Double = 2.5,
-    val busySinglePassMaxMin: Int = 10,
-    val busyGlobalCooldownMin: Int = 30,
-    val idleCostMultiplier: Double = 1.0,
-    val idleSinglePassMaxMin: Int = 20,
-    val weekendSinglePassMaxMin: Int = 30,
-    val idleGlobalCooldownMin: Int = 12,
-    val antiStackingEnabled: Boolean = true,
+    val busyCostMultiplier: Double = 1.5, val busySinglePassMaxMin: Int = 15, val busyGlobalCooldownMin: Int = 15,
+    val idleCostMultiplier: Double = 1.0, val idleSinglePassMaxMin: Int = 35, val weekendSinglePassMaxMin: Int = 45,
+    val idleGlobalCooldownMin: Int = 10, val antiStackingEnabled: Boolean = true, val daytimeIdleAutoRelaxEnabled: Boolean = true,
 ) {
     fun normalized(): RewardRedemptionConfig = copy(
         busyCostMultiplier = busyCostMultiplier.coerceIn(1.0, 4.0),
-        busySinglePassMaxMin = busySinglePassMaxMin.coerceIn(2, 15),
+        busySinglePassMaxMin = busySinglePassMaxMin.coerceIn(5, 25),
         busyGlobalCooldownMin = busyGlobalCooldownMin.coerceIn(5, 60),
         idleCostMultiplier = idleCostMultiplier.coerceIn(0.5, 2.0),
-        idleSinglePassMaxMin = idleSinglePassMaxMin.coerceIn(5, 30),
-        weekendSinglePassMaxMin = weekendSinglePassMaxMin.coerceIn(5, 45),
+        idleSinglePassMaxMin = idleSinglePassMaxMin.coerceIn(5, 45),
+        weekendSinglePassMaxMin = weekendSinglePassMaxMin.coerceIn(5, 60),
         idleGlobalCooldownMin = idleGlobalCooldownMin.coerceIn(3, 45),
     )
 
     fun toMap(): Map<String, Any?> = mapOf(
-        "busyCostMultiplier" to busyCostMultiplier,
-        "busySinglePassMaxMin" to busySinglePassMaxMin,
-        "busyGlobalCooldownMin" to busyGlobalCooldownMin,
-        "idleCostMultiplier" to idleCostMultiplier,
-        "idleSinglePassMaxMin" to idleSinglePassMaxMin,
-        "weekendSinglePassMaxMin" to weekendSinglePassMaxMin,
-        "idleGlobalCooldownMin" to idleGlobalCooldownMin,
-        "antiStackingEnabled" to antiStackingEnabled,
+        "busyCostMultiplier" to busyCostMultiplier, "busySinglePassMaxMin" to busySinglePassMaxMin,
+        "busyGlobalCooldownMin" to busyGlobalCooldownMin, "idleCostMultiplier" to idleCostMultiplier,
+        "idleSinglePassMaxMin" to idleSinglePassMaxMin, "weekendSinglePassMaxMin" to weekendSinglePassMaxMin,
+        "idleGlobalCooldownMin" to idleGlobalCooldownMin, "antiStackingEnabled" to antiStackingEnabled,
+        "daytimeIdleAutoRelaxEnabled" to daytimeIdleAutoRelaxEnabled,
     )
 
     companion object {
         fun fromMap(m: Map<*, *>?): RewardRedemptionConfig {
             if (m == null) return RewardRedemptionConfig()
             return RewardRedemptionConfig(
-                busyCostMultiplier = (m["busyCostMultiplier"] as? Number)?.toDouble() ?: 2.5,
-                busySinglePassMaxMin = (m["busySinglePassMaxMin"] as? Number)?.toInt() ?: 10,
-                busyGlobalCooldownMin = (m["busyGlobalCooldownMin"] as? Number)?.toInt() ?: 30,
+                busyCostMultiplier = (m["busyCostMultiplier"] as? Number)?.toDouble() ?: 1.5,
+                busySinglePassMaxMin = (m["busySinglePassMaxMin"] as? Number)?.toInt() ?: 15,
+                busyGlobalCooldownMin = (m["busyGlobalCooldownMin"] as? Number)?.toInt() ?: 15,
                 idleCostMultiplier = (m["idleCostMultiplier"] as? Number)?.toDouble() ?: 1.0,
-                idleSinglePassMaxMin = (m["idleSinglePassMaxMin"] as? Number)?.toInt() ?: 20,
-                weekendSinglePassMaxMin = (m["weekendSinglePassMaxMin"] as? Number)?.toInt() ?: 30,
-                idleGlobalCooldownMin = (m["idleGlobalCooldownMin"] as? Number)?.toInt() ?: 12,
+                idleSinglePassMaxMin = (m["idleSinglePassMaxMin"] as? Number)?.toInt() ?: 35,
+                weekendSinglePassMaxMin = (m["weekendSinglePassMaxMin"] as? Number)?.toInt() ?: 45,
+                idleGlobalCooldownMin = (m["idleGlobalCooldownMin"] as? Number)?.toInt() ?: 10,
                 antiStackingEnabled = (m["antiStackingEnabled"] as? Boolean) ?: true,
+                daytimeIdleAutoRelaxEnabled = (m["daytimeIdleAutoRelaxEnabled"] as? Boolean) ?: true,
             ).normalized()
         }
     }
@@ -183,12 +159,8 @@ data class RewardRedemptionConfig(
 data class Agent2ApiConfig(
     val baseUrl: String = "",
     val modelsChain: List<String> = listOf("gemini-3-flash", "deepseek-v4.1-flash", "glm-5.3-flash"),
-    val activeModel: String = "gemini-3-flash",
-    val connectTimeoutSec: Int = 4,
-    val readTimeoutSec: Int = 8,
-    val pcHubBaseUrl: String = "",
-    val pcVaultBriefEnabled: Boolean = false,
-    val pcSyncEnabled: Boolean = false,
+    val activeModel: String = "gemini-3-flash", val connectTimeoutSec: Int = 4, val readTimeoutSec: Int = 8,
+    val pcHubBaseUrl: String = "", val pcVaultBriefEnabled: Boolean = false, val pcSyncEnabled: Boolean = false,
     val deepTutorUrl: String = "",
 ) {
     fun normalized(): Agent2ApiConfig {
@@ -197,8 +169,7 @@ data class Agent2ApiConfig(
         val finalChain = if (cleanChain.isEmpty()) listOf(safeModel) else cleanChain
         return copy(
             baseUrl = baseUrl.trim().trimEnd('/'),
-            modelsChain = finalChain,
-            activeModel = safeModel,
+            modelsChain = finalChain, activeModel = safeModel,
             connectTimeoutSec = connectTimeoutSec.coerceIn(2, 10),
             readTimeoutSec = readTimeoutSec.coerceIn(3, 16),
             pcHubBaseUrl = pcHubBaseUrl.trim().trimEnd('/'),
@@ -207,15 +178,9 @@ data class Agent2ApiConfig(
     }
 
     fun toMap(): Map<String, Any?> = linkedMapOf(
-        "baseUrl" to baseUrl,
-        "modelsChain" to modelsChain,
-        "activeModel" to activeModel,
-        "connectTimeoutSec" to connectTimeoutSec,
-        "readTimeoutSec" to readTimeoutSec,
-        "pcHubBaseUrl" to pcHubBaseUrl,
-        "pcVaultBriefEnabled" to pcVaultBriefEnabled,
-        "pcSyncEnabled" to pcSyncEnabled,
-        "deepTutorUrl" to deepTutorUrl,
+        "baseUrl" to baseUrl, "modelsChain" to modelsChain, "activeModel" to activeModel,
+        "connectTimeoutSec" to connectTimeoutSec, "readTimeoutSec" to readTimeoutSec, "pcHubBaseUrl" to pcHubBaseUrl,
+        "pcVaultBriefEnabled" to pcVaultBriefEnabled, "pcSyncEnabled" to pcSyncEnabled, "deepTutorUrl" to deepTutorUrl,
     )
 
     companion object {
@@ -250,9 +215,7 @@ data class BackupApiConfig(
     )
 
     fun toMap(): Map<String, Any?> = linkedMapOf(
-        "enabled" to enabled,
-        "baseUrl" to baseUrl,
-        "model" to model,
+        "enabled" to enabled, "baseUrl" to baseUrl, "model" to model,
     )
 
     companion object {
@@ -268,18 +231,14 @@ data class BackupApiConfig(
 }
 
 data class ObsidianSyncConfig(
-    val enabled: Boolean = true,
-    val inboxFolder: String = "Yumao_Inbox",
-    val autoWriteOnPass: Boolean = true,
+    val enabled: Boolean = true, val inboxFolder: String = "Yumao_Inbox", val autoWriteOnPass: Boolean = true,
 ) {
     fun normalized(): ObsidianSyncConfig = copy(
         inboxFolder = inboxFolder.trim().trim('/').ifBlank { "Yumao_Inbox" },
     )
 
     fun toMap(): Map<String, Any?> = linkedMapOf(
-        "enabled" to enabled,
-        "inboxFolder" to inboxFolder,
-        "autoWriteOnPass" to autoWriteOnPass,
+        "enabled" to enabled, "inboxFolder" to inboxFolder, "autoWriteOnPass" to autoWriteOnPass,
     )
 
     companion object {
@@ -295,43 +254,19 @@ data class ObsidianSyncConfig(
 }
 
 data class RuntimePolicyConfig(
-    val version: Int = 1,
-    val updatedAtMs: Long = 0L,
-    val updatedBy: String = "default",
-    val changeReason: String = "初始出厂默认策略",
-    val dayModeTruth: DayModeTruthConfig = DayModeTruthConfig(),
-    val threeTier: ThreeTierGuardConfig = ThreeTierGuardConfig(),
-    val redemption: RewardRedemptionConfig = RewardRedemptionConfig(),
-    val defaultBlockMin: Int = 15,
-    val lateLaunchGraceMin: Int = 5,
-    val choreSlotMinute: Int = 17 * 60 + 30,
-    val morningCheckMinute: Int = 8 * 60 + 30,
-    val middayCheckMinute: Int = 13 * 60 + 30,
-    val eveningCheckMinute: Int = 21 * 60 + 30,
-    val autoTuneEnabled: Boolean = true,
-    val gmailForwardingEnabled: Boolean = false,
-    val agent2Api: Agent2ApiConfig = Agent2ApiConfig(),
-    val backupApi: BackupApiConfig = BackupApiConfig(),
-    val obsidianSync: ObsidianSyncConfig = ObsidianSyncConfig(),
-    val liveDropThresholdSec: Int = 15,
-    val hybridResearchMin: Int = 6,
-    val homeWifiSsid: String = "",
-    val nightCurfewEnabled: Boolean = true,
-    val diaryCheckinMinute: Int = 22 * 60,
-    val dailyPlanMinute: Int = 9 * 60,
-    val greyRenewCostPts: Int = 5,
-    val greyRenewMin: Int = 5,
-    val bossStrictMode: Boolean = true,
-    val allDayStudyLiveEnforce: Boolean = true,
-    val grayscaleDetoxEnabled: Boolean = true,
-    val offscreenBrickEnabled: Boolean = true,
-    val brickScreenOnThresholdMin: Int = 45,
-    val brickDurationMin: Int = 12,
-    val daytimeRandomQuietEnabled: Boolean = true,
-    val dailyTargetSlots: Int = 6,
-    val breathingGateEnabled: Boolean = true,
-    val settingsAntiTamperEnabled: Boolean = true,
-    val githubRepoSlug: String = "",
+    val version: Int = 1, val updatedAtMs: Long = 0L, val updatedBy: String = "default", val changeReason: String = "初始出厂默认策略",
+    val dayModeTruth: DayModeTruthConfig = DayModeTruthConfig(), val threeTier: ThreeTierGuardConfig = ThreeTierGuardConfig(),
+    val redemption: RewardRedemptionConfig = RewardRedemptionConfig(), val defaultBlockMin: Int = 15, val lateLaunchGraceMin: Int = 5,
+    val choreSlotMinute: Int = 17 * 60 + 30, val morningCheckMinute: Int = 8 * 60 + 30, val middayCheckMinute: Int = 13 * 60 + 30,
+    val eveningCheckMinute: Int = 21 * 60 + 30, val autoTuneEnabled: Boolean = true, val gmailForwardingEnabled: Boolean = false,
+    val agent2Api: Agent2ApiConfig = Agent2ApiConfig(), val backupApi: BackupApiConfig = BackupApiConfig(),
+    val obsidianSync: ObsidianSyncConfig = ObsidianSyncConfig(), val liveDropThresholdSec: Int = 15, val hybridResearchMin: Int = 6,
+    val homeWifiSsid: String = "", val nightCurfewEnabled: Boolean = true, val diaryCheckinMinute: Int = 22 * 60,
+    val dailyPlanMinute: Int = 9 * 60, val greyRenewCostPts: Int = 5, val greyRenewMin: Int = 5, val bossStrictMode: Boolean = true,
+    val allDayStudyLiveEnforce: Boolean = false, val defaultStrictClassify: Boolean = true, val grayscaleDetoxEnabled: Boolean = true,
+    val offscreenBrickEnabled: Boolean = true, val brickScreenOnThresholdMin: Int = 45, val brickDurationMin: Int = 12,
+    val daytimeRandomQuietEnabled: Boolean = true, val dailyTargetSlots: Int = 6, val breathingGateEnabled: Boolean = true,
+    val settingsAntiTamperEnabled: Boolean = true, val githubRepoSlug: String = "",
 ) {
     fun normalized(): RuntimePolicyConfig = copy(
         version = version.coerceAtLeast(1),
@@ -355,49 +290,32 @@ data class RuntimePolicyConfig(
         greyRenewMin = greyRenewMin.coerceIn(2, 15),
         brickScreenOnThresholdMin = brickScreenOnThresholdMin.coerceIn(15, 120),
         brickDurationMin = brickDurationMin.coerceIn(5, 25),
-        dailyTargetSlots = when { dailyTargetSlots <= 4 -> 3; dailyTargetSlots <= 8 -> 6; else -> 10 },
+        dailyTargetSlots = when { dailyTargetSlots <= 4 -> 3; dailyTargetSlots <= 7 -> 6; else -> 8 },
     )
 
     fun toJson(): String = AnchorJson.encode(toMap())
 
     fun toMap(): Map<String, Any?> = linkedMapOf(
-        "version" to version,
-        "updatedAtMs" to updatedAtMs,
-        "updatedBy" to updatedBy,
-        "changeReason" to changeReason,
+        "version" to version, "updatedAtMs" to updatedAtMs, "updatedBy" to updatedBy, "changeReason" to changeReason,
         "dayModeTruth" to dayModeTruth.toMap(),
         "threeTier" to threeTier.toMap(),
         "redemption" to redemption.toMap(),
-        "defaultBlockMin" to defaultBlockMin,
-        "lateLaunchGraceMin" to lateLaunchGraceMin,
-        "choreSlotMinute" to choreSlotMinute,
-        "morningCheckMinute" to morningCheckMinute,
-        "middayCheckMinute" to middayCheckMinute,
-        "eveningCheckMinute" to eveningCheckMinute,
-        "autoTuneEnabled" to autoTuneEnabled,
+        "defaultBlockMin" to defaultBlockMin, "lateLaunchGraceMin" to lateLaunchGraceMin, "choreSlotMinute" to choreSlotMinute,
+        "morningCheckMinute" to morningCheckMinute, "middayCheckMinute" to middayCheckMinute,
+        "eveningCheckMinute" to eveningCheckMinute, "autoTuneEnabled" to autoTuneEnabled,
         "gmailForwardingEnabled" to gmailForwardingEnabled,
         "agent2Api" to agent2Api.toMap(),
         "backupApi" to backupApi.toMap(),
         "obsidianSync" to obsidianSync.toMap(),
-        "liveDropThresholdSec" to liveDropThresholdSec,
-        "hybridResearchMin" to hybridResearchMin,
-        "homeWifiSsid" to homeWifiSsid,
-        "nightCurfewEnabled" to nightCurfewEnabled,
-        "diaryCheckinMinute" to diaryCheckinMinute,
-        "dailyPlanMinute" to dailyPlanMinute,
-        "greyRenewCostPts" to greyRenewCostPts,
-        "greyRenewMin" to greyRenewMin,
-        "bossStrictMode" to bossStrictMode,
-        "allDayStudyLiveEnforce" to allDayStudyLiveEnforce,
-        "grayscaleDetoxEnabled" to grayscaleDetoxEnabled,
-        "offscreenBrickEnabled" to offscreenBrickEnabled,
-        "brickScreenOnThresholdMin" to brickScreenOnThresholdMin,
-        "brickDurationMin" to brickDurationMin,
-        "daytimeRandomQuietEnabled" to daytimeRandomQuietEnabled,
-        "dailyTargetSlots" to dailyTargetSlots,
-        "breathingGateEnabled" to breathingGateEnabled,
-        "settingsAntiTamperEnabled" to settingsAntiTamperEnabled,
-        "githubRepoSlug" to githubRepoSlug,
+        "liveDropThresholdSec" to liveDropThresholdSec, "hybridResearchMin" to hybridResearchMin, "homeWifiSsid" to homeWifiSsid,
+        "nightCurfewEnabled" to nightCurfewEnabled, "diaryCheckinMinute" to diaryCheckinMinute,
+        "dailyPlanMinute" to dailyPlanMinute, "greyRenewCostPts" to greyRenewCostPts, "greyRenewMin" to greyRenewMin,
+        "bossStrictMode" to bossStrictMode, "allDayStudyLiveEnforce" to allDayStudyLiveEnforce,
+        "defaultStrictClassify" to defaultStrictClassify, "grayscaleDetoxEnabled" to grayscaleDetoxEnabled,
+        "offscreenBrickEnabled" to offscreenBrickEnabled, "brickScreenOnThresholdMin" to brickScreenOnThresholdMin,
+        "brickDurationMin" to brickDurationMin, "daytimeRandomQuietEnabled" to daytimeRandomQuietEnabled,
+        "dailyTargetSlots" to dailyTargetSlots, "breathingGateEnabled" to breathingGateEnabled,
+        "settingsAntiTamperEnabled" to settingsAntiTamperEnabled, "githubRepoSlug" to githubRepoSlug,
     )
 
     companion object {
@@ -432,7 +350,8 @@ data class RuntimePolicyConfig(
                 greyRenewCostPts = (m["greyRenewCostPts"] as? Number)?.toInt() ?: 5,
                 greyRenewMin = (m["greyRenewMin"] as? Number)?.toInt() ?: 5,
                 bossStrictMode = (m["bossStrictMode"] as? Boolean) ?: true,
-                allDayStudyLiveEnforce = (m["allDayStudyLiveEnforce"] as? Boolean) ?: true,
+                allDayStudyLiveEnforce = (m["allDayStudyLiveEnforce"] as? Boolean) ?: false,
+                defaultStrictClassify = (m["defaultStrictClassify"] as? Boolean) ?: true,
                 grayscaleDetoxEnabled = (m["grayscaleDetoxEnabled"] as? Boolean) ?: true,
                 offscreenBrickEnabled = (m["offscreenBrickEnabled"] as? Boolean) ?: true,
                 brickScreenOnThresholdMin = (m["brickScreenOnThresholdMin"] as? Number)?.toInt() ?: 45,

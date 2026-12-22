@@ -1,32 +1,11 @@
 package io.github.ccch1mneyyy.dsh_app.fish.anchor.service
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
+import android.content.*
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.util.Base64
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorJson
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ApiProviderPresets
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ConvergentVerdict
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ConvergentVerdictEngine
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DualModeStrategistEngine
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiTriggerContext
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiTriggerPacketEngine
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiTriggerScenario
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MatterSchedulerEngine
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.OfflineQuizAssetsLoader
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.QuizItem
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.QuizSprintEngine
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.Stage2RubricNormalizer
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.VerdictTier
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.ActiveSlotRow
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.FragmentRow
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.MatterRow
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.NextDb
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.NextPrefs
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.PingPongRow
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.RuntimePolicyStore
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.*
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.*
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -51,9 +30,7 @@ object Agent2ApiClient {
         if (trimmed.isEmpty()) return ""
         val withScheme = if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) {
             trimmed
-        } else {
-            "http://$trimmed"
-        }
+        } else { "http://$trimmed" }
         return ApiProviderPresets.normalizeVersionedBaseUrl(withScheme)
     }
 
@@ -110,9 +87,7 @@ object Agent2ApiClient {
                     continue
                 }
             }
-            if (!channelBroken && NextPrefs.agent2ApiChannelStatus(app) != "ok") {
-                NextPrefs.setAgent2ApiHealth(app, "offline", "反代链暂时不可达")
-            }
+            if (!channelBroken && NextPrefs.agent2ApiChannelStatus(app) != "ok") { NextPrefs.setAgent2ApiHealth(app, "offline", "反代链暂时不可达") }
         }
 
         // Heterogeneous backup direct API
@@ -140,9 +115,7 @@ object Agent2ApiClient {
         return try {
             val payload = AnchorJson.encode(
                 linkedMapOf(
-                    "model" to model,
-                    "temperature" to 0.3,
-                    "max_tokens" to maxTokens,
+                    "model" to model, "temperature" to 0.3, "max_tokens" to maxTokens,
                     "messages" to listOf(
                         linkedMapOf("role" to "system", "content" to systemPrompt),
                         linkedMapOf("role" to "user", "content" to userPrompt),
@@ -169,9 +142,7 @@ object Agent2ApiClient {
             Triple(content.isNotBlank(), code, content)
         } catch (e: Throwable) {
             Triple(false, 0, e.javaClass.simpleName)
-        } finally {
-            conn?.disconnect()
-        }
+        } finally { conn?.disconnect() }
     }
 
     fun testAndFetchModels(context: Context, baseUrlOverride: String? = null, apiKeyOverride: String? = null): Triple<Boolean, String, List<String>> {
@@ -207,12 +178,47 @@ object Agent2ApiClient {
         } catch (e: Throwable) {
             NextPrefs.setAgent2ApiHealth(app, "offline", "连接失败：${e.javaClass.simpleName}")
             Triple(false, "连接失败：${e.message ?: e.javaClass.simpleName}", emptyList())
-        } finally {
-            conn?.disconnect()
-        }
+        } finally { conn?.disconnect() }
     }
 
-    /** Partitioned conversation: sends ONLY current session's recent 8 messages + compact matter/Obsidian context. */
+    /** Build single source-of-truth WorldStateSnapshot for scheduling, triage, Gemini relay & UI. */
+    fun buildWorldStateSnapshot(context: Context, nowMs: Long = System.currentTimeMillis()): WorldStateSnapshot {
+        val app = context.applicationContext ?: context
+        val policy = RuntimePolicyStore.load(app)
+        val dm = RuntimePolicyStore.currentDayMode(app, nowMs)
+        val dayKey = NextDb.todayKey(nowMs)
+        val db = NextDb.get(app)
+        val top = db.listMatters(lane = "MAINLINE").maxByOrNull { it.decayScore }
+        val vit = VitalityAndEnergyEngine.snapshot(app, nowMs)
+        val fullDone = NextPrefs.completedFullBlocksToday(app, dayKey)
+        val effSlots = if (NextPrefs.manualSlotTierDay(app) == dayKey) policy.dailyTargetSlots else vit.targetSlots
+        val entUsedMin = runCatching { UsageStatsCollector.getTodayTotalEntertainmentSec(app) / 60 }.getOrDefault(0)
+        val hdUsedMin = runCatching { UsageStatsCollector.getTodayHighDopamineSec(app, nowMs) / 60 }.getOrDefault(0)
+        val winCapMin = MasterSchedulerEngine.windowCumulativeCapMin(dm, dm.minuteOfDay, fullDone >= effSlots, policy.threeTier.normalized())
+        val bi = runCatching { app.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) }.getOrNull()
+        val bPct = (((bi?.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, 100) ?: 100) * 100) / (bi?.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, 100) ?: 100).coerceAtLeast(1)).coerceIn(0, 100)
+        val bSt = bi?.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, -1) ?: -1
+        val isChg = bSt == android.os.BatteryManager.BATTERY_STATUS_CHARGING || bSt == android.os.BatteryManager.BATTERY_STATUS_FULL
+        val lastVer = NextPrefs.lastVerifyWallMs(app)
+        val autoJobs = db.listTodayAutoCaptures(dayKey, 6).map { it.summary.removePrefix("[AUTO_CAPTURE]").trim() }
+        return WorldStateSnapshot(
+            nowMs = nowMs, dayKey = dayKey, dayMode = dm, batteryPct = bPct, isCharging = isChg,
+            isOutdoor = NextPrefs.timeModality(app) == TimeModality.FRAGMENT,
+            mentalEnergy = vit.mentalEnergy, bodyVitality = vit.bodyVitality, l0RecoveryActive = vit.l0Active,
+            bankMin = NextPrefs.breakBankMin(app), todayEntUsedMin = entUsedMin, windowCapMin = winCapMin,
+            windowCapRemainMin = (winCapMin - entUsedMin).coerceAtLeast(0), highDopamineUsedMin = hdUsedMin,
+            greySwitchCount45m = AnchorA11yService.recentGreySwitchCount45m(nowMs),
+            continuousScreenOnMin = NextPrefs.continuousScreenOnSec(app) / 60,
+            minutesSinceLastVerify = if (lastVer > 0L) ((System.currentTimeMillis() - lastVer).coerceAtLeast(0L) / 60_000L).toInt() else 999,
+            topMainlineId = top?.id.orEmpty(), topMainlineTitle = top?.title.orEmpty(),
+            topMainlineNextStep = top?.nextStep.orEmpty(), topMainlineStage = top?.stage.orEmpty(),
+            topMainlineFailStreak = top?.failStreak ?: 0, todayAutoCapturedJobs = autoJobs,
+            pendingParkingLotCount = db.listPendingParkingLot(20).size, dailyGoalReached = fullDone >= effSlots,
+            coreMemory = NextPrefs.coreMemoryBlock(app),
+        )
+    }
+
+    /** Partitioned conversation: sends ONLY current session's recent 8 messages + WorldStateSnapshot + intent triage. */
     fun sendPartitionedPingPong(context: Context, sessionId: String, matterId: String?, userText: String): PingPongRow {
         val app = context.applicationContext ?: context
         val db = NextDb.get(app)
@@ -221,38 +227,45 @@ object Agent2ApiClient {
         val clean = userText.trim()
         val matter = matterId?.takeIf { it.isNotBlank() && it != "__GENERAL__" }?.let { db.getMatter(it) }
         val sid = sessionId.ifBlank { "s_${UUID.randomUUID().toString().take(8)}" }
-        val sessionTitle = matter?.title ?: clean.take(18).ifBlank { "通用对话" }
+        val sessionTitle = matter?.title ?: clean.take(18).ifBlank { "大飞鱼调度" }
         db.collapseOldSessionsExcept(sid)
         NextPrefs.setLastActiveSessionId(app, sid)
+
+        if (clean.isNotBlank()) {
+            db.appendPingPong(
+                PingPongRow(
+                    id = "pp_${UUID.randomUUID().toString().take(8)}",
+                    dayKey = dayKey, sessionId = sid, sessionTitle = sessionTitle, matterId = matter?.id, role = "user", content = clean,
+                    isCollapsed = false, createdMs = now,
+                ),
+            )
+        }
+
+        val snap = buildWorldStateSnapshot(app, TestClock.nowMs(app, now))
+        val triage = MasterSchedulerEngine.triageIntent(clean, snap)
+        if (triage.parked) {
+            db.insertFragmentIgnoreDup(
+                FragmentRow("pk_${UUID.randomUUID().toString().take(8)}", matter?.id, "parking_lot", summary = triage.parkedSummary, rawContent = clean, dueMs = MasterSchedulerEngine.computeEvening2130DueMs(now), createdMs = now),
+            )
+            val parkCard = AnchorJson.encode(listOf(linkedMapOf("label" to "已存 21:30 · 回正事", "action" to "RETURN_MAINLINE", "value" to "", "matter_id" to matter?.id.orEmpty())))
+            val row = PingPongRow("pp_${UUID.randomUUID().toString().take(8)}", dayKey, sid, sessionTitle, matter?.id, "assistant", triage.reply, parkCard, false, createdMs = System.currentTimeMillis())
+            db.appendPingPong(row)
+            return row
+        }
 
         val history = db.listSessionMessages(sid, limit = 8)
             .joinToString("\n") { "${if (it.role == "user") "我" else "参谋"}：${it.content.take(120)}" }
         val notes = ObsidianSafSyncService.findRelatedNotes(app, "${matter?.title.orEmpty()} $clean", 2)
             .joinToString("；") { "${it.title}:${it.summarySnippet.take(50)}" }
         val dueFsrs = db.listDueFsrsFragments(now, 1).firstOrNull()?.summary.orEmpty()
-        val memTxt = NextPrefs.coreMemoryBlock(app).toPromptText()
+        val memTxt = snap.coreMemory.toPromptText()
         val dossierRaw = matter?.dossierJson.orEmpty().takeIf { it.length > 4 } ?: ""
 
-        if (clean.isNotBlank()) {
-            db.appendPingPong(
-                PingPongRow(
-                    id = "pp_${UUID.randomUUID().toString().take(8)}",
-                    dayKey = dayKey,
-                    sessionId = sid,
-                    sessionTitle = sessionTitle,
-                    matterId = matter?.id,
-                    role = "user",
-                    content = clean,
-                    isCollapsed = false,
-                    createdMs = now,
-                ),
-            )
-        }
-
         val ctx = buildString {
+            appendLine("世界状态：${snap.toCompactPromptText()}")
             if (memTxt.isNotBlank()) appendLine(memTxt)
             if (matter != null) appendLine("当前事务：${matter.title} | 阶段：${matter.stage} | 书签：${matter.nextStep}")
-            else appendLine("当前为通用空白对话（无绑定主线）")
+            else appendLine("当前为大飞鱼总调度对话")
             if (dossierRaw.isNotBlank()) appendLine("预设简报：$dossierRaw")
             if (notes.isNotBlank()) appendLine("相关笔记：$notes")
             if (dueFsrs.isNotBlank()) appendLine("到期盲区：$dueFsrs")
@@ -261,9 +274,9 @@ object Agent2ApiClient {
         }
 
         val sys = """
-            你是简练务实的个人执行参谋。
-            只回 ≤3 句短话，直给 1 个具体下一步动作，不说教。
-            尽量只输出 JSON：{"reply":"...","cards":[{"label":"按钮短名","action":"START_SLICE|ADD_STEP|SET_SLOTS|OPEN_LIVE","value":"步骤内容或槽数3/6/10","duration_min":10,"matter_id":"${matter?.id.orEmpty()}"}]}
+            你是大飞鱼个人总调度参谋。
+            只回 ≤3 句短话，直给 1 个具体动作，不说教。若我提到出行/骑车给 ENTER_OUTDOOR_PAUSE(value=分钟数)；若提到临时改排班给 REPLACE_PLAN_BLOCKS(value=JSON块)；若跑偏工具冲动给 PARK_IDEA_2130。
+            尽量只输出 JSON：{"reply":"...","cards":[{"label":"按钮短名","action":"START_SLICE|ADD_STEP|REPLACE_PLAN_BLOCKS|ENTER_OUTDOOR_PAUSE|PARK_IDEA_2130|SET_SLOTS|OPEN_LIVE","value":"参数","duration_min":10,"matter_id":"${matter?.id.orEmpty()}"}]}
         """.trimIndent()
 
         val raw = callWithFailover(app, sys, ctx, maxTokens = 300)
@@ -284,14 +297,8 @@ object Agent2ApiClient {
 
         val assistantRow = PingPongRow(
             id = "pp_${UUID.randomUUID().toString().take(8)}",
-            dayKey = dayKey,
-            sessionId = sid,
-            sessionTitle = sessionTitle,
-            matterId = matter?.id,
-            role = "assistant",
-            content = replyText,
-            actionCardsJson = cardsJson,
-            isCollapsed = false,
+            dayKey = dayKey, sessionId = sid, sessionTitle = sessionTitle, matterId = matter?.id, role = "assistant", content = replyText,
+            actionCardsJson = cardsJson, isCollapsed = false,
             createdMs = System.currentTimeMillis(),
         )
         db.appendPingPong(assistantRow)
@@ -378,29 +385,26 @@ object Agent2ApiClient {
         return ok to reason
     }
 
-    /** Mode 2: Daily 10m ping-pong planning session draft & iteration. */
+    /** Mode 2: Daily elastic 3-block scheduling session powered by WorldStateSnapshot. */
     fun runDailyPlanRound(context: Context, userInput: String): Map<String, Any?> {
         val app = context.applicationContext ?: context
-        val db = NextDb.get(app)
-        val top = db.listMatters(lane = "MAINLINE").firstOrNull()
-        val due = db.listDueFsrsFragments(System.currentTimeMillis(), 1).firstOrNull()?.summary.orEmpty()
+        val snap = buildWorldStateSnapshot(app)
+        val defaultBlocks = MasterSchedulerEngine.buildDefaultElasticBlocks(snap)
         val lm = ObsidianSafSyncService.buildCurrentLivingMemory(app)
-        val fallback = DualModeStrategistEngine.buildFallbackPlanDraft(top?.title ?: "找工作", top?.nextStep.orEmpty(), due)
         val sys = """
-            你是极简计划参谋。围绕唯一主线【找工作】先给 30 字可挑刺草案或根据用户反馈微调。
-            只输出 JSON：{"reply":"≤50字回复","slices":[{"title":"切片名","next_step":"第1步物理动作","duration_min":15}]}（最多3块）
+            你是大飞鱼总调度参谋。按当前世界状态出 3 块弹性任务方块（不排死板 24h 时间表）。
+            只输出 JSON：{"reply":"≤50字排兵说明","blocks":[{"title":"短名","next_step":"第1步物理动作","duration_min":15,"posture":"LIVE_DESK|SILENT_SINGLE_APP|OUTDOOR_VOICE","need_gemini":false}]}
         """.trimIndent()
-        val user = "活记忆：\n$lm\n用户：${userInput.trim().ifBlank { "帮我出今天的 3 块 15m 计划草案" }}"
-        val raw = callWithFailover(app, sys, user, maxTokens = 260, budgetMs = 8_000L)
+        val user = "世界状态：${snap.toCompactPromptText()}\n活记忆：\n$lm\n用户：${userInput.trim().ifBlank { "按当前状态排今天的 3 块弹性方块" }}"
+        val raw = callWithFailover(app, sys, user, maxTokens = 320, budgetMs = 8_000L)
         val map = raw?.let { Stage2RubricNormalizer.extractFirstJson(it) }?.let {
             runCatching { AnchorJson.parse(it) as? Map<*, *> }.getOrNull()
         }
-        val reply = map?.get("reply")?.toString()?.trim()?.takeIf { it.isNotBlank() } ?: fallback
-        val slices = (map?.get("slices") as? List<*>)?.mapNotNull { it as? Map<*, *> }?.take(3).orEmpty()
-        val safeSlices = if (slices.isNotEmpty()) slices else listOf(
-            linkedMapOf("title" to (top?.title ?: "找工作"), "next_step" to (top?.nextStep?.ifBlank { "挑 1 份 JD 标出 3 条硬要求" } ?: "挑 1 份 JD 标出 3 条硬要求"), "duration_min" to 15),
-        )
-        return linkedMapOf("reply" to reply, "slices" to safeSlices)
+        val reply = map?.get("reply")?.toString()?.trim()?.takeIf { it.isNotBlank() }
+            ?: "已按脑力 ${snap.mentalEnergy} 与今日实况排好 3 块弹性方块，点单块即可落盘或交棒 Gemini。"
+        val parsedBlocks = MasterSchedulerEngine.parseBlocks(map?.get("blocks") ?: map?.get("slices"))
+        val blocks = (if (parsedBlocks.isNotEmpty()) parsedBlocks else defaultBlocks).map { it.toMap() }
+        return linkedMapOf("reply" to reply, "draft" to reply, "blocks" to blocks, "slices" to blocks)
     }
 
     /** N06: 3-question unfamiliar matter scout to prevent procrastination on ambiguous real-world tasks. */
@@ -422,9 +426,7 @@ object Agent2ApiClient {
     fun generateWarmupCase(context: Context, matter: MatterRow?): Map<String, Any?> {
         val fallback = linkedMapOf<String, Any?>(
             "prompt" to "如果「${matter?.title ?: "当前任务"}」拖 3 天不动，最先坏掉的是哪一环？",
-            "optionA" to "死线压力叠高，导致启动阻力翻倍",
-            "optionB" to "只是心情问题，放一放反而会自己好",
-            "answer" to "A",
+            "optionA" to "死线压力叠高，导致启动阻力翻倍", "optionB" to "只是心情问题，放一放反而会自己好", "answer" to "A",
             "nudge" to "立刻打开软件只做 2 分钟最小一步：${matter?.nextStep?.ifBlank { "写出第 1 行" } ?: "写出第 1 行"}",
         )
         val app = context.applicationContext ?: context
@@ -451,19 +453,22 @@ object Agent2ApiClient {
             .joinToString("；") { "${it.title}（${it.summarySnippet.take(40)}）" }
         val flaw = db.listDueFsrsFragments(System.currentTimeMillis(), 1).firstOrNull()?.summary.orEmpty()
         val usage = UsageStatsCollector.collectToday(context)
+        val snap = buildWorldStateSnapshot(context)
+        val relayHeader = buildString {
+            if (snap.todayAutoCapturedJobs.isNotEmpty()) append("今日战果：${snap.todayAutoCapturedJobs.take(2).joinToString("；")} | ")
+            append("停点：${snap.topMainlineNextStep.ifBlank { snap.topMainlineTitle }} | 脑力${snap.mentalEnergy}")
+        }.take(180)
         return GeminiTriggerPacketEngine.buildPacket(
             GeminiTriggerScenario.fromCode(modalityCode),
             GeminiTriggerContext(
                 dayKey = NextDb.todayKey(),
                 mainlineTitle = matter?.title ?: "找工作",
                 nextStepBookmark = matter?.nextStep.orEmpty(),
-                durationMin = curSlot.durationMin,
-                dueFsrsHint = flaw,
+                durationMin = curSlot.durationMin, dueFsrsHint = flaw,
                 livingMemorySnippet = ObsidianSafSyncService.buildCurrentLivingMemory(context),
-                noteSnippet = notes,
-                todayStudyMin = usage.studyMin,
-                todayEntMin = usage.entertainmentMin,
+                noteSnippet = notes, todayStudyMin = usage.studyMin, todayEntMin = usage.entertainmentMin,
                 breakBankMin = NextPrefs.breakBankMin(context),
+                extraDraft = relayHeader,
             ),
         )
     }
@@ -479,9 +484,7 @@ object Agent2ApiClient {
             cm?.setPrimaryClip(ClipData.newPlainText("伴生 Live 简报", brief))
         }
         val (ok, msg) = AnchorA11yService.triggerGuidedVisionShortcut(app)
-        if (armHandoff || msg.contains("打开 Gemini") || !ok) {
-            AnchorA11yService.armLiveHandoff(marker)
-        }
+        if (armHandoff || msg.contains("打开 Gemini") || !ok) { AnchorA11yService.armLiveHandoff(marker) }
         return ok to msg
     }
 
@@ -574,8 +577,7 @@ object Agent2ApiClient {
                 linkedMapOf(
                     "day" to NextDb.todayKey(),
                     "mobileBreakBankMin" to NextPrefs.breakBankMin(app),
-                    "studyMin" to usage.studyMin,
-                    "entertainmentMin" to usage.entertainmentMin,
+                    "studyMin" to usage.studyMin, "entertainmentMin" to usage.entertainmentMin,
                 ),
             )
             conn = (URL("$base/api/sync").openConnection() as HttpURLConnection).apply {
@@ -595,12 +597,10 @@ object Agent2ApiClient {
             val m = runCatching { AnchorJson.parse(body) as? Map<*, *> }.getOrNull()
             val bank = ((m?.get("unified_break_bank") as? Map<*, *>)?.get("balance_min") as? Number)?.toInt()
             if (bank != null) NextPrefs.setBreakBankMin(app, bank.coerceIn(0, NextPrefs.BANK_MAX_MIN))
-            true to "已对账 PC 单钱包（当前 ${NextPrefs.breakBankMin(app)}m / 120m）"
+            true to "已对账 PC 单钱包（当前 ${NextPrefs.breakBankMin(app)}m / ${NextPrefs.BANK_MAX_MIN}m）"
         } catch (e: Throwable) {
             false to "PC 离线：${e.javaClass.simpleName}"
-        } finally {
-            conn?.disconnect()
-        }
+        } finally { conn?.disconnect() }
     }
 
     /** Coalesced low-frequency Wi-Fi batch worker for `sync_state='PENDING_AI'` fragments. */
@@ -627,9 +627,7 @@ object Agent2ApiClient {
             if (fid.isNotEmpty() && mid in validIds) {
                 db.reassignFragment(fid, mid, sum)
                 done++
-            } else if (fid.isNotEmpty()) {
-                db.markFragmentSyncState(fid, "SYNCED")
-            }
+            } else if (fid.isNotEmpty()) { db.markFragmentSyncState(fid, "SYNCED") }
         }
         MatterSchedulerEngine.recomputeAllDecay(app)
         return done
@@ -662,10 +660,7 @@ object Agent2ApiClient {
         if (base.isBlank()) return false to "未填 PC 地址，暂存本地"
         val payload = AnchorJson.encode(
             linkedMapOf(
-                "day" to dayKey,
-                "mdFileName" to mdFileName,
-                "markdown" to markdown,
-                "imgFileName" to imgFileName,
+                "day" to dayKey, "mdFileName" to mdFileName, "markdown" to markdown, "imgFileName" to imgFileName,
                 "imgBase64" to Base64.encodeToString(jpegBytes, Base64.NO_WRAP),
                 "livingMemory" to livingMemoryMd,
             ),
@@ -714,9 +709,7 @@ object Agent2ApiClient {
             else false to "PC HTTP $code"
         } catch (e: Throwable) {
             false to "PC 离线(${e.javaClass.simpleName})"
-        } finally {
-            conn?.disconnect()
-        }
+        } finally { conn?.disconnect() }
     }
 
     private fun normalizePcHubBase(raw: String): String {
@@ -740,8 +733,6 @@ object Agent2ApiClient {
             Triple(code in 200..299, code, body)
         } catch (e: Throwable) {
             Triple(false, 0, e.javaClass.simpleName)
-        } finally {
-            conn?.disconnect()
-        }
+        } finally { conn?.disconnect() }
     }
 }

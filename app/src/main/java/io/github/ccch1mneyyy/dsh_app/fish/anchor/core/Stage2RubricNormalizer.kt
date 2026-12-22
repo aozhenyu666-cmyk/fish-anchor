@@ -1,8 +1,7 @@
 package io.github.ccch1mneyyy.dsh_app.fish.anchor.core
 
 data class EvidenceCheckResult(
-    val ok: Boolean,
-    val reason: String,
+    val ok: Boolean, val reason: String,
 )
 
 /**

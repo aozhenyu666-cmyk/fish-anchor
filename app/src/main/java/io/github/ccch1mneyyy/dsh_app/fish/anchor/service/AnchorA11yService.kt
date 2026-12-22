@@ -1,28 +1,15 @@
 package io.github.ccch1mneyyy.dsh_app.fish.anchor.service
 
 import android.accessibilityservice.AccessibilityService
-import android.content.ComponentName
-import android.content.Context
-import android.content.Intent
+import android.content.*
 import android.content.pm.PackageManager
-import android.os.Build
-import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
-import android.os.PowerManager
+import android.os.*
 import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.InputMethodManager
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchGovernor
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ThreeTierDecisionKind
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ThreeTierLockEngine
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ThreeTierLockInput
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.NextDb
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.NextPrefs
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.RuntimePolicyStore
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.TimeModality
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.*
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.*
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.EnforcerGateActivity
 import java.util.ArrayDeque
 
@@ -56,11 +43,10 @@ class AnchorA11yService : AccessibilityService() {
                     utilityStaySinceMs = 0L
                 } else {
                     val pkg = latestFrontPackage.orEmpty()
-                    if (pkg.isNotEmpty() && pkg != packageName) {
-                        A11yUsageStopwatch.recordForegroundTick(applicationContext, pkg)
-                    }
+                    if (pkg.isNotEmpty() && pkg != packageName) { A11yUsageStopwatch.recordForegroundTick(applicationContext, pkg) }
                     trackLiveVsTextSeconds(applicationContext, pkg)
                     checkBrickEscape(applicationContext, pkg)
+                    checkMeditationEscape(applicationContext, pkg)
                     refreshProductiveWorkTimestamp(applicationContext, pkg)
                     checkUtilityGentleReminder(applicationContext, pkg)
                     checkSilentSingleAppFence(applicationContext, pkg)
@@ -85,7 +71,13 @@ class AnchorA11yService : AccessibilityService() {
         trailLiveSwitch?.cancel()
         main.removeCallbacks(stopwatchTicker)
         if (instance === this) instance = null
+        runCatching { RefreezeAlarmReceiver.scheduleGuardianRevive(applicationContext, 5_000L) }
         super.onDestroy()
+    }
+
+    override fun onUnbind(intent: Intent?): Boolean {
+        runCatching { RefreezeAlarmReceiver.scheduleGuardianRevive(applicationContext, 5_000L) }
+        return super.onUnbind(intent)
     }
 
     override fun onInterrupt() = Unit
@@ -115,6 +107,10 @@ class AnchorA11yService : AccessibilityService() {
                 )
             }
             checkBrickEscape(applicationContext, pkg)
+            checkMeditationEscape(applicationContext, pkg)
+            if (prev in JOB_STUDY_WATCH_PACKAGES && pkg in homePackages && !ownUiResumed && !EnforcerGateActivity.isShowing) {
+                maybeTriggerLeaveStudyQuickVerify(applicationContext, now)
+            }
         }
 
         if (pkg in ProtectedAppPolicy.GEMINI_PACKAGES) {
@@ -200,8 +196,7 @@ class AnchorA11yService : AccessibilityService() {
         val ends = NextPrefs.brickEndsMs(app)
         if (ends <= wallNow) return
         val state = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.BrickStateSnapshot(
-            active = true,
-            endsMs = ends,
+            active = true, endsMs = ends,
             emergencyUsed = NextPrefs.brickEmergencyUsed(app),
             emergencyEndsMs = NextPrefs.brickEmergencyEndsMs(app),
             reason = NextPrefs.brickReason(app),
@@ -212,10 +207,22 @@ class AnchorA11yService : AccessibilityService() {
         lastKickMs = wallNow
         EnforcerGateActivity.launchMode(
             app,
-            mode = EnforcerGateActivity.MODE_OFFSCREEN_BRICK,
-            label = "强制离屏",
+            mode = EnforcerGateActivity.MODE_OFFSCREEN_BRICK, label = "强制离屏",
             reason = state.reason.ifBlank { "把手机扣在桌上，喝水 / 走动 / 拿纸笔" },
         )
+    }
+
+    private fun checkMeditationEscape(app: Context, frontPkg: String) {
+        if (ownUiResumed || EnforcerGateActivity.isShowing || frontPkg == app.packageName) return
+        val now = System.currentTimeMillis()
+        val ends = NextPrefs.meditationEndsMs(app)
+        if (ends <= now || now < NextPrefs.meditationEmergencyEndsMs(app)) return
+        if (LiveHardwareSensor.lastSnapshot.inPhoneCall || ProtectedAppPolicy.isCameraQrOrPermissionPackage(frontPkg) ||
+            frontPkg in detectedImePackages || frontPkg in ProtectedAppPolicy.PHONE_AND_SMS_PACKAGES) return
+        if (now - lastKickMs < 1_800L) return
+        lastKickMs = now
+        val remSec = ((ends - now) / 1000L).toInt().coerceAtLeast(10)
+        EnforcerGateActivity.launchMode(app, EnforcerGateActivity.MODE_FORCED_MEDITATION, label = "强制静心", reason = "闭眼完成这轮呼吸调整，切出自动拉回", durationSec = remSec)
     }
 
     private fun snapshotGreyTitle(pkg: String): String {
@@ -257,8 +264,7 @@ class AnchorA11yService : AccessibilityService() {
         val outSec = ((now - since) / 1000L).toInt()
         val policy = RuntimePolicyStore.load(app)
         val dec = DispatchGovernor.shouldTriggerSilentFence(
-            outOfTargetSec = outSec,
-            thresholdSec = policy.liveDropThresholdSec,
+            outOfTargetSec = outSec, thresholdSec = policy.liveDropThresholdSec,
             inPhoneCall = LiveHardwareSensor.lastSnapshot.inPhoneCall,
             cameraInUse = ProtectedAppPolicy.isCameraQrOrPermissionPackage(frontPkg),
             screenOff = false,
@@ -267,12 +273,22 @@ class AnchorA11yService : AccessibilityService() {
             lastKickMs = now
             EnforcerGateActivity.launchMode(
                 app,
-                mode = EnforcerGateActivity.MODE_SILENT_FENCE,
-                pkg = slot.boundPkg,
+                mode = EnforcerGateActivity.MODE_SILENT_FENCE, pkg = slot.boundPkg,
                 label = UsageStatsCollector.resolveLabel(app.packageManager, slot.boundPkg),
                 reason = "静默围栏：离开目标 App 已满 ${outSec}s，点按钮一键回归。",
             )
         }
+    }
+
+    private fun maybeTriggerLeaveStudyQuickVerify(app: Context, wallNow: Long) {
+        if (NextPrefs.timeModality(app) != TimeModality.WORK) return
+        val testNow = TestClock.nowMs(app, wallNow)
+        val dm = RuntimePolicyStore.currentDayMode(app, testNow)
+        if (!dm.isBusyWindow || VitalityAndEnergyEngine.isL0Active(NextPrefs.l0RecoveryUntilMs(app), testNow)) return
+        if (NextDb.get(app).getActiveSlot().status == "RUNNING") return
+        if (wallNow - NextPrefs.lastVerifyWallMs(app) < 45 * 60_000L || wallNow - NextPrefs.lastNonSliceVerifyMs(app) < 25 * 60_000L) return
+        NextPrefs.setLastNonSliceVerifyMs(app, wallNow)
+        EnforcerGateActivity.launchMode(app, EnforcerGateActivity.MODE_MICRO_PING, label = "离场快验", reason = "刚离开求职/学习应用 · 10 秒快验：写下刚推进的具体对象或产出（有效 +4 分）")
     }
 
     private fun evaluateForegroundLock(app: Context, frontPkg: String, nowMs: Long) {
@@ -287,6 +303,11 @@ class AnchorA11yService : AccessibilityService() {
         val isEnt = frontPkg in blacklist
         val isBuf = frontPkg in hybrid
 
+        // P0 system framework immunity: never mis-block system UI, dual-app plugin, nav or headless services
+        val isSysFlag = runCatching { (app.packageManager.getApplicationInfo(frontPkg, 0).flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0 }.getOrDefault(false)
+        val hasLauncher = runCatching { app.packageManager.getLaunchIntentForPackage(frontPkg) != null }.getOrDefault(false)
+        if (ProtectedAppPolicy.isSystemFrameworkPackage(frontPkg, isSysFlag, hasLauncher) && !isEnt && !isBuf) return
+
         // OUTDOOR_VOICE mode: allow maps/transit/pay/camera/phone/voice, block entertainment & feeds
         if (slot.status == "RUNNING" && slot.postureMode == "OUTDOOR_VOICE") {
             if (frontPkg in NextPrefs.DEFAULT_OUTDOOR_ALLOW_PACKAGES) return
@@ -294,45 +315,43 @@ class AnchorA11yService : AccessibilityService() {
         }
 
         // Hybrid 6m research pass active
-        if (NextPrefs.hybridResearchPkg(app) == frontPkg && nowMs < NextPrefs.hybridResearchUntilMs(app)) {
-            return
-        }
-
-        if (!isEnt && !isBuf) return
+        if (NextPrefs.hybridResearchPkg(app) == frontPkg && nowMs < NextPrefs.hybridResearchUntilMs(app)) { return }
 
         val evalNow = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TestClock.nowMs(app, nowMs)
         val policy = RuntimePolicyStore.load(app)
+        val isConstitutional = ProtectedAppPolicy.isConstitutionalProtected(frontPkg, app.packageName, detectedImePackages)
+        val isStudyOrExtra = frontPkg in NextPrefs.studyToolPackages(app) || frontPkg in NextPrefs.extraSafePackages(app)
+        val isGentle = ProtectedAppPolicy.isUtilityGentlePackage(frontPkg)
+        val isUnclassified = !isEnt && !isBuf && !isStudyOrExtra && !isGentle && !isConstitutional
+        if (isConstitutional || isStudyOrExtra || isGentle) return
+        if (isUnclassified && !policy.defaultStrictClassify) return
+
         val dayMode = RuntimePolicyStore.currentDayMode(app, evalNow)
         val dayKey = NextDb.todayKey(evalNow)
+        val dailyGoalReached = NextPrefs.completedFullBlocksToday(app, dayKey) >= policy.dailyTargetSlots
         val diaryBlocked = isEnt && DispatchGovernor.isDiaryCheckinRequiredNow(evalNow, NextPrefs.diaryDoneDay(app) == dayKey, policy.diaryCheckinMinute)
         val entTotalSec = UsageStatsCollector.getTodayTotalEntertainmentSec(app)
+        val hdPkg = ProtectedAppPolicy.isHighDopaminePackage(frontPkg)
+        val hdTodaySec = if (hdPkg) UsageStatsCollector.getTodayHighDopamineSec(app, evalNow) else 0
         val pkgUsedSec = UsageStatsCollector.getTodayPkgSeconds(app, frontPkg)
         val hopSec = A11yUsageStopwatch.getRolling10mEntertainmentHopSec(nowMs)
 
         val decision = ThreeTierLockEngine.evaluate(
             ThreeTierLockInput(
-                frontPackage = frontPkg,
-                ownPackage = app.packageName,
-                ownUiResumed = ownUiResumed,
+                frontPackage = frontPkg, ownPackage = app.packageName, ownUiResumed = ownUiResumed,
                 cameraHardwareInUse = ProtectedAppPolicy.isCameraQrOrPermissionPackage(frontPkg),
-                isImeOrSystemEssential = ProtectedAppPolicy.isConstitutionalProtected(frontPkg, app.packageName, detectedImePackages),
-                isHomeLauncher = frontPkg in homePackages,
-                isStudyOrExtraSafe = frontPkg in NextPrefs.studyToolPackages(app) || frontPkg in NextPrefs.extraSafePackages(app),
-                isUtilityGentle = ProtectedAppPolicy.isUtilityGentlePackage(frontPkg),
-                isBufferUtility = isBuf,
-                isEntertainmentBlacklist = isEnt,
-                diaryCheckinBlocked = diaryBlocked,
-                dayMode = dayMode,
-                policy = policy,
-                pkgUsedTodaySec = pkgUsedSec,
-                entTotalTodaySec = entTotalSec,
-                rolling10mEntHopSec = hopSec,
+                isImeOrSystemEssential = isConstitutional, isHomeLauncher = frontPkg in homePackages, isStudyOrExtraSafe = isStudyOrExtra,
+                isUtilityGentle = isGentle, isBufferUtility = isBuf, isEntertainmentBlacklist = isEnt,
+                isUnclassifiedThirdParty = isUnclassified, isHighDopaminePkg = hdPkg, highDopamineTodaySec = hdTodaySec,
+                diaryCheckinBlocked = diaryBlocked, dayMode = dayMode, policy = policy, pkgUsedTodaySec = pkgUsedSec,
+                entTotalTodaySec = entTotalSec, rolling10mEntHopSec = hopSec,
                 activePassPkg = NextPrefs.activePassPkg(app),
                 activePassUntilMs = NextPrefs.activePassUntilMs(app),
                 bufferPassesUsedToday = NextPrefs.bufferPassesUsedToday(app, dayKey),
                 sameAppLastPassEndMs = NextPrefs.sameAppLastPassEndMs(app, frontPkg),
                 globalRedeemCooldownUntilMs = NextPrefs.globalRedeemCooldownUntilMs(app),
                 isRestOrPaused = NextPrefs.timeModality(app) == TimeModality.LEISURE,
+                dailyGoalReached = dailyGoalReached,
                 nowMs = evalNow,
             ),
         )
@@ -340,6 +359,7 @@ class AnchorA11yService : AccessibilityService() {
         if (decision.kind == ThreeTierDecisionKind.HARD_BLOCK_DIARY_PENDING) {
             if (nowMs - lastKickMs < 2_500L) return
             lastKickMs = nowMs
+            runCatching { performGlobalAction(GLOBAL_ACTION_HOME) }
             EnforcerGateActivity.launchMode(app, EnforcerGateActivity.MODE_DIARY_CHECKIN, label = "今朝日记", reason = decision.reason)
             return
         }
@@ -347,16 +367,20 @@ class AnchorA11yService : AccessibilityService() {
         if (!decision.shouldKickHome && decision.kind != ThreeTierDecisionKind.PROMPT_BUFFER_PASS) return
         if (nowMs - lastKickMs < 2_500L) return
         lastKickMs = nowMs
+        if (decision.shouldKickHome) runCatching { performGlobalAction(GLOBAL_ACTION_HOME) }
         if (isEnt) NextPrefs.bumpBlacklistAttempt(app, dayKey)
         val greyTitle = if (isBuf) snapshotGreyTitle(frontPkg) else ""
 
         EnforcerGateActivity.launchMode(
-            context = app,
-            mode = EnforcerGateActivity.MODE_HARD_BLOCK,
-            pkg = frontPkg,
+            context = app, mode = EnforcerGateActivity.MODE_HARD_BLOCK, pkg = frontPkg,
             label = UsageStatsCollector.resolveLabel(app.packageManager, frontPkg),
-            reason = if (greyTitle.isNotBlank()) "${decision.reason}\n当前：$greyTitle" else decision.reason,
-            isHybrid = isBuf,
+            reason = when {
+                isUnclassified -> "新发现未分类应用 · 请一击归类后再使用\n（${decision.reason}）"
+                greyTitle.isNotBlank() -> "${decision.reason}\n当前：$greyTitle"
+                else -> decision.reason
+            },
+            isHybrid = decision.tier == io.github.ccch1mneyyy.dsh_app.fish.anchor.core.LockTier.BUFFER_TIMED,
+            isUnclassified = isUnclassified,
         )
     }
 
@@ -444,9 +468,7 @@ class AnchorA11yService : AccessibilityService() {
             runCatching { performGlobalAction(GLOBAL_ACTION_HOME) }
             EnforcerGateActivity.launchMode(
                 app,
-                mode = EnforcerGateActivity.MODE_A11Y_REPAIR,
-                label = "防篡改保护",
-                reason = "已拦截强停/停用/卸载操作。如需调整权限，请先回「权限中心」开启 3 分钟维护窗。",
+                mode = EnforcerGateActivity.MODE_A11Y_REPAIR, label = "防篡改保护", reason = "已拦截强停/停用/卸载操作。如需调整权限，请先回「权限中心」开启 3 分钟维护窗。",
             )
         }
         return true
@@ -552,9 +574,7 @@ class AnchorA11yService : AccessibilityService() {
 
         fun triggerScreenShareNow(context: Context): Pair<Boolean, String> {
             val app = context.applicationContext ?: context
-            if (AnchorLiveNotifListener.triggerNotificationScreenShare()) {
-                return true to "已通过通知栏直触「共享屏幕」"
-            }
+            if (AnchorLiveNotifListener.triggerNotificationScreenShare()) { return true to "已通过通知栏直触「共享屏幕」" }
             return triggerGuidedVisionShortcut(app)
         }
 
@@ -575,6 +595,11 @@ class AnchorA11yService : AccessibilityService() {
             val svc = instance ?: return 0
             return svc.greyScrollTimestamps.values.sumOf { dq -> dq.count { nowMs - it <= 45 * 60_000L } }
         }
+
+        val JOB_STUDY_WATCH_PACKAGES: Set<String> = setOf(
+            "com.hpbr.bosszhipin", "com.tencent.androidqqmail", "com.netease.mail",
+            "com.microsoft.office.outlook", "com.google.android.gm", "md.obsidian",
+        )
 
         val SETTINGS_TAMPER_PACKAGES: Set<String> = setOf(
             "com.android.settings",

@@ -6,14 +6,14 @@ package io.github.ccch1mneyyy.dsh_app.fish.anchor.core
  */
 enum class JourneySlotTier(val slots: Int, val label: String, val slotsPerPass: Int) {
     RECOVERY(3, "残血", 2),
-    NORMAL(6, "常态", 3),
-    SPRINT(10, "冲刺", 3),
+    NORMAL(6, "常态", 2),
+    SPRINT(8, "冲刺", 2),
     ;
 
     companion object {
         fun fromSlots(slots: Int): JourneySlotTier = when {
             slots <= 4 -> RECOVERY
-            slots <= 8 -> NORMAL
+            slots <= 7 -> NORMAL
             else -> SPRINT
         }
 
@@ -26,26 +26,17 @@ enum class JourneySlotTier(val slots: Int, val label: String, val slotsPerPass: 
 }
 
 data class DailyJourneyQuota(
-    val completedSlots: Int,
-    val targetSlots: Int,
-    val tierLabel: String,
-    val slotsPerPass: Int,
-    val unlockedPasses: Int,
+    val completedSlots: Int, val targetSlots: Int, val tierLabel: String, val slotsPerPass: Int, val unlockedPasses: Int,
     val slotsUntilNextPass: Int,
 ) {
     fun toMap(): Map<String, Any?> = linkedMapOf(
-        "completedSlots" to completedSlots,
-        "targetSlots" to targetSlots,
-        "tierLabel" to tierLabel,
-        "slotsPerPass" to slotsPerPass,
-        "unlockedPasses" to unlockedPasses,
-        "slotsUntilNextPass" to slotsUntilNextPass,
+        "completedSlots" to completedSlots, "targetSlots" to targetSlots, "tierLabel" to tierLabel,
+        "slotsPerPass" to slotsPerPass, "unlockedPasses" to unlockedPasses, "slotsUntilNextPass" to slotsUntilNextPass,
     )
 }
 
 data class StepNode(
-    val id: String,
-    val title: String,
+    val id: String, val title: String,
     val state: String, // "done" | "ready" | "waiting"
 ) {
     fun toMap(): Map<String, Any?> = linkedMapOf("id" to id, "title" to title, "state" to state)
@@ -60,11 +51,7 @@ object LegoBlockScheduler {
         val rem = per - (done % per)
         val untilNext = if (done >= tier.slots) 0 else rem
         return DailyJourneyQuota(
-            completedSlots = done,
-            targetSlots = tier.slots,
-            tierLabel = tier.label,
-            slotsPerPass = per,
-            unlockedPasses = unlocked,
+            completedSlots = done, targetSlots = tier.slots, tierLabel = tier.label, slotsPerPass = per, unlockedPasses = unlocked,
             slotsUntilNextPass = untilNext,
         )
     }

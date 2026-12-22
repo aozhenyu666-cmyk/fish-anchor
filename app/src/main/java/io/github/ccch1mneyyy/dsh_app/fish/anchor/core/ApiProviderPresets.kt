@@ -1,11 +1,7 @@
 package io.github.ccch1mneyyy.dsh_app.fish.anchor.core
 
 data class ApiProviderPreset(
-    val id: String,
-    val name: String,
-    val baseUrl: String,
-    val defaultModel: String,
-    val suggestedModels: List<String>,
+    val id: String, val name: String, val baseUrl: String, val defaultModel: String, val suggestedModels: List<String>,
 )
 
 /**
@@ -15,38 +11,24 @@ data class ApiProviderPreset(
 object ApiProviderPresets {
     val PRESETS: List<ApiProviderPreset> = listOf(
         ApiProviderPreset(
-            id = "deepseek",
-            name = "DeepSeek",
-            baseUrl = "https://api.deepseek.com/v1",
-            defaultModel = "deepseek-chat",
+            id = "deepseek", name = "DeepSeek", baseUrl = "https://api.deepseek.com/v1", defaultModel = "deepseek-chat",
             suggestedModels = listOf("deepseek-chat", "deepseek-reasoner"),
         ),
         ApiProviderPreset(
-            id = "gemini",
-            name = "Gemini 兼容",
-            baseUrl = "https://generativelanguage.googleapis.com/v1beta/openai",
+            id = "gemini", name = "Gemini 兼容", baseUrl = "https://generativelanguage.googleapis.com/v1beta/openai",
             defaultModel = "gemini-2.5-flash",
             suggestedModels = listOf("gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"),
         ),
         ApiProviderPreset(
-            id = "openrouter",
-            name = "OpenRouter",
-            baseUrl = "https://openrouter.ai/api/v1",
-            defaultModel = "google/gemini-2.5-flash",
+            id = "openrouter", name = "OpenRouter", baseUrl = "https://openrouter.ai/api/v1", defaultModel = "google/gemini-2.5-flash",
             suggestedModels = listOf("google/gemini-2.5-flash", "deepseek/deepseek-chat-v3-0324", "openai/gpt-4o-mini"),
         ),
         ApiProviderPreset(
-            id = "siliconflow",
-            name = "硅基流动",
-            baseUrl = "https://api.siliconflow.cn/v1",
-            defaultModel = "deepseek-ai/DeepSeek-V3",
+            id = "siliconflow", name = "硅基流动", baseUrl = "https://api.siliconflow.cn/v1", defaultModel = "deepseek-ai/DeepSeek-V3",
             suggestedModels = listOf("deepseek-ai/DeepSeek-V3", "deepseek-ai/DeepSeek-R1", "Qwen/Qwen2.5-72B-Instruct"),
         ),
         ApiProviderPreset(
-            id = "openai",
-            name = "OpenAI",
-            baseUrl = "https://api.openai.com/v1",
-            defaultModel = "gpt-4o-mini",
+            id = "openai", name = "OpenAI", baseUrl = "https://api.openai.com/v1", defaultModel = "gpt-4o-mini",
             suggestedModels = listOf("gpt-4o-mini", "gpt-4.1-mini", "gpt-4o"),
         ),
     )

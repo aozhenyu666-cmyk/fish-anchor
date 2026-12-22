@@ -1,50 +1,20 @@
 package io.github.ccch1mneyyy.dsh_app.fish.anchor.ui
 
-import android.app.Activity
-import android.app.AlertDialog
-import android.app.KeyguardManager
+import android.app.*
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
-import android.os.Build
-import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
+import android.os.*
 import android.provider.Settings
 import android.transition.TransitionManager
 import android.util.TypedValue
-import android.view.Gravity
-import android.view.View
-import android.view.WindowInsetsController
-import android.view.WindowManager
-import android.widget.EditText
-import android.widget.GridLayout
-import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.TextView
-import android.widget.Toast
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.BrickStateSnapshot
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.DispatchGovernor
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MicroPingCheckinEngine
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.MicroPingVerifyInput
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.OffscreenBrickEngine
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ProtectedAppPolicy
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.RewardRedemptionEngine
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TestClock
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.FragmentRow
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.NextDb
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.NextPrefs
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.RuntimePolicyStore
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.Agent2ApiClient
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorA11yService
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.EntertainmentFreezeController
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.GrayscaleDetoxController
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.LiveHardwareSensor
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.MicroBlockService
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.RefreezeAlarmReceiver
-import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.UsageStatsCollector
+import android.view.*
+import android.widget.*
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.*
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.*
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.*
 import java.util.UUID
 
 /**
@@ -64,7 +34,20 @@ class EnforcerGateActivity : Activity() {
     private var reasonText = ""
     private var matterId = ""
     private var isHybrid = false
+    private var isUnclassified = false
+    private var forcedMedDurSec = 90
+    private var medTotalDurSec = 90
     private var brickClockTv: TextView? = null
+    private var medHaloView: View? = null
+    private var medOuterGlowView: View? = null
+    private var medProgressBar: ProgressBar? = null
+    private var medPhaseTv: TextView? = null
+    private var medClockTv: TextView? = null
+    private var medDoneWrap: LinearLayout? = null
+    private var medEmergencyBtn: TextView? = null
+    private var medStartedWallMs = 0L
+    private var medLastPhaseKey = ""
+    private var medFinished = false
 
     private val autoDismissTicker = object : Runnable {
         override fun run() {
@@ -102,6 +85,7 @@ class EnforcerGateActivity : Activity() {
                     }
                     brickClockTv?.text = OffscreenBrickEngine.formatRemainingClock(ends - now)
                 }
+                MODE_FORCED_MEDITATION -> tickForcedMeditation()
             }
             main.postDelayed(this, 1_000L)
         }
@@ -172,6 +156,8 @@ class EnforcerGateActivity : Activity() {
     override fun onDestroy() {
         main.removeCallbacks(autoDismissTicker)
         main.removeCallbacks(breathTicker)
+        io.github.ccch1mneyyy.dsh_app.fish.anchor.service.MeditationCuePlayer.stopAll()
+        io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoVoiceSpeaker.stop()
         isShowing = false
         super.onDestroy()
     }
@@ -183,32 +169,54 @@ class EnforcerGateActivity : Activity() {
         reasonText = src.getStringExtra(EXTRA_REASON).orEmpty().ifBlank { "当前时段受守卫保护" }
         matterId = src.getStringExtra(EXTRA_MATTER_ID).orEmpty()
         isHybrid = src.getBooleanExtra(EXTRA_IS_HYBRID, false)
-        brickClockTv = null
-        breathClockTv = null
-        breathUnlockBtn = null
+        isUnclassified = src.getBooleanExtra(EXTRA_IS_UNCLASSIFIED, false)
+        forcedMedDurSec = src.getIntExtra(EXTRA_DURATION_SEC, 90).coerceIn(30, 300)
+        brickClockTv = null; breathClockTv = null; breathUnlockBtn = null
+        medHaloView = null; medOuterGlowView = null; medProgressBar = null; medPhaseTv = null; medClockTv = null; medDoneWrap = null; medEmergencyBtn = null
+        medFinished = false; medLastPhaseKey = ""; val nowWall = System.currentTimeMillis(); medStartedWallMs = nowWall
+        var isMedReentry = false
+        if (mode == MODE_FORCED_MEDITATION) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            val existingEnds = NextPrefs.meditationEndsMs(this)
+            if (existingEnds > nowWall) {
+                isMedReentry = true
+                medTotalDurSec = maxOf(medTotalDurSec, forcedMedDurSec)
+                medStartedWallMs = (existingEnds - medTotalDurSec * 1000L).coerceAtMost(nowWall)
+            } else {
+                medTotalDurSec = forcedMedDurSec
+                NextPrefs.setMeditationLock(this, nowWall + forcedMedDurSec * 1000L, false, 0L)
+            }
+        } else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         main.removeCallbacks(breathTicker)
         setContentView(buildContent())
         setupLightSystemBars()
+        if (mode == MODE_FORCED_MEDITATION && !isMedReentry) {
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.service.MeditationCuePlayer.playCue(this, "start", NextPrefs.meditationSoundEnabled(this), NextPrefs.meditationHapticEnabled(this))
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoVoiceSpeaker.speakGuided(this, "放远手机，轻闭双眼，跟着呼吸节奏", true)
+        }
     }
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         if (mode == MODE_OFFSCREEN_BRICK) return
-        if (mode == MODE_HARD_BLOCK || mode == MODE_IDLE_ICEBREAKER) {
-            goMain("p01")
-        }
+        if (mode == MODE_FORCED_MEDITATION) { if (medFinished) goMain("p01"); return }
+        if (mode == MODE_HARD_BLOCK || mode == MODE_IDLE_ICEBREAKER || mode == MODE_UNLOCK_SERVE) { goMain("p01") }
     }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
     private fun buildContent(): View {
         if (mode == MODE_OFFSCREEN_BRICK) return buildOffscreenBrickView()
+        if (mode == MODE_FORCED_MEDITATION) return buildForcedMeditationView()
+        val washColors = when (mode) {
+            MODE_NIGHT_CURFEW -> intArrayOf(Color.parseColor("#182030"), Color.parseColor("#222C3F"))
+            MODE_UNLOCK_SERVE -> intArrayOf(Color.parseColor("#6C9787"), Color.parseColor("#FBF9F6"), Color.parseColor("#FBF9F6"))
+            MODE_HARD_BLOCK -> intArrayOf(Color.parseColor("#C58C72"), Color.parseColor("#FBF9F6"), Color.parseColor("#FBF9F6"))
+            else -> intArrayOf(Color.parseColor("#8BB8DE"), Color.parseColor("#FBF9F6"), Color.parseColor("#FBF9F6"))
+        }
         val scroll = ScrollView(this).apply {
             isFillViewport = true
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.parseColor("#8BB8DE"), Color.parseColor("#FBF9F6"), Color.parseColor("#FBF9F6")),
-            )
+            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, washColors)
         }
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -220,7 +228,7 @@ class EnforcerGateActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(22), dp(26), dp(22), dp(22))
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-            background = GradientDrawable().apply { cornerRadius = dp(24).toFloat(); setColor(Color.WHITE) }
+            background = GradientDrawable().apply { cornerRadius = dp(24).toFloat(); setColor(Color.parseColor(if (mode == MODE_NIGHT_CURFEW) "#F5F2EC" else "#FFFFFF")) }
             elevation = dp(6).toFloat()
         }
 
@@ -233,7 +241,8 @@ class EnforcerGateActivity : Activity() {
             MODE_MICRO_PING -> "及时汇报" to "推进哪一步"
             MODE_DIARY_CHECKIN -> "今朝日记" to "独立拍照打卡"
             MODE_RANDOM_BOX -> "随机抽查" to (targetLabel.ifBlank { "3 分钟清脑" })
-            else -> (if (isHybrid) "滑坡灰区" else "娱乐暂停") to targetLabel
+            MODE_UNLOCK_SERVE -> "海马体闪回" to (targetLabel.ifBlank { "接续上一棒" })
+            else -> (if (isUnclassified) "未分类待分拣" else if (isHybrid) "滑坡灰区" else "娱乐暂停") to targetLabel
         }
 
         card.addView(TextView(this).apply {
@@ -330,7 +339,7 @@ class EnforcerGateActivity : Activity() {
             }
             MODE_MICRO_PING -> {
                 val input = EditText(this).apply {
-                    hint = "写具体动作或题号（有效 +2 积分）"
+                    hint = "写具体动作或题号（有效 +4 积分）"
                     setTextColor(Color.parseColor("#14171F"))
                     setHintTextColor(Color.parseColor("#8E929B"))
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
@@ -338,7 +347,7 @@ class EnforcerGateActivity : Activity() {
                     background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(Color.parseColor("#F3EFEA")) }
                 }
                 card.addView(input, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) })
-                card.addView(primaryBtn("提交汇报（+2 积分）") {
+                card.addView(primaryBtn("提交汇报（+4 积分）") {
                     val now = System.currentTimeMillis()
                     val hk = MicroPingCheckinEngine.hourBucketKey(now)
                     val v = MicroPingCheckinEngine.verifyAndCredit(
@@ -370,11 +379,23 @@ class EnforcerGateActivity : Activity() {
                     if (matterId == "MEDITATE_3M") {
                         MicroBlockService.startOrResume(applicationContext, null, "MAINLINE_SLICE", "3m 放空冥想", "", 3, "深呼吸后回桌面")
                         goMain("p04")
-                    } else {
-                        goMain("p01")
-                    }
+                    } else { goMain("p01") }
                 })
                 card.addView(linkBtn("已处理，关闭") { finish() })
+            }
+            MODE_UNLOCK_SERVE -> {
+                card.addView(primaryBtn("趁手热 3m") {
+                    MicroBlockService.startOrResume(applicationContext, matterId.ifBlank { null }, "MAINLINE_SLICE", "3m 接续：$targetLabel", "", 3, "留 1 行停手书签")
+                    goMain("p04")
+                })
+                card.addView(secondaryBtn("带旧坑开 Live 90s") {
+                    Thread { Agent2ApiClient.launchLiveWithModality(applicationContext, "DESK_PEN") }.start()
+                    finish()
+                })
+                card.addView(linkBtn("90s 强制清脑") {
+                    NextPrefs.setMeditationLock(this, System.currentTimeMillis() + 90_000L, false, 0L)
+                    launchMode(this, MODE_FORCED_MEDITATION, label = "强制静心", reason = "闭眼清脑 90 秒后再接续主线", durationSec = 90)
+                })
             }
             else -> {
                 val policy = RuntimePolicyStore.load(this)
@@ -386,6 +407,8 @@ class EnforcerGateActivity : Activity() {
                 val lastEnd = NextPrefs.sameAppLastPassEndMs(this, targetPkg)
                 val inSameCd = lastEnd > 0L && (now - lastEnd) in 0L until sameCdMs
                 val useBreathGate = isHybrid && policy.breathingGateEnabled
+
+                if (isUnclassified && targetPkg.isNotBlank()) { card.addView(buildQuickClassifyRow()) }
 
                 if (useBreathGate) {
                     val halo = TextView(this).apply {
@@ -419,25 +442,36 @@ class EnforcerGateActivity : Activity() {
                 if (isHybrid) {
                     if (freeLeft > 0 && !inSameCd) {
                         val freeMin = policy.threeTier.bufferSinglePassMin
-                        subPanel.addView(secondaryBtn("开启免费 ${freeMin}m 短窗（剩 ${freeLeft} 次）") {
+                        subPanel.addView(secondaryBtn("领免费 ${freeMin}m 应急（今日剩 ${freeLeft} 次）") {
                             val endMs = TestClock.nowMs(this) + freeMin * 60_000L
                             NextPrefs.incrementBufferPassToday(this, dayKey, targetPkg, endMs)
                             EntertainmentFreezeController.grantSingleAppPass(this, targetPkg, freeMin, policy.threeTier.bufferSameAppCooldownMin) { _, msg ->
                                 runOnUiThread {
-                                    Toast.makeText(this, "$targetLabel：$msg（免费短窗）", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(this, "$targetLabel：$msg（免费应急）", Toast.LENGTH_SHORT).show()
                                     launchPackage(targetPkg)
                                     finish()
                                 }
                             }
                         })
                     }
+                    val hdPkg = ProtectedAppPolicy.isHighDopaminePackage(targetPkg)
+                    val dm = RuntimePolicyStore.currentDayMode(this, now)
+                    val relaxed = dm.isWeekend || !dm.isBusyWindow
+                    val opts = if (relaxed && !hdPkg) listOf(15, 30) else listOf(5, 10, 15)
+                    opts.forEach { m ->
+                        subPanel.addView(secondaryBtn("共享大水库兑 ${m}m（余 ${NextPrefs.breakBankMin(this)}/${NextPrefs.BANK_MAX_MIN}）") { attemptRedeem(m, 0) })
+                    }
                     val resMin = policy.hybridResearchMin
-                    subPanel.addView(secondaryBtn("AI 标题判真（相关免费 ${resMin}m）") { runAiGreyRelevanceCheck(resMin) })
-                    subPanel.addView(secondaryBtn("共享屏调研 ${resMin}m") { showHybridResearchDialog(resMin) })
-                    subPanel.addView(linkBtn("花 ${policy.greyRenewCostPts} 积分续 ${policy.greyRenewMin}m（余 ${NextPrefs.breakBankMin(this)}/120）") { attemptRedeem(policy.greyRenewMin, policy.greyRenewCostPts) })
+                    subPanel.addView(linkBtn("AI 标题判真（相关免费 ${resMin}m）") { runAiGreyRelevanceCheck(resMin) })
+                    subPanel.addView(linkBtn("共享屏调研 ${resMin}m") { showHybridResearchDialog(resMin) })
                 } else {
-                    subPanel.addView(secondaryBtn("用积分兑 5m（余 ${NextPrefs.breakBankMin(this)}/120）") { attemptRedeem(5, 0) })
-                    subPanel.addView(linkBtn("用积分兑 10m") { attemptRedeem(10, 0) })
+                    val hdPkg = ProtectedAppPolicy.isHighDopaminePackage(targetPkg)
+                    val dm = RuntimePolicyStore.currentDayMode(this, now)
+                    val relaxed = dm.isWeekend || !dm.isBusyWindow
+                    val opt1 = if (relaxed && !hdPkg) 15 else 5
+                    val opt2 = if (relaxed && !hdPkg) 35 else 15
+                    subPanel.addView(secondaryBtn("用积分兑 ${opt1}m（余 ${NextPrefs.breakBankMin(this)}/${NextPrefs.BANK_MAX_MIN}）") { attemptRedeem(opt1, 0) })
+                    subPanel.addView(linkBtn("用积分兑 ${opt2}m${if (hdPkg) "（短视频单次≤15m）" else ""}") { attemptRedeem(opt2, 0) })
                 }
                 val expandBtn = linkBtn(if (useBreathGate) "先缓 8s 再决定" else "申请临时放行 ›") {
                     TransitionManager.beginDelayedTransition(card)
@@ -563,13 +597,11 @@ class EnforcerGateActivity : Activity() {
         val items = ArrayList<Pair<String, () -> Unit>>()
         items.add("Gemini" to { Thread { Agent2ApiClient.launchLiveWithModality(applicationContext, "IGNITE") }.start() })
         configured.forEach { pkg ->
-            val lbl = UsageStatsCollector.resolveLabel(packageManager, pkg).take(5)
+            val lbl = UsageStatsCollector.resolveLabel(packageManager, pkg)
             items.add(lbl to { launchPackage(pkg) })
         }
         val fallbackPresets = listOf(
-            "Boss直聘" to "com.hpbr.bosszhipin",
-            "Obsidian" to "md.obsidian",
-            "邮箱" to "com.tencent.androidqqmail",
+            "Boss直聘" to "com.hpbr.bosszhipin", "Obsidian" to "md.obsidian", "邮箱" to "com.tencent.androidqqmail",
         )
         for ((lbl, pkg) in fallbackPresets) {
             if (items.size >= 4) break
@@ -577,10 +609,10 @@ class EnforcerGateActivity : Activity() {
         }
         items.forEach { (label, action) ->
             val cell = TextView(this).apply {
-                text = label
-                gravity = Gravity.CENTER
-                setTextColor(Color.parseColor("#14171F"))
+                text = label; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+                gravity = Gravity.CENTER; setTextColor(Color.parseColor("#14171F"))
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setAutoSizeTextTypeUniformWithConfiguration(9, 12, 1, TypedValue.COMPLEX_UNIT_SP)
                 background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(Color.parseColor("#F2F4F7")) }
                 setPadding(dp(4), dp(12), dp(4), dp(12))
                 setOnClickListener { action() }
@@ -632,16 +664,13 @@ class EnforcerGateActivity : Activity() {
                     db.insertFragmentIgnoreDup(
                         FragmentRow(
                             id = "ab_${UUID.randomUUID().toString().take(8)}",
-                            matterId = mid,
-                            source = "user_note",
+                            matterId = mid, source = "user_note",
                             summary = "切片中断：${reasons[which]}",
                             rawContent = reasons[which],
                             createdMs = System.currentTimeMillis(),
                         ),
                     )
-                    if (streak >= 2) {
-                        Toast.makeText(this, "连续 2 次中断，主线已标 BLOCKED 建议开 5m Live 拆弹", Toast.LENGTH_LONG).show()
-                    }
+                    if (streak >= 2) { Toast.makeText(this, "连续 2 次中断，主线已标 BLOCKED 建议开 5m Live 拆弹", Toast.LENGTH_LONG).show() }
                 }
                 MicroBlockService.stopToIdle(this)
                 goMain("p01")
@@ -664,9 +693,7 @@ class EnforcerGateActivity : Activity() {
                     Toast.makeText(this, "判真通过（$why）· 免费放行 ${resMin}m", Toast.LENGTH_SHORT).show()
                     launchPackage(targetPkg)
                     finish()
-                } else {
-                    Toast.makeText(this, "未放行：$why（可花积分续时或回「此刻」）", Toast.LENGTH_LONG).show()
-                }
+                } else { Toast.makeText(this, "未放行：$why（可花积分续时或回「此刻」）", Toast.LENGTH_LONG).show() }
             }
         }, "GreyAiJudge").start()
     }
@@ -700,7 +727,7 @@ class EnforcerGateActivity : Activity() {
         if (isHybrid && fixedGreyCost > 0) {
             val bal = NextPrefs.breakBankMin(this)
             if (bal < fixedGreyCost) {
-                Toast.makeText(this, "积分不足（需 $fixedGreyCost，当前 $bal/120）", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "积分不足（需 $fixedGreyCost，当前 $bal/${NextPrefs.BANK_MAX_MIN}）", Toast.LENGTH_LONG).show()
                 return
             }
             NextPrefs.addBreakBankMin(this, -fixedGreyCost)
@@ -714,15 +741,14 @@ class EnforcerGateActivity : Activity() {
             return
         }
         val dayMode = RuntimePolicyStore.currentDayMode(this)
+        val hdPkg = ProtectedAppPolicy.isHighDopaminePackage(targetPkg)
+        val dailyMet = NextPrefs.completedFullBlocksToday(this, NextDb.todayKey(now)) >= RuntimePolicyStore.load(this).dailyTargetSlots
         val quote = RewardRedemptionEngine.quote(
-            requestedPassMin = reqMin,
-            currentBankMin = NextPrefs.breakBankMin(this),
-            dayMode = dayMode,
-            policy = policy,
+            requestedPassMin = reqMin, currentBankMin = NextPrefs.breakBankMin(this), dayMode = dayMode, policy = policy,
             entTotalTodaySec = UsageStatsCollector.getTodayTotalEntertainmentSec(this),
-            globalRedeemCooldownUntilMs = NextPrefs.globalRedeemCooldownUntilMs(this),
-            nowMs = now,
-            diaryRequiredPending = diaryPending,
+            globalRedeemCooldownUntilMs = NextPrefs.globalRedeemCooldownUntilMs(this), nowMs = now,
+            diaryRequiredPending = diaryPending, dailyQuotaMet = dailyMet,
+            isHighDopaminePkg = hdPkg, highDopamineTodaySec = if (hdPkg) UsageStatsCollector.getTodayHighDopamineSec(this, now) else 0,
         )
         if (!quote.allowed) {
             Toast.makeText(this, quote.rejectReason, Toast.LENGTH_LONG).show()
@@ -754,16 +780,171 @@ class EnforcerGateActivity : Activity() {
         finish()
     }
 
+    private fun buildQuickClassifyRow(): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, 0, 0, dp(14))
+        }
+        val items = listOf("学习白" to "STUDY", "办事免打扰" to "GENTLE", "灰区限时" to "HYBRID", "黑区冻结" to "BLACK")
+        items.forEach { (lbl, tier) ->
+            row.addView(TextView(this).apply {
+                text = lbl; gravity = Gravity.CENTER; setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f); paint.isFakeBoldText = true
+                setTextColor(Color.parseColor(if (tier == "BLACK") "#FFFFFF" else "#14171F"))
+                background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(Color.parseColor(if (tier == "BLACK") "#14171F" else "#EEF1F5")) }
+                setPadding(dp(4), dp(9), dp(4), dp(9))
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = if (tier == "BLACK") 0 else dp(5) }
+                setOnClickListener { applyQuickClassify(tier) }
+            })
+        }
+        return row
+    }
+
+    private fun applyQuickClassify(tier: String) {
+        val p = targetPkg.trim(); if (p.isEmpty()) return
+        val study = NextPrefs.studyToolPackages(this).filterNot { it == p }.toMutableList()
+        val gentle = NextPrefs.extraSafePackages(this).filterNot { it == p }.toMutableList()
+        val hyb = NextPrefs.bufferHybridPackages(this).filterNot { it == p }.toMutableList()
+        val blk = NextPrefs.blacklistPackages(this).filterNot { it == p }.toMutableList()
+        when (tier) {
+            "STUDY" -> study.add(p)
+            "GENTLE" -> gentle.add(p)
+            "HYBRID" -> hyb.add(p)
+            "BLACK" -> blk.add(p)
+        }
+        NextPrefs.setStudyToolPackages(this, study); NextPrefs.setExtraSafePackages(this, gentle)
+        NextPrefs.setBufferHybridPackages(this, hyb); NextPrefs.setBlacklistPackages(this, blk)
+        if (tier == "STUDY" || tier == "GENTLE") {
+            Toast.makeText(this, "已归类「${targetLabel}」并放行", Toast.LENGTH_SHORT).show()
+            launchPackage(p); finish()
+        } else if (tier == "BLACK") {
+            EntertainmentFreezeController.freezeBlacklist(this, "quick_classify")
+            Toast.makeText(this, "已加入黑区冻结：$targetLabel", Toast.LENGTH_SHORT).show()
+            goMain("p01")
+        } else {
+            isUnclassified = false; isHybrid = true
+            Toast.makeText(this, "已归为灰区限时：$targetLabel", Toast.LENGTH_SHORT).show()
+            setContentView(buildContent())
+        }
+    }
+
+    private fun buildForcedMeditationView(): View {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(26), dp(72), dp(26), dp(42))
+            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Color.parseColor("#0E1F1A"), Color.parseColor("#162B24")))
+        }
+        root.addView(TextView(this).apply { text = "沉浸静心 · 闭眼呼吸"; setTextColor(Color.parseColor("#8DB7A9")); setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f); letterSpacing = 0.08f })
+        root.addView(TextView(this).apply { text = reasonText; setTextColor(Color.parseColor("#C7DBD3")); setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f); gravity = Gravity.CENTER; setPadding(0, dp(8), 0, dp(20)) })
+        val outerGlow = View(this).apply {
+            alpha = 0.55f
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#1E493B")) }
+        }
+        medOuterGlowView = outerGlow
+        val halo = TextView(this).apply {
+            gravity = Gravity.CENTER; background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#2A5E4E")); setStroke(dp(8), Color.parseColor("#67A993")) }
+        }
+        medHaloView = halo
+        val stage = android.widget.FrameLayout(this).apply { layoutParams = LinearLayout.LayoutParams(dp(224), dp(224)) }
+        stage.addView(outerGlow, android.widget.FrameLayout.LayoutParams(dp(202), dp(202), Gravity.CENTER))
+        stage.addView(halo, android.widget.FrameLayout.LayoutParams(dp(166), dp(166), Gravity.CENTER))
+        val phaseTv = TextView(this).apply { text = "吸气 · 4s"; setTextColor(Color.parseColor("#F5F1E9")); setTextSize(TypedValue.COMPLEX_UNIT_SP, 23f); paint.isFakeBoldText = true; gravity = Gravity.CENTER }
+        medPhaseTv = phaseTv
+        stage.addView(phaseTv, android.widget.FrameLayout.LayoutParams(android.widget.FrameLayout.LayoutParams.WRAP_CONTENT, android.widget.FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+        root.addView(stage)
+        val clock = TextView(this).apply { text = OffscreenBrickEngine.formatRemainingClock(forcedMedDurSec * 1000L); setTextColor(Color.parseColor("#F5F1E9")); setTextSize(TypedValue.COMPLEX_UNIT_SP, 48f); paint.isFakeBoldText = true; fontFeatureSettings = "tnum"; setPadding(0, dp(18), 0, dp(10)) }
+        medClockTv = clock; root.addView(clock)
+        val prog = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 1000; progress = 0
+            progressDrawable = android.graphics.drawable.LayerDrawable(arrayOf(
+                GradientDrawable().apply { cornerRadius = dp(99).toFloat(); setColor(Color.parseColor("#203931")) },
+                android.graphics.drawable.ClipDrawable(GradientDrawable().apply { cornerRadius = dp(99).toFloat(); setColor(Color.parseColor("#67A993")) }, Gravity.START, android.graphics.drawable.ClipDrawable.HORIZONTAL),
+            ))
+            layoutParams = LinearLayout.LayoutParams(dp(180), dp(4)).apply { bottomMargin = dp(20) }
+        }
+        medProgressBar = prog; root.addView(prog)
+        val doneWrap = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE; layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT) }
+        doneWrap.addView(primaryBtn("趁热开 3m 破冰") {
+            val top = NextDb.get(this).listMatters(lane = "MAINLINE").maxByOrNull { it.decayScore }
+            MicroBlockService.startOrResume(applicationContext, top?.id, "MAINLINE_SLICE", "3m 破冰：${top?.title ?: "主线"}", top?.boundPkg.orEmpty(), 3, "留 1 行停手书签")
+            goMain("p04")
+        })
+        doneWrap.addView(secondaryBtn("开 Gemini 语音") { Thread { Agent2ApiClient.launchLiveWithModality(applicationContext, "OUTDOOR") }.start(); finish() })
+        doneWrap.addView(linkBtn("回到旅途") { goMain("p01") }.apply { setTextColor(Color.parseColor("#A8C9BC")) })
+        medDoneWrap = doneWrap; root.addView(doneWrap)
+        root.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(1, 0, 1f) })
+        val emBtn = TextView(this).apply {
+            val used = NextPrefs.meditationEmergencyUsed(this@EnforcerGateActivity)
+            text = if (used) "本轮 30s 紧急口已用完" else "30s 紧急处理（本轮仅 1 次）"
+            isEnabled = !used; gravity = Gravity.CENTER; setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextColor(Color.parseColor(if (used) "#4A6159" else "#9AB5AA"))
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            setOnClickListener {
+                val now = System.currentTimeMillis()
+                NextPrefs.setMeditationLock(this@EnforcerGateActivity, NextPrefs.meditationEndsMs(this@EnforcerGateActivity), true, now + 30_000L)
+                Toast.makeText(this@EnforcerGateActivity, "30s 紧急处理中，到期自动拉回", Toast.LENGTH_SHORT).show(); finish()
+            }
+        }
+        medEmergencyBtn = emBtn; root.addView(emBtn)
+        return root
+    }
+
+    private fun tickForcedMeditation() {
+        if (medFinished) return
+        val now = System.currentTimeMillis()
+        val ends = NextPrefs.meditationEndsMs(this).let { if (it > 0L) it else medStartedWallMs + forcedMedDurSec * 1000L }
+        val remSec = ((ends - now + 500L) / 1000L).toInt().coerceAtLeast(0)
+        medClockTv?.text = OffscreenBrickEngine.formatRemainingClock(remSec * 1000L)
+        val totalMs = (medTotalDurSec.coerceAtLeast(1) * 1000L)
+        val elapsedMs = (totalMs - (remSec * 1000L)).coerceIn(0L, totalMs)
+        medProgressBar?.progress = ((elapsedMs * 1000L) / totalMs).toInt()
+        if (remSec <= 0) {
+            medFinished = true
+            NextPrefs.clearMeditationLock(this)
+            medPhaseTv?.text = "已就位"
+            medProgressBar?.progress = 1000
+            medHaloView?.animate()?.scaleX(1.0f)?.scaleY(1.0f)?.setDuration(500L)?.start()
+            medOuterGlowView?.animate()?.scaleX(1.0f)?.scaleY(1.0f)?.setDuration(500L)?.start()
+            medDoneWrap?.visibility = View.VISIBLE
+            medEmergencyBtn?.visibility = View.GONE
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.service.MeditationCuePlayer.playCue(this, "finish", NextPrefs.meditationSoundEnabled(this), NextPrefs.meditationHapticEnabled(this))
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoVoiceSpeaker.speakGuided(this, "慢慢睁眼，准备起手", true)
+            val dm = RuntimePolicyStore.currentDayMode(this)
+            val pts = if (DispatchGovernor.isWindDownOrCurfew(dm, now)) 0 else 3
+            if (pts > 0) NextPrefs.addBreakBankMin(this, pts)
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.core.VitalityAndEnergyEngine.applyEvent(this, "MEDITATION", now)
+            NextDb.get(this).insertFragmentIgnoreDup(FragmentRow("med_${UUID.randomUUID().toString().take(8)}", null, "slot_receipt", summary = "[MEDITATION] 强制静心 ${medTotalDurSec}s", rawContent = "DURATION_MIN:${(medTotalDurSec / 60).coerceAtLeast(1)}\nBANK:+${pts}m", isResolved = true, createdMs = now))
+            return
+        }
+        val elapsed = ((now - medStartedWallMs) / 1000L).toInt().coerceAtLeast(0)
+        val slot = elapsed % 12
+        val phaseLeft = 4 - (slot % 4)
+        val (phase, scale, cue, guide) = when {
+            slot < 4 -> listOf("吸气", 1.18f, "inhale", "吸气")
+            slot < 8 -> listOf("屏住", 1.18f, "hold", "屏住")
+            else -> listOf("慢慢呼", 0.86f, "exhale", "慢慢呼气")
+        }
+        medPhaseTv?.text = "$phase · ${phaseLeft}s"
+        val pk = "${elapsed / 12}_$phase"
+        if (pk != medLastPhaseKey) {
+            medLastPhaseKey = pk
+            val interp = android.view.animation.AccelerateDecelerateInterpolator()
+            medHaloView?.animate()?.scaleX(scale as Float)?.scaleY(scale)?.setInterpolator(interp)?.setDuration(3_200L)?.start()
+            medOuterGlowView?.animate()?.scaleX((scale as Float) * 1.05f)?.scaleY(scale * 1.05f)?.setInterpolator(interp)?.setDuration(3_500L)?.start()
+            io.github.ccch1mneyyy.dsh_app.fish.anchor.service.MeditationCuePlayer.playCue(this, cue as String, NextPrefs.meditationSoundEnabled(this), NextPrefs.meditationHapticEnabled(this))
+            if (elapsed % 24 < 4 || elapsed < 12) io.github.ccch1mneyyy.dsh_app.fish.anchor.service.YumaoVoiceSpeaker.speakGuided(this, guide as String, true)
+        }
+    }
+
     private fun setupLightSystemBars() {
         if (isFinishing || isDestroyed) return
         runCatching {
             val w = window ?: return
-            val darkBrick = mode == MODE_OFFSCREEN_BRICK
+            val darkMode = mode == MODE_OFFSCREEN_BRICK || mode == MODE_FORCED_MEDITATION || mode == MODE_NIGHT_CURFEW
             @Suppress("DEPRECATION")
-            w.statusBarColor = Color.parseColor(if (darkBrick) "#15171C" else "#8BB8DE")
+            w.statusBarColor = Color.parseColor(when (mode) { MODE_FORCED_MEDITATION -> "#0E1F1A"; MODE_OFFSCREEN_BRICK -> "#15171C"; MODE_NIGHT_CURFEW -> "#182030"; MODE_UNLOCK_SERVE -> "#6C9787"; MODE_HARD_BLOCK -> "#C58C72"; else -> "#8BB8DE" })
             @Suppress("DEPRECATION")
-            w.navigationBarColor = Color.parseColor(if (darkBrick) "#1E222A" else "#FBF9F6")
-            if (!darkBrick) {
+            w.navigationBarColor = Color.parseColor(when (mode) { MODE_FORCED_MEDITATION -> "#162B24"; MODE_OFFSCREEN_BRICK -> "#1E222A"; MODE_NIGHT_CURFEW -> "#222C3F"; else -> "#FBF9F6" })
+            if (!darkMode) {
                 @Suppress("DEPRECATION")
                 w.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
             }
@@ -773,7 +954,7 @@ class EnforcerGateActivity : Activity() {
                     runCatching {
                         w.insetsController?.let { ic ->
                             val mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-                            ic.setSystemBarsAppearance(if (darkBrick) 0 else mask, mask)
+                            ic.setSystemBarsAppearance(if (darkMode) 0 else mask, mask)
                         }
                     }
                 }
@@ -792,6 +973,8 @@ class EnforcerGateActivity : Activity() {
         const val MODE_DIARY_CHECKIN = "DIARY_CHECKIN"
         const val MODE_RANDOM_BOX = "RANDOM_BOX"
         const val MODE_OFFSCREEN_BRICK = "OFFSCREEN_BRICK"
+        const val MODE_FORCED_MEDITATION = "FORCED_MEDITATION"
+        const val MODE_UNLOCK_SERVE = "UNLOCK_SERVE"
 
         const val EXTRA_MODE = "extra_mode"
         const val EXTRA_PKG = "extra_pkg"
@@ -799,6 +982,8 @@ class EnforcerGateActivity : Activity() {
         const val EXTRA_REASON = "extra_reason"
         const val EXTRA_MATTER_ID = "extra_matter_id"
         const val EXTRA_IS_HYBRID = "extra_is_hybrid"
+        const val EXTRA_IS_UNCLASSIFIED = "extra_is_unclassified"
+        const val EXTRA_DURATION_SEC = "extra_duration_sec"
 
         @Volatile var isShowing = false
             private set
@@ -811,15 +996,14 @@ class EnforcerGateActivity : Activity() {
             reason: String = "",
             matterId: String = "",
             isHybrid: Boolean = false,
+            isUnclassified: Boolean = false,
+            durationSec: Int = 90,
         ) {
             val intent = Intent(context, EnforcerGateActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                putExtra(EXTRA_MODE, mode)
-                putExtra(EXTRA_PKG, pkg)
-                putExtra(EXTRA_LABEL, label)
-                putExtra(EXTRA_REASON, reason)
-                putExtra(EXTRA_MATTER_ID, matterId)
-                putExtra(EXTRA_IS_HYBRID, isHybrid)
+                putExtra(EXTRA_MODE, mode); putExtra(EXTRA_PKG, pkg); putExtra(EXTRA_LABEL, label)
+                putExtra(EXTRA_REASON, reason); putExtra(EXTRA_MATTER_ID, matterId); putExtra(EXTRA_IS_HYBRID, isHybrid)
+                putExtra(EXTRA_IS_UNCLASSIFIED, isUnclassified); putExtra(EXTRA_DURATION_SEC, durationSec)
             }
             runCatching { context.startActivity(intent) }
         }
