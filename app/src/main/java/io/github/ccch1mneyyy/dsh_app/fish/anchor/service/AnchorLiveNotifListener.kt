@@ -59,7 +59,7 @@ class AnchorLiveNotifListener : NotificationListenerService() {
             val now = System.currentTimeMillis()
             val db = runCatching { NextDb.get(applicationContext) }.getOrNull()
             val topMain = db?.listMatters(lane = "MAINLINE")?.firstOrNull()
-            val uid = "ac_${pkg}_${sbn.postTime}_${jobHit.summary.hashCode()}"
+            val uid = buildAutoCaptureUid(pkg, NextDb.todayKey(now), jobHit.summary)
             val inserted = db?.insertFragmentIgnoreDup(
                 FragmentRow(
                     id = "ac_${UUID.randomUUID().toString().take(8)}",
@@ -240,6 +240,11 @@ class AnchorLiveNotifListener : NotificationListenerService() {
         @Volatile private var liveMuteActionIntent: PendingIntent? = null
         @Volatile private var pausedResumeActionIntent: PendingIntent? = null
         @Volatile private var pausedContentIntent: PendingIntent? = null
+
+        internal fun buildAutoCaptureUid(pkg: String, dayKey: String, summary: String): String {
+            val norm = summary.trim().replace(Regex("\\s+"), " ")
+            return "ac_${pkg}_${dayKey}_${norm.hashCode()}"
+        }
 
         fun flushSnoozedIntoChores(context: Context): Int {
             if (snoozedQueue.isEmpty()) return 0

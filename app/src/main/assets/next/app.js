@@ -53,6 +53,8 @@
   let medLastPhaseKey = "";
   let quizNextTimer = null;
   let lastPlanBlocks = [];
+  let chatPendingTimer = null;
+  let planPendingTimer = null;
 
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s || "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c]));
@@ -416,7 +418,43 @@
     flipTimer = setInterval(update, 1000);
   }
 
+  function openPlanSheet(autoRun) {
+    openSheet("sheetPlan");
+    if (autoRun && !lastPlanBlocks.length && B && B.runDailyPlanRound) triggerDailyPlanRound("");
+  }
+  function triggerDailyPlanRound(userText) {
+    const btn = $("btnRunPlan");
+    if ($("planDraftBox")) $("planDraftBox").textContent = userText ? "大飞鱼正在重排弹性方块..." : "大飞鱼正在按当前脑力排块...";
+    if (btn) { btn.disabled = true; btn.textContent = "排块中"; }
+    clearTimeout(planPendingTimer);
+    planPendingTimer = setTimeout(() => { if (btn) { btn.disabled = false; btn.textContent = "生成"; } }, 12000);
+    if (B && B.runDailyPlanRound) B.runDailyPlanRound(userText || "");
+  }
+  function resetChatSendBtn() {
+    clearTimeout(chatPendingTimer);
+    const btn = $("btnSendChat");
+    if (btn) { btn.disabled = false; btn.textContent = "发送"; }
+  }
+  function sendChatMessageText(rawText) {
+    const t = String(rawText || "").trim();
+    if (!t) return;
+    const list = $("chatMsgList");
+    if (list) {
+      const empty = list.querySelector(".chat-empty-wrap");
+      if (empty) empty.remove();
+      list.insertAdjacentHTML("beforeend", `<div class="bubble-user">${esc(t)}</div><div class="bubble-ai thinking">大飞鱼思考中...</div>`);
+      list.scrollTop = list.scrollHeight;
+    }
+    const btn = $("btnSendChat");
+    if (btn) { btn.disabled = true; btn.textContent = "发送中"; }
+    clearTimeout(chatPendingTimer);
+    chatPendingTimer = setTimeout(resetChatSendBtn, 12000);
+    $("inputChatMsg").value = "";
+    if (B && B.sendPartitionedChat) B.sendPartitionedChat((state.data && state.data.activeSessionId) || "", state.activeMatterId, t);
+  }
+
   function renderChatDrawer(d) {
+    resetChatSendBtn();
     const pk = d.parkingLot || [];
     if ($("parkingLotBar")) {
       $("parkingLotBar").classList.toggle("hidden", pk.length === 0);
@@ -424,20 +462,28 @@
     }
     $("chatMatterChips").innerHTML = `<button class="mini-pill ${!state.activeMatterId ? "dark" : ""}" data-chat-mid="">通用</button>`
       + (d.mainlines || []).map((m) => `<button class="mini-pill ${state.activeMatterId === m.id ? "dark" : ""}" data-chat-mid="${esc(m.id)}">${esc(m.title)}</button>`).join("");
-    $("chatSessionCollapse").innerHTML = (d.chatSessions || []).slice(0, 6).map((s) => `<button class="mini-pill" data-sid="${esc(s.sessionId)}">${esc((s.sessionTitle || "对话").slice(0, 8))}</button>`).join("");
-    $("chatMsgList").innerHTML = (d.sessionMessages || []).map((m) => {
+    const otherSessions = (d.chatSessions || []).filter((s) => s.sessionId && s.sessionId !== d.activeSessionId).slice(0, 6);
+    const collapseEl = $("chatSessionCollapse");
+    collapseEl.classList.toggle("hidden", otherSessions.length === 0);
+    collapseEl.innerHTML = otherSessions.map((s) => `<button class="mini-pill" data-sid="${esc(s.sessionId)}">${esc((s.sessionTitle || "对话").slice(0, 8))}</button>`).join("");
+    const list = $("chatMsgList");
+    list.innerHTML = (d.sessionMessages || []).map((m) => {
       if (m.role === "user") return `<div class="bubble-user">${esc(m.content)}</div>`;
       let cardsHtml = "";
       try {
         const cards = JSON.parse(m.actionCardsJson || "[]");
         if (Array.isArray(cards) && cards.length) {
-          cardsHtml = `<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;">` + cards.slice(0, 3).map((c) =>
-            `<button class="mini-pill dark" data-card-type="${esc(c.action || "START_SLICE")}" data-card-val="${esc(c.value || c.duration_min || 10)}" data-card-mid="${esc(c.matter_id || "")}">${esc(c.label || "执行")}</button>`
-          ).join("") + `</div>`;
+          cardsHtml = `<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;">` + cards.slice(0, 3).map((c, ci) => {
+            const rawVal = (c.value !== undefined && c.value !== null)
+              ? (typeof c.value === "object" ? JSON.stringify(c.value) : String(c.value))
+              : String(c.duration_min || 10);
+            return `<button class="mini-pill ${ci === 0 ? "dark" : ""}" data-card-type="${esc(c.action || "START_SLICE")}" data-card-val="${esc(rawVal)}" data-card-mid="${esc(c.matter_id || "")}">${esc(c.label || "执行")}</button>`;
+          }).join("") + `</div>`;
         }
       } catch (_) {}
       return `<div class="bubble-ai">${esc(m.content)}${cardsHtml}</div>`;
-    }).join("") || `<div style="text-align:center;color:var(--ink-3);font-size:13px;font-weight:700;padding:24px;">按事务隔离，新建不带旧历史</div>`;
+    }).join("") || `<div class="chat-empty-wrap">按事务隔离，新建不带旧历史<div class="chat-cues-row"><button class="mini-pill" data-chat-cue="我刚想改工具">我刚想改工具</button><button class="mini-pill" data-chat-cue="外出 40 分钟免看屏">外出 40m 免看屏</button><button class="mini-pill" data-chat-cue="帮我排今天 3 块">排今天 3 块</button></div></div>`;
+    if ($("sheetChat") && $("sheetChat").classList.contains("open") && (d.sessionMessages || []).length) list.scrollTop = list.scrollHeight;
   }
 
   // Meditation engine (60fps smooth ring + Kotlin synthesized singing bowl + haptics)
@@ -600,6 +646,12 @@
       if (kw) return hitKw;
       return state.appsFilterTier === "ALL" || a.tier === state.appsFilterTier;
     });
+    const meta = $("appsSearchMeta");
+    if (meta) {
+      meta.innerHTML = kw
+        ? `<span>跨全部分类匹配 ${rows.length} 项</span><button class="mini-pill" id="btnClearAppSearch" style="height:24px;padding:0 10px;font-size:11px;">清除</button>`
+        : `<span>当前栏共 ${rows.length} 项 · 未分类默认落灰区</span>`;
+    }
     $("appsList").innerHTML = rows.map((a) => `<div class="ledger-row" style="gap:8px;"><span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(a.label)}</span><div style="display:flex;gap:4px;">${[["STUDY", "白"], ["GENTLE", "免"], ["HYBRID", "灰"], ["BLACK", "黑"]].map(([t, l]) => `<button class="mini-pill ${a.tier === t ? "dark" : ""}" data-app-pkg="${esc(a.pkg)}" data-app-tier="${t}">${l}</button>`).join("")}</div></div>`).join("") || `<div style="text-align:center;padding:24px;color:var(--ink-3);font-weight:700;">本栏暂无应用，切换顶部筛选或直接搜索</div>`;
   }
 
@@ -738,7 +790,7 @@
     $("btnHarvestFrag").addEventListener("click", () => B && B.applyGeminiHarvest("memory"));
     $("btnHarvestDismiss").addEventListener("click", () => B && B.applyGeminiHarvest("dismiss"));
     if ($("btnOpenBigFishChat")) $("btnOpenBigFishChat").addEventListener("click", () => openSheet("sheetChat"));
-    if ($("btnOpenPlanFromP02")) $("btnOpenPlanFromP02").addEventListener("click", () => { openSheet("sheetPlan"); if (!lastPlanBlocks.length && B && B.runDailyPlanRound) B.runDailyPlanRound(""); });
+    if ($("btnOpenPlanFromP02")) $("btnOpenPlanFromP02").addEventListener("click", () => openPlanSheet(true));
     if ($("parkingLotBar")) $("parkingLotBar").addEventListener("click", (e) => { const b = e.target.closest("[data-pk-id]"); if (b && B && B.resolveParkingLotItem) B.resolveParkingLotItem(b.dataset.pkId, b.dataset.pkAct); });
     if ($("planSlicesBox")) $("planSlicesBox").addEventListener("click", (e) => {
       const b = e.target.closest("[data-pb-act]"); if (!b) return;
@@ -774,7 +826,7 @@
       if (act === "quiz") { openSheet("sheetP07"); switchP07Tab("quiz"); }
       else if (act === "fsrs") { openSheet("sheetP07"); switchP07Tab("fsrs"); }
       else if (act === "meditate") { $("breathClockLbl").textContent = fmtMmSs(state.medDurationSec); openSheet("sheetMeditate"); }
-      else if (act === "plan") openSheet("sheetPlan");
+      else if (act === "plan") openPlanSheet(true);
       else if (act === "chat") openSheet("sheetChat");
       else if (act === "live") B && B.launchLiveWithModality("DESK_PEN");
     });
@@ -818,6 +870,7 @@
     $("btnToggleChores").addEventListener("click", () => { $("choreDrawer").classList.toggle("hidden"); $("achieveDrawer").classList.add("hidden"); });
     $("btnToggleAchieve").addEventListener("click", () => { $("achieveDrawer").classList.toggle("hidden"); $("choreDrawer").classList.add("hidden"); });
     $("btnQuickChoreAdd").addEventListener("click", () => { const v = $("inputQuickChore").value.trim(); if (!v) return; B && B.quickAddChore(v); $("inputQuickChore").value = ""; });
+    $("inputQuickChore").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); $("btnQuickChoreAdd").click(); } });
     $("choreListMini").addEventListener("click", (e) => { const b = e.target.closest("[data-done-chore]"); if (b) B && B.completeMatter(b.dataset.doneChore); });
     $("btnOpenP06").addEventListener("click", () => {
       $("p06List").innerHTML = ((state.data && state.data.chores) || []).map((c) => `<div class="ledger-row"><span>${esc(c.title)}</span><button class="mini-pill dark" data-p06-done="${esc(c.id)}">清空</button></div>`).join("") || `<div style="text-align:center;color:var(--ink-3);padding:20px;">杂事已清空</div>`;
@@ -947,13 +1000,24 @@
       if (nonWs < 4) { toast("请先写清对象与实物（至少 4 字）"); return; }
       commitStartSlice(state.durationMin);
     });
-    $("btnRunPlan").addEventListener("click", () => { B && B.runDailyPlanRound($("inputPlanReply").value); $("inputPlanReply").value = ""; });
+    $("btnRunPlan").addEventListener("click", () => { const v = $("inputPlanReply").value.trim(); $("inputPlanReply").value = ""; triggerDailyPlanRound(v); });
+    $("inputPlanReply").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); $("btnRunPlan").click(); } });
+    $("inputBrakeAnswer").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); $("btnConfirmBrakeStart").click(); } });
 
     $("btnNewBlankChat").addEventListener("click", () => { state.activeMatterId = ""; B && B.createChatSession("", "新对话"); });
     $("chatMatterChips").addEventListener("click", (e) => { const b = e.target.closest("[data-chat-mid]"); if (b) { state.activeMatterId = b.dataset.chatMid; B && B.createChatSession(state.activeMatterId, b.textContent); } });
     $("chatSessionCollapse").addEventListener("click", (e) => { const b = e.target.closest("[data-sid]"); if (b) B && B.switchChatSession(b.dataset.sid); });
-    $("btnSendChat").addEventListener("click", () => { const t = $("inputChatMsg").value.trim(); if (!t) return; B && B.sendPartitionedChat((state.data && state.data.activeSessionId) || "", state.activeMatterId, t); $("inputChatMsg").value = ""; });
-    $("chatMsgList").addEventListener("click", (e) => { const b = e.target.closest("[data-card-type]"); if (b) B && B.executeChatActionCard(b.dataset.cardType, String(b.dataset.cardVal || ""), b.dataset.cardMid || ""); });
+    $("btnSendChat").addEventListener("click", () => sendChatMessageText($("inputChatMsg").value));
+    $("inputChatMsg").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); sendChatMessageText($("inputChatMsg").value); } });
+    $("chatMsgList").addEventListener("click", (e) => {
+      const cue = e.target.closest("[data-chat-cue]");
+      if (cue) { sendChatMessageText(cue.dataset.chatCue); return; }
+      const b = e.target.closest("[data-card-type]");
+      if (!b) return;
+      const act = b.dataset.cardType;
+      B && B.executeChatActionCard(act, String(b.dataset.cardVal || ""), b.dataset.cardMid || "");
+      if (act === "START_SLICE" || act === "OPEN_LIVE" || act === "ENTER_OUTDOOR_PAUSE" || act === "RETURN_MAINLINE") closeSheet("sheetChat");
+    });
 
     document.querySelectorAll("[data-vtab]").forEach((b) => b.addEventListener("click", () => switchP07Tab(b.dataset.vtab)));
     $("btnPickShot").addEventListener("click", () => B && B.pickScreenshot());
@@ -1003,6 +1067,7 @@
       renderAppsList($("inputAppSearch").value);
     });
     $("inputAppSearch").addEventListener("input", (e) => renderAppsList(e.target.value));
+    if ($("appsSearchMeta")) $("appsSearchMeta").addEventListener("click", (e) => { if (e.target.closest("#btnClearAppSearch")) { $("inputAppSearch").value = ""; renderAppsList(""); } });
     $("appsList").addEventListener("click", (e) => { const b = e.target.closest("[data-app-pkg]"); if (b) { const t = state.appsCache.find((x) => x.pkg === b.dataset.appPkg); if (t) { t.tier = b.dataset.appTier; updateAppsFilterTabCounts(); renderAppsList($("inputAppSearch").value); } } });
     $("btnSaveApps").addEventListener("click", () => {
       const blk = JSON.stringify(state.appsCache.filter((a) => a.tier === "BLACK").map((a) => a.pkg));
@@ -1057,10 +1122,10 @@
       const t = payload && payload.tab;
       if (t === "calendar") openCalendar();
       else if (t === "perms") openSheet("sheetPerms");
-      else if (t === "plan") openSheet("sheetPlan");
+      else if (t === "plan") openPlanSheet(true);
       else if (t === "chat") openSheet("sheetChat");
-      else if (t === "p04") $("focusOverlay").classList.add("open");
-      else if (t) switchTab(t);
+      else if (t === "p04") { closeSheet(); $("focusOverlay").classList.add("open"); }
+      else if (t) { closeSheet(); switchTab(t); }
     } else if (event === "screenshot") {
       if (payload && payload.ok) { $("p07ShotImg").src = payload.thumb || ""; $("p07ShotImg").classList.remove("hidden"); toast("证据图已通过检查"); }
       else toast((payload && payload.reason) || "图片未通过");
@@ -1090,6 +1155,8 @@
     } else if (event === "geminiProbe") {
       toast((payload && payload.summary) || "诊断完成");
     } else if (event === "planRoundResult") {
+      clearTimeout(planPendingTimer);
+      if ($("btnRunPlan")) { $("btnRunPlan").disabled = false; $("btnRunPlan").textContent = "生成"; }
       $("planDraftBox").textContent = (payload && (payload.reply || payload.draft)) || "";
       const blks = (payload && (payload.blocks || payload.slices)) || [];
       lastPlanBlocks = Array.isArray(blks) ? blks : [];

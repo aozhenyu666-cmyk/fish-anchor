@@ -280,20 +280,22 @@ object Agent2ApiClient {
         """.trimIndent()
 
         val raw = callWithFailover(app, sys, ctx, maxTokens = 300)
-        val parsed = raw?.let { r ->
-            val j = Stage2RubricNormalizer.extractFirstJson(r)
-            j?.let { runCatching { AnchorJson.parse(it) as? Map<*, *> }.getOrNull() }
-        }
+        val parsed = raw?.let { r -> Stage2RubricNormalizer.extractFirstJson(r)?.let { runCatching { AnchorJson.parse(it) as? Map<*, *> }.getOrNull() } }
+        val offlineCue = if (parsed == null && raw.isNullOrBlank()) MasterSchedulerEngine.detectMiddayScheduleCue(clean) else null
         val replyText = (parsed?.get("reply") as? String)?.trim()?.takeIf { it.isNotBlank() }
             ?: raw?.take(220)?.takeIf { it.isNotBlank() }
+            ?: offlineCue?.reply
             ?: if (matter != null) "先按书签推进 10 分钟：${matter.nextStep.ifBlank { matter.title }}（网关离线，本地建议）"
             else "网关暂未连通。先回「此刻」开一个 3 分钟短段留书签，或在「守卫」测通 AI 网关。"
-        val cardsJson = parsed?.get("cards")?.let { AnchorJson.encode(it) } ?: AnchorJson.encode(
-            listOf(
+        val cardsJson = parsed?.get("cards")?.let { AnchorJson.encode(it) }
+            ?: offlineCue?.let { c -> AnchorJson.encode(listOf(
+                linkedMapOf("label" to c.cardLabel, "action" to c.cardAction, "value" to c.cardValue, "duration_min" to c.minutes, "matter_id" to matter?.id.orEmpty()),
+                linkedMapOf("label" to "返回主线", "action" to "RETURN_MAINLINE", "value" to "", "matter_id" to matter?.id.orEmpty()),
+            )) }
+            ?: AnchorJson.encode(listOf(
                 linkedMapOf("label" to "切细 3m", "action" to "START_SLICE", "duration_min" to 3, "matter_id" to matter?.id.orEmpty()),
                 linkedMapOf("label" to "带简报进 Gemini", "action" to "OPEN_LIVE", "duration_min" to 15, "matter_id" to matter?.id.orEmpty()),
-            ),
-        )
+            ))
 
         val assistantRow = PingPongRow(
             id = "pp_${UUID.randomUUID().toString().take(8)}",

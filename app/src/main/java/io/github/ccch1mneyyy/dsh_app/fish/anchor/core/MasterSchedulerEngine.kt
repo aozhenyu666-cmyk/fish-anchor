@@ -52,12 +52,33 @@ data class WorldStateSnapshot(
 
 data class StateGateDecision(val kind: String, val priority: Int, val reason: String)
 data class IntentTriageResult(val parked: Boolean, val parkedSummary: String = "", val reply: String = "")
+data class MiddayCue(val kind: String, val minutes: Int, val headline: String, val reply: String, val cardLabel: String, val cardAction: String, val cardValue: String)
 
 /** Layer 0/2/3/5 pure JVM master scheduler uniting WorldStateSnapshot, state gates, triage, window caps & elastic blocks. */
 object MasterSchedulerEngine {
     private val SHANGHAI_TZ = TimeZone.getTimeZone("Asia/Shanghai")
     private val IMPULSE_RE = Regex("(改\\s*ai|改代码|改\\s*ui|重构|换工具|新开源|skydive|openclaw|加功能|优化一下app|买东西|逛淘宝|刷会)", RegexOption.IGNORE_CASE)
     private val CORE_EXEMPT_RE = Regex("(面试|简历|投递|岗位|做题|复盘)")
+    private val OUTDOOR_RE = Regex("(骑车|骑行|出门|外出|去爷爷|去奶奶|去外公|去外婆|散步|买菜|开车|坐地铁|通勤)")
+    private val INTERVIEW_RE = Regex("(面试|笔试|约面|hr面|一面|二面)", RegexOption.IGNORE_CASE)
+    private val HOUR_RE = Regex("(\\d+(?:\\.\\d+)?)\\s*(?:个)?(?:小时|h)", RegexOption.IGNORE_CASE)
+    private val MIN_RE = Regex("(\\d+)\\s*(?:分钟|分|min|m)(?![a-z])", RegexOption.IGNORE_CASE)
+
+    fun detectMiddayScheduleCue(userText: String): MiddayCue? {
+        val clean = userText.trim()
+        if (clean.isEmpty()) return null
+        if (INTERVIEW_RE.containsMatchIn(clean)) {
+            val payload = AnchorJson.encode(listOf(ScheduleBlock("面试应急准备", "过一遍高频自我介绍+项目亮点与2个反问", 25, "LIVE_DESK", true).toMap()))
+            return MiddayCue("URGENT_INTERVIEW", 25, "面试应急块", "检测到临时面试安排，建议立刻插入 25m 面试准备块，其他次要任务顺延。", "写入 25m 面试块", "REPLACE_PLAN_BLOCKS", payload)
+        }
+        if (OUTDOOR_RE.containsMatchIn(clean)) {
+            val hourMin = HOUR_RE.find(clean)?.groupValues?.get(1)?.toDoubleOrNull()?.let { (it * 60).toInt() }
+            val minVal = MIN_RE.find(clean)?.groupValues?.get(1)?.toIntOrNull()
+            val mins = (hourMin ?: minVal ?: 40).coerceIn(15, 120)
+            return MiddayCue("OUTDOOR_PAUSE", mins, "户外免看屏", "路上注意安全，已为你备好 ${mins}m 户外免看屏静音窗，到点自动切回主线。", "开启 ${mins}m 户外窗", "ENTER_OUTDOOR_PAUSE", mins.toString())
+        }
+        return null
+    }
 
     fun windowCumulativeCapMin(dayMode: DayModeSnapshot, minuteOfDay: Int, dailyGoalReached: Boolean, cfg: ThreeTierGuardConfig): Int {
         if (dayMode.isNightCurfewWindow) return 0

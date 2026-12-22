@@ -1088,17 +1088,20 @@ class MainActivity : Activity() {
             AnchorJson.encode(apps)
         }.getOrDefault("[]")
 
-        @JavascriptInterface fun saveAppTiers(blackJson: String, hybridJson: String, studyJson: String) = saveAppTiersV2(blackJson, hybridJson, studyJson, "[]")
+        @JavascriptInterface fun saveAppTiers(blackJson: String, hybridJson: String, studyJson: String) =
+            persistAppTiers(blackJson, hybridJson, studyJson, null)
 
-        @JavascriptInterface fun saveAppTiersV2(blackJson: String, hybridJson: String, studyJson: String, gentleJson: String) = safe("saveTiers") {
+        @JavascriptInterface fun saveAppTiersV2(blackJson: String, hybridJson: String, studyJson: String, gentleJson: String) =
+            persistAppTiers(blackJson, hybridJson, studyJson, gentleJson)
+
+        private fun persistAppTiers(blackJson: String, hybridJson: String, studyJson: String, gentleJson: String?) = safe("saveTiers") {
             fun parse(s: String) = (runCatching { AnchorJson.parse(s) as? List<*> }.getOrNull().orEmpty()).mapNotNull { it?.toString() }
             NextPrefs.setBlacklistPackages(applicationContext, parse(blackJson))
             NextPrefs.setBufferHybridPackages(applicationContext, parse(hybridJson))
             NextPrefs.setStudyToolPackages(applicationContext, parse(studyJson))
-            if (gentleJson != "[]") NextPrefs.setExtraSafePackages(applicationContext, parse(gentleJson))
+            if (gentleJson != null) NextPrefs.setExtraSafePackages(applicationContext, parse(gentleJson))
             EntertainmentFreezeController.freezeBlacklist(applicationContext, "tiers_updated")
-            emitAsync("refresh", buildFullStateMap())
-            emitAsync("toast", mapOf("message" to "App 分级已保存并生效"))
+            emitAsync("refresh", buildFullStateMap()); emitAsync("toast", mapOf("message" to "App 分级已保存并生效"))
         }
 
         @JavascriptInterface fun toggleFreeze(on: Boolean) = safe("freeze") {
@@ -1582,8 +1585,10 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface fun applyPlanBlocksToMainline(blocksJson: String, replaceAll: Boolean) = safe("applyBlocks") {
-            val raw = runCatching { AnchorJson.parse(blocksJson) }.getOrNull()
-            val blocks = MasterSchedulerEngine.parseBlocks(raw)
+            val trimmed = blocksJson.trim()
+            val blocks = MasterSchedulerEngine.parseBlocks(runCatching { AnchorJson.parse(trimmed) }.getOrNull()).ifEmpty {
+                if (trimmed.isNotEmpty() && !trimmed.startsWith("[") && !trimmed.startsWith("{")) listOf(ScheduleBlock(trimmed.take(24), trimmed.take(60), 15)) else emptyList()
+            }
             if (blocks.isEmpty()) { emitAsync("toast", mapOf("message" to "暂无可落盘方块", "ok" to false)); return@safe }
             val db = NextDb.get(applicationContext)
             val top = db.listMatters(lane = "MAINLINE").firstOrNull() ?: return@safe

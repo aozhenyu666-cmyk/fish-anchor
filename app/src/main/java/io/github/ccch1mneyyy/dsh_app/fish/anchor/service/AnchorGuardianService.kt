@@ -402,20 +402,30 @@ class AnchorGuardianService : Service() {
             LiveSoftKeepaliveBanner.dismiss(app)
         }
 
-        // 4. Battery-aware 15m diagnostic nudge & idle icebreaker (never shadowed by online Live!)
+        // 4. Battery-aware WorldStateSnapshot state-gate bus & idle icebreaker
         val battIntent = runCatching { app.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) }.getOrNull()
         val battLv = battIntent?.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, 100) ?: 100
         val battScale = (battIntent?.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, 100) ?: 100).coerceAtLeast(1)
         val battPct = ((battLv * 100) / battScale).coerceIn(0, 100)
         val battStatus = battIntent?.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, -1) ?: -1
         val isCharging = battStatus == android.os.BatteryManager.BATTERY_STATUS_CHARGING || battStatus == android.os.BatteryManager.BATTERY_STATUS_FULL
-        if (!isCharging && battPct in 1..15) return
+        val top = db.listMatters(lane = "MAINLINE").maxByOrNull { it.decayScore }
+        val vit = VitalityAndEnergyEngine.snapshot(app, now)
+        val worldSnap = WorldStateSnapshot(
+            nowMs = now, dayKey = todayKey, dayMode = dayMode, batteryPct = battPct, isCharging = isCharging,
+            isOutdoor = modality == TimeModality.FRAGMENT || NextPrefs.outdoorPauseUntilMs(app) > now,
+            mentalEnergy = vit.mentalEnergy, bodyVitality = vit.bodyVitality, l0RecoveryActive = l0ActiveNow,
+            greySwitchCount45m = greySwitches45, continuousScreenOnMin = NextPrefs.continuousScreenOnSec(app) / 60,
+            topMainlineId = top?.id.orEmpty(), topMainlineTitle = top?.title.orEmpty(),
+            topMainlineNextStep = top?.nextStep.orEmpty(), topMainlineFailStreak = top?.failStreak ?: 0,
+        )
+        val stateGate = MasterSchedulerEngine.evaluateStateGate(worldSnap, slotRunning = slot.status == "RUNNING", nightCurfewEnabled = policy.nightCurfewEnabled)
+        if (stateGate.kind in setOf("LOW_BATTERY", "L0_RECOVERY", "OUTDOOR_VOICE_ONLY", "FORCED_MEDITATION")) return
 
         if (modality == TimeModality.WORK && dayMode.isBusyWindow && !AnchorA11yService.ownUiResumed && !EnforcerGateActivity.isShowing) {
             val lastProd = NextPrefs.lastProductiveWorkMs(app).let {
                 if (it <= 0L) { NextPrefs.setLastProductiveWorkMs(app, now); now } else it
             }
-            val top = db.listMatters(lane = "MAINLINE").maxByOrNull { it.decayScore }
             val idleDec = DispatchGovernor.shouldTriggerIdleIcebreaker(
                 nowMs = now, lastActivityMs = lastProd,
                 slotRunning = slot.status == "RUNNING",

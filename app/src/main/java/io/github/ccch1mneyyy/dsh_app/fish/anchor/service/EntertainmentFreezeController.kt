@@ -123,6 +123,9 @@ object EntertainmentFreezeController {
         }
     }
 
+    internal const val MAX_SINGLE_PASS_MIN = 60
+    internal fun clampPassMinutes(minutes: Int): Int = minutes.coerceIn(1, MAX_SINGLE_PASS_MIN)
+
     fun grantSingleAppPass(
         context: Context,
         pkg: String,
@@ -131,7 +134,7 @@ object EntertainmentFreezeController {
         onDone: ((Boolean, String) -> Unit)? = null,
     ) {
         val app = context.applicationContext ?: context
-        val safeMin = minutes.coerceIn(1, 30)
+        val safeMin = clampPassMinutes(minutes)
         val wallNow = System.currentTimeMillis()
         val evalNow = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TestClock.nowMs(app, wallNow)
         val durMs = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.TestClock.scaleDurationMs(app, safeMin * 60_000L)

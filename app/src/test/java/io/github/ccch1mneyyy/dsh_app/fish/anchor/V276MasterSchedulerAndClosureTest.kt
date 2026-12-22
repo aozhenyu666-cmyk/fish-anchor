@@ -2,6 +2,7 @@ package io.github.ccch1mneyyy.dsh_app.fish.anchor
 
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.*
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.AnchorLiveNotifListener
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.service.EntertainmentFreezeController
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.File
@@ -111,5 +112,39 @@ class V276MasterSchedulerAndClosureTest {
         val a11y = File(srcRoot(), "service/AnchorA11yService.kt").readText(Charsets.UTF_8)
         assertTrue(a11y.contains("performGlobalAction(GLOBAL_ACTION_HOME)"))
         assertTrue(a11y.contains("isSystemFrameworkPackage"))
+    }
+
+    @Test
+    fun passClampAllows35And45AndCapsAt60() {
+        assertEquals(35, EntertainmentFreezeController.clampPassMinutes(35))
+        assertEquals(45, EntertainmentFreezeController.clampPassMinutes(45))
+        assertEquals(60, EntertainmentFreezeController.clampPassMinutes(90))
+        assertEquals(1, EntertainmentFreezeController.clampPassMinutes(0))
+    }
+
+    @Test
+    fun autoCaptureUidDedupesByDayNotPostTime() {
+        val u1 = AnchorLiveNotifListener.buildAutoCaptureUid("com.hpbr.bosszhipin", "2026-12-22", "面试邀约  高级后端")
+        val u2 = AnchorLiveNotifListener.buildAutoCaptureUid("com.hpbr.bosszhipin", "2026-12-22", "面试邀约 高级后端")
+        val u3 = AnchorLiveNotifListener.buildAutoCaptureUid("com.hpbr.bosszhipin", "2026-12-23", "面试邀约 高级后端")
+        assertEquals(u1, u2)
+        assertNotEquals(u1, u3)
+    }
+
+    @Test
+    fun offlineMiddayScheduleCueDetectsOutdoorAndInterview() {
+        val outdoor = MasterSchedulerEngine.detectMiddayScheduleCue("骑车去爷爷奶奶家 40 分钟")
+        assertNotNull(outdoor)
+        assertEquals("OUTDOOR_PAUSE", outdoor!!.kind)
+        assertEquals(40, outdoor.minutes)
+        assertEquals("ENTER_OUTDOOR_PAUSE", outdoor.cardAction)
+
+        val interview = MasterSchedulerEngine.detectMiddayScheduleCue("下午3点突然有个技术面试")
+        assertNotNull(interview)
+        assertEquals("URGENT_INTERVIEW", interview!!.kind)
+        assertEquals("REPLACE_PLAN_BLOCKS", interview.cardAction)
+        val parsed = MasterSchedulerEngine.parseBlocks(AnchorJson.parse(interview.cardValue))
+        assertEquals(1, parsed.size)
+        assertEquals(25, parsed.first().durationMin)
     }
 }

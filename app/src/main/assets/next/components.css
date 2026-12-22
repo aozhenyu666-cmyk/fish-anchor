@@ -2638,6 +2638,13 @@ button {
 .parking-lot-bar.hidden { display: none; }
 .parking-lot-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; font-weight: 700; color: var(--ink-1); }
 
+@keyframes yumaoThinkPulse { 0%, 100% { opacity: 0.52; } 50% { opacity: 0.95; } }
+.bubble-ai.thinking { color: var(--ink-3); animation: yumaoThinkPulse 1.25s ease-in-out infinite; }
+.chat-empty-wrap { text-align: center; color: var(--ink-3); font-size: 13px; font-weight: 700; padding: 20px 10px; }
+.chat-cues-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 12px; }
+.apps-search-meta { display: flex; align-items: center; justify-content: space-between; min-height: 24px; font-size: 12px; font-weight: 800; color: var(--ink-3); margin: 0 2px 8px; }
+#btnSendChat:disabled, #btnRunPlan:disabled { opacity: 0.55; }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     transition-duration: 0.01ms;

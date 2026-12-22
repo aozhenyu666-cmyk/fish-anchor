@@ -104,26 +104,12 @@ class NextDb private constructor(context: Context) :
     }
 
     override fun onCreate(db: SQLiteDatabase) {
-        db.execSQL(SQL_CREATE_MATTERS)
-        db.execSQL(SQL_IDX_MATTERS)
-        db.execSQL(SQL_TRG_MAINLINE_INSERT)
-        db.execSQL(SQL_TRG_MAINLINE_UPDATE)
-
-        db.execSQL(SQL_CREATE_FRAGMENTS)
-        db.execSQL(SQL_IDX_FRAGMENTS)
-        db.execSQL(SQL_IDX_FRAGMENTS_DEDUP)
-        db.execSQL(SQL_IDX_FRAGMENTS_FSRS)
-        db.execSQL(SQL_IDX_FRAGMENTS_SYNC)
-
-        db.execSQL(SQL_CREATE_ACTIVE_SLOT)
-
-        db.execSQL(SQL_CREATE_PINGPONG)
-        db.execSQL(SQL_IDX_PINGPONG)
-        db.execSQL(SQL_IDX_PINGPONG_SESSION)
-
-        db.execSQL(
+        listOf(
+            SQL_CREATE_MATTERS, SQL_IDX_MATTERS, SQL_TRG_MAINLINE_INSERT, SQL_TRG_MAINLINE_UPDATE,
+            SQL_CREATE_FRAGMENTS, SQL_IDX_FRAGMENTS, SQL_IDX_FRAGMENTS_DEDUP, SQL_IDX_FRAGMENTS_FSRS, SQL_IDX_FRAGMENTS_SYNC,
+            SQL_CREATE_ACTIVE_SLOT, SQL_CREATE_PINGPONG, SQL_IDX_PINGPONG, SQL_IDX_PINGPONG_SESSION,
             "INSERT OR IGNORE INTO active_slot (id, slot_mode, posture_mode, tier_kind, title, duration_min, status, retry_count, started_ms, ends_ms) VALUES (1, 'MAINLINE_SLICE', 'LIVE_DESK', 'FULL_10M', '', 15, 'IDLE', 0, 0, 0)",
-        )
+        ).forEach(db::execSQL)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -157,35 +143,18 @@ class NextDb private constructor(context: Context) :
             db.execSQL("DROP TABLE IF EXISTS matter_fragments_v3")
             db.execSQL(SQL_CREATE_FRAGMENTS.replace("IF NOT EXISTS matter_fragments", "matter_fragments_v3"))
             db.execSQL(
-                """
-                INSERT INTO matter_fragments_v3
-                    (id, matter_id, source, external_uid, summary, raw_content, is_resolved, due_ms, interval_days, reps, sync_state, obsidian_path, created_ms)
-                SELECT
-                    id, matter_id,
-                    CASE WHEN source IN ('voice','notif','echo_flaw','user_note','slot_receipt','quiz_wrong','obsidian_sync','diary_entry','micro_ping') THEN source ELSE 'user_note' END,
-                    external_uid, summary, raw_content, is_resolved, due_ms, interval_days, reps, sync_state, obsidian_path, created_ms
-                FROM matter_fragments
-                """.trimIndent(),
+                "INSERT INTO matter_fragments_v3 (id,matter_id,source,external_uid,summary,raw_content,is_resolved,due_ms,interval_days,reps,sync_state,obsidian_path,created_ms) " +
+                    "SELECT id,matter_id,CASE WHEN source IN ('voice','notif','echo_flaw','user_note','slot_receipt','quiz_wrong','obsidian_sync','diary_entry','micro_ping') THEN source ELSE 'user_note' END," +
+                    "external_uid,summary,raw_content,is_resolved,due_ms,interval_days,reps,sync_state,obsidian_path,created_ms FROM matter_fragments",
             )
-            db.execSQL("DROP TABLE matter_fragments")
-            db.execSQL("ALTER TABLE matter_fragments_v3 RENAME TO matter_fragments")
-            db.execSQL(SQL_IDX_FRAGMENTS)
-            db.execSQL(SQL_IDX_FRAGMENTS_DEDUP)
-            db.execSQL(SQL_IDX_FRAGMENTS_FSRS)
-            db.execSQL(SQL_IDX_FRAGMENTS_SYNC)
+            listOf("DROP TABLE matter_fragments", "ALTER TABLE matter_fragments_v3 RENAME TO matter_fragments", SQL_IDX_FRAGMENTS, SQL_IDX_FRAGMENTS_DEDUP, SQL_IDX_FRAGMENTS_FSRS, SQL_IDX_FRAGMENTS_SYNC).forEach(db::execSQL)
 
             db.execSQL("DROP TABLE IF EXISTS active_slot_v3")
             db.execSQL(SQL_CREATE_ACTIVE_SLOT.replace("IF NOT EXISTS active_slot", "active_slot_v3"))
             db.execSQL(
-                """
-                INSERT INTO active_slot_v3
-                    (id, matter_id, slot_mode, posture_mode, tier_kind, title, bound_pkg, duration_min, verify_hint, end_bookmark, status, retry_count, verdict_tier, started_ms, ends_ms)
-                SELECT
-                    id, matter_id, slot_mode, posture_mode, tier_kind, title, bound_pkg,
-                    CASE WHEN duration_min < 2 THEN 2 WHEN duration_min > 60 THEN 60 ELSE duration_min END,
-                    verify_hint, end_bookmark, status, retry_count, verdict_tier, started_ms, ends_ms
-                FROM active_slot WHERE id = 1
-                """.trimIndent(),
+                "INSERT INTO active_slot_v3 (id,matter_id,slot_mode,posture_mode,tier_kind,title,bound_pkg,duration_min,verify_hint,end_bookmark,status,retry_count,verdict_tier,started_ms,ends_ms) " +
+                    "SELECT id,matter_id,slot_mode,posture_mode,tier_kind,title,bound_pkg,CASE WHEN duration_min < 2 THEN 2 WHEN duration_min > 60 THEN 60 ELSE duration_min END," +
+                    "verify_hint,end_bookmark,status,retry_count,verdict_tier,started_ms,ends_ms FROM active_slot WHERE id = 1",
             )
             db.execSQL("DROP TABLE active_slot")
             db.execSQL("ALTER TABLE active_slot_v3 RENAME TO active_slot")
@@ -764,40 +733,27 @@ class NextDb private constructor(context: Context) :
     }
 
     private fun readMatter(c: Cursor) = MatterRow(
-        id = c.getString(c.getColumnIndexOrThrow("id")),
-        lane = c.getString(c.getColumnIndexOrThrow("lane")),
-        category = c.getString(c.getColumnIndexOrThrow("category")),
-        title = c.getString(c.getColumnIndexOrThrow("title")),
-        stage = c.getString(c.getColumnIndexOrThrow("stage")),
-        nextStep = c.getString(c.getColumnIndexOrThrow("next_step")),
-        boundPkg = c.getString(c.getColumnIndexOrThrow("bound_pkg")) ?: "",
-        dueMs = c.getLong(c.getColumnIndexOrThrow("due_ms")),
-        lastTouchedMs = c.getLong(c.getColumnIndexOrThrow("last_touched_ms")),
-        decayScore = c.getDouble(c.getColumnIndexOrThrow("decay_score")),
-        progressSlots = c.getInt(c.getColumnIndexOrThrow("progress_slots")),
-        weeklyQuotaPct = c.getInt(c.getColumnIndexOrThrow("weekly_quota_pct")),
+        id = c.getString(c.getColumnIndexOrThrow("id")), lane = c.getString(c.getColumnIndexOrThrow("lane")),
+        category = c.getString(c.getColumnIndexOrThrow("category")), title = c.getString(c.getColumnIndexOrThrow("title")),
+        stage = c.getString(c.getColumnIndexOrThrow("stage")), nextStep = c.getString(c.getColumnIndexOrThrow("next_step")),
+        boundPkg = c.getString(c.getColumnIndexOrThrow("bound_pkg")) ?: "", dueMs = c.getLong(c.getColumnIndexOrThrow("due_ms")),
+        lastTouchedMs = c.getLong(c.getColumnIndexOrThrow("last_touched_ms")), decayScore = c.getDouble(c.getColumnIndexOrThrow("decay_score")),
+        progressSlots = c.getInt(c.getColumnIndexOrThrow("progress_slots")), weeklyQuotaPct = c.getInt(c.getColumnIndexOrThrow("weekly_quota_pct")),
         failStreak = c.getColumnIndex("fail_streak").let { if (it >= 0) c.getInt(it) else 0 },
         dossierJson = c.getColumnIndex("dossier_json").let { if (it >= 0 && !c.isNull(it)) c.getString(it) else "{}" },
         ladderJson = c.getColumnIndex("ladder_json").let { if (it >= 0 && !c.isNull(it)) c.getString(it) else "{}" },
-        status = c.getString(c.getColumnIndexOrThrow("status")),
-        createdMs = c.getLong(c.getColumnIndexOrThrow("created_ms")),
+        status = c.getString(c.getColumnIndexOrThrow("status")), createdMs = c.getLong(c.getColumnIndexOrThrow("created_ms")),
         updatedMs = c.getLong(c.getColumnIndexOrThrow("updated_ms")),
     )
 
     private fun readFragment(c: Cursor): FragmentRow {
-        val midIdx = c.getColumnIndexOrThrow("matter_id")
-        val extIdx = c.getColumnIndexOrThrow("external_uid")
+        val midIdx = c.getColumnIndexOrThrow("matter_id"); val extIdx = c.getColumnIndexOrThrow("external_uid")
         return FragmentRow(
-            id = c.getString(c.getColumnIndexOrThrow("id")),
-            matterId = if (c.isNull(midIdx)) null else c.getString(midIdx),
-            source = c.getString(c.getColumnIndexOrThrow("source")),
-            externalUid = if (c.isNull(extIdx)) null else c.getString(extIdx),
-            summary = c.getString(c.getColumnIndexOrThrow("summary")),
-            rawContent = c.getString(c.getColumnIndexOrThrow("raw_content")),
-            isResolved = c.getInt(c.getColumnIndexOrThrow("is_resolved")) == 1,
-            dueMs = c.getColumnIndex("due_ms").let { if (it >= 0) c.getLong(it) else 0L },
-            intervalDays = c.getColumnIndex("interval_days").let { if (it >= 0) c.getInt(it) else 1 },
-            reps = c.getColumnIndex("reps").let { if (it >= 0) c.getInt(it) else 0 },
+            id = c.getString(c.getColumnIndexOrThrow("id")), matterId = if (c.isNull(midIdx)) null else c.getString(midIdx),
+            source = c.getString(c.getColumnIndexOrThrow("source")), externalUid = if (c.isNull(extIdx)) null else c.getString(extIdx),
+            summary = c.getString(c.getColumnIndexOrThrow("summary")), rawContent = c.getString(c.getColumnIndexOrThrow("raw_content")),
+            isResolved = c.getInt(c.getColumnIndexOrThrow("is_resolved")) == 1, dueMs = c.getColumnIndex("due_ms").let { if (it >= 0) c.getLong(it) else 0L },
+            intervalDays = c.getColumnIndex("interval_days").let { if (it >= 0) c.getInt(it) else 1 }, reps = c.getColumnIndex("reps").let { if (it >= 0) c.getInt(it) else 0 },
             syncState = c.getColumnIndex("sync_state").let { if (it >= 0 && !c.isNull(it)) c.getString(it) else "LOCAL" },
             obsidianPath = c.getColumnIndex("obsidian_path").let { if (it >= 0 && !c.isNull(it)) c.getString(it) else "" },
             createdMs = c.getLong(c.getColumnIndexOrThrow("created_ms")),
@@ -807,20 +763,15 @@ class NextDb private constructor(context: Context) :
     private fun readActiveSlot(c: Cursor): ActiveSlotRow {
         val midIdx = c.getColumnIndexOrThrow("matter_id")
         return ActiveSlotRow(
-            id = c.getInt(c.getColumnIndexOrThrow("id")),
-            matterId = if (c.isNull(midIdx)) null else c.getString(midIdx),
+            id = c.getInt(c.getColumnIndexOrThrow("id")), matterId = if (c.isNull(midIdx)) null else c.getString(midIdx),
             slotMode = c.getString(c.getColumnIndexOrThrow("slot_mode")),
             postureMode = c.getColumnIndex("posture_mode").let { if (it >= 0 && !c.isNull(it)) c.getString(it) else "LIVE_DESK" },
             tierKind = c.getColumnIndex("tier_kind").let { if (it >= 0 && !c.isNull(it)) c.getString(it) else "FULL_10M" },
-            title = c.getString(c.getColumnIndexOrThrow("title")),
-            boundPkg = c.getString(c.getColumnIndexOrThrow("bound_pkg")),
-            durationMin = c.getInt(c.getColumnIndexOrThrow("duration_min")),
-            verifyHint = c.getString(c.getColumnIndexOrThrow("verify_hint")),
+            title = c.getString(c.getColumnIndexOrThrow("title")), boundPkg = c.getString(c.getColumnIndexOrThrow("bound_pkg")),
+            durationMin = c.getInt(c.getColumnIndexOrThrow("duration_min")), verifyHint = c.getString(c.getColumnIndexOrThrow("verify_hint")),
             endBookmark = c.getColumnIndex("end_bookmark").let { if (it >= 0 && !c.isNull(it)) c.getString(it) else "" },
-            status = c.getString(c.getColumnIndexOrThrow("status")),
-            retryCount = c.getInt(c.getColumnIndexOrThrow("retry_count")),
-            verdictTier = c.getString(c.getColumnIndexOrThrow("verdict_tier")),
-            startedMs = c.getLong(c.getColumnIndexOrThrow("started_ms")),
+            status = c.getString(c.getColumnIndexOrThrow("status")), retryCount = c.getInt(c.getColumnIndexOrThrow("retry_count")),
+            verdictTier = c.getString(c.getColumnIndexOrThrow("verdict_tier")), startedMs = c.getLong(c.getColumnIndexOrThrow("started_ms")),
             endsMs = c.getLong(c.getColumnIndexOrThrow("ends_ms")),
         )
     }
@@ -828,14 +779,11 @@ class NextDb private constructor(context: Context) :
     private fun readPingPong(c: Cursor): PingPongRow {
         val midIdx = c.getColumnIndexOrThrow("matter_id")
         return PingPongRow(
-            id = c.getString(c.getColumnIndexOrThrow("id")),
-            dayKey = c.getString(c.getColumnIndexOrThrow("day_key")),
+            id = c.getString(c.getColumnIndexOrThrow("id")), dayKey = c.getString(c.getColumnIndexOrThrow("day_key")),
             sessionId = c.getColumnIndex("session_id").let { if (it >= 0 && !c.isNull(it)) c.getString(it) else "default" },
             sessionTitle = c.getColumnIndex("session_title").let { if (it >= 0 && !c.isNull(it)) c.getString(it) else "" },
-            matterId = if (c.isNull(midIdx)) null else c.getString(midIdx),
-            role = c.getString(c.getColumnIndexOrThrow("role")),
-            content = c.getString(c.getColumnIndexOrThrow("content")),
-            actionCardsJson = c.getString(c.getColumnIndexOrThrow("action_cards_json")),
+            matterId = if (c.isNull(midIdx)) null else c.getString(midIdx), role = c.getString(c.getColumnIndexOrThrow("role")),
+            content = c.getString(c.getColumnIndexOrThrow("content")), actionCardsJson = c.getString(c.getColumnIndexOrThrow("action_cards_json")),
             isCollapsed = c.getColumnIndex("is_collapsed").let { if (it >= 0) c.getInt(it) == 1 else false },
             syncState = c.getColumnIndex("sync_state").let { if (it >= 0 && !c.isNull(it)) c.getString(it) else "LOCAL" },
             createdMs = c.getLong(c.getColumnIndexOrThrow("created_ms")),
@@ -909,29 +857,16 @@ class NextDb private constructor(context: Context) :
             cal.timeInMillis
         }
 
-        const val SQL_CREATE_MATTERS = """
-            CREATE TABLE IF NOT EXISTS matters (
-                id TEXT PRIMARY KEY,
-                lane TEXT NOT NULL CHECK (lane IN ('MAINLINE', 'CHORE')),
-                category TEXT NOT NULL DEFAULT 'CORE_GOAL' CHECK (category IN ('CORE_GOAL', 'TOOL_MOD', 'LIFE')),
-                title TEXT NOT NULL,
-                stage TEXT NOT NULL DEFAULT '',
-                next_step TEXT NOT NULL DEFAULT '',
-                bound_pkg TEXT DEFAULT '',
-                due_ms INTEGER NOT NULL DEFAULT 0,
-                last_touched_ms INTEGER NOT NULL,
-                decay_score REAL NOT NULL DEFAULT 0.0 CHECK (decay_score >= 0.0 AND decay_score <= 100.0),
-                progress_slots INTEGER NOT NULL DEFAULT 0,
-                weekly_quota_pct INTEGER NOT NULL DEFAULT 0 CHECK (weekly_quota_pct >= 0 AND weekly_quota_pct <= 100),
-                fail_streak INTEGER NOT NULL DEFAULT 0,
-                dossier_json TEXT NOT NULL DEFAULT '{}',
-                ladder_json TEXT NOT NULL DEFAULT '{}',
-                status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'BLOCKED', 'DONE')),
-                created_ms INTEGER NOT NULL,
-                updated_ms INTEGER NOT NULL,
-                CHECK (category != 'TOOL_MOD' OR weekly_quota_pct <= 15)
-            )
-        """
+        const val SQL_CREATE_MATTERS = """CREATE TABLE IF NOT EXISTS matters (
+            id TEXT PRIMARY KEY, lane TEXT NOT NULL CHECK (lane IN ('MAINLINE', 'CHORE')),
+            category TEXT NOT NULL DEFAULT 'CORE_GOAL' CHECK (category IN ('CORE_GOAL', 'TOOL_MOD', 'LIFE')),
+            title TEXT NOT NULL, stage TEXT NOT NULL DEFAULT '', next_step TEXT NOT NULL DEFAULT '', bound_pkg TEXT DEFAULT '',
+            due_ms INTEGER NOT NULL DEFAULT 0, last_touched_ms INTEGER NOT NULL,
+            decay_score REAL NOT NULL DEFAULT 0.0 CHECK (decay_score >= 0.0 AND decay_score <= 100.0),
+            progress_slots INTEGER NOT NULL DEFAULT 0, weekly_quota_pct INTEGER NOT NULL DEFAULT 0 CHECK (weekly_quota_pct >= 0 AND weekly_quota_pct <= 100),
+            fail_streak INTEGER NOT NULL DEFAULT 0, dossier_json TEXT NOT NULL DEFAULT '{}', ladder_json TEXT NOT NULL DEFAULT '{}',
+            status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'BLOCKED', 'DONE')),
+            created_ms INTEGER NOT NULL, updated_ms INTEGER NOT NULL, CHECK (category != 'TOOL_MOD' OR weekly_quota_pct <= 15))"""
 
         const val SQL_IDX_MATTERS =
             "CREATE INDEX IF NOT EXISTS idx_matters_lane_status_decay ON matters (lane, status, decay_score DESC, due_ms ASC)"
@@ -957,23 +892,14 @@ class NextDb private constructor(context: Context) :
             END
         """
 
-        const val SQL_CREATE_FRAGMENTS = """
-            CREATE TABLE IF NOT EXISTS matter_fragments (
-                id TEXT PRIMARY KEY,
-                matter_id TEXT DEFAULT NULL REFERENCES matters(id) ON DELETE SET NULL,
-                source TEXT NOT NULL CHECK (source IN ('voice', 'notif', 'echo_flaw', 'user_note', 'slot_receipt', 'quiz_wrong', 'obsidian_sync', 'diary_entry', 'micro_ping', 'auto_capture', 'parking_lot', 'schedule_log')),
-                external_uid TEXT DEFAULT NULL,
-                summary TEXT NOT NULL,
-                raw_content TEXT NOT NULL DEFAULT '',
-                is_resolved INTEGER NOT NULL DEFAULT 0 CHECK (is_resolved IN (0, 1)),
-                due_ms INTEGER NOT NULL DEFAULT 0,
-                interval_days INTEGER NOT NULL DEFAULT 1,
-                reps INTEGER NOT NULL DEFAULT 0,
-                sync_state TEXT NOT NULL DEFAULT 'LOCAL' CHECK (sync_state IN ('LOCAL', 'PENDING_AI', 'SYNCED')),
-                obsidian_path TEXT NOT NULL DEFAULT '',
-                created_ms INTEGER NOT NULL
-            )
-        """
+        const val SQL_CREATE_FRAGMENTS = """CREATE TABLE IF NOT EXISTS matter_fragments (
+            id TEXT PRIMARY KEY, matter_id TEXT DEFAULT NULL REFERENCES matters(id) ON DELETE SET NULL,
+            source TEXT NOT NULL CHECK (source IN ('voice', 'notif', 'echo_flaw', 'user_note', 'slot_receipt', 'quiz_wrong', 'obsidian_sync', 'diary_entry', 'micro_ping', 'auto_capture', 'parking_lot', 'schedule_log')),
+            external_uid TEXT DEFAULT NULL, summary TEXT NOT NULL, raw_content TEXT NOT NULL DEFAULT '',
+            is_resolved INTEGER NOT NULL DEFAULT 0 CHECK (is_resolved IN (0, 1)), due_ms INTEGER NOT NULL DEFAULT 0,
+            interval_days INTEGER NOT NULL DEFAULT 1, reps INTEGER NOT NULL DEFAULT 0,
+            sync_state TEXT NOT NULL DEFAULT 'LOCAL' CHECK (sync_state IN ('LOCAL', 'PENDING_AI', 'SYNCED')),
+            obsidian_path TEXT NOT NULL DEFAULT '', created_ms INTEGER NOT NULL)"""
 
         const val SQL_IDX_FRAGMENTS =
             "CREATE INDEX IF NOT EXISTS idx_fragments_matter_unresolved ON matter_fragments (matter_id, is_resolved, created_ms DESC)"
@@ -987,41 +913,27 @@ class NextDb private constructor(context: Context) :
         const val SQL_IDX_FRAGMENTS_SYNC =
             "CREATE INDEX IF NOT EXISTS idx_fragments_sync_state ON matter_fragments (sync_state, created_ms ASC)"
 
-        const val SQL_CREATE_ACTIVE_SLOT = """
-            CREATE TABLE IF NOT EXISTS active_slot (
-                id INTEGER PRIMARY KEY CHECK (id = 1),
-                matter_id TEXT DEFAULT NULL REFERENCES matters(id) ON DELETE SET NULL,
-                slot_mode TEXT NOT NULL DEFAULT 'MAINLINE_SLICE' CHECK (slot_mode IN ('MAINLINE_SLICE', 'CHORE_BATCH', 'FIX_5M')),
-                posture_mode TEXT NOT NULL DEFAULT 'LIVE_DESK' CHECK (posture_mode IN ('LIVE_DESK', 'OUTDOOR_VOICE', 'SILENT_SINGLE_APP', 'CHORE_BATCH')),
-                tier_kind TEXT NOT NULL DEFAULT 'FULL_10M' CHECK (tier_kind IN ('MICRO_3M', 'FULL_10M', 'CONVERGE_5M')),
-                title TEXT NOT NULL DEFAULT '',
-                bound_pkg TEXT NOT NULL DEFAULT '',
-                duration_min INTEGER NOT NULL DEFAULT 15 CHECK (duration_min BETWEEN 2 AND 60),
-                verify_hint TEXT NOT NULL DEFAULT '',
-                end_bookmark TEXT NOT NULL DEFAULT '',
-                status TEXT NOT NULL DEFAULT 'IDLE' CHECK (status IN ('IDLE', 'RUNNING', 'VERIFYING', 'DONE')),
-                retry_count INTEGER NOT NULL DEFAULT 0 CHECK (retry_count BETWEEN 0 AND 1),
-                verdict_tier TEXT NOT NULL DEFAULT '' CHECK (verdict_tier IN ('', 'PASS', 'CONVERGE', 'RETRY', 'CHAT_ONLY', 'MICRO_SAVED')),
-                started_ms INTEGER NOT NULL DEFAULT 0,
-                ends_ms INTEGER NOT NULL DEFAULT 0
-            )
-        """
+        const val SQL_CREATE_ACTIVE_SLOT = """CREATE TABLE IF NOT EXISTS active_slot (
+            id INTEGER PRIMARY KEY CHECK (id = 1), matter_id TEXT DEFAULT NULL REFERENCES matters(id) ON DELETE SET NULL,
+            slot_mode TEXT NOT NULL DEFAULT 'MAINLINE_SLICE' CHECK (slot_mode IN ('MAINLINE_SLICE', 'CHORE_BATCH', 'FIX_5M')),
+            posture_mode TEXT NOT NULL DEFAULT 'LIVE_DESK' CHECK (posture_mode IN ('LIVE_DESK', 'OUTDOOR_VOICE', 'SILENT_SINGLE_APP', 'CHORE_BATCH')),
+            tier_kind TEXT NOT NULL DEFAULT 'FULL_10M' CHECK (tier_kind IN ('MICRO_3M', 'FULL_10M', 'CONVERGE_5M')),
+            title TEXT NOT NULL DEFAULT '', bound_pkg TEXT NOT NULL DEFAULT '',
+            duration_min INTEGER NOT NULL DEFAULT 15 CHECK (duration_min BETWEEN 2 AND 60),
+            verify_hint TEXT NOT NULL DEFAULT '', end_bookmark TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'IDLE' CHECK (status IN ('IDLE', 'RUNNING', 'VERIFYING', 'DONE')),
+            retry_count INTEGER NOT NULL DEFAULT 0 CHECK (retry_count BETWEEN 0 AND 1),
+            verdict_tier TEXT NOT NULL DEFAULT '' CHECK (verdict_tier IN ('', 'PASS', 'CONVERGE', 'RETRY', 'CHAT_ONLY', 'MICRO_SAVED')),
+            started_ms INTEGER NOT NULL DEFAULT 0, ends_ms INTEGER NOT NULL DEFAULT 0)"""
 
-        const val SQL_CREATE_PINGPONG = """
-            CREATE TABLE IF NOT EXISTS pingpong_threads (
-                id TEXT PRIMARY KEY,
-                day_key TEXT NOT NULL,
-                session_id TEXT NOT NULL DEFAULT 'default',
-                session_title TEXT NOT NULL DEFAULT '',
-                matter_id TEXT DEFAULT NULL REFERENCES matters(id) ON DELETE SET NULL,
-                role TEXT NOT NULL CHECK (role IN ('user', 'assistant', 'system')),
-                content TEXT NOT NULL,
-                action_cards_json TEXT NOT NULL DEFAULT '[]',
-                is_collapsed INTEGER NOT NULL DEFAULT 0 CHECK (is_collapsed IN (0, 1)),
-                sync_state TEXT NOT NULL DEFAULT 'LOCAL' CHECK (sync_state IN ('LOCAL', 'PENDING_AI', 'SYNCED')),
-                created_ms INTEGER NOT NULL
-            )
-        """
+        const val SQL_CREATE_PINGPONG = """CREATE TABLE IF NOT EXISTS pingpong_threads (
+            id TEXT PRIMARY KEY, day_key TEXT NOT NULL, session_id TEXT NOT NULL DEFAULT 'default',
+            session_title TEXT NOT NULL DEFAULT '', matter_id TEXT DEFAULT NULL REFERENCES matters(id) ON DELETE SET NULL,
+            role TEXT NOT NULL CHECK (role IN ('user', 'assistant', 'system')),
+            content TEXT NOT NULL, action_cards_json TEXT NOT NULL DEFAULT '[]',
+            is_collapsed INTEGER NOT NULL DEFAULT 0 CHECK (is_collapsed IN (0, 1)),
+            sync_state TEXT NOT NULL DEFAULT 'LOCAL' CHECK (sync_state IN ('LOCAL', 'PENDING_AI', 'SYNCED')),
+            created_ms INTEGER NOT NULL)"""
 
         const val SQL_IDX_PINGPONG =
             "CREATE INDEX IF NOT EXISTS idx_pingpong_day_created ON pingpong_threads (day_key, created_ms ASC)"
