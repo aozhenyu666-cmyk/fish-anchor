@@ -122,8 +122,9 @@
 
         <service
             android:name=".service.AnchorGuardianService"
-            android:exported="false"
-            android:foregroundServiceType="specialUse">
+            android:exported="true"
+            android:foregroundServiceType="specialUse"
+            android:permission="android.permission.WRITE_SECURE_SETTINGS">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Hardware Live verification, idle icebreaker, curfew and Wi-Fi hook monitoring" />

@@ -65,7 +65,11 @@ class RefreezeAlarmReceiver : BroadcastReceiver() {
                     try {
                         NextPrefs.setLastGuardianReviveReason(app, tag)
                         AnchorGuardianService.startIfEnabled(app, if (tag == "revive_5s") "fgs_retry_alarm" else tag)
-                        A11ySelfHealer.attemptAutoHealIfCooledDown(app, triggerTag = tag)
+                        if (action == ACTION_GUARDIAN_REVIVE && AnchorA11yService.instance == null) {
+                            A11ySelfHealer.attemptSoftRestartA11y(app, triggerReason = "revive_rx")
+                        } else {
+                            A11ySelfHealer.attemptAutoHealIfCooledDown(app, triggerTag = tag)
+                        }
                         scheduleA11yHeartbeatAlarm(app)
                     } finally {
                         runCatching { if (wl?.isHeld == true) wl.release() }
