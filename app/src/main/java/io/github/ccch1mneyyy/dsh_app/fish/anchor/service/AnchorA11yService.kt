@@ -33,6 +33,7 @@ class AnchorA11yService : AccessibilityService() {
     private var utilityStaySinceMs = 0L
     private val greyScrollTimestamps = HashMap<String, ArrayDeque<Long>>()
     private val greyTitleCache = HashMap<String, String>()
+    private val pkgMetaCache = HashMap<String, Pair<Boolean, Boolean>>()
 
     private val stopwatchTicker = object : Runnable {
         override fun run() {
@@ -93,6 +94,11 @@ class AnchorA11yService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
+        runCatching { handleAccessibilityEventSafe(event) }
+            .onFailure { io.github.ccch1mneyyy.dsh_app.fish.anchor.YumaoApplication.recordThrowable(applicationContext, "a11y_event", it) }
+    }
+
+    private fun handleAccessibilityEventSafe(event: AccessibilityEvent) {
         val pkg = event.packageName?.toString()?.trim().orEmpty()
         if (pkg.isEmpty()) return
         val now = System.currentTimeMillis()
@@ -312,9 +318,12 @@ class AnchorA11yService : AccessibilityService() {
         val isEnt = frontPkg in blacklist
         val isBuf = frontPkg in hybrid
 
-        // P0 system framework immunity: never mis-block system UI, dual-app plugin, nav or headless services
-        val isSysFlag = runCatching { (app.packageManager.getApplicationInfo(frontPkg, 0).flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0 }.getOrDefault(false)
-        val hasLauncher = runCatching { app.packageManager.getLaunchIntentForPackage(frontPkg) != null }.getOrDefault(false)
+        // P0 system framework immunity: never mis-block system UI, dual-app plugin, nav or headless services (cached)
+        val (isSysFlag, hasLauncher) = pkgMetaCache.getOrPut(frontPkg) {
+            val sys = runCatching { (app.packageManager.getApplicationInfo(frontPkg, 0).flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0 }.getOrDefault(false)
+            val lch = runCatching { app.packageManager.getLaunchIntentForPackage(frontPkg) != null }.getOrDefault(false)
+            sys to lch
+        }
         if (ProtectedAppPolicy.isSystemFrameworkPackage(frontPkg, isSysFlag, hasLauncher) && !isEnt && !isBuf) return
 
         // OUTDOOR_VOICE mode: allow maps/transit/pay/camera/phone/voice, block entertainment & feeds
@@ -589,8 +598,12 @@ class AnchorA11yService : AccessibilityService() {
 
         fun isEnabledInSettings(context: Context): Boolean {
             if (instance != null) return true
-            val enabled = Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
-            return enabled.contains(AnchorA11yService::class.java.name)
+            val cr = context.contentResolver
+            if (runCatching { Settings.Secure.getInt(cr, Settings.Secure.ACCESSIBILITY_ENABLED, 0) }.getOrDefault(0) != 1) return false
+            val enabled = Settings.Secure.getString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
+            val cn = ComponentName(context, AnchorA11yService::class.java)
+            val items = enabled.split(':').map { it.trim() }
+            return cn.flattenToString() in items || cn.flattenToShortString() in items
         }
 
         fun harvestNow(context: Context): String =

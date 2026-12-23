@@ -139,13 +139,12 @@ object A11ySelfHealer {
                     main.post { onDone?.invoke(false, msg) }
                     return@execute
                 }
-                main.postDelayed({
-                    val alive = AnchorA11yService.instance != null
-                    val msg = if (alive) "自愈成功：无障碍内核已上线" else "开关已重切，但内核仍未绑定"
-                    NextPrefs.setLastA11ySelfHealStatus(app, msg)
-                    recordHealOutcome(app, triggerReason, alive, msg)
-                    onDone?.invoke(alive, msg)
-                }, 2_500L)
+                Thread.sleep(2_500L)
+                val alive = AnchorA11yService.instance != null
+                val msg = if (alive) "自愈成功：无障碍内核已上线" else "开关已重切，但内核仍未绑定"
+                NextPrefs.setLastA11ySelfHealStatus(app, msg)
+                recordHealOutcome(app, triggerReason, alive, msg)
+                main.post { onDone?.invoke(alive, msg) }
             } finally {
                 runCatching { if (wl?.isHeld == true) wl.release() }
                 healInFlight.set(false)
