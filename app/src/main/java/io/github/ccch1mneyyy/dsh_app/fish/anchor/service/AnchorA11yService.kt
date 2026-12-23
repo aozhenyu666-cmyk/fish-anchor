@@ -34,6 +34,7 @@ class AnchorA11yService : AccessibilityService() {
     private val greyScrollTimestamps = HashMap<String, ArrayDeque<Long>>()
     private val greyTitleCache = HashMap<String, String>()
     private val pkgMetaCache = HashMap<String, Pair<Boolean, Boolean>>()
+    private var lastContentEventMs = 0L; private var cachedHybridAtMs = 0L; private var cachedHybridPkgs: Set<String> = emptySet()
 
     private val stopwatchTicker = object : Runnable {
         override fun run() {
@@ -102,6 +103,12 @@ class AnchorA11yService : AccessibilityService() {
         val pkg = event.packageName?.toString()?.trim().orEmpty()
         if (pkg.isEmpty()) return
         val now = System.currentTimeMillis()
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
+            if (now - lastContentEventMs < 1_500L) return
+            if (now - cachedHybridAtMs > 30_000L) { cachedHybridAtMs = now; cachedHybridPkgs = NextPrefs.bufferHybridPackages(this).toSet() }
+            if (pkg !in ProtectedAppPolicy.GEMINI_PACKAGES && !ProtectedAppPolicy.isSlipperyGreyPackage(pkg) && pkg !in cachedHybridPkgs) return
+            lastContentEventMs = now
+        }
         // BUG-08 fix: do NOT refresh lastProductiveWorkMs on arbitrary desktop/WeChat events!
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             val prev = latestFrontPackage

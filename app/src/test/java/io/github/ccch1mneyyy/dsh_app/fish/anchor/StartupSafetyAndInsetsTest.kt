@@ -15,17 +15,17 @@ class StartupSafetyAndInsetsTest {
     @Test
     fun `MainActivity sets system bars after setContentView and defers insetsController safely`() {
         val mainSrc = File(srcRoot(), "ui/MainActivity.kt").readText(Charsets.UTF_8)
-        val setContentIdx = mainSrc.indexOf("setContentView(webView)")
+        val setContentIdx = mainSrc.indexOf("setContentView(webHost)")
         val callBarsIdx = mainSrc.indexOf("setupLightSystemBars()", startIndex = 0)
-        assertTrue("setContentView(webView) must exist", setContentIdx > 0)
+        assertTrue("setContentView(webHost) must exist", setContentIdx > 0)
         assertTrue(
-            "setupLightSystemBars() must be called strictly AFTER setContentView(webView)",
+            "setupLightSystemBars() must be called strictly AFTER setContentView(webHost)",
             callBarsIdx > setContentIdx,
         )
         assertTrue("Must guard isFinishing || isDestroyed", mainSrc.contains("if (isFinishing || isDestroyed) return"))
         assertTrue("Must defer insetsController in decorView.post", mainSrc.contains("w.decorView.post {"))
         assertTrue("Must guard insetsController call with runCatching", mainSrc.contains("w.insetsController?.let"))
-        assertTrue("Must disable unnecessary WebView file access", mainSrc.contains("settings.allowFileAccess = false"))
+        assertTrue("Must disable unnecessary WebView file access", mainSrc.contains("allowFileAccess = false"))
         assertTrue("Must override onRenderProcessGone", mainSrc.contains("override fun onRenderProcessGone("))
     }
 

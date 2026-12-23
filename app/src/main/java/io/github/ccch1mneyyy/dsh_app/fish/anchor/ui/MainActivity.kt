@@ -27,7 +27,11 @@ import java.util.concurrent.Executors
  * Strictly 2 Activities total (`MainActivity` + `EnforcerGateActivity`), 1 WebView, 3 Tabs, 4 SQLite tables.
  */
 class MainActivity : Activity() {
-    private lateinit var webView: WebView
+    private var webView: WebView? = null
+    private lateinit var webHost: android.widget.FrameLayout
+    private val uiMain = Handler(Looper.getMainLooper())
+    @Volatile private var awaitingActivityResult = false
+    private val bgWebReleaseTask = Runnable { runCatching { releaseWebViewMemory() } }
     private val bgExec = Executors.newFixedThreadPool(3)
     @Volatile private var selectedShot: ScreenshotFingerprint? = null
     @Volatile private var selectedDiaryPhoto: ScreenshotFingerprint? = null
@@ -45,58 +49,46 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun ensureWebViewAttached() {
+        if (webView != null || !::webHost.isInitialized || isFinishing || isDestroyed) return
+        val wv = WebView(this).apply {
+            setBackgroundColor(Color.parseColor("#FBF9F6"))
+            settings.apply { javaScriptEnabled = true; domStorageEnabled = true; allowFileAccess = false; allowContentAccess = false; cacheMode = WebSettings.LOAD_NO_CACHE; textZoom = 100 }
+            webChromeClient = object : WebChromeClient() { override fun onConsoleMessage(cm: ConsoleMessage?): Boolean { if (cm?.messageLevel() == ConsoleMessage.MessageLevel.ERROR) Log.e("CompanionNextWeb", "${cm.message()} @${cm.lineNumber()}"); return super.onConsoleMessage(cm) } }
+            webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView?, url: String?) { handleIncomingIntent(intent) }
+                override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean { if (!isFinishing && !isDestroyed) runCatching { view?.loadUrl("file:///android_asset/next/index.html") }; return true }
+            }
+            addJavascriptInterface(NextJsBridge(), "NextBridge")
+        }
+        webView = wv; webHost.addView(wv, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        runCatching { wv.loadUrl("file:///android_asset/next/index.html") }.onFailure { YumaoApplication.recordThrowable(applicationContext, "webview_load", it) }
+    }
+
+    private fun releaseWebViewMemory() {
+        val wv = webView ?: return
+        if (AnchorA11yService.ownUiResumed || awaitingActivityResult || isChangingConfigurations) return
+        webView = null; runCatching { webHost.removeView(wv) }
+        runCatching { wv.stopLoading(); wv.loadUrl("about:blank"); wv.clearHistory(); wv.removeAllViews(); wv.destroy() }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         requestNotificationPermissionIfNeeded()
-        webView = WebView(this).apply {
-            setBackgroundColor(Color.parseColor("#FBF9F6"))
-            settings.javaScriptEnabled = true
-            settings.domStorageEnabled = true
-            settings.allowFileAccess = false
-            settings.allowContentAccess = false
-            settings.cacheMode = WebSettings.LOAD_NO_CACHE
-            settings.textZoom = 100
-            webChromeClient = object : WebChromeClient() {
-                override fun onConsoleMessage(cm: ConsoleMessage?): Boolean {
-                    if (cm?.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
-                        Log.e("CompanionNextWeb", "${cm.message()} @${cm.lineNumber()}")
-                    }
-                    return super.onConsoleMessage(cm)
-                }
-            }
-            webViewClient = object : WebViewClient() {
-                override fun onPageFinished(view: WebView?, url: String?) { handleIncomingIntent(intent) }
-
-                override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
-                    if (!isFinishing && !isDestroyed) runCatching { view?.loadUrl("file:///android_asset/next/index.html") }
-                    return true
-                }
-            }
-            addJavascriptInterface(NextJsBridge(), "NextBridge")
-        }
-        setContentView(webView)
-        setupLightSystemBars()
-        runCatching { webView.loadUrl("file:///android_asset/next/index.html") }
-            .onFailure { YumaoApplication.recordThrowable(applicationContext, "webview_load", it) }
+        webHost = android.widget.FrameLayout(this).apply { setBackgroundColor(Color.parseColor("#FBF9F6")) }
+        setContentView(webHost); setupLightSystemBars(); ensureWebViewAttached()
         runBg("seed_default_mainline") {
             runCatching { NextDb.get(applicationContext).purgeValidationErrorPollution() }
             runCatching { NextDb.get(applicationContext).seedDefaultMainlineIfEmpty() }
             runCatching { EntertainmentFreezeController.autoFreezeIfWorkMode(applicationContext, "launch") }
             runCatching { ObsidianSafSyncService.syncLivingMemoryMirror(applicationContext) }
         }
-        runCatching { AnchorGuardianService.startIfEnabled(this) }
-        runCatching { ServiceRevivalCoordinator.reviveAllBackgroundMonitors(this, "launch") }
+        runCatching { AnchorGuardianService.startIfEnabled(this) }; runCatching { ServiceRevivalCoordinator.reviveAllBackgroundMonitors(this, "launch") }
     }
 
     private fun requestNotificationPermissionIfNeeded() {
-        if (Build.VERSION.SDK_INT >= 33) {
-            runCatching {
-                if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                    requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIF_PERM)
-                }
-            }
-        }
+        if (Build.VERSION.SDK_INT >= 33) runCatching { if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIF_PERM) }
     }
 
     override fun onNewIntent(intent: Intent?) {
@@ -105,8 +97,11 @@ class MainActivity : Activity() {
         handleIncomingIntent(intent)
     }
 
+    override fun onStart() { super.onStart(); uiMain.removeCallbacks(bgWebReleaseTask); ensureWebViewAttached() }
+
     override fun onResume() {
         super.onResume()
+        uiMain.removeCallbacks(bgWebReleaseTask); awaitingActivityResult = false; ensureWebViewAttached()
         AnchorA11yService.ownUiResumed = true
         NextPrefs.setLastUserActivityMs(applicationContext, TestClock.nowMs(applicationContext))
         runCatching { ServiceRevivalCoordinator.reviveAllBackgroundMonitors(this, "resume") }
@@ -117,20 +112,23 @@ class MainActivity : Activity() {
         }
     }
 
-    override fun onPause() {
-        AnchorA11yService.ownUiResumed = false
-        super.onPause()
+    override fun onPause() { AnchorA11yService.ownUiResumed = false; super.onPause() }
+
+    override fun onStop() {
+        if (!awaitingActivityResult && !isChangingConfigurations) { uiMain.removeCallbacks(bgWebReleaseTask); uiMain.postDelayed(bgWebReleaseTask, 45_000L) }
+        super.onStop()
     }
 
     override fun onDestroy() {
-        runCatching { bgExec.shutdownNow() }
-        if (::webView.isInitialized) runCatching { webView.destroy() }
+        uiMain.removeCallbacks(bgWebReleaseTask); runCatching { bgExec.shutdownNow() }
+        webView?.let { wv -> webView = null; runCatching { webHost.removeView(wv) }; runCatching { wv.stopLoading(); wv.removeAllViews(); wv.destroy() } }
         super.onDestroy()
     }
 
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        awaitingActivityResult = false; ensureWebViewAttached()
         if (resultCode != RESULT_OK) {
             if (requestCode == REQ_DIARY_CAMERA) {
                 pendingCameraUri?.let { runCatching { contentResolver.delete(it, null, null) } }
@@ -245,8 +243,8 @@ class MainActivity : Activity() {
         val safeEv = AnchorJson.encode(event)
         val json = runCatching { AnchorJson.encode(payload) }.getOrDefault("null")
         runOnUiThread {
-            if (!isFinishing && !isDestroyed && ::webView.isInitialized) {
-                runCatching { webView.evaluateJavascript("window.__onNextAsync && window.__onNextAsync($safeEv, $json);", null) }
+            if (!isFinishing && !isDestroyed) {
+                webView?.let { wv -> runCatching { wv.evaluateJavascript("window.__onNextAsync && window.__onNextAsync($safeEv, $json);", null) } }
             }
         }
     }
@@ -555,7 +553,7 @@ class MainActivity : Activity() {
         @JavascriptInterface fun harvestGeminiReply(): String = runCatching { AnchorA11yService.harvestNow(applicationContext) }.getOrDefault("")
         @JavascriptInterface fun captureScreenText(): String = AnchorA11yService.captureCurrentScreenNow()
         @JavascriptInterface fun pickScreenshot() = safe("pickShot") {
-            runOnUiThread { runCatching { startActivityForResult(Intent(Intent.ACTION_PICK).apply { type = "image/*" }, REQ_PICK_IMAGE) } }
+            runOnUiThread { awaitingActivityResult = true; runCatching { startActivityForResult(Intent(Intent.ACTION_PICK).apply { type = "image/*" }, REQ_PICK_IMAGE) }.onFailure { awaitingActivityResult = false } }
         }
 
         @JavascriptInterface
@@ -877,7 +875,7 @@ class MainActivity : Activity() {
         @JavascriptInterface fun pickObsidianFolder() = safe("pickObs") {
             runOnUiThread {
                 val i = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
-                runCatching { startActivityForResult(i, REQ_PICK_OBSIDIAN_TREE) }
+                awaitingActivityResult = true; runCatching { startActivityForResult(i, REQ_PICK_OBSIDIAN_TREE) }.onFailure { awaitingActivityResult = false }
             }
         }
 
@@ -1169,9 +1167,9 @@ class MainActivity : Activity() {
                         if (uri != null) putExtra(MediaStore.EXTRA_OUTPUT, uri)
                         addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     }
-                    runCatching { startActivityForResult(i, REQ_DIARY_CAMERA) }
+                    awaitingActivityResult = true; runCatching { startActivityForResult(i, REQ_DIARY_CAMERA) }.onFailure { awaitingActivityResult = false }
                 } else {
-                    runCatching { startActivityForResult(Intent(Intent.ACTION_PICK).apply { type = "image/*" }, REQ_DIARY_PICK) }
+                    awaitingActivityResult = true; runCatching { startActivityForResult(Intent(Intent.ACTION_PICK).apply { type = "image/*" }, REQ_DIARY_PICK) }.onFailure { awaitingActivityResult = false }
                 }
             }
         }
