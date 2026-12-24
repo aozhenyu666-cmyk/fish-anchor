@@ -12,6 +12,7 @@ data class GovernorDecision(
  * Coordinates Live drop gate (15s/30s), silent single-app fence (15s), 15m idle icebreaker,
  * night double-stage curfew (22:30 warn / 23:30 lock, Fri/Sat exempt), and legal grace windows.
  */
+@Deprecated("Frozen/Retired in v28.2 — replaced by BioCognitiveCoordinator")
 object DispatchGovernor {
     const val INIT_CONNECT_GRACE_SEC = 25
     const val NET_DROP_GRACE_SEC = 12

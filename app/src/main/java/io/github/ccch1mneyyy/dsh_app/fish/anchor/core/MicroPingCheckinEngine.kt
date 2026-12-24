@@ -27,6 +27,7 @@ data class MicroPingVerifyVerdict(
  * - Controlled random jitter between 12..22 min during idle study windows.
  * - Rejects fluff ("在学了", "好的", duplicates); rewards +2 points (capped once/hour = 2 pts/hr).
  */
+@Deprecated("Frozen/Retired in v28.2 — replaced by BioCognitiveCoordinator")
 object MicroPingCheckinEngine {
     const val JITTER_MIN = 12
     const val JITTER_MAX = 22

@@ -694,6 +694,107 @@ object Agent2ApiClient {
         return synced
     }
 
+    /**
+     * v28.2 Dual-System multi-turn message call with Two-Surface Prefix Cache & `@ Depth 0..2` support.
+     * Routes complex/blackbox/contradiction turns to `system2Model` and routine turns to `activeModel`.
+     */
+    fun postMessagesWithFailover(
+        context: Context,
+        messages: List<Map<String, String>>,
+        useSystem2: Boolean = false,
+        maxTokens: Int = 360,
+        budgetMs: Long = TOTAL_BUDGET_MS,
+    ): String? {
+        val app = context.applicationContext ?: context
+        val policy = RuntimePolicyStore.load(app)
+        val a2 = policy.agent2Api
+        val a2Key = NextPrefs.agent2ApiKey(app)
+        val startMs = System.currentTimeMillis()
+        val connMs = a2.connectTimeoutSec * 1000
+        val readMs = (a2.readTimeoutSec * 1000).coerceAtMost(budgetMs.toInt().coerceAtLeast(3_000))
+
+        if (a2.baseUrl.isNotBlank()) {
+            val endpoint = ApiProviderPresets.buildChatCompletionsEndpoint(normalizeProxyBaseUrl(a2.baseUrl))
+            val preferred = if (useSystem2 && a2.system2Model.isNotBlank()) listOf(a2.system2Model, a2.activeModel) else listOf(a2.activeModel)
+            val ordered = (preferred + a2.modelsChain).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+            for (model in ordered) {
+                if (System.currentTimeMillis() - startMs > budgetMs) break
+                val (ok, code, text) = postMessagesRaw(endpoint, a2Key, model, messages, maxTokens, connMs, readMs)
+                if (ok && text.isNotBlank()) {
+                    NextPrefs.setAgent2ApiHealth(app, "ok", "正常 · $model")
+                    return text
+                }
+                if (isWorkBuddyChannelBlocked(code, text)) {
+                    NextPrefs.setAgent2ApiHealth(app, "blocked_400", "渠道拦截($code)已熔断，切备用或本地")
+                    break
+                }
+                if (code == 401 || code == 403) {
+                    NextPrefs.setAgent2ApiHealth(app, "auth_err", "鉴权失败(HTTP $code)，请检查 Gateway Key")
+                    break
+                }
+            }
+        }
+        val bk = policy.backupApi
+        val bkKey = NextPrefs.backupApiKey(app)
+        if (bk.enabled && bk.baseUrl.isNotBlank() && bkKey.isNotBlank()) {
+            val ep = ApiProviderPresets.buildChatCompletionsEndpoint(normalizeProxyBaseUrl(bk.baseUrl))
+            val (ok, _, text) = postMessagesRaw(ep, bkKey, bk.model, messages, maxTokens, 4_000, 8_000)
+            if (ok && text.isNotBlank()) return text
+        }
+        return null
+    }
+
+    /** Sleep-time low-frequency active observation query for external black-box facts. */
+    fun runActiveObservationQuery(context: Context, query: String): String? {
+        val app = context.applicationContext ?: context
+        if (!isOnWifi(app)) return null
+        val msgs = listOf(
+            linkedMapOf("role" to "system", "content" to "你是冷静的信息核查员，只输出已确认事实要点和待核实项，不写客套话。"),
+            linkedMapOf("role" to "user", "content" to "针对这个未闭环问题，列出最关键的 2 条外部核验口径：$query"),
+        )
+        return postMessagesWithFailover(app, msgs, useSystem2 = true, maxTokens = 240, budgetMs = 10_000L)
+    }
+
+    private fun postMessagesRaw(
+        endpoint: String,
+        apiKey: String,
+        model: String,
+        messages: List<Map<String, String>>,
+        maxTokens: Int,
+        connectTimeoutMs: Int,
+        readTimeoutMs: Int,
+    ): Triple<Boolean, Int, String> {
+        var conn: HttpURLConnection? = null
+        return try {
+            val payload = AnchorJson.encode(
+                linkedMapOf(
+                    "model" to model, "temperature" to 0.35, "max_tokens" to maxTokens,
+                    "messages" to messages,
+                ),
+            )
+            conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                connectTimeout = connectTimeoutMs
+                readTimeout = readTimeoutMs
+                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                if (apiKey.isNotBlank()) setRequestProperty("Authorization", "Bearer $apiKey")
+                outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+            }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            if (code !in 200..299) return Triple(false, code, body.take(240))
+            val parsed = AnchorJson.parse(body) as? Map<*, *> ?: return Triple(false, code, "")
+            val choices = parsed["choices"] as? List<*> ?: return Triple(false, code, "")
+            val msg = (choices.firstOrNull() as? Map<*, *>)?.get("message") as? Map<*, *> ?: return Triple(false, code, "")
+            val content = msg["content"]?.toString()?.trim().orEmpty()
+            Triple(content.isNotBlank(), code, content)
+        } catch (e: Throwable) {
+            Triple(false, 0, e.javaClass.simpleName)
+        } finally { conn?.disconnect() }
+    }
+
     private fun postPcJson(url: String, token: String, payload: String, connMs: Int, readMs: Int): Pair<Boolean, String> {
         var conn: HttpURLConnection? = null
         return try {

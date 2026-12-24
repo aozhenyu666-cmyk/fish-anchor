@@ -55,6 +55,7 @@ data class IntentTriageResult(val parked: Boolean, val parkedSummary: String = "
 data class MiddayCue(val kind: String, val minutes: Int, val headline: String, val reply: String, val cardLabel: String, val cardAction: String, val cardValue: String)
 
 /** Layer 0/2/3/5 pure JVM master scheduler uniting WorldStateSnapshot, state gates, triage, window caps & elastic blocks. */
+@Deprecated("Frozen/Retired in v28.2 — replaced by BioCognitiveCoordinator")
 object MasterSchedulerEngine {
     private val SHANGHAI_TZ = TimeZone.getTimeZone("Asia/Shanghai")
     private val IMPULSE_RE = Regex("(改\\s*ai|改代码|改\\s*ui|重构|换工具|新开源|skydive|openclaw|加功能|优化一下app|买东西|逛淘宝|刷会)", RegexOption.IGNORE_CASE)

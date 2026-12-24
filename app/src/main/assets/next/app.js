@@ -148,6 +148,7 @@
   function renderState(d) {
     if (!d) return;
     state.data = d;
+    renderBioSurface(d);
     const h = d.health || {};
     const g = d.guard || {};
     const jq = d.journeyQuota || { completedSlots: d.todayDoneCount || 0, targetSlots: 6, tierLabel: "常态", slotsPerPass: 3, unlockedPasses: 0, slotsUntilNextPass: 3 };
@@ -1224,6 +1225,7 @@
     document.querySelectorAll("[data-tm-speed]").forEach((b) => b.addEventListener("click", () => B && B.setTestModeConfig(true, Number(b.dataset.tmSpeed), "")));
     document.querySelectorAll("[data-tm-preset]").forEach((b) => b.addEventListener("click", () => B && B.setTestModeConfig(true, Number((state.data && state.data.testMode && state.data.testMode.speedMultiplier) || 1), b.dataset.tmPreset)));
     document.querySelectorAll("[data-ignite]").forEach((b) => b.addEventListener("click", () => B && B.testIgniteAction(b.dataset.ignite)));
+    bindBioEvents();
     $("btnRunTenCheck").addEventListener("click", () => {
       try {
         const list = JSON.parse((B && B.runTenPointSelfCheckJson()) || "[]");
@@ -1294,8 +1296,196 @@
       toast(`已切到新对话：${(payload && payload.title) || "通用"}`);
     } else if (event === "scoutResult") {
       toast(`侦察新增 ${(payload && payload.added) || 0} 条线索`);
+    } else if (event === "bioReply") {
+      handleBioStaggeredReply(payload);
     }
   };
+
+  // === v28.2 Bio-Mimetic Living UI ===
+  const bioXrayMap = new Map();
+  let bioBoardCollapsed = false;
+
+  function renderBioSurface(d) {
+    const bio = (d && d.bio) || {};
+    const pre = $("bioBoardPre");
+    if (pre) {
+      pre.textContent = bio.activeBoard || "暂无活战局，发一句话或点「整理」生成";
+      pre.classList.toggle("collapsed", bioBoardCollapsed);
+    }
+    const pkCount = $("bioParkingCount");
+    if (pkCount) pkCount.textContent = String((bio.parkingLot || []).length);
+
+    const dmnStrip = $("bioDmnStrip");
+    const dmn = bio.pendingDmn;
+    if (dmnStrip && dmn && dmn.hypothesis) {
+      dmnStrip.classList.remove("hidden");
+      $("bioDmnText").textContent = dmn.hypothesis;
+      $("btnBioDmnSnooze").dataset.topic = dmn.topic || "";
+    } else if (dmnStrip) {
+      dmnStrip.classList.add("hidden");
+    }
+
+    const stream = $("bioChatStream");
+    if (stream) {
+      const msgs = (d && d.sessionMessages) || [];
+      bioXrayMap.clear();
+      const tail = msgs.slice(-14);
+      if (!tail.length) {
+        stream.innerHTML = `<div class="bio-bubble assistant">我在。把此刻乱糟糟的事直接甩过来，别先想格式。</div>`;
+      } else {
+        stream.innerHTML = tail.map((m) => {
+          const isUser = m.role === "user";
+          let xray = null;
+          if (!isUser && m.actionCardsJson && m.actionCardsJson.startsWith("{")) {
+            try { xray = JSON.parse(m.actionCardsJson); } catch (_) {}
+          }
+          if (xray) bioXrayMap.set(m.id, xray);
+          const parts = isUser ? [m.content] : String(m.content || "").split(/\n+/).filter(Boolean);
+          return parts.map((p) => `<div class="bio-bubble ${isUser ? "user" : "assistant"}" ${!isUser && xray ? `data-xray-id="${esc(m.id)}"` : ""}>${esc(p)}</div>`).join("");
+        }).join("");
+        stream.querySelectorAll("[data-xray-id]").forEach((el) => {
+          el.addEventListener("click", () => {
+            const x = bioXrayMap.get(el.dataset.xrayId);
+            if (x) openBioXray(x);
+          });
+        });
+      }
+    }
+
+    if ($("sheetBioHippo") && $("sheetBioHippo").classList.contains("open")) {
+      renderBioHippocampus(bio);
+    }
+    if ($("sheetBioParking") && $("sheetBioParking").classList.contains("open")) {
+      renderBioParking(bio);
+    }
+  }
+
+  function handleBioStaggeredReply(payload) {
+    if (!payload || !payload.ok) {
+      toast((payload && payload.reason) || "回复失败");
+      return;
+    }
+    const stream = $("bioChatStream");
+    const bubbles = Array.isArray(payload.bubbles) ? payload.bubbles : [payload.content || ""];
+    if (!stream || !bubbles.length) return;
+    if (payload.messageId && payload.xray) bioXrayMap.set(payload.messageId, payload.xray);
+    const appendBubble = (text) => {
+      const div = document.createElement("div");
+      div.className = "bio-bubble assistant";
+      div.textContent = text;
+      if (payload.messageId && payload.xray) {
+        div.dataset.xrayId = payload.messageId;
+        div.addEventListener("click", () => openBioXray(payload.xray));
+      }
+      stream.appendChild(div);
+    };
+    appendBubble(bubbles[0]);
+    if (bubbles.length > 1) {
+      setTimeout(() => appendBubble(bubbles.slice(1).join(" ")), 1250);
+    }
+  }
+
+  function openBioXray(x) {
+    const tom = x.tom || {};
+    const pz = x.puzzle || {};
+    const ev = Array.isArray(x.evidences) ? x.evidences : [];
+    const fixed = Array.isArray(x.accFixed) ? x.accFixed : [];
+    const dmn = Array.isArray(x.dmnTrace) ? x.dmnTrace : [];
+    $("bioXrayBody").innerHTML = [
+      `<div class="bio-xray-block"><strong>内心 OS · ${esc(x.thinkingTier || "SYSTEM_1")}</strong>${esc(x.innerOs || "")}</div>`,
+      `<div class="bio-xray-block"><strong>内在底色 & 自省余韵</strong>底色：${esc(x.limbicWords || "平稳")} ｜ 自省：${esc(x.reflectedSelf || "平静")} ｜ 语用：${esc(x.pragmaticAct || "")}</div>`,
+      `<div class="bio-xray-block"><strong>ToM 对方状态估计</strong>电量 ${esc(tom.energy ?? "-")} ｜ 防御 ${esc(tom.defensiveness ?? "-")} ｜ 信任 ${esc(tom.trust ?? "-")} ｜ 连续附和 ${esc(tom.agreementStreak ?? 0)}</div>`,
+      `<div class="bio-xray-block"><strong>活拼图</strong>核心：${esc(pz.core || "")}<br/>缺口：${esc((pz.missing || []).join("；") || "无")}</div>`,
+      `<div class="bio-xray-block"><strong>记忆与双时态证据</strong>${ev.length ? ev.map((i) => esc(i)).join("<br/>") : "无额外召回"}${x.randomFar ? `<br/>${esc(x.randomFar)}` : ""}</div>`,
+      `<div class="bio-xray-block"><strong>ACC 质检与去 AI 味</strong>熔断：${x.accBreaker ? "已触发" : "未触发"} ｜ 修正：${esc(fixed.join(", ") || "无")}<br/>现实回执：${x.receiptPtr ? esc(x.receiptPtr) : "无（progress=0）"}</div>`,
+      `<div class="bio-xray-block"><strong>DMN 游走痕迹</strong>${dmn.length ? dmn.map((i) => esc(i)).join("<br/>") : "静默"}</div>`,
+    ].join("");
+    openSheet("sheetBioXray");
+  }
+
+  function renderBioHippocampus(bio) {
+    $("bioHippoSummary").textContent = `数据库表：${bio.sqliteTableCount || 9} 张 ｜ DMN 静默撤回率：${bio.silentReclaimRate ?? 100}% ｜ 底色：${bio.limbicWords || "平稳"} ｜ 技能：${(bio.candidateSkills || []).length}`;
+    const scenes = bio.scenes || [];
+    $("bioHippoScenes").innerHTML = `<div class="engine-group-title">场景印迹 MemScene（* 置顶 / ^N 命中）</div>` +
+      (scenes.length ? scenes.map((s) => `<div class="bio-hippo-row"><span>${s.pinned ? "*" : "^" + s.hitCount} ${esc(s.topic)}：${esc(s.summary)}</span><button class="mini-pill" data-pin-id="${esc(s.id)}" data-pin-next="${s.pinned ? "0" : "1"}">${s.pinned ? "取消*" : "钉死*"}</button></div>`).join("") : `<div style="font-size:12px;color:var(--ink-3);">暂无巩固印迹</div>`);
+    $("bioHippoScenes").querySelectorAll("[data-pin-id]").forEach((b) => {
+      b.addEventListener("click", () => B && B.bioPinScene && B.bioPinScene(b.dataset.pinId, b.dataset.pinNext === "1"));
+    });
+    const contra = bio.contradictions || [];
+    $("bioHippoContradictions").innerHTML = `<div class="engine-group-title">双时态失效边 / 翻供审计</div>` +
+      (contra.length ? contra.map((c) => `<div class="bio-hippo-row"><span>${esc(c.subject)}${esc(c.predicate)}：旧「${esc(c.oldVal)}」已标失效</span></div>`).join("") : `<div style="font-size:12px;color:var(--ink-3);">暂无口径翻供记录</div>`);
+    const tbs = bio.tombstones || [];
+    $("bioHippoTombstones").innerHTML = `<div class="engine-group-title">墓碑防复学</div>` +
+      (tbs.length ? tbs.map((t) => `<div class="bio-hippo-row"><span>✕ ${esc(t.pattern)}</span><span style="color:var(--ink-3);">${esc(t.reason || "")}</span></div>`).join("") : `<div style="font-size:12px;color:var(--ink-3);">暂无墓碑</div>`);
+  }
+
+  function renderBioParking(bio) {
+    const list = bio.parkingLot || [];
+    $("bioParkingHint").textContent = bio.parkingOpen ? "已过 21:30，现在可以开箱审视" : "21:30 前保持静默收容，避免打断主线";
+    $("bioParkingItems").innerHTML = list.length ? list.map((l) => `<div class="bio-hippo-row"><span>${esc(l)}</span></div>`).join("") : `<div style="font-size:12px;color:var(--ink-3);">停车场是空的</div>`;
+  }
+
+  function bindBioEvents() {
+    if ($("btnToggleBioBoard")) $("btnToggleBioBoard").addEventListener("click", () => {
+      bioBoardCollapsed = !bioBoardCollapsed;
+      $("bioBoardPre").classList.toggle("collapsed", bioBoardCollapsed);
+    });
+    if ($("btnBioSleepNow")) $("btnBioSleepNow").addEventListener("click", () => B && B.bioRunSleepConsolidation && B.bioRunSleepConsolidation());
+    if ($("btnBioHippoSleep")) $("btnBioHippoSleep").addEventListener("click", () => B && B.bioRunSleepConsolidation && B.bioRunSleepConsolidation());
+    if ($("btnOpenBioHippo")) $("btnOpenBioHippo").addEventListener("click", () => {
+      renderBioHippocampus((state.data && state.data.bio) || {});
+      openSheet("sheetBioHippo");
+    });
+    if ($("btnBioReceiptOpen")) $("btnBioReceiptOpen").addEventListener("click", () => openSheet("sheetBioReceipt"));
+    if ($("btnBioReceiptSubmit")) $("btnBioReceiptSubmit").addEventListener("click", () => {
+      const m = $("inputReceiptMatter").value.trim();
+      const s = $("inputReceiptSummary").value.trim();
+      if (B && B.bioSubmitReceipt) B.bioSubmitReceipt(m, s);
+      $("inputReceiptSummary").value = "";
+      closeSheet("sheetBioReceipt");
+    });
+    if ($("btnBioReceiptToggle")) $("btnBioReceiptToggle").addEventListener("click", () => {
+      $("bioReceiptRow").classList.toggle("hidden");
+    });
+    if ($("btnBioSend")) $("btnBioSend").addEventListener("click", () => {
+      const text = $("inputBioMsg").value.trim();
+      if (!text) return;
+      const rc = ($("inputBioReceiptPtr") && $("inputBioReceiptPtr").value.trim()) || "";
+      $("inputBioMsg").value = "";
+      if ($("inputBioReceiptPtr")) $("inputBioReceiptPtr").value = "";
+      $("bioReceiptRow").classList.add("hidden");
+      const stream = $("bioChatStream");
+      if (stream) {
+        const div = document.createElement("div");
+        div.className = "bio-bubble user";
+        div.textContent = text;
+        stream.appendChild(div);
+      }
+      if (B && B.bioSendTurn) B.bioSendTurn(text, rc, "");
+    });
+    if ($("btnBioGeminiShare")) $("btnBioGeminiShare").addEventListener("click", () => {
+      const q = ($("inputBioMsg") && $("inputBioMsg").value.trim()) || "";
+      if (B && B.bioHandoffGemini) B.bioHandoffGemini(q);
+    });
+    if ($("btnBioDmnSnooze")) $("btnBioDmnSnooze").addEventListener("click", () => {
+      const topic = $("btnBioDmnSnooze").dataset.topic || "";
+      if (topic && B && B.bioSnoozeDmn) B.bioSnoozeDmn(topic);
+    });
+    if ($("btnBioParkingOpen")) $("btnBioParkingOpen").addEventListener("click", () => {
+      renderBioParking((state.data && state.data.bio) || {});
+      openSheet("sheetBioParking");
+    });
+    if ($("btnBioParkingClear")) $("btnBioParkingClear").addEventListener("click", () => {
+      if (B && B.bioClearParkingLot) B.bioClearParkingLot();
+      closeSheet("sheetBioParking");
+    });
+    if ($("btnBioAddTombstone")) $("btnBioAddTombstone").addEventListener("click", () => {
+      const p = $("inputBioTombstone").value.trim();
+      if (!p) return;
+      $("inputBioTombstone").value = "";
+      if (B && B.bioAddTombstone) B.bioAddTombstone(p, "用户主动否决");
+    });
+  }
 
   buildScrubber();
   bindEvents();

@@ -136,7 +136,7 @@ class V271CoreSubsystemsTest {
         val ktLines = srcRoot().walkTopDown()
             .filter { it.isFile && it.extension == "kt" }
             .sumOf { it.readLines(Charsets.UTF_8).size }
-        assertTrue("Production Kotlin line count ($ktLines) must stay <= 14500", ktLines <= 14_500)
+        assertTrue("Production Kotlin line count ($ktLines) must stay <= 18500 (v28.2 bio-mimetic)", ktLines <= 18_500)
 
         val nextDir = File(appDir(), "src/main/assets/next")
         listOf("tokens.css", "components.css", "index.html", "app.js").forEach { name ->

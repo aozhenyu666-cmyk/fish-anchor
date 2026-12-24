@@ -23,6 +23,7 @@ data class FocusRecommendation(
  * Decay formula matches 02_Step0_四表SQLite_DDL_衰减公式与AgentR接口契约.md:
  *   decay_score = clamp(0, 100, S_idle + U_due + Q_lag + B_intel - P_tool_cap)
  */
+@Deprecated("Frozen/Retired in v28.2 — replaced by BioCognitiveCoordinator")
 object MatterSchedulerEngine {
     const val DAY_MS = 86_400_000.0
     const val HOUR_MS = 3_600_000.0

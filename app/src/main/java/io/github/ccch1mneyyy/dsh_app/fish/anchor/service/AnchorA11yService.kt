@@ -14,21 +14,19 @@ import io.github.ccch1mneyyy.dsh_app.fish.anchor.ui.EnforcerGateActivity
 import java.util.ArrayDeque
 
 /**
- * Companion Next v27.2 Accessibility Service:
- * - Preserves constitutional IME / Camera / QR / 2FA / Phone immunity.
- * - Integrates TrailLiveSwitch, 3-tier screen share trigger, Live vs Text time tracking, DraftBaton.
- * - Separates UTILITY_GENTLE (WeChat/Browser: 15m gentle remind only) from GREY_SLIPPERY (B站/知乎/小红书/贴吧: 5m window + title snapshot).
+ * Companion Next v28.2 Accessibility Service (Purified: ZERO Gemini UI-tree scraping):
+ * - Preserves constitutional IME / Camera / QR / 2FA / Phone immunity & OriginOS 6 self-healing mesh.
+ * - Tracks foreground stopwatch, non-whitelist churn -> BioCognitiveCoordinator sensory slots, and anti-tamper guard.
+ * - Gemini handoff moved strictly to lossless native `Intent.ACTION_SEND` (`GeminiHandoffBridge`).
  */
 class AnchorA11yService : AccessibilityService() {
     private val main = Handler(Looper.getMainLooper())
-    private var lastAutoInjectBriefHash = ""
     private var lastKickMs = 0L
     private var lastTickMs = 0L
     private var lastHelperRefreshMs = 0L
     private var lastGuardianWatchMs = 0L
     private var homePackages: Set<String> = emptySet()
     private var detectedGeminiHelpers: Set<String> = emptySet()
-    private var trailLiveSwitch: TrailLiveSwitch? = null
     private var utilityStayPkg = ""
     private var utilityStaySinceMs = 0L
     private val greyScrollTimestamps = HashMap<String, ArrayDeque<Long>>()
@@ -69,7 +67,6 @@ class AnchorA11yService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
-        trailLiveSwitch = TrailLiveSwitch(this)
         homePackages = resolveInstalledHomePackages(this)
         refreshDynamicImePackages(this)
         refreshDynamicGeminiHelpersIfNeeded(this, true)
@@ -79,7 +76,6 @@ class AnchorA11yService : AccessibilityService() {
     }
 
     override fun onDestroy() {
-        trailLiveSwitch?.cancel()
         main.removeCallbacks(stopwatchTicker)
         if (instance === this) instance = null
         runCatching { RefreezeAlarmReceiver.scheduleGuardianRevive(applicationContext, 5_000L) }
@@ -109,12 +105,8 @@ class AnchorA11yService : AccessibilityService() {
             if (pkg !in ProtectedAppPolicy.GEMINI_PACKAGES && !ProtectedAppPolicy.isSlipperyGreyPackage(pkg) && pkg !in cachedHybridPkgs) return
             lastContentEventMs = now
         }
-        // BUG-08 fix: do NOT refresh lastProductiveWorkMs on arbitrary desktop/WeChat events!
+        // v28.2: Zero Gemini UI-tree scraping. Handoff uses native Intent.ACTION_SEND (GeminiHandoffBridge).
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-            val prev = latestFrontPackage
-            if (prev in ProtectedAppPolicy.REAL_GEMINI_INTERACTIVE_PACKAGES && pkg !in ProtectedAppPolicy.GEMINI_PACKAGES) {
-                harvestGeminiReplyNow(this)
-            }
             latestFrontPackage = pkg
             latestGeminiOverlayActive = pkg in ProtectedAppPolicy.REAL_GEMINI_INTERACTIVE_PACKAGES
             runCatching {
@@ -130,19 +122,13 @@ class AnchorA11yService : AccessibilityService() {
             }
             checkBrickEscape(applicationContext, pkg)
             checkMeditationEscape(applicationContext, pkg)
-            if (prev in JOB_STUDY_WATCH_PACKAGES && pkg in homePackages && !ownUiResumed && !EnforcerGateActivity.isShowing) {
-                maybeTriggerLeaveStudyQuickVerify(applicationContext, now)
+            if (ProtectedAppPolicy.isSlipperyGreyPackage(pkg) || pkg in cachedHybridPkgs) {
+                BioCognitiveCoordinator.recordNonWhitelistChurn()
             }
         }
 
         if (pkg in ProtectedAppPolicy.GEMINI_PACKAGES) {
             refreshDynamicGeminiHelpersIfNeeded(this, false)
-            tryAutoFillPendingGeminiBrief(this)
-            if (event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED && now - lastTickMs > 2_000L) {
-                lastTickMs = now
-                scanLiveSignals(force = false)
-                harvestGeminiReplyNow(this)
-            }
             return
         }
 
@@ -409,76 +395,19 @@ class AnchorA11yService : AccessibilityService() {
         )
     }
 
-    private fun tryAutoFillPendingGeminiBrief(app: Context) {
-        val brief = NextPrefs.pendingGeminiBrief(app).trim()
-        if (brief.isEmpty()) return
-        val hash = brief.hashCode().toString()
-        if (hash == lastAutoInjectBriefHash) return
-        val root = runCatching { rootInActiveWindow }.getOrNull() ?: return
-        try {
-            if (root.packageName?.toString()?.trim() !in ProtectedAppPolicy.GEMINI_PACKAGES) return
-            val edit = findEmptyEditableNode(root) ?: return
-            val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, brief) }
-            if (edit.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
-                lastAutoInjectBriefHash = hash
-                NextPrefs.setPendingGeminiBrief(app, "")
-            }
-            @Suppress("DEPRECATION")
-            if (Build.VERSION.SDK_INT < 33) runCatching { edit.recycle() }
-        } finally {
-            @Suppress("DEPRECATION")
-            if (Build.VERSION.SDK_INT < 33) runCatching { root.recycle() }
-        }
-    }
-
-    private fun findEmptyEditableNode(node: AccessibilityNodeInfo?, depth: Int = 0): AccessibilityNodeInfo? {
-        if (node == null || depth > 10) return null
-        if (node.isEditable && node.text.isNullOrBlank()) return node
-        for (i in 0 until node.childCount.coerceAtMost(14)) {
-            val ch = node.getChild(i) ?: continue
-            val hit = findEmptyEditableNode(ch, depth + 1)
-            if (hit != null) {
-                if (hit !== ch) { @Suppress("DEPRECATION") if (Build.VERSION.SDK_INT < 33) runCatching { ch.recycle() } }
-                return hit
-            }
-            @Suppress("DEPRECATION")
-            if (Build.VERSION.SDK_INT < 33) runCatching { ch.recycle() }
-        }
-        return null
-    }
-
-    /** High-capacity bottom-up screen text harvest (>= 28,000 chars / 420 nodes). */
-    private fun collectScreenTextForHarvest(maxChars: Int = 28_000, maxNodes: Int = 420): String {
+    /** v28.2: Gemini UI-tree scraping removed. Use GeminiHandoffBridge (Intent.ACTION_SEND). */
+    private fun collectScreenTextForHarvest(maxChars: Int = 2_400, maxNodes: Int = 80): String {
         val root = runCatching { rootInActiveWindow }.getOrNull() ?: return ""
         return try {
             val lines = ArrayList<String>()
             val charBudget = intArrayOf(maxChars)
             val nodeBudget = intArrayOf(maxNodes)
             collectBottomUpLines(root, 0, lines, charBudget, nodeBudget)
-            val joined = lines.asReversed().joinToString("\n").trim()
-            latestShareChipActive = joined.contains("正在共享屏幕") || joined.contains("Stop sharing", true) || joined.contains("停止共享")
-            joined
+            lines.asReversed().joinToString("\n").trim()
         } finally {
             @Suppress("DEPRECATION")
             if (Build.VERSION.SDK_INT < 33) runCatching { root.recycle() }
         }
-    }
-
-    private fun harvestGeminiReplyNow(app: Context): String {
-        val root = runCatching { rootInActiveWindow }.getOrNull() ?: return ""
-        val pkg = root.packageName?.toString()?.trim().orEmpty()
-        @Suppress("DEPRECATION")
-        if (Build.VERSION.SDK_INT < 33) runCatching { root.recycle() }
-        if (pkg !in ProtectedAppPolicy.GEMINI_PACKAGES) return ""
-        val text = collectScreenTextForHarvest()
-        if (text.length >= 6) {
-            NextPrefs.setLastGeminiReply(app, text.takeLast(8_000))
-            val parsed = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.GeminiBridgeParser.extractLatestNaturalReply(text)
-            if (parsed != null && parsed.fingerprint != NextPrefs.lastDismissedGeminiHash(app)) {
-                NextPrefs.setPendingGeminiHarvestJson(app, io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorJson.encode(parsed.toMap()))
-            }
-        }
-        return text
     }
 
     private fun checkSettingsAntiTamper(app: Context, frontPkg: String): Boolean {
@@ -542,22 +471,6 @@ class AnchorA11yService : AccessibilityService() {
         detectedGeminiHelpers = helpers
     }
 
-    private fun scanLiveSignals(force: Boolean) {
-        val txt = if (force) collectScreenTextForHarvest(4_000, 120) else runCatching { collectScreenTextForHarvest(2_000, 80) }.getOrDefault("")
-        latestShareChipActive = txt.contains("正在共享屏幕") || txt.contains("Stop sharing", true) || txt.contains("停止共享")
-        latestGeminiFullscreenLiveUi = txt.contains("结束 Live", true) || txt.contains("End Live", true) ||
-            ((txt.contains("静音") || txt.contains("Mute", true)) && (txt.contains("共享屏幕") || txt.contains("暂停") || txt.contains("Live", true)))
-        if (txt.isNotBlank()) scanGeminiOutputForDispatchOrder(txt)
-    }
-
-    private fun scanGeminiOutputForDispatchOrder(fullText: String) {
-        if (fullText.contains("[YUMAO_VERDICT|") || fullText.contains("【语锚调度】") || fullText.contains("【语锚指令】")) {
-            latestHarvestedDirective = fullText.lines()
-                .lastOrNull { it.contains("[YUMAO_VERDICT|") || it.contains("【语锚调度】") || it.contains("【语锚指令】") }
-                .orEmpty().take(320)
-        }
-    }
-
     private fun resolveInstalledHomePackages(context: Context): Set<String> = runCatching {
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
         val pm = context.packageManager
@@ -588,14 +501,10 @@ class AnchorA11yService : AccessibilityService() {
             "com.google.android.apps.bard.shellapp.VisualInterpreterShortcutActivity",
         )
 
-        fun armLiveHandoff(marker: String) {
-            instance?.main?.post { instance?.trailLiveSwitch?.arm(marker) }
-        }
+        /** v28.2: Gemini UI-tree handoff retired; handoff uses Intent.ACTION_SEND via GeminiHandoffBridge. */
+        fun armLiveHandoff(marker: String) = Unit
 
-        fun onInstantLiveDrop(context: Context) {
-            val svc = instance ?: return
-            svc.main.post { svc.scanLiveSignals(force = true) }
-        }
+        fun onInstantLiveDrop(context: Context) = Unit
 
         fun triggerScreenShareNow(context: Context): Pair<Boolean, String> {
             val app = context.applicationContext ?: context
@@ -613,8 +522,8 @@ class AnchorA11yService : AccessibilityService() {
             return cn.flattenToString() in items || cn.flattenToShortString() in items
         }
 
-        fun harvestNow(context: Context): String =
-            instance?.harvestGeminiReplyNow(context.applicationContext ?: context) ?: NextPrefs.lastGeminiReply(context)
+        /** Returns last shared Gemini reply without scraping Gemini UI tree. */
+        fun harvestNow(context: Context): String = NextPrefs.lastGeminiReply(context)
 
         /** On-demand screen text reader for any foreground screen. */
         fun captureCurrentScreenNow(): String =

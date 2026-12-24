@@ -38,6 +38,7 @@ data class DraftBatonDecision(
  * Pure JVM-testable Gemini Live vs Text Companion Engine (distilled from main v26.13.1).
  * Intentionally excludes legacy fake-heartbeat TTS auto-speak logic.
  */
+@Deprecated("Frozen/Retired in v28.2 — replaced by BioCognitiveCoordinator")
 object LiveCompanionEngine {
     const val DAILY_COLD_START_TEXT_GRACE_SEC = 180
     const val DROPPED_ALERT_THRESHOLD_SEC = 15

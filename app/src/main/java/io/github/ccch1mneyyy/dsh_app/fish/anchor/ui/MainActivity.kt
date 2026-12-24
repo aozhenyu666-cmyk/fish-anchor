@@ -215,21 +215,15 @@ class MainActivity : Activity() {
 
     private fun handleIncomingIntent(intent: Intent?) {
         if (intent == null) return
-        if (intent.action == Intent.ACTION_SEND && intent.type == "text/plain") {
-            val shared = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
-            if (shared.isNotEmpty()) {
-                runBg("share_ingest") {
-                    NextDb.get(applicationContext).insertFragmentIgnoreDup(
-                        FragmentRow(
-                            id = "sh_${UUID.randomUUID().toString().take(8)}",
-                            matterId = null, source = "user_note",
-                            externalUid = "share_${shared.hashCode()}",
-                            summary = shared.take(90),
-                            rawContent = shared, syncState = "PENDING_AI",
-                            createdMs = System.currentTimeMillis(),
-                        ),
-                    )
-                    emitAsync("toast", mapOf("message" to "已收编进待归类队列（Wi-Fi 低频自动挂载）"))
+        if (intent.action == Intent.ACTION_SEND) {
+            val mime = intent.type.orEmpty()
+            val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
+            @Suppress("DEPRECATION")
+            val imageUri: Uri? = if (mime.startsWith("image/")) intent.getParcelableExtra(Intent.EXTRA_STREAM) else null
+            if (sharedText.isNotEmpty() || imageUri != null) {
+                runBg("gemini_share_ingest") {
+                    val res = BioCognitiveCoordinator.ingestGeminiShare(applicationContext, sharedText, imageUri)
+                    emitAsync("toast", mapOf("message" to (res["message"]?.toString() ?: "已接回 Gemini 分享内容")))
                     emitAsync("refresh", buildFullStateMap())
                 }
             }
@@ -418,6 +412,7 @@ class MainActivity : Activity() {
                 "entDailyCapMin" to if (dayMode?.isWeekend == true) policy.threeTier.weekendEntDailyHardCapMin else policy.threeTier.workdayEntDailyHardCapMin,
                 "busyRate" to policy.redemption.busyCostMultiplier,
             ),
+            "bio" to runCatching { BioCognitiveCoordinator.buildBioSnapshot(ctx) }.getOrDefault(emptyMap<String, Any?>()),
             "health" to linkedMapOf(
                 "a11y" to a11ySettingsOn, "a11yAlive" to a11yAlive,
                 "secureWrite" to A11ySelfHealer.hasOfflineSecureWritePermission(ctx),
@@ -1678,6 +1673,65 @@ class MainActivity : Activity() {
             }
             val hits = GlobalFuzzySearchEngine.search(query, docs, category, limit = 30)
             AnchorJson.encode(hits.map { it.toMap() })
+        }.getOrDefault("[]")
+
+        // === v28.2 Bio-Mimetic Neural Bridge ===
+        @JavascriptInterface fun getBioSnapshotJson(): String = runCatching {
+            AnchorJson.encode(BioCognitiveCoordinator.buildBioSnapshot(applicationContext))
+        }.getOrDefault("{}")
+
+        @JavascriptInterface fun bioSendTurn(text: String, receiptPtr: String, attachedImageDesc: String) = runBg("bio_turn") {
+            val res = BioCognitiveCoordinator.handleUserTurn(applicationContext, text, receiptPtr, attachedImageDesc)
+            emitAsync("bioReply", res)
+            emitAsync("refresh", buildFullStateMap())
+        }
+
+        @JavascriptInterface fun bioSnoozeDmn(topic: String) = runBg("bio_snooze") {
+            val res = BioCognitiveCoordinator.snoozeDmnTopic(applicationContext, topic)
+            emitAsync("toast", mapOf("message" to (res["message"]?.toString() ?: "已降温")))
+            emitAsync("refresh", buildFullStateMap())
+        }
+
+        @JavascriptInterface fun bioRunSleepConsolidation() = runBg("bio_sleep") {
+            val res = BioCognitiveCoordinator.runSleepConsolidationNow(applicationContext)
+            emitAsync("toast", mapOf("message" to (res["boardMsg"]?.toString() ?: "睡眠期巩固完成")))
+            emitAsync("refresh", buildFullStateMap())
+        }
+
+        @JavascriptInterface fun bioSubmitReceipt(matterTitle: String, receiptSummary: String) = runBg("bio_receipt") {
+            val res = BioCognitiveCoordinator.submitExternalReceipt(applicationContext, matterTitle, receiptSummary)
+            val msg = res["message"]?.toString() ?: res["reason"]?.toString() ?: "已处理"
+            emitAsync("toast", mapOf("message" to msg))
+            emitAsync("refresh", buildFullStateMap())
+        }
+
+        @JavascriptInterface fun bioHandoffGemini(focusedQuestion: String) = safe("bio_gemini") {
+            val res = BioCognitiveCoordinator.handoffToGemini(applicationContext, focusedQuestion)
+            emitAsync("toast", mapOf("message" to (res["message"]?.toString() ?: "已发起交接")))
+        }
+
+        @JavascriptInterface fun bioAddTombstone(pattern: String, reason: String) = runBg("bio_tombstone") {
+            val p = pattern.trim()
+            if (p.isNotEmpty()) {
+                CognitiveCoreDb.get(applicationContext).addTombstone("tb_${UUID.randomUUID().toString().take(8)}", p, reason.trim())
+                emitAsync("toast", mapOf("message" to "已写入墓碑，永不复学：$p"))
+                emitAsync("refresh", buildFullStateMap())
+            }
+        }
+
+        @JavascriptInterface fun bioPinScene(sceneId: String, pinned: Boolean) = runBg("bio_pin") {
+            CognitiveCoreDb.get(applicationContext).setScenePinned(sceneId, pinned)
+            emitAsync("refresh", buildFullStateMap())
+        }
+
+        @JavascriptInterface fun bioClearParkingLot() = runBg("bio_clear_pk") {
+            BioContractStore.clearParkingLot(applicationContext)
+            emitAsync("toast", mapOf("message" to "已清空停车场"))
+            emitAsync("refresh", buildFullStateMap())
+        }
+
+        @JavascriptInterface fun bioGetRecentDialogueStackJson(): String = runCatching {
+            AnchorJson.encode(BioContractStore.readRecentDialogueStackRaw(applicationContext, 20))
         }.getOrDefault("[]")
     }
 

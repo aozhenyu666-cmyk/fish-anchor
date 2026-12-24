@@ -30,6 +30,7 @@ data class VitalitySnapshot(
  * Dual-track MentalEnergy (0..100) + BodyVitality (0..100) automatic estimator (0 extra tables).
  * Drives adaptive 3/6/8 slot tiers, default slice length, and free 10m L0 guilt-free recovery.
  */
+@Deprecated("Frozen/Retired in v28.2 — replaced by BioCognitiveCoordinator")
 object VitalityAndEnergyEngine {
     const val L0_RECOVERY_MS = 10 * 60_000L
 

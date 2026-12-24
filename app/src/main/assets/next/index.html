@@ -17,10 +17,13 @@
         <div class="canopy-inner">
           <div class="canopy-title-row">
             <div class="canopy-title-left">
-              <h1 class="page-title">今日旅途</h1>
+              <h1 class="page-title">语锚</h1>
               <span class="status-dot off" id="liveDot" aria-label="语音状态"></span>
             </div>
             <div class="top-actions compact">
+              <button class="glass-orb-btn sm" id="btnOpenBioHippo" aria-label="海马体">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9 9h6M9 13h4M9 17h2"/></svg>
+              </button>
               <button class="glass-orb-btn sm" id="btnOpenSearch" aria-label="搜索">
                 <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><line x1="16.65" y1="16.65" x2="21" y2="21"/></svg>
               </button>
@@ -36,16 +39,54 @@
               </button>
             </div>
           </div>
-          <div class="canopy-sub-row">
+          <!-- v28.2: zero-report home keeps metrics collapsed inside hidden nodes for legacy bindings -->
+          <div class="canopy-sub-row hidden">
             <button class="slot-tier-pill" id="btnCycleSlotTier">常态 · 0/6 槽</button>
             <div class="vital-pills" id="vitalPills">
               <button class="vital-pill" id="btnVitalMental" aria-label="脑力"><span>脑 <strong id="mentalVal">90</strong></span><span class="vital-micro-track"><i class="vital-micro-fill mental" id="mentalFill" style="width:90%;"></i></span></button>
               <button class="vital-pill" id="btnVitalBody" aria-label="活力"><span>活 <strong id="bodyVal">90</strong></span><span class="vital-micro-track"><i class="vital-micro-fill body" id="bodyFill" style="width:90%;"></i></span></button>
             </div>
           </div>
-          <div class="pebble-slots-row" id="pebbleSlotsRow" style="margin-top:8px;flex-wrap:nowrap;"></div>
+          <div class="pebble-slots-row hidden" id="pebbleSlotsRow"></div>
         </div>
       </div>
+
+      <!-- v28.2 Pinned single <= 25-line ACTIVE_BOARD.md card -->
+      <section class="bio-board-card" id="bioBoardCard">
+        <div class="bio-board-head">
+          <button class="bio-board-toggle" id="btnToggleBioBoard">当前活战局 · ▾</button>
+          <div class="bio-board-actions">
+            <button class="mini-pill" id="btnBioReceiptOpen">回执销账</button>
+            <button class="mini-pill" id="btnBioSleepNow">整理</button>
+          </div>
+        </div>
+        <pre class="bio-board-pre" id="bioBoardPre">正在加载当前活战局…</pre>
+      </section>
+
+      <!-- v28.2 DMN light proactive bubble (with 1-tap snooze cooldown) -->
+      <div class="bio-dmn-strip hidden" id="bioDmnStrip">
+        <div class="bio-dmn-text" id="bioDmnText"></div>
+        <button class="mini-pill" id="btnBioDmnSnooze">等会再聊</button>
+      </div>
+
+      <!-- v28.2 Living multi-bubble conversation stream (tap any AI bubble -> Edge X-Ray Drawer) -->
+      <section class="bio-chat-stream" id="bioChatStream" aria-label="活体对话"></section>
+
+      <!-- v28.2 One-hand zero-friction bottom composer -->
+      <section class="bio-composer" id="bioComposer">
+        <div class="bio-composer-tools">
+          <button class="mini-pill" id="btnBioGeminiShare">Gemini 交接</button>
+          <button class="mini-pill" id="btnBioParkingOpen">停车场 <span id="bioParkingCount">0</span></button>
+          <button class="mini-pill" id="btnBioReceiptToggle">附回执</button>
+        </div>
+        <div class="bio-receipt-row hidden" id="bioReceiptRow">
+          <input class="field-input" id="inputBioReceiptPtr" placeholder="填入外部回执凭证（如：HR回信/通话时间/报名截图）" />
+        </div>
+        <div class="bio-composer-row">
+          <input class="field-input bio-input" id="inputBioMsg" placeholder="随口说现状、卡点，或直接丢碎片进来" />
+          <button class="btn-pill-dark bio-send" id="btnBioSend">发</button>
+        </div>
+      </section>
 
       <!-- Conditional calm strips -->
       <div class="alert-strip hidden" id="l0RecoveryStrip" style="background:#E2F0EA;color:#1D5C35;">
@@ -888,6 +929,56 @@
       <div class="sheet-head"><div class="sheet-title">留停手书签</div><button class="btn-pill-soft" data-close="sheetMicroSave">取消</button></div>
       <input class="field-input" id="inputMicroBookmark" placeholder="写下停手位置（≥3字，满3m存盘记实绩）" style="margin-bottom:12px;" />
       <button class="btn-pill-full" id="btnConfirmMicroSave">存盘（0 积分）</button>
+    </div>
+  </div>
+
+  <!-- v28.2 Edge X-Ray Drawer (inner OS / feelings / ToM / puzzle / DMN / bi-temporal / ACC) -->
+  <div class="sheet-backdrop" id="sheetBioXray">
+    <div class="sheet-panel bio-xray-drawer">
+      <div class="grabber"></div>
+      <div class="sheet-head"><div class="sheet-title">思维透视</div><button class="btn-pill-soft" data-close="sheetBioXray">收起</button></div>
+      <div id="bioXrayBody" class="bio-xray-body"></div>
+    </div>
+  </div>
+
+  <!-- v28.2 Hippocampus Engram OS Sheet -->
+  <div class="sheet-backdrop" id="sheetBioHippo">
+    <div class="sheet-panel">
+      <div class="grabber"></div>
+      <div class="sheet-head"><div class="sheet-title">海马体 · 印迹库</div><button class="btn-pill-soft" data-close="sheetBioHippo">关闭</button></div>
+      <div class="bio-hippo-summary" id="bioHippoSummary"></div>
+      <div style="display:flex;gap:8px;margin:8px 0;">
+        <input class="field-input" id="inputBioTombstone" placeholder="写入墓碑关键词（被否决后永不复学）" />
+        <button class="btn-pill-soft" id="btnBioAddTombstone">加墓碑</button>
+      </div>
+      <div class="bio-hippo-actions">
+        <button class="btn-pill-dark" id="btnBioHippoSleep" style="flex:1;height:40px;">执行睡眠期巩固</button>
+      </div>
+      <div id="bioHippoScenes" class="bio-hippo-section"></div>
+      <div id="bioHippoContradictions" class="bio-hippo-section"></div>
+      <div id="bioHippoTombstones" class="bio-hippo-section"></div>
+    </div>
+  </div>
+
+  <!-- v28.2 External Collision Receipt Sheet -->
+  <div class="sheet-backdrop" id="sheetBioReceipt">
+    <div class="sheet-panel">
+      <div class="grabber"></div>
+      <div class="sheet-head"><div class="sheet-title">外部碰撞回执销账</div><button class="btn-pill-soft" data-close="sheetBioReceipt">关闭</button></div>
+      <input class="field-input" id="inputReceiptMatter" placeholder="对应悬案标题（留空默认首条）" style="margin-bottom:8px;" />
+      <textarea class="field-textarea" id="inputReceiptSummary" placeholder="填写现实碰撞凭证：HR 书面回复、通话记录、报名截图、实测分" style="min-height:76px;margin-bottom:10px;"></textarea>
+      <button class="btn-pill-full" id="btnBioReceiptSubmit">核销并清零未竟重量</button>
+    </div>
+  </div>
+
+  <!-- v28.2 Parking Lot Sheet (21:30 unbox) -->
+  <div class="sheet-backdrop" id="sheetBioParking">
+    <div class="sheet-panel">
+      <div class="grabber"></div>
+      <div class="sheet-head"><div class="sheet-title">停车场 · 21:30 开箱</div><button class="btn-pill-soft" data-close="sheetBioParking">关闭</button></div>
+      <div id="bioParkingHint" style="font-size:12px;color:var(--ink-3);margin-bottom:8px;"></div>
+      <div id="bioParkingItems" style="margin-bottom:10px;"></div>
+      <button class="btn-pill-soft" id="btnBioParkingClear" style="width:100%;">清空已处理想法</button>
     </div>
   </div>
 

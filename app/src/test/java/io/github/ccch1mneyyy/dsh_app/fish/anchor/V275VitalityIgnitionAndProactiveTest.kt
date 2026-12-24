@@ -130,7 +130,7 @@ class V275VitalityIgnitionAndProactiveTest {
         val gate = File(srcRoot(), "ui/EnforcerGateActivity.kt").readText(Charsets.UTF_8)
         assertTrue(gate.contains("MODE_UNLOCK_SERVE"))
         val guard = File(srcRoot(), "service/AnchorGuardianService.kt").readText(Charsets.UTF_8)
-        assertTrue(guard.contains("greyBurstTrigger"))
+        assertTrue(guard.contains("BioCognitiveCoordinator.onSensoryTick"))
     }
 
     @Test

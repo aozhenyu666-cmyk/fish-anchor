@@ -24,6 +24,7 @@ data class ConvergentVerdict(
  * - MICRO_3M (MICRO_SAVED), CONVERGE_5M, CHAT_ONLY, RETRY, post-22:30 all award 0 pts.
  * - retry_count hard-locked <= 1; 2nd stall converts to CONVERGE (5m fix) + queues FSRS follow-up for tomorrow.
  */
+@Deprecated("Frozen/Retired in v28.2 — replaced by BioCognitiveCoordinator")
 object ConvergentVerdictEngine {
     const val PASS_POINTS_STANDARD = 25
     const val PASS_POINTS_DEEP_45M = 90

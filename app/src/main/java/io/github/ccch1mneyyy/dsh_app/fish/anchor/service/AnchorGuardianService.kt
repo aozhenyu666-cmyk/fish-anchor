@@ -417,106 +417,16 @@ class AnchorGuardianService : Service() {
         val battStatus = battIntent?.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, -1) ?: -1
         val isCharging = battStatus == android.os.BatteryManager.BATTERY_STATUS_CHARGING || battStatus == android.os.BatteryManager.BATTERY_STATUS_FULL
         val top = db.listMatters(lane = "MAINLINE").maxByOrNull { it.decayScore }
-        val vit = VitalityAndEnergyEngine.snapshot(app, now)
-        val worldSnap = WorldStateSnapshot(
-            nowMs = now, dayKey = todayKey, dayMode = dayMode, batteryPct = battPct, isCharging = isCharging,
-            isOutdoor = modality == TimeModality.FRAGMENT || NextPrefs.outdoorPauseUntilMs(app) > now,
-            mentalEnergy = vit.mentalEnergy, bodyVitality = vit.bodyVitality, l0RecoveryActive = l0ActiveNow,
-            greySwitchCount45m = greySwitches45, continuousScreenOnMin = NextPrefs.continuousScreenOnSec(app) / 60,
-            topMainlineId = top?.id.orEmpty(), topMainlineTitle = top?.title.orEmpty(),
-            topMainlineNextStep = top?.nextStep.orEmpty(), topMainlineFailStreak = top?.failStreak ?: 0,
-        )
-        val stateGate = MasterSchedulerEngine.evaluateStateGate(worldSnap, slotRunning = slot.status == "RUNNING", nightCurfewEnabled = policy.nightCurfewEnabled)
-        if (stateGate.kind in setOf("LOW_BATTERY", "L0_RECOVERY", "OUTDOOR_VOICE_ONLY", "FORCED_MEDITATION")) return
-
-        if (modality == TimeModality.WORK && dayMode.isBusyWindow && !AnchorA11yService.ownUiResumed && !EnforcerGateActivity.isShowing) {
-            val lastProd = NextPrefs.lastProductiveWorkMs(app).let {
-                if (it <= 0L) { NextPrefs.setLastProductiveWorkMs(app, now); now } else it
-            }
-            val idleDec = DispatchGovernor.shouldTriggerIdleIcebreaker(
-                nowMs = now, lastActivityMs = lastProd,
-                slotRunning = slot.status == "RUNNING",
-                inWorkWindow = true, topMainlineDecayScore = top?.decayScore ?: 0.0,
-                lastIcebreakerMs = NextPrefs.lastIcebreakerMs(app),
+        // v28.2: single unified bio-mimetic sensory & DMN neural coordinator (replaces legacy multi-brain nudges/blindbox)
+        runCatching {
+            BioCognitiveCoordinator.onSensoryTick(
+                context = app,
+                nowMs = now,
                 screenOff = screenOff,
+                frontPkg = AnchorA11yService.latestFrontPackage.orEmpty(),
             )
-            val greyBurstTrigger = greySwitches45 >= 6 && slot.status != "RUNNING" && (now - NextPrefs.lastIcebreakerMs(app) >= 25 * 60_000L)
-            if (slot.status != "RUNNING" && NextPrefs.continuousScreenOnSec(app) >= 60 * 60 &&
-                wallNow - NextPrefs.lastVerifyWallMs(app) >= 60 * 60_000L && wallNow - NextPrefs.lastNonSliceVerifyMs(app) >= 45 * 60_000L
-            ) {
-                NextPrefs.setLastNonSliceVerifyMs(app, wallNow)
-                lastGateMs = wallNow
-                EnforcerGateActivity.launchMode(app, EnforcerGateActivity.MODE_MICRO_PING, label = "活跃快验", reason = "学习时段已连续活跃 ≥60m · 10 秒快验：写下刚推进的具体对象或题号（有效 +4 分）")
-                return
-            }
-            if ((idleDec.allowed || greyBurstTrigger) && top != null) {
-                val idleMin = ((now - lastProd).coerceAtLeast(0L) / 60_000L).toInt()
-                val idleDays = (now - top.lastTouchedMs).coerceAtLeast(0L).toDouble() / MatterSchedulerEngine.DAY_MS
-                val nudge = io.github.ccch1mneyyy.dsh_app.fish.anchor.core.ContextNudgeEngine.evaluate(
-                    io.github.ccch1mneyyy.dsh_app.fish.anchor.core.SensorSnapshot(
-                        greySwitchCount45m = AnchorA11yService.recentGreySwitchCount45m(wallNow),
-                        idleMinInStudy = idleMin,
-                        completedSlotsToday = db.listTodayAchievements().size,
-                        targetSlotsToday = policy.dailyTargetSlots, topMainlineTitle = top.title,
-                        topMainlineNextStep = top.nextStep.ifBlank { top.stage },
-                        topMainlineIdleDays = idleDays, batteryPct = battPct, isCharging = isCharging,
-                    ),
-                    NextPrefs.coreMemoryBlock(app),
-                )
-                if (nudge.kind != "SILENT") {
-                    NextPrefs.setLastIcebreakerMs(app, now)
-                    lastGateMs = wallNow
-                    val note = ObsidianSafSyncService.findRelatedNotes(app, top.title, 1).firstOrNull()?.title.orEmpty()
-                    EnforcerGateActivity.launchMode(
-                        app,
-                        mode = EnforcerGateActivity.MODE_IDLE_ICEBREAKER, matterId = top.id, label = top.title,
-                        reason = "${nudge.formatCompact()}${if (note.isNotBlank()) "\n关联笔记：$note" else ""}",
-                    )
-                    return
-                }
-            }
-
-            // BUG-09 fix: initialize microPingLastPromptMs on first entry into study window instead of firing in 3 seconds!
-            val lastMp = NextPrefs.microPingLastPromptMs(app)
-            if (lastMp <= 0L) {
-                NextPrefs.setMicroPingLastPromptMs(app, now)
-                return
-            }
-
-            // Controlled random jitter MicroPing (12..22m) or BlindBox when idle outside slice/Live
-            val mpSched = MicroPingCheckinEngine.evaluateSchedule(
-                MicroPingScheduleInput(
-                    enabled = true, hardCurfewActive = false,
-                    activeFocusRunning = slot.status == "RUNNING",
-                    geminiLiveOnline = snap.liveOnline,
-                    activeBreakRunning = now < NextPrefs.activePassUntilMs(app),
-                    ownUiActive = AnchorA11yService.ownUiResumed, screenInteractive = !screenOff, inStudyWindow = dayMode.isBusyWindow,
-                ),
-                dayKey = todayKey,
-                slotIndex = NextPrefs.microPingSlotIndex(app),
-            )
-            val gapMs = mpSched.nextDelayMin * 60_000L
-            if (mpSched.shouldTriggerNow && now - lastMp >= gapMs) {
-                NextPrefs.setMicroPingLastPromptMs(app, now)
-                NextPrefs.bumpMicroPingSlotIndex(app)
-                val dueFsrs = db.listDueFsrsFragments(now, 1).firstOrNull()
-                val oldInbox = db.listFragments(onlyInbox = true, limit = 1).firstOrNull()
-                val box = DualModeStrategistEngine.rollControlledBlindBox(
-                    nowMs = now,
-                    lastBoxMs = NextPrefs.lastBlindBoxMs(app),
-                    dueFsrsCount = if (dueFsrs != null) 1 else 0,
-                    dueFsrsSummary = dueFsrs?.summary.orEmpty(),
-                    oldFragmentSummary = oldInbox?.summary.orEmpty(),
-                    failStreak = top?.failStreak ?: 0,
-                )
-                if (box != null) {
-                    NextPrefs.setLastBlindBoxMs(app, now)
-                    EnforcerGateActivity.launchMode(app, EnforcerGateActivity.MODE_RANDOM_BOX, label = box.title, reason = box.prompt, matterId = box.kind)
-                } else {
-                    EnforcerGateActivity.launchMode(app, EnforcerGateActivity.MODE_MICRO_PING, label = "及时汇报", reason = "此刻正推进哪一步？写具体对象或题号（有效 +4 积分）")
-                }
-            }
         }
+        return
     }
 
     private fun ensureChannel() {

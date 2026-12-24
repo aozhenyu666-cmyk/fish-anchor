@@ -159,7 +159,8 @@ data class RewardRedemptionConfig(
 data class Agent2ApiConfig(
     val baseUrl: String = "",
     val modelsChain: List<String> = listOf("gemini-3-flash", "deepseek-v4.1-flash", "glm-5.3-flash"),
-    val activeModel: String = "gemini-3-flash", val connectTimeoutSec: Int = 4, val readTimeoutSec: Int = 8,
+    val activeModel: String = "gemini-3-flash", val system2Model: String = "gemini-2.5-pro",
+    val screenpipeBaseUrl: String = "", val connectTimeoutSec: Int = 4, val readTimeoutSec: Int = 8,
     val pcHubBaseUrl: String = "", val pcVaultBriefEnabled: Boolean = false, val pcSyncEnabled: Boolean = false,
     val deepTutorUrl: String = "",
 ) {
@@ -170,6 +171,8 @@ data class Agent2ApiConfig(
         return copy(
             baseUrl = baseUrl.trim().trimEnd('/'),
             modelsChain = finalChain, activeModel = safeModel,
+            system2Model = system2Model.trim().ifBlank { "gemini-2.5-pro" },
+            screenpipeBaseUrl = screenpipeBaseUrl.trim().trimEnd('/'),
             connectTimeoutSec = connectTimeoutSec.coerceIn(2, 10),
             readTimeoutSec = readTimeoutSec.coerceIn(3, 16),
             pcHubBaseUrl = pcHubBaseUrl.trim().trimEnd('/'),
@@ -179,6 +182,7 @@ data class Agent2ApiConfig(
 
     fun toMap(): Map<String, Any?> = linkedMapOf(
         "baseUrl" to baseUrl, "modelsChain" to modelsChain, "activeModel" to activeModel,
+        "system2Model" to system2Model, "screenpipeBaseUrl" to screenpipeBaseUrl,
         "connectTimeoutSec" to connectTimeoutSec, "readTimeoutSec" to readTimeoutSec, "pcHubBaseUrl" to pcHubBaseUrl,
         "pcVaultBriefEnabled" to pcVaultBriefEnabled, "pcSyncEnabled" to pcSyncEnabled, "deepTutorUrl" to deepTutorUrl,
     )
@@ -193,6 +197,8 @@ data class Agent2ApiConfig(
                 baseUrl = (m["baseUrl"] as? String).orEmpty(),
                 modelsChain = chain.ifEmpty { Agent2ApiConfig().modelsChain },
                 activeModel = (m["activeModel"] as? String).orEmpty().ifBlank { "gemini-3-flash" },
+                system2Model = (m["system2Model"] as? String).orEmpty().ifBlank { "gemini-2.5-pro" },
+                screenpipeBaseUrl = (m["screenpipeBaseUrl"] as? String).orEmpty(),
                 connectTimeoutSec = (m["connectTimeoutSec"] as? Number)?.toInt() ?: 4,
                 readTimeoutSec = (m["readTimeoutSec"] as? Number)?.toInt() ?: 8,
                 pcHubBaseUrl = (m["pcHubBaseUrl"] as? String).orEmpty(),

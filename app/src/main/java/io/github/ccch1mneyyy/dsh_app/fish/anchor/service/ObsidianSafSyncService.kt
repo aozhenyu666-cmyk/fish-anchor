@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.*
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.bio.ObsidianWriteGuard
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.data.*
 import java.io.File
 import java.util.UUID
@@ -303,6 +304,16 @@ object ObsidianSafSyncService {
         val state = if (safSynced || pcSynced) "SYNCED" else "PENDING_AI"
         NextPrefs.setObsidianLastWriteStatus(app, if (state == "SYNCED") "日记已双路同步" else "已存本地，连 Wi-Fi 自动补推")
         return Triple(state, "${cfg.obsidianSync.inboxFolder}/$mdName", msg.ifBlank { "已存本地待同步" })
+    }
+
+    /** Hard-locked writer strictly for `02_Staging_Review/` contract mirrors (blocks `03_Thinking_Models/`). */
+    fun writeContractFileInStaging(context: Context, fileName: String, content: String): Pair<Boolean, String> {
+        val relPath = "02_Staging_Review/$fileName"
+        if (!ObsidianWriteGuard.isSafeWritePath(relPath)) {
+            return false to "写锁硬拦截：禁止写入 $relPath"
+        }
+        val safeName = fileName.replace(Regex("[\\\\/:*?\"<>|]"), "_")
+        return writeRawFileInInbox(context, "staging_contracts", safeName, "text/markdown", content.toByteArray(Charsets.UTF_8))
     }
 
     private fun findChildId(

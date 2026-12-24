@@ -83,6 +83,7 @@ data class DiagnosticNudge(
     }
 }
 
+@Deprecated("Frozen/Retired in v28.2 — replaced by BioCognitiveCoordinator")
 object ContextNudgeEngine {
     fun evaluate(snap: SensorSnapshot, mem: CoreMemoryBlock): DiagnosticNudge {
         if (!snap.isCharging && snap.batteryPct in 1..15) {

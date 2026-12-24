@@ -29,6 +29,7 @@ data class BlindBoxEvent(
  * - Single-question Six Thinking Dice draw (M1-M6) without button-wall clutter.
  * - Controlled random blind box (3m meditation / 1-question Boss pop quiz / old-account followup).
  */
+@Deprecated("Frozen/Retired in v28.2 — replaced by BioCognitiveCoordinator")
 object DualModeStrategistEngine {
     const val BLIND_BOX_MIN_GAP_MS = 45 * 60_000L
 
