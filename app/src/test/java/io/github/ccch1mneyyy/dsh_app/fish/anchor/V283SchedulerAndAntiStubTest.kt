@@ -291,5 +291,16 @@ class V283SchedulerAndAntiStubTest {
         val declared = Regex("""@JavascriptInterface\s+fun\s+([a-zA-Z0-9_]+)\s*\(""").findAll(main).map { it.groupValues[1] }.toSet()
         val missing = called - declared
         assertTrue("JS->KT NextBridge missing methods: $missing", missing.isEmpty())
+
+        // Self-audit polish regressions locked
+        val apiSrc = File(srcRoot(), "service/Agent2ApiClient.kt").readText(Charsets.UTF_8)
+        val coordSrc = File(srcRoot(), "service/BioCognitiveCoordinator.kt").readText(Charsets.UTF_8)
+        assertTrue("Four-tab dock MUST define repeat(4, 1fr) grid", css.contains("grid-template-columns: repeat(4, 1fr)"))
+        assertTrue("Chat tab pane MUST clear inherited bottom padding", css.contains("padding-bottom: 0;"))
+        assertTrue("docModel MUST be actively wired through summarizeWithDocModel", apiSrc.contains("fun summarizeWithDocModel") && apiSrc.contains("role = \"doc\"") && coordSrc.contains("summarizeWithDocModel"))
+        assertTrue("Reconcile loop MUST be actively callable via triggerReconcileNow & NextBridge", coordSrc.contains("fun triggerReconcileNow") && main.contains("fun bioTriggerReconcile()"))
+        assertTrue("Live FadeMem stats MUST compute from SQLite scenes instead of cold-start zeros", coordSrc.contains("val liveCold = allScenes.count"))
+        assertTrue("Chat UX polish: thinking row, dynamic draft origin, pointercancel guards", js.contains("bioThinkingRow") && js.contains("activeDraftOrigin = String(bubbles") && js.contains("onpointercancel"))
+        assertTrue("Settings MUST expose explicit role target pills & Plate 85 evidence row", html.contains("cfgA2RoleTargetBar") && html.contains("optAskEvidence") && html.contains("btnTriggerReconcile"))
     }
 }

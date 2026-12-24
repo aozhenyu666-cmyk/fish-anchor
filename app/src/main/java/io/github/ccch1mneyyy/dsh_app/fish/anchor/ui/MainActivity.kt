@@ -1762,6 +1762,12 @@ class MainActivity : Activity() {
             emitAsync("refresh", buildFullStateMap())
         }
 
+        @JavascriptInterface fun bioTriggerReconcile() = runBg("bio_reconcile") {
+            val res = BioCognitiveCoordinator.triggerReconcileNow(applicationContext, driftLevel = 1)
+            emitAsync("toast", mapOf("message" to (res["message"]?.toString() ?: "排程已校准")))
+            emitAsync("refresh", buildFullStateMap())
+        }
+
         @JavascriptInterface fun readClipboardText(): String = runCatching {
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return ""
             val txt = cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(applicationContext)?.toString()?.trim().orEmpty()

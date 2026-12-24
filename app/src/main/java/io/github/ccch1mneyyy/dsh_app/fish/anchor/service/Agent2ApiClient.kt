@@ -819,6 +819,24 @@ object Agent2ApiClient {
         return postMessagesWithFailover(app, msgs, useSystem2 = true, maxTokens = 480, budgetMs = 15_000L)
     }
 
+    /** v28.3 Dedicated doc-role model call (sleep consolidation insights & long Gemini return digest). */
+    fun summarizeWithDocModel(
+        context: Context,
+        title: String,
+        rawText: String,
+        maxTokens: Int = 480,
+    ): String? {
+        val app = context.applicationContext ?: context
+        val body = rawText.trim().take(2800)
+        if (body.length < 24) return null
+        val msgs = listOf(
+            linkedMapOf("role" to "system", "content" to "你是精炼的文档与记忆摘要器。只输出 2-4 行核心结论、可执行下一步和待核验事实，禁客套话与标题堆砌。"),
+            linkedMapOf("role" to "user", "content" to "主题：$title\n素材：\n$body"),
+        )
+        val out = postMessagesWithOutcome(app, msgs, useSystem2 = false, role = "doc", maxTokens = maxTokens, budgetMs = 15_000L)
+        return if (out.ok && out.content.isNotBlank()) out.content.trim() else null
+    }
+
     private fun postMessagesDetailed(
         endpoint: String,
         apiKey: String,

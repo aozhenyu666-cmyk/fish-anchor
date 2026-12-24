@@ -137,7 +137,7 @@ object BioCognitiveCoordinator {
             }.getOrDefault(emptyList())
         } else listOf("Obsidian检索插件已关闭")
 
-        val ammoPack = HippocampusEngramEngine.buildFourSourceHotAmmo(
+        val ammoBase = HippocampusEngramEngine.buildFourSourceHotAmmo(
             usageSummary = usageSummary,
             obsidianHits = obsHits,
             activeProcesses = activeProcesses,
@@ -149,6 +149,14 @@ object BioCognitiveCoordinator {
             randomSeed = now,
             maxChars = 1400,
         )
+        val reconcilePlan = ProcessSchedulerEngine.evaluateReconcile(activeProcesses, lastReconcileMs, now, driftLevel = 0)
+        val reconcileAlerts = reconcilePlan.actions
+            .filter { it.kind == ReconcileActionKind.REQUIRE_BINARY_DECISION || reconcilePlan.urgentDeadlineBypass }
+            .map { it.summary }
+        val ammoPack = if (reconcileAlerts.isNotEmpty()) {
+            val alertText = "\n[排程警报] ${reconcileAlerts.take(2).joinToString("；")}"
+            ammoBase.copy(rendered = (ammoBase.rendered + alertText).take(1400))
+        } else ammoBase
 
         val memoryPacket = HippocampusEngramEngine.supplyMemoryContext(trimmed, recentCells, hotScenes, activeEdges, tombstones, now)
         val activeSid = NextPrefs.lastActiveSessionId(app).ifBlank { "default" }
@@ -353,6 +361,7 @@ object BioCognitiveCoordinator {
                 "traitsAndFar" to ammoPack.traitsAndFarSummary,
             ),
             "evidences" to (brainJson?.memoryCallbacks.orEmpty().ifEmpty { memoryPacket.items.map { "[${it.grade.name}] ${it.text}" } }),
+            "reconcileAlerts" to reconcileAlerts,
             "extractedEdges" to savedEdges,
             "traitSignal" to savedTraitLabel,
             "autoExecuted" to autoExecuted,
@@ -685,6 +694,24 @@ object BioCognitiveCoordinator {
         )
         res.mergedScenes.forEach(db::upsertMemScene)
         db.markCellsConsolidated(cells.map { it.id })
+        // Doc-role model digest for >=3 unconsolidated cells (gracefully offline-safe)
+        var docDigest = ""
+        if (cells.size >= 3) {
+            val rawCellsText = cells.takeLast(12).joinToString("\n") { "- ${it.content.take(140)}" }
+            docDigest = runCatching {
+                Agent2ApiClient.summarizeWithDocModel(app, "睡眠期记忆整理", rawCellsText, maxTokens = 420).orEmpty()
+            }.getOrDefault("")
+            if (docDigest.isNotBlank()) {
+                db.upsertMemScene(
+                    MemSceneModel(
+                        id = "sc_digest_${NextDb.todayKey(nowMs)}",
+                        topic = "${NextDb.todayKey(nowMs)} 整理摘要",
+                        summary = docDigest.take(280),
+                        hitCount = 1, pinned = false, qValue = 0.65, availability = 1.0, updatedMs = nowMs,
+                    ),
+                )
+            }
+        }
         val fadeStats = runFadeMemMetabolism(app, nowMs)
         val (boardOk, boardMsg) = BioContractStore.overwriteActiveBoard(app, res.activeBoardMd)
 
@@ -708,7 +735,31 @@ object BioCognitiveCoordinator {
             "safeCheck" to res.safeCheck.reason,
             "activeBoard" to res.activeBoardMd,
             "candidateSkillSaved" to savedSkill.isNotBlank(),
+            "docDigestUsed" to docDigest.isNotBlank(),
             "fadeStats" to fadeStats,
+        )
+    }
+
+    /** Module 1: Explicit Reconcile Loop trigger updating lastReconcileMs when allowed. */
+    fun triggerReconcileNow(context: Context, driftLevel: Int = 1, nowMs: Long = TestClock.nowMs(context)): Map<String, Any?> {
+        val app = context.applicationContext ?: context
+        val db = CognitiveCoreDb.get(app)
+        ensureSeededProcesses(app, nowMs)
+        val activeProcs = db.listProcesses(includeClosed = false)
+        val plan = ProcessSchedulerEngine.evaluateReconcile(activeProcs, lastReconcileMs, nowMs, driftLevel)
+        if (plan.triggered) {
+            lastReconcileMs = nowMs
+            refreshActiveBoard(app, nowMs)
+        }
+        val msg = plan.actions.firstOrNull()?.summary ?: if (plan.cooldownBlocked) "仍在重排冷却窗口内" else "排程已校准"
+        return linkedMapOf(
+            "ok" to true,
+            "triggered" to plan.triggered,
+            "cooldownBlocked" to plan.cooldownBlocked,
+            "urgentDeadlineBypass" to plan.urgentDeadlineBypass,
+            "reason" to plan.reason,
+            "message" to msg,
+            "actions" to plan.actions.map { mapOf("kind" to it.kind.name, "targetId" to it.targetId, "summary" to it.summary) },
         )
     }
 
@@ -795,15 +846,23 @@ object BioCognitiveCoordinator {
         val clean = sharedText.trim()
         val db = CognitiveCoreDb.get(app)
         val parsed = GeminiHandoffBridge.parseReturnTicket(clean)
+        val docSummary = if (clean.length > 350 && parsed.conclusion.isBlank()) {
+            runCatching {
+                Agent2ApiClient.summarizeWithDocModel(app, "Gemini长回流摘要", clean, maxTokens = 380).orEmpty()
+            }.getOrDefault("")
+        } else ""
         val cellId = "gm_${UUID.randomUUID().toString().take(8)}"
         val content = buildString {
-            append(if (clean.isNotBlank()) "Gemini回流：${parsed.conclusion.ifBlank { clean.take(600) }}" else "Gemini回流图片")
+            append(if (clean.isNotBlank()) "Gemini回流：${parsed.conclusion.ifBlank { docSummary.ifBlank { clean.take(600) } }}" else "Gemini回流图片")
             if (imageUri != null) append(" [图:$imageUri]")
             if (parsed.ticketId.isNotBlank()) append(" [#${parsed.ticketId}]")
         }
         db.insertMemCell(cellId, content, "gemini_share_return", CorrectionStrength.NONE, imageUri?.toString().orEmpty(), false, now)
 
-        parsed.facts.take(2).forEachIndexed { idx, line ->
+        val digestFacts = if (docSummary.isNotBlank()) {
+            docSummary.lines().map { it.trim().trimStart('-', '*', '•', ' ') }.filter { it.length >= 6 }
+        } else parsed.facts
+        digestFacts.take(2).forEachIndexed { idx, line ->
             db.upsertTemporalEdgeWithInvalidation("gte_${UUID.randomUUID().toString().take(6)}_$idx", "Gemini结论", "核查点${idx + 1}", line.take(80), cellId, now)
         }
 
@@ -863,6 +922,15 @@ object BioCognitiveCoordinator {
         val since24h = now - 86_400_000L
         val tombstones = db.listTombstones(40)
         val allScenes = db.listMemScenes(40)
+        val livePinned = allScenes.count { it.pinned }
+        val liveCold = allScenes.count { !it.pinned && it.availability < 0.18 }
+        val liveHot = allScenes.size - liveCold
+        val liveFadeStats = linkedMapOf<String, Any?>(
+            "hotCount" to liveHot,
+            "coldCount" to liveCold,
+            "pinnedCount" to livePinned,
+            "lastFadeMs" to lastFadeTickMs,
+        )
         val scenes = allScenes.map {
             linkedMapOf("id" to it.id, "topic" to it.topic, "summary" to it.summary, "hitCount" to it.hitCount, "pinned" to it.pinned, "availability" to it.availability, "cold" to (!it.pinned && it.availability < 0.18))
         }
@@ -880,7 +948,7 @@ object BioCognitiveCoordinator {
 
         val plugins = listOf(
             linkedMapOf("id" to "sensory_clock", "layer" to "L0", "name" to "30m 体感钟", "enabled" to isPluginEnabled(app, "sensory_clock", true), "count24h" to db.countRecentRecordsSince("sensory_slots", "slot_start_ms", since24h)),
-            linkedMapOf("id" to "fademem", "layer" to "L1", "name" to "FadeMem 代谢", "enabled" to isPluginEnabled(app, "fademem", true), "count24h" to (lastFadeStats["coldCount"] ?: 0)),
+            linkedMapOf("id" to "fademem", "layer" to "L1", "name" to "FadeMem 代谢", "enabled" to isPluginEnabled(app, "fademem", true), "count24h" to liveCold),
             linkedMapOf("id" to "bitemporal", "layer" to "L1", "name" to "双时态事实账本", "enabled" to isPluginEnabled(app, "bitemporal", true), "count24h" to db.countRecentRecordsSince("temporal_edges", "valid_at", since24h)),
             linkedMapOf("id" to "dmn_wander", "layer" to "L1", "name" to "DMN 后台游走", "enabled" to isPluginEnabled(app, "dmn_wander", true), "count24h" to db.countRecentRecordsSince("dmn_thoughts", "created_ms", since24h)),
             linkedMapOf("id" to "obsidian_saf", "layer" to "L2", "name" to "Obsidian 检索桥", "enabled" to isPluginEnabled(app, "obsidian_saf", true), "count24h" to ObsidianSafSyncService.indexCount(app)),
@@ -899,7 +967,7 @@ object BioCognitiveCoordinator {
             "energyPlan" to linkedMapOf("budget" to energyPlan.dailyBudget, "used" to energyPlan.usedEnergy, "todayIds" to energyPlan.todayIds, "deferredIds" to energyPlan.deferredIds),
             "reconcile" to linkedMapOf("cooldownBlocked" to reconcilePlan.cooldownBlocked, "reason" to reconcilePlan.reason, "actions" to reconcilePlan.actions.map { mapOf("kind" to it.kind.name, "targetId" to it.targetId, "summary" to it.summary) }),
             "traits" to traits,
-            "fadeStats" to lastFadeStats,
+            "fadeStats" to liveFadeStats,
             "plugins" to plugins,
             "scenes" to scenes,
             "contradictions" to contradictions,

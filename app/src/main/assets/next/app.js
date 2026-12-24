@@ -92,7 +92,11 @@
     const el = $(targetId);
     if (el) el.classList.add("active");
     document.querySelectorAll(".dock-tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
-    if (tab === "chat") checkClipboardMagnet();
+    if (tab === "chat") {
+      checkClipboardMagnet();
+      const s = $("bioChatStream");
+      if (s) setTimeout(() => { s.scrollTop = s.scrollHeight; }, 40);
+    }
     haptic("tick");
   }
 
@@ -342,6 +346,9 @@
       $("togglePcSync").classList.toggle("on", !!g.agent2Api.pcSyncEnabled);
       $("togglePcBrief").classList.toggle("on", !!g.agent2Api.pcVaultBriefEnabled);
       updateChatRolePill();
+      if (!fetchedModelsCache.length && Array.isArray(g.agent2Api.modelsChain) && g.agent2Api.modelsChain.length) {
+        renderModelPickerChips(g.agent2Api.modelsChain, {});
+      }
     }
     $("cfgA2Status").textContent = g.agent2LastMsg || "未测通";
     $("toggleBackupApi").classList.toggle("on", !!(g.backupApi && g.backupApi.enabled));
@@ -1419,6 +1426,16 @@
       div.textContent = clean;
       row.appendChild(div);
       stream.appendChild(row);
+      const oldThinking = $("bioThinkingRow");
+      if (oldThinking) oldThinking.remove();
+      const tRow = document.createElement("div");
+      tRow.className = "v8-bubble-row assistant";
+      tRow.id = "bioThinkingRow";
+      const tDiv = document.createElement("div");
+      tDiv.className = "bio-bubble assistant thinking";
+      tDiv.textContent = chatForceSystem2 ? "正在深脑推演…" : "正在思考…";
+      tRow.appendChild(tDiv);
+      stream.appendChild(tRow);
       stream.scrollTop = stream.scrollHeight;
     }
     if (B && B.bioSendTurnV2) B.bioSendTurnV2(clean, receiptPtr || "", activeModalityCode, chatForceSystem2, "");
@@ -1579,6 +1596,7 @@
           }
           if (xray) { bioXrayMap.set(m.id, xray); lastBioXray = xray; }
           const parts = isUser ? [m.content] : String(m.content || "").split(/\n+/).filter(Boolean);
+          if (!isUser && parts.length) activeDraftOrigin = parts[parts.length - 1].slice(0, 42);
           const bubbleHtml = parts.map((p, idx) => {
             if (isUser) return `<div class="v8-bubble-row user"><div class="bio-bubble user">${esc(p)}</div></div>`;
             const pill = xray && idx === parts.length - 1 ? `<button class="v8-xray-pill" data-xray-id="${esc(m.id)}">X光</button>` : "";
@@ -1669,6 +1687,8 @@
   }
 
   function handleBioStaggeredReply(payload) {
+    const oldThinking = $("bioThinkingRow");
+    if (oldThinking) oldThinking.remove();
     if (!payload || !payload.ok) {
       toast((payload && payload.reason) || "回复失败");
       return;
@@ -1676,7 +1696,25 @@
     const stream = $("bioChatStream");
     const bubbles = Array.isArray(payload.bubbles) ? payload.bubbles : [payload.content || ""];
     if (!stream || !bubbles.length) return;
+    activeDraftOrigin = String(bubbles[bubbles.length - 1] || "").slice(0, 42) || "自由补充";
     if (payload.messageId && payload.xray) { bioXrayMap.set(payload.messageId, payload.xray); lastBioXray = payload.xray; }
+    const appendPendingActions = () => {
+      const pending = Array.isArray(payload.pendingActions) ? payload.pendingActions : [];
+      if (!pending.length) return;
+      pending.forEach((a) => {
+        const strip = document.createElement("div");
+        strip.className = "v8-dispatch-strip";
+        strip.innerHTML = `<div class="v8-dispatch-title">建议动作 · ${esc(a.title || a.type)}</div><div class="v8-dispatch-reason">${esc(a.value || "")}${a.reason ? ` ｜ ${esc(a.reason)}` : ""}</div><div class="v8-dispatch-btns"><button class="mini-pill dark" data-ok="1">执行</button><button class="mini-pill" data-ok="0">驳回</button></div>`;
+        strip.querySelectorAll("button").forEach((b) => {
+          b.addEventListener("click", () => {
+            if (B && B.bioApplyDispatchAction) B.bioApplyDispatchAction(JSON.stringify(a), b.dataset.ok === "1");
+            strip.remove();
+          });
+        });
+        stream.appendChild(strip);
+      });
+      stream.scrollTop = stream.scrollHeight;
+    };
     const appendBubble = (text, showPill) => {
       const row = document.createElement("div");
       row.className = "v8-bubble-row assistant";
@@ -1697,7 +1735,9 @@
     };
     appendBubble(bubbles[0], bubbles.length === 1);
     if (bubbles.length > 1) {
-      setTimeout(() => appendBubble(bubbles.slice(1).join(" "), true), 900);
+      setTimeout(() => { appendBubble(bubbles.slice(1).join(" "), true); appendPendingActions(); }, 850);
+    } else {
+      appendPendingActions();
     }
   }
 
@@ -1725,6 +1765,16 @@
   function openOpticalAsk(origin, title, items) {
     $("optAskOrigin").textContent = origin || "起因 · 顺手一问";
     $("optAskTitle").textContent = title || "此刻最想先碰哪一步？";
+    const evBox = $("optAskEvidence");
+    if (evBox) {
+      const bio = (state.data && state.data.bio) || {};
+      const evs = [];
+      const factLine = parseBoardSection(bio.activeBoard || "", "已查黑盒底牌");
+      if (factLine) evs.push(`① ${factLine.slice(0, 18)}`);
+      const topP = Array.isArray(bio.processes) && bio.processes[0];
+      if (topP && topP.exitProofSpec) evs.push(`② ${String(topP.exitProofSpec).slice(0, 18)}`);
+      evBox.innerHTML = evs.map((s) => `<span class="v8-opt-evidence-chip">${esc(s)}</span>`).join("");
+    }
     const list = (items && items.length ? items : ["先看 3 个坑", "拟 1 句问话", "交棒 Gemini", "先放着"]).slice(0, 5);
     const track = $("optHLensTrack");
     track.innerHTML = list.map((txt, i) => `<button class="v8-hlens-item" data-oi="${i}">${esc(txt)}</button>`).join("");
@@ -1760,6 +1810,7 @@
       curOff = Math.round(curOff / itemW) * itemW;
       applyLayout(curOff);
     };
+    wrap.onpointercancel = () => { dragging = false; };
     track.querySelectorAll(".v8-hlens-item").forEach((el) => {
       el.addEventListener("click", () => { curOff = Number(el.dataset.oi) * itemW; applyLayout(curOff); });
     });
@@ -1806,6 +1857,7 @@
       applyArc(curF);
     };
     rail.onpointerup = () => { down = false; curF = Math.round(curF); applyArc(curF); };
+    rail.onpointercancel = () => { down = false; };
     $("btnOptArcSend").onclick = () => {
       const extra = $("inputOptArc").value.trim();
       closeSheet("sheetOpticalArc");
@@ -1870,6 +1922,7 @@
     surface.onpointerdown = (e) => { updateLens(e.clientX, e.clientY); surface.setPointerCapture(e.pointerId); };
     surface.onpointermove = (e) => { if (e.buttons || e.pointerType === "touch") updateLens(e.clientX, e.clientY); };
     surface.onpointerup = () => { lens.style.opacity = "0"; if (hitIdx >= 0) triggerNode(hitIdx); hitIdx = -1; };
+    surface.onpointercancel = () => { lens.style.opacity = "0"; hitIdx = -1; };
     $("sheetOpticalField").classList.add("open");
     haptic("tap");
   }
@@ -2013,9 +2066,27 @@
       const txt = ($("bioDmnText") && $("bioDmnText").textContent) || "此刻最想先碰哪一步？";
       openOpticalAsk(topic, txt, ["先看 3 个坑", "拟 1 句问话", "交棒 Gemini", "今晚再碰", "先放着"]);
     });
-    // Track last focused model role input for chip quick-fill
+    // Track last focused model role input & explicit role target pills for chip quick-fill
+    const syncRolePills = (targetId) => {
+      lastModelRoleInputId = targetId;
+      document.querySelectorAll("#cfgA2RoleTargetBar [data-role-target]").forEach((b) => {
+        b.classList.toggle("dark", b.dataset.roleTarget === targetId);
+      });
+    };
     ["cfgA2Model", "cfgA2Sys2Model", "cfgA2DocModel"].forEach((id) => {
-      if ($(id)) $(id).addEventListener("focus", () => { lastModelRoleInputId = id; });
+      if ($(id)) $(id).addEventListener("focus", () => syncRolePills(id));
+    });
+    document.querySelectorAll("#cfgA2RoleTargetBar [data-role-target]").forEach((b) => {
+      b.addEventListener("click", () => { syncRolePills(b.dataset.roleTarget); haptic("tick"); });
+    });
+    if ($("btnTriggerReconcile")) $("btnTriggerReconcile").addEventListener("click", () => {
+      if (B && B.bioTriggerReconcile) B.bioTriggerReconcile();
+    });
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden && state.tab === "chat") checkClipboardMagnet();
+    });
+    window.addEventListener("focus", () => {
+      if (state.tab === "chat") checkClipboardMagnet();
     });
     // Chat topbar modality pills + fast/deep toggle + optical field
     document.querySelectorAll("#chatModalityPills [data-modality]").forEach((btn) => {

@@ -272,6 +272,7 @@
               <div class="v8-layer-title">活跃进程 <span id="v8ProcCount">0/5</span> · <span id="v8EnergyMeta">电量 0/4</span></div>
             </div>
             <div style="display:flex;gap:6px;">
+              <button class="mini-pill" id="btnTriggerReconcile">校准排程</button>
               <button class="mini-pill" id="btnOpenOpticalArcFromP02">弧轨速选</button>
               <button class="mini-pill dark" id="btnOpenAddProcess">+ 进程</button>
             </div>
@@ -872,6 +873,12 @@
               <button class="btn-pill-soft" id="btnTestA2" style="flex:1;">测通拉模型</button>
               <button class="btn-pill-soft" id="btnProbeA2" style="flex:1;">探测活性</button>
             </div>
+            <div class="v8-role-target-bar" id="cfgA2RoleTargetBar">
+              <span class="v8-role-target-label">点选写入：</span>
+              <button class="mini-pill dark" data-role-target="cfgA2Model">日常快脑</button>
+              <button class="mini-pill" data-role-target="cfgA2Sys2Model">深度统筹</button>
+              <button class="mini-pill" data-role-target="cfgA2DocModel">文档/摘要</button>
+            </div>
             <div id="cfgA2ModelChips" class="v8-model-chips"></div>
             <label class="field-label">日常快脑（System 1）</label>
             <input class="field-input" id="cfgA2Model" placeholder="默认 glm-5.4" list="a2FetchedModels" style="margin-bottom:6px;" />
@@ -1222,6 +1229,7 @@
       <div class="grabber"></div>
       <div class="v8-opt-origin" id="optAskOrigin">起因 · 顺手一问</div>
       <div class="v8-opt-title" id="optAskTitle">此刻最想先碰哪一步？</div>
+      <div class="v8-opt-evidence-row" id="optAskEvidence"></div>
       <div class="v8-hlens-wrap" id="optHLensWrap">
         <div class="v8-hlens-glass" aria-hidden="true"><span class="v8-lens-dot"></span></div>
         <div class="v8-hlens-track" id="optHLensTrack"></div>
