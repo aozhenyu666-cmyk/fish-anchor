@@ -88,8 +88,11 @@
   function switchTab(tab) {
     state.tab = tab;
     document.querySelectorAll(".tab-pane").forEach((p) => p.classList.remove("active"));
-    $(tab === "p02" ? "tabP02" : tab === "p03" ? "tabP03" : "tabP01").classList.add("active");
+    const targetId = tab === "p02" ? "tabP02" : tab === "p03" ? "tabP03" : tab === "chat" ? "tabP04Chat" : "tabP01";
+    const el = $(targetId);
+    if (el) el.classList.add("active");
     document.querySelectorAll(".dock-tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
+    if (tab === "chat") checkClipboardMagnet();
     haptic("tick");
   }
 
@@ -327,15 +330,18 @@
     // Permissions Center & last 5 auto-heal logs
     renderPermsCenter(h, d.healLogs || []);
 
-    // Engine hydration
+    // Engine hydration (v28.3 multi-model role routing)
     if (g.agent2Api) {
       if (!$("cfgA2Url").matches(":focus")) $("cfgA2Url").value = g.agent2Api.baseUrl || "";
-      if (!$("cfgA2Model").matches(":focus")) $("cfgA2Model").value = g.agent2Api.activeModel || "";
+      if (!$("cfgA2Model").matches(":focus")) $("cfgA2Model").value = g.agent2Api.activeModel || "glm-5.4";
+      if ($("cfgA2Sys2Model") && !$("cfgA2Sys2Model").matches(":focus")) $("cfgA2Sys2Model").value = g.agent2Api.system2Model || "glm-5.3";
+      if ($("cfgA2DocModel") && !$("cfgA2DocModel").matches(":focus")) $("cfgA2DocModel").value = g.agent2Api.docModel || g.agent2Api.activeModel || "glm-5.4";
       if (!$("cfgA2Chain").matches(":focus")) $("cfgA2Chain").value = (g.agent2Api.modelsChain || []).join(",");
       if (!$("cfgPcUrl").matches(":focus")) $("cfgPcUrl").value = g.agent2Api.pcHubBaseUrl || "";
       if (!$("cfgDeepTutor").matches(":focus")) $("cfgDeepTutor").value = g.agent2Api.deepTutorUrl || "";
       $("togglePcSync").classList.toggle("on", !!g.agent2Api.pcSyncEnabled);
       $("togglePcBrief").classList.toggle("on", !!g.agent2Api.pcVaultBriefEnabled);
+      updateChatRolePill();
     }
     $("cfgA2Status").textContent = g.agent2LastMsg || "未测通";
     $("toggleBackupApi").classList.toggle("on", !!(g.backupApi && g.backupApi.enabled));
@@ -1198,9 +1204,22 @@
       closeSheet("sheetApps");
     });
 
-    // Engine controls
+    // Engine controls (v28.3 multi-role model picker & live health probe)
     $("btnTestA2").addEventListener("click", () => B && B.testAgent2ApiModels($("cfgA2Url").value, $("cfgA2Key").value || "***KEEP***"));
-    $("btnSaveA2").addEventListener("click", () => B && B.saveAgent2ApiConfig(JSON.stringify({ baseUrl: $("cfgA2Url").value, apiKey: $("cfgA2Key").value || "***KEEP***", activeModel: $("cfgA2Model").value, modelsChainCsv: $("cfgA2Chain").value, backupEnabled: $("toggleBackupApi").classList.contains("on"), backupBaseUrl: $("cfgBkUrl").value, backupModel: $("cfgBkModel").value, backupApiKey: $("cfgBkKey").value || "***KEEP***", pcHubBaseUrl: $("cfgPcUrl").value, pcHubToken: $("cfgPcToken").value || "***KEEP***", pcSyncEnabled: $("togglePcSync").classList.contains("on"), pcVaultBriefEnabled: $("togglePcBrief").classList.contains("on"), deepTutorUrl: $("cfgDeepTutor").value })));
+    if ($("btnProbeA2")) $("btnProbeA2").addEventListener("click", () => {
+      const csv = fetchedModelsCache.length ? fetchedModelsCache.slice(0, 8).join(",") : ($("cfgA2Chain").value || "glm-5.4,glm-5.3,glm-5.2");
+      $("cfgA2Status").textContent = "正在探测网关模型活性…";
+      if (B && B.probeAgent2ApiModels) B.probeAgent2ApiModels(csv);
+    });
+    $("btnSaveA2").addEventListener("click", () => B && B.saveAgent2ApiConfig(JSON.stringify({
+      baseUrl: $("cfgA2Url").value, apiKey: $("cfgA2Key").value || "***KEEP***",
+      activeModel: $("cfgA2Model").value,
+      system2Model: $("cfgA2Sys2Model") ? $("cfgA2Sys2Model").value : "glm-5.3",
+      docModel: $("cfgA2DocModel") ? $("cfgA2DocModel").value : "glm-5.4",
+      modelsChainCsv: $("cfgA2Chain").value,
+      backupEnabled: $("toggleBackupApi").classList.contains("on"), backupBaseUrl: $("cfgBkUrl").value, backupModel: $("cfgBkModel").value, backupApiKey: $("cfgBkKey").value || "***KEEP***",
+      pcHubBaseUrl: $("cfgPcUrl").value, pcHubToken: $("cfgPcToken").value || "***KEEP***", pcSyncEnabled: $("togglePcSync").classList.contains("on"), pcVaultBriefEnabled: $("togglePcBrief").classList.contains("on"), deepTutorUrl: $("cfgDeepTutor").value,
+    })));
     $("toggleBackupApi").addEventListener("click", () => $("toggleBackupApi").classList.toggle("on"));
     $("togglePcSync").addEventListener("click", () => $("togglePcSync").classList.toggle("on"));
     $("togglePcBrief").addEventListener("click", () => $("togglePcBrief").classList.toggle("on"));
@@ -1271,7 +1290,17 @@
       if (payload.tier === "PASS") { state.bossQuestion = ""; $("bossChallengeBox").classList.add("hidden"); haptic("stamp"); }
     } else if (event === "a2ModelsResult") {
       $("cfgA2Status").textContent = (payload && payload.message) || "";
-      if (payload && Array.isArray(payload.models) && payload.models.length) $("cfgA2Chain").value = payload.models.slice(0, 4).join(",");
+      if (payload && Array.isArray(payload.models) && payload.models.length) {
+        fetchedModelsCache = payload.models.slice(0, 24);
+        renderModelPickerChips(fetchedModelsCache, {});
+      }
+    } else if (event === "a2ProbeResult") {
+      const map = {};
+      ((payload && payload.items) || []).forEach((it) => { map[it.model] = it; });
+      const aliveNames = ((payload && payload.items) || []).filter((it) => it.status === "ALIVE").map((it) => it.model);
+      if (aliveNames.length) $("cfgA2Chain").value = aliveNames.slice(0, 4).join(",");
+      renderModelPickerChips(fetchedModelsCache.length ? fetchedModelsCache : Object.keys(map), map);
+      $("cfgA2Status").textContent = `探测完成：${aliveNames.length} 个可用（点击芯片填入选中角色）`;
     } else if (event === "geminiProbe") {
       toast((payload && payload.summary) || "诊断完成");
     } else if (event === "planRoundResult") {
@@ -1301,10 +1330,17 @@
     }
   };
 
-  // === v28.2 Bio-Mimetic Living UI (V8 81/82/83/84) ===
+  // === v28.3 Bio-Mimetic Living UI + 4-Tab Orchestrator + Optical Sliding Touchpoints ===
   const bioXrayMap = new Map();
   let bioBoardCollapsed = false;
   let lastBioXray = null;
+  let activeModalityCode = "SCHEDULE_CMD";
+  let chatForceSystem2 = false;
+  let fetchedModelsCache = [];
+  let lastModelRoleInputId = "cfgA2Model";
+  let lastSeenClipText = "";
+  let clipHideTimer = null;
+  let activeDraftOrigin = "自由补充";
 
   function parseBoardSection(md, heading) {
     const lines = String(md || "").split(/\r?\n/);
@@ -1324,6 +1360,71 @@
     if ($("sheetV8Orbit")) $("sheetV8Orbit").classList.remove("open");
   }
 
+  function updateChatRolePill() {
+    const btn = $("btnChatRoleToggle");
+    if (!btn) return;
+    const a2 = (state.data && state.data.guard && state.data.guard.agent2Api) || {};
+    const mName = chatForceSystem2 ? (a2.system2Model || "glm-5.3") : (a2.activeModel || "glm-5.4");
+    btn.textContent = `${chatForceSystem2 ? "深脑" : "快脑"} · ${mName}`;
+    btn.classList.toggle("dark", chatForceSystem2);
+  }
+
+  function renderModelPickerChips(models, probeMap) {
+    const box = $("cfgA2ModelChips");
+    const dl = $("a2FetchedModels");
+    if (dl) dl.innerHTML = models.map((m) => `<option value="${esc(m)}"></option>`).join("");
+    if (!box) return;
+    box.innerHTML = models.slice(0, 14).map((m) => {
+      const p = probeMap && probeMap[m];
+      const cls = p ? (p.status === "ALIVE" ? "alive" : "dead") : "";
+      const tag = p ? (p.status === "ALIVE" ? ` ✓${Math.round(p.latencyMs / 100) / 10}s` : ` ✕`) : "";
+      return `<button class="v8-model-chip ${cls}" data-pick-model="${esc(m)}">${esc(m)}${tag}</button>`;
+    }).join("");
+    box.querySelectorAll("[data-pick-model]").forEach((b) => {
+      b.addEventListener("click", () => {
+        const target = $(lastModelRoleInputId) || $("cfgA2Model");
+        if (target) {
+          target.value = b.dataset.pickModel;
+          toast(`已填入 ${lastModelRoleInputId === "cfgA2Sys2Model" ? "深度统筹" : lastModelRoleInputId === "cfgA2DocModel" ? "文档/摘要" : "日常快脑"}：${b.dataset.pickModel}`);
+          haptic("tick");
+        }
+      });
+    });
+  }
+
+  function checkClipboardMagnet() {
+    if (!B || !B.readClipboardText) return;
+    try {
+      const txt = String(B.readClipboardText() || "").trim();
+      const mag = $("v8ClipMagnet");
+      if (!mag || txt.length < 5 || txt === lastSeenClipText) return;
+      lastSeenClipText = txt;
+      $("v8ClipMagnetText").textContent = `剪贴板：${txt.slice(0, 32)}`;
+      mag.dataset.clip = txt;
+      mag.classList.remove("hidden");
+      clearTimeout(clipHideTimer);
+      clipHideTimer = setTimeout(() => mag.classList.add("hidden"), 30000);
+    } catch (_) {}
+  }
+
+  function sendBioMessage(text, receiptPtr) {
+    const clean = String(text || "").trim();
+    if (!clean) return;
+    const stream = $("bioChatStream");
+    if (stream) {
+      const row = document.createElement("div");
+      row.className = "v8-bubble-row user";
+      const div = document.createElement("div");
+      div.className = "bio-bubble user";
+      div.textContent = clean;
+      row.appendChild(div);
+      stream.appendChild(row);
+      stream.scrollTop = stream.scrollHeight;
+    }
+    if (B && B.bioSendTurnV2) B.bioSendTurnV2(clean, receiptPtr || "", activeModalityCode, chatForceSystem2, "");
+    else if (B && B.bioSendTurn) B.bioSendTurn(clean, receiptPtr || "", "");
+  }
+
   function renderBioSurface(d) {
     const bio = (d && d.bio) || {};
     const boardMd = bio.activeBoard || "";
@@ -1333,18 +1434,20 @@
       pre.classList.toggle("collapsed", bioBoardCollapsed);
     }
     const pkList = bio.parkingLot || [];
-    const pkCount = $("bioParkingCount");
-    if (pkCount) pkCount.textContent = String(pkList.length);
+    if ($("bioParkingCount")) $("bioParkingCount").textContent = String(pkList.length);
 
-    // 81 & 84: Derive clean anchor title, verified fact, top case & pure-word mood
-    const anchorLine = parseBoardSection(boardMd, "唯一破局锚点") || (d && d.mainlines && d.mainlines[0] && (d.mainlines[0].nextStep || d.mainlines[0].title)) || "先理清当前唯一破局点";
+    const procs = Array.isArray(bio.processes) ? bio.processes : [];
+    const runningProc = procs.find((p) => p.state === "RUNNING") || procs[0] || null;
+    const anchorLine = (runningProc && runningProc.title) || parseBoardSection(boardMd, "唯一破局锚点") || (d && d.mainlines && d.mainlines[0] && (d.mainlines[0].nextStep || d.mainlines[0].title)) || "先理清当前唯一破局点";
+    const anchorProof = (runningProc && (runningProc.exitProofSpec || runningProc.stateLabel)) || "拿 1 条可验证的外部回执";
     const factLine = parseBoardSection(boardMd, "已查黑盒底牌") || "暂未拉回新底牌，可交棒 Gemini 深挖";
     if ($("v8AnchorTitle")) $("v8AnchorTitle").textContent = anchorLine;
+    if ($("v8AnchorProof")) $("v8AnchorProof").textContent = anchorProof;
     if ($("v8BentoAnchor")) $("v8BentoAnchor").textContent = anchorLine;
     if ($("v8BentoFact")) $("v8BentoFact").textContent = factLine;
 
     const topMatter = (d && Array.isArray(d.mainlines) && d.mainlines[0]) || null;
-    if ($("v8BentoCase")) $("v8BentoCase").textContent = (topMatter && topMatter.title) || "暂无悬案";
+    if ($("v8BentoCase")) $("v8BentoCase").textContent = (runningProc && runningProc.title) || (topMatter && topMatter.title) || "暂无悬案";
     if ($("v8BentoAge")) {
       const days = topMatter ? Math.max(0, Math.round(Number(topMatter.idleDays || 0))) : 0;
       $("v8BentoAge").textContent = days > 0 ? `${days}天` : "今日";
@@ -1359,7 +1462,6 @@
       $("v8CoreStateLabel").textContent = d && d.liveOnline ? "Live · 同频中" : (Number(tom.energyLevel || 72) < 40 ? "低耗 · 轻守候" : "在线 · 轻思考");
     }
 
-    // 84: Horizontal parking chips
     if ($("v8BentoParkingRow")) {
       $("v8BentoParkingRow").innerHTML = pkList.length
         ? pkList.map((item) => `<button class="v8-parking-chip">${esc(String(item).replace(/^\[[^\]]+\]\s*/, "").slice(0, 14))}</button>`).join("")
@@ -1372,26 +1474,102 @@
       });
     }
 
+    // Tab 2 Layer 1: Process Board (<=5) + FadeMem strip
+    const ep = bio.energyPlan || { budget: 4, used: 0 };
+    const fs = bio.fadeStats || { hotCount: 0, coldCount: 0, pinnedCount: 0 };
+    if ($("v8ProcCount")) $("v8ProcCount").textContent = `${procs.length}/5`;
+    if ($("v8EnergyMeta")) $("v8EnergyMeta").textContent = `电量 ${ep.used || 0}/${ep.budget || 4}`;
+    if ($("v8FadeStrip")) $("v8FadeStrip").textContent = `FadeMem · 热印迹 ${fs.hotCount || 0} · 冷归档 ${fs.coldCount || 0} · 钉死 ${fs.pinnedCount || 0}`;
+    if ($("v8ProcessList")) {
+      $("v8ProcessList").innerHTML = procs.length ? procs.map((p) => `
+        <div class="v8-proc-row">
+          <div class="v8-proc-top">
+            <span class="v8-proc-name">${esc(p.title)}</span>
+            <span class="v8-state-chip ${esc(p.state)}">${esc(p.stateLabel || p.state)}</span>
+          </div>
+          <div class="v8-proc-meta">⚡${p.energyCost || 2} · 退出凭据：${esc(p.exitProofSpec || "待定")}${p.geminiTicketId ? ` · #${esc(p.geminiTicketId)}` : ""}${Number(p.deferCount || 0) >= 2 ? ` · 拖延${p.deferCount}次` : ""}</div>
+          <div class="v8-proc-actions">
+            ${p.state !== "RUNNING" ? `<button class="mini-pill" data-p-act="RUNNING" data-p-id="${esc(p.id)}">推进</button>` : ""}
+            <button class="mini-pill" data-p-act="GEMINI" data-p-id="${esc(p.id)}" data-p-title="${esc(p.title)}">交Gemini</button>
+            <button class="mini-pill dark" data-p-act="RECEIPT" data-p-title="${esc(p.title)}">核销</button>
+            ${Number(p.deferCount || 0) >= 2 ? `<button class="mini-pill" data-p-act="ABANDON" data-p-id="${esc(p.id)}">放弃</button>` : ""}
+          </div>
+        </div>
+      `).join("") : `<div style="font-size:12px;color:var(--ink-3);">暂无活跃进程，点右上角「+ 进程」新增</div>`;
+      $("v8ProcessList").querySelectorAll("[data-p-act]").forEach((b) => {
+        b.addEventListener("click", () => {
+          const act = b.dataset.pAct;
+          if (act === "RUNNING" && B && B.bioUpdateProcessState) B.bioUpdateProcessState(b.dataset.pId, "RUNNING", "");
+          else if (act === "ABANDON" && B && B.bioUpdateProcessState) B.bioUpdateProcessState(b.dataset.pId, "ABANDONED", "");
+          else if (act === "GEMINI" && B && B.bioHandoffGeminiTicket) B.bioHandoffGeminiTicket(`针对「${b.dataset.pTitle}」找出最关键的现实盲区与核验原话`, b.dataset.pId);
+          else if (act === "RECEIPT") {
+            $("inputReceiptMatter").value = b.dataset.pTitle || "";
+            openSheet("sheetBioReceipt");
+          }
+        });
+      });
+    }
+
+    // Tab 2 Layer 2: 5D Evidence-Gated Thinking Traits
+    const traits = Array.isArray(bio.traits) ? bio.traits : [];
+    if ($("v8TraitsList")) {
+      $("v8TraitsList").innerHTML = traits.length ? traits.map((t) => `
+        <div class="v8-trait-row">
+          <div class="v8-trait-head">
+            <span class="v8-trait-dim">${esc(t.dimension)} · ${t.promoted ? "已晋升" : `观察中 ${t.evidenceCount}/2`}</span>
+            <button class="mini-pill" data-rej-trait="${esc(t.dimension)}">不认(墓碑)</button>
+          </div>
+          <div class="v8-trait-sum">${esc(t.summary || "等待更多真实对话实证")}</div>
+          <div class="v8-trait-quotes">${(t.evidenceQuotes || []).map((q) => `“${esc(q)}”`).join(" / ")}</div>
+        </div>
+      `).join("") : `<div style="font-size:12px;color:var(--ink-3);">暂无特质观察。对话满 2 条独立实证后自动晋升。</div>`;
+      $("v8TraitsList").querySelectorAll("[data-rej-trait]").forEach((b) => {
+        b.addEventListener("click", () => B && B.bioRejectTraitDimension && B.bioRejectTraitDimension(b.dataset.rejTrait));
+      });
+    }
+
+    // Tab 2 Layer 3: L0 / L1 / L2 Background Plugin Bus
+    const plugins = Array.isArray(bio.plugins) ? bio.plugins : [];
+    if ($("v8PluginsList")) {
+      $("v8PluginsList").innerHTML = plugins.map((pl) => `
+        <div class="v8-plugin-row">
+          <div class="v8-plugin-info">
+            <span class="v8-layer-tag">${esc(pl.layer)}</span>
+            <span>${esc(pl.name)}</span>
+            <span style="font-size:11px;color:var(--ink-3);">24h:${pl.count24h ?? 0}</span>
+          </div>
+          <button class="switch ${pl.enabled ? "on" : ""}" data-pl-id="${esc(pl.id)}" aria-label="${esc(pl.name)}"><div class="switch-knob"></div></button>
+        </div>
+      `).join("");
+      $("v8PluginsList").querySelectorAll("[data-pl-id]").forEach((b) => {
+        b.addEventListener("click", () => {
+          const next = !b.classList.contains("on");
+          b.classList.toggle("on", next);
+          if (B && B.bioSetPluginToggle) B.bioSetPluginToggle(b.dataset.plId, next);
+        });
+      });
+    }
+
     // 83: Proactive frosted DMN card
     const dmnStrip = $("bioDmnStrip");
     const dmn = bio.pendingDmn;
     if (dmnStrip && dmn && dmn.hypothesis) {
       dmnStrip.classList.remove("hidden");
-      if ($("bioDmnTopic")) $("bioDmnTopic").textContent = `顺手想到 · ${dmn.topic || "线索"}`;
+      if ($("bioDmnTopic")) $("bioDmnTopic").textContent = `顺手一问 · ${dmn.topic || "线索"}`;
       $("bioDmnText").textContent = dmn.hypothesis;
       $("btnBioDmnSnooze").dataset.topic = dmn.topic || "";
     } else if (dmnStrip) {
       dmnStrip.classList.add("hidden");
     }
 
-    // 81: Multi-bubble living stream w/ floating X光 pill
+    // Tab 3: Multi-bubble living stream w/ floating X光 pill + Dispatch confirm + Origami annotate
     const stream = $("bioChatStream");
     if (stream) {
       const msgs = (d && d.sessionMessages) || [];
       bioXrayMap.clear();
-      const tail = msgs.slice(-14);
+      const tail = msgs.slice(-16);
       if (!tail.length) {
-        stream.innerHTML = `<div class="v8-bubble-row assistant"><div class="bio-bubble assistant">我在。把此刻乱糟糟的事直接甩过来，别先想格式。</div></div>`;
+        stream.innerHTML = `<div class="v8-bubble-row assistant"><div class="bio-bubble assistant">我在。把此刻乱糟糟的事直接甩过来，点上方模态切换「统筹排兵 / 航道验收 / 拆雾侦察 / 熟人减压」。</div></div>`;
       } else {
         stream.innerHTML = tail.map((m) => {
           const isUser = m.role === "user";
@@ -1401,27 +1579,93 @@
           }
           if (xray) { bioXrayMap.set(m.id, xray); lastBioXray = xray; }
           const parts = isUser ? [m.content] : String(m.content || "").split(/\n+/).filter(Boolean);
-          return parts.map((p, idx) => {
+          const bubbleHtml = parts.map((p, idx) => {
             if (isUser) return `<div class="v8-bubble-row user"><div class="bio-bubble user">${esc(p)}</div></div>`;
             const pill = xray && idx === parts.length - 1 ? `<button class="v8-xray-pill" data-xray-id="${esc(m.id)}">X光</button>` : "";
-            return `<div class="v8-bubble-row assistant"><div class="bio-bubble assistant" ${xray ? `data-xray-id="${esc(m.id)}"` : ""}>${esc(p)}</div>${pill}</div>`;
+            return `<div class="v8-bubble-row assistant"><div class="bio-bubble assistant" data-origami-quote="${esc(p)}">${esc(p)}</div>${pill}</div>`;
           }).join("");
+          const pending = (xray && Array.isArray(xray.pendingActions)) ? xray.pendingActions : [];
+          const actsHtml = pending.map((a, aIdx) => `
+            <div class="v8-dispatch-strip">
+              <div class="v8-dispatch-title">建议动作 · ${esc(a.title || a.type)}</div>
+              <div class="v8-dispatch-reason">${esc(a.value || "")}${a.reason ? ` ｜ ${esc(a.reason)}` : ""}</div>
+              <div class="v8-dispatch-btns">
+                <button class="mini-pill dark" data-disp-ok="1" data-disp-mid="${esc(m.id)}" data-disp-idx="${aIdx}">执行</button>
+                <button class="mini-pill" data-disp-ok="0" data-disp-mid="${esc(m.id)}" data-disp-idx="${aIdx}">驳回</button>
+              </div>
+            </div>
+          `).join("");
+          return bubbleHtml + actsHtml;
         }).join("");
         stream.querySelectorAll("[data-xray-id]").forEach((el) => {
-          el.addEventListener("click", () => {
+          el.addEventListener("click", (e) => {
+            e.stopPropagation();
             const x = bioXrayMap.get(el.dataset.xrayId);
             if (x) openBioXray(x);
+          });
+        });
+        stream.querySelectorAll("[data-origami-quote]").forEach((el) => {
+          el.addEventListener("click", () => toggleOrigamiAnnotate(el, el.dataset.origamiQuote));
+        });
+        stream.querySelectorAll("[data-disp-mid]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const x = bioXrayMap.get(btn.dataset.dispMid);
+            const act = x && x.pendingActions && x.pendingActions[Number(btn.dataset.dispIdx)];
+            if (act && B && B.bioApplyDispatchAction) {
+              B.bioApplyDispatchAction(JSON.stringify(act), btn.dataset.dispOk === "1");
+              btn.closest(".v8-dispatch-strip")?.remove();
+            }
           });
         });
       }
     }
 
-    if ($("sheetBioHippo") && $("sheetBioHippo").classList.contains("open")) {
-      renderBioHippocampus(bio);
+    if ($("sheetBioHippo") && $("sheetBioHippo").classList.contains("open")) renderBioHippocampus(bio);
+    if ($("sheetBioParking") && $("sheetBioParking").classList.contains("open")) renderBioParking(bio);
+  }
+
+  /** Plate 87: Origami Split-to-Annotate directly beneath tapped AI bubble */
+  function toggleOrigamiAnnotate(bubbleEl, quote) {
+    const parent = bubbleEl.closest(".v8-bubble-row");
+    if (!parent) return;
+    const existing = parent.nextElementSibling;
+    if (existing && existing.classList.contains("v8-origami-card")) {
+      existing.remove();
+      return;
     }
-    if ($("sheetBioParking") && $("sheetBioParking").classList.contains("open")) {
-      renderBioParking(bio);
-    }
+    document.querySelectorAll(".v8-origami-card").forEach((c) => c.remove());
+    const card = document.createElement("div");
+    card.className = "v8-origami-card";
+    let tone = "追问黑盒";
+    card.innerHTML = `
+      <div class="v8-origami-quote">针对：「${esc(quote.slice(0, 46))}」</div>
+      <div class="v8-origami-tones">
+        <button class="mini-pill dark" data-ot="追问黑盒">追问黑盒</button>
+        <button class="mini-pill" data-ot="温和试探">温和试探</button>
+        <button class="mini-pill" data-ot="直接亮底牌">直接亮底牌</button>
+      </div>
+      <input class="field-input" placeholder="直呼输入法补充一句你的顾虑…" style="margin-bottom:8px;" />
+      <div style="display:flex;justify-content:flex-end;gap:8px;">
+        <button class="btn-pill-quiet">收起</button>
+        <button class="btn-pill-dark" style="height:36px;padding:0 16px;font-size:13px;">发出去</button>
+      </div>
+    `;
+    card.querySelectorAll("[data-ot]").forEach((t) => {
+      t.addEventListener("click", () => {
+        tone = t.dataset.ot;
+        card.querySelectorAll("[data-ot]").forEach((o) => o.classList.toggle("dark", o === t));
+        haptic("tick");
+      });
+    });
+    card.querySelector(".btn-pill-quiet").addEventListener("click", () => card.remove());
+    card.querySelector(".btn-pill-dark").addEventListener("click", () => {
+      const extra = card.querySelector("input").value.trim();
+      card.remove();
+      sendBioMessage(`关于「${quote.slice(0, 36)}」（${tone}）：${extra || "展开最关键的漏洞和现实问话"}`, "");
+    });
+    parent.after(card);
+    card.querySelector("input").focus();
+    haptic("tap");
   }
 
   function handleBioStaggeredReply(payload) {
@@ -1439,45 +1683,200 @@
       const div = document.createElement("div");
       div.className = "bio-bubble assistant";
       div.textContent = text;
-      if (payload.messageId && payload.xray) {
-        div.addEventListener("click", () => openBioXray(payload.xray));
-      }
+      div.addEventListener("click", () => toggleOrigamiAnnotate(div, text));
       row.appendChild(div);
       if (showPill && payload.xray) {
         const pill = document.createElement("button");
         pill.className = "v8-xray-pill";
         pill.textContent = "X光";
-        pill.addEventListener("click", () => openBioXray(payload.xray));
+        pill.addEventListener("click", (e) => { e.stopPropagation(); openBioXray(payload.xray); });
         row.appendChild(pill);
       }
       stream.appendChild(row);
+      stream.scrollTop = stream.scrollHeight;
     };
     appendBubble(bubbles[0], bubbles.length === 1);
     if (bubbles.length > 1) {
-      setTimeout(() => appendBubble(bubbles.slice(1).join(" "), true), 1250);
+      setTimeout(() => appendBubble(bubbles.slice(1).join(" "), true), 900);
     }
   }
 
   function openBioXray(x) {
     const tom = x.tom || {};
-    const pz = x.puzzle || {};
-    const ev = Array.isArray(x.evidences) ? x.evidences : [];
+    const ammo = x.fourSourceAmmo || {};
+    const edges = Array.isArray(x.extractedEdges) ? x.extractedEdges : [];
     const fixed = Array.isArray(x.accFixed) ? x.accFixed : [];
-    const dmn = Array.isArray(x.dmnTrace) ? x.dmnTrace : [];
+    const autoEx = Array.isArray(x.autoExecuted) ? x.autoExecuted : [];
     $("bioXrayBody").innerHTML = [
-      `<div class="bio-xray-block"><strong>内心 OS · ${esc(x.thinkingTier || "SYSTEM_1")}</strong>${esc(x.innerOs || "")}</div>`,
-      `<div class="bio-xray-block"><strong>内在底色 & 自省余韵</strong>底色：${esc(x.limbicWords || "平稳")} ｜ 自省：${esc(x.reflectedSelf || "平静")} ｜ 语用：${esc(x.pragmaticAct || "")}</div>`,
-      `<div class="bio-xray-block"><strong>ToM 对方状态估计</strong>电量 ${esc(tom.energy ?? "-")} ｜ 防御 ${esc(tom.defensiveness ?? "-")} ｜ 信任 ${esc(tom.trust ?? "-")} ｜ 连续附和 ${esc(tom.agreementStreak ?? 0)}</div>`,
-      `<div class="bio-xray-block"><strong>活拼图</strong>核心：${esc(pz.core || "")}<br/>缺口：${esc((pz.missing || []).join("；") || "无")}</div>`,
-      `<div class="bio-xray-block"><strong>记忆与双时态证据</strong>${ev.length ? ev.map((i) => esc(i)).join("<br/>") : "无额外召回"}${x.randomFar ? `<br/>${esc(x.randomFar)}` : ""}</div>`,
-      `<div class="bio-xray-block"><strong>ACC 质检与去 AI 味</strong>熔断：${x.accBreaker ? "已触发" : "未触发"} ｜ 修正：${esc(fixed.join(", ") || "无")}<br/>现实回执：${x.receiptPtr ? esc(x.receiptPtr) : "无（progress=0）"}</div>`,
-      `<div class="bio-xray-block"><strong>DMN 游走痕迹</strong>${dmn.length ? dmn.map((i) => esc(i)).join("<br/>") : "静默"}</div>`,
+      `<div class="bio-xray-block"><strong>1. LLM 原生内心推理 · ${esc(x.modelUsed || "unknown")}</strong>状态：${x.parsedFromJson ? "真JSON结构化" : "宽容降级"} ｜ 模态：${esc(x.modality || "")} ｜ 重试：${x.retryCount || 0}次<br/>${esc(x.innerOs || "（无推理返回）")}</div>`,
+      `<div class="bio-xray-block"><strong>2. 四源热点实时弹药</strong>用量：${esc(ammo.usage || "无")}<br/>笔记：${esc(ammo.obsidian || "未绑定")}<br/>进程/双时态：${esc(ammo.processAndEdges || "无")}<br/>特质/闪回：${esc(ammo.traitsAndFar || "无")}</div>`,
+      `<div class="bio-xray-block"><strong>3. 思维特质与双时态更新</strong>特质信号：${esc(x.traitSignal || "本轮无")}<br/>边更新：${edges.length ? edges.map((i) => esc(i)).join("；") : "无"}<br/>ToM：电量 ${esc(tom.energy ?? "-")} ｜ 防御 ${esc(tom.defensiveness ?? "-")} ｜ 连附和 ${esc(tom.agreementStreak ?? 0)}</div>`,
+      `<div class="bio-xray-block"><strong>4. 调度动作回执与 ACC 审计</strong>自动执行：${autoEx.length ? autoEx.map((i) => esc(i)).join("；") : "无"}<br/>熔断：${x.accBreaker ? "已触发" : "未触发"} ｜ 修正：${esc(fixed.join(", ") || "无")}<br/>现实回执：${x.receiptPtr ? esc(x.receiptPtr) : "无（progress=0）"}</div>`,
     ].join("");
     openSheet("sheetBioXray");
   }
 
+  // === 3-Tier GPU Optical Lens Scrub Engine (Plates 85 / 88 / 89 / 90) ===
+  const OPTICAL_SIGMA = 68;
+  function gaussWeight(dist) {
+    return Math.exp(-(dist * dist) / (2 * OPTICAL_SIGMA * OPTICAL_SIGMA));
+  }
+
+  function openOpticalAsk(origin, title, items) {
+    $("optAskOrigin").textContent = origin || "起因 · 顺手一问";
+    $("optAskTitle").textContent = title || "此刻最想先碰哪一步？";
+    const list = (items && items.length ? items : ["先看 3 个坑", "拟 1 句问话", "交棒 Gemini", "先放着"]).slice(0, 5);
+    const track = $("optHLensTrack");
+    track.innerHTML = list.map((txt, i) => `<button class="v8-hlens-item" data-oi="${i}">${esc(txt)}</button>`).join("");
+    let activeIdx = Math.min(1, list.length - 1);
+    const itemW = 126;
+    const applyLayout = (offsetPx) => {
+      const center = (list.length - 1) * itemW / 2;
+      const tx = center - offsetPx;
+      track.style.transform = `translate3d(${tx}px, 0, 0)`;
+      let best = 0; let bestDist = 1e9;
+      track.querySelectorAll(".v8-hlens-item").forEach((el, i) => {
+        const d = Math.abs(i * itemW - offsetPx);
+        if (d < bestDist) { bestDist = d; best = i; }
+        const g = gaussWeight(d);
+        el.style.transform = `scale(${0.86 + g * 0.28})`;
+        el.style.opacity = String(0.45 + g * 0.55);
+      });
+      if (best !== activeIdx) { activeIdx = best; haptic("tick"); }
+      $("optAskPreview").textContent = `当前指令 · ${list[activeIdx]}`;
+    };
+    let curOff = activeIdx * itemW;
+    applyLayout(curOff);
+    let dragging = false; let startX = 0; let startOff = curOff;
+    const wrap = $("optHLensWrap");
+    wrap.onpointerdown = (e) => { dragging = true; startX = e.clientX; startOff = curOff; wrap.setPointerCapture(e.pointerId); };
+    wrap.onpointermove = (e) => {
+      if (!dragging) return;
+      curOff = Math.max(0, Math.min((list.length - 1) * itemW, startOff - (e.clientX - startX)));
+      applyLayout(curOff);
+    };
+    wrap.onpointerup = () => {
+      dragging = false;
+      curOff = Math.round(curOff / itemW) * itemW;
+      applyLayout(curOff);
+    };
+    track.querySelectorAll(".v8-hlens-item").forEach((el) => {
+      el.addEventListener("click", () => { curOff = Number(el.dataset.oi) * itemW; applyLayout(curOff); });
+    });
+    $("btnOptAskSend").onclick = () => {
+      const extra = $("inputOptAsk").value.trim();
+      closeSheet("sheetOpticalAsk");
+      switchTab("chat");
+      sendBioMessage(`${list[activeIdx]}${extra ? "：" + extra : ""}`, "");
+      $("inputOptAsk").value = "";
+    };
+    openSheet("sheetOpticalAsk");
+  }
+
+  function openOpticalArc() {
+    const bio = (state.data && state.data.bio) || {};
+    const procTitles = (bio.processes || []).map((p) => p.title);
+    const items = [...new Set([...procTitles, "拟 1 句问 HR", "看 3 个坑", "查外部口径", "交棒 Gemini", "记入灵感泊位", "复盘拖延", "回执销账"])].slice(0, 12);
+    const box = $("optArcItems");
+    box.innerHTML = items.map((t, i) => `<div class="v8-arc-item" data-ai="${i}">${esc(t.slice(0, 10))}</div>`).join("");
+    let activeIdx = Math.floor(items.length / 2);
+    const applyArc = (focusFloat) => {
+      const nodes = box.querySelectorAll(".v8-arc-item");
+      nodes.forEach((el, i) => {
+        const diff = i - focusFloat;
+        const y = 136 + diff * 36;
+        const x = -Math.max(0, 1 - Math.abs(diff) * 0.25) * 26;
+        const g = gaussWeight(Math.abs(diff) * 44);
+        el.style.transform = `translate3d(${x}px, ${y}px, 0) scale(${0.82 + g * 0.28})`;
+        el.style.opacity = Math.abs(diff) > 3.6 ? "0" : String(0.35 + g * 0.65);
+        el.classList.toggle("focused", i === Math.round(focusFloat));
+      });
+      const idx = Math.max(0, Math.min(items.length - 1, Math.round(focusFloat)));
+      if (idx !== activeIdx) { activeIdx = idx; haptic("tick"); }
+      $("optArcFocusLabel").textContent = `聚焦 · ${items[activeIdx]}`;
+    };
+    let curF = activeIdx;
+    applyArc(curF);
+    const rail = $("optArcRail");
+    let down = false; let sy = 0; let sf = curF;
+    rail.onpointerdown = (e) => { down = true; sy = e.clientY; sf = curF; rail.setPointerCapture(e.pointerId); };
+    rail.onpointermove = (e) => {
+      if (!down) return;
+      curF = Math.max(0, Math.min(items.length - 1, sf - (e.clientY - sy) / 36));
+      applyArc(curF);
+    };
+    rail.onpointerup = () => { down = false; curF = Math.round(curF); applyArc(curF); };
+    $("btnOptArcSend").onclick = () => {
+      const extra = $("inputOptArc").value.trim();
+      closeSheet("sheetOpticalArc");
+      switchTab("chat");
+      sendBioMessage(`${items[activeIdx]}${extra ? "：" + extra : ""}`, "");
+      $("inputOptArc").value = "";
+    };
+    openSheet("sheetOpticalArc");
+  }
+
+  function openOpticalField() {
+    const bio = (state.data && state.data.bio) || {};
+    const procTitles = (bio.processes || []).slice(0, 3).map((p) => ({ label: p.title.slice(0, 6), act: "chat", prompt: `聚焦推进「${p.title}」，给我唯一物理下一步` }));
+    const preset = [
+      ...procTitles,
+      { label: "查外部口径", act: "chat", prompt: "帮我拆解当前最模糊的外部政策/合同黑盒" },
+      { label: "问话原话", act: "chat", prompt: "拟 1 句温和但能问出真话的核验原话" },
+      { label: "航道验收", act: "mod", code: "VERIFY_COMPASS" },
+      { label: "统筹排兵", act: "mod", code: "SCHEDULE_CMD" },
+      { label: "灵感泊位", act: "sheet", id: "sheetBioParking" },
+      { label: "全脑X光", act: "xray" },
+      { label: "Gemini", act: "gemini" },
+      { label: "回执销账", act: "sheet", id: "sheetBioReceipt" },
+      { label: "轻休模式", act: "sheet", id: "sheetMeditate" },
+      { label: "弧轨速选", act: "arc" },
+    ].slice(0, 12);
+    const grid = $("optFieldGrid");
+    grid.innerHTML = preset.map((it, i) => `<div class="v8-field-node" data-fi="${i}">${esc(it.label)}</div>`).join("");
+    const surface = $("optFieldSurface");
+    const lens = $("optFieldLens");
+    let hitIdx = -1;
+    const updateLens = (cx, cy) => {
+      const sr = surface.getBoundingClientRect();
+      lens.style.opacity = "1";
+      lens.style.transform = `translate3d(${cx - sr.left}px, ${cy - sr.top}px, 0)`;
+      let best = -1; let bestD = 1e9;
+      grid.querySelectorAll(".v8-field-node").forEach((el, i) => {
+        const r = el.getBoundingClientRect();
+        const d = Math.hypot(cx - (r.left + r.width / 2), cy - (r.top + r.height / 2));
+        if (d < bestD) { bestD = d; best = i; }
+        const g = gaussWeight(d);
+        el.style.transform = `scale(${0.92 + g * 0.34})`;
+        el.style.opacity = String(0.45 + g * 0.55);
+      });
+      if (best !== hitIdx && bestD < 92) {
+        hitIdx = best;
+        haptic("tick");
+        $("optFieldPreview").textContent = `松手直达 · ${preset[hitIdx].label}`;
+      }
+    };
+    const triggerNode = (idx) => {
+      $("sheetOpticalField").classList.remove("open");
+      if (idx < 0 || !preset[idx]) return;
+      const item = preset[idx];
+      if (item.act === "chat") { switchTab("chat"); sendBioMessage(item.prompt, ""); }
+      else if (item.act === "mod") { activeModalityCode = item.code; switchTab("chat"); toast(`已切换模态：${item.label}`); }
+      else if (item.act === "sheet") openSheet(item.id);
+      else if (item.act === "xray") { if (lastBioXray) openBioXray(lastBioXray); else toast("先发 1 句对话即可看 X 光"); }
+      else if (item.act === "gemini") B && B.bioHandoffGeminiTicket && B.bioHandoffGeminiTicket("", "");
+      else if (item.act === "arc") openOpticalArc();
+    };
+    surface.onpointerdown = (e) => { updateLens(e.clientX, e.clientY); surface.setPointerCapture(e.pointerId); };
+    surface.onpointermove = (e) => { if (e.buttons || e.pointerType === "touch") updateLens(e.clientX, e.clientY); };
+    surface.onpointerup = () => { lens.style.opacity = "0"; if (hitIdx >= 0) triggerNode(hitIdx); hitIdx = -1; };
+    $("sheetOpticalField").classList.add("open");
+    haptic("tap");
+  }
+
   function renderBioHippocampus(bio) {
-    $("bioHippoSummary").textContent = `数据库表：${bio.sqliteTableCount || 9} 张 ｜ DMN 静默撤回率：${bio.silentReclaimRate ?? 100}% ｜ 底色：${bio.limbicWords || "平稳"} ｜ 技能：${(bio.candidateSkills || []).length}`;
+    const fs = bio.fadeStats || {};
+    $("bioHippoSummary").textContent = `数据库表：${bio.sqliteTableCount || 11} 张 ｜ 热/冷印迹：${fs.hotCount ?? 0}/${fs.coldCount ?? 0} ｜ DMN 静默撤回：${bio.silentReclaimRate ?? 100}% ｜ 底色：${bio.limbicWords || "平稳"}`;
     const scenes = bio.scenes || [];
     $("bioHippoScenes").innerHTML = `<div class="engine-group-title">场景印迹 MemScene（* 置顶 / ^N 命中）</div>` +
       (scenes.length ? scenes.map((s) => `<div class="bio-hippo-row"><span>${s.pinned ? "*" : "^" + s.hitCount} ${esc(s.topic)}：${esc(s.summary)}</span><button class="mini-pill" data-pin-id="${esc(s.id)}" data-pin-next="${s.pinned ? "0" : "1"}">${s.pinned ? "取消*" : "钉死*"}</button></div>`).join("") : `<div style="font-size:12px;color:var(--ink-3);">暂无巩固印迹</div>`);
@@ -1542,13 +1941,10 @@
       });
     });
 
-    // 83: DMN Frosted Proactive Card Actions
-    if ($("btnBioDmnPeek")) $("btnBioDmnPeek").addEventListener("click", () => {
-      $("bioBoardCard").classList.remove("hidden");
-      haptic("tick");
-    });
+    // 83: DMN Frosted Proactive Card Actions (btnBioDmnPeek upgraded below to Optical Ask)
     if ($("btnBioDmnChat")) $("btnBioDmnChat").addEventListener("click", () => {
       const txt = ($("bioDmnText") && $("bioDmnText").textContent) || "";
+      switchTab("chat");
       if ($("inputBioMsg")) { $("inputBioMsg").value = txt ? `关于刚才那句「${txt.slice(0, 18)}」，咱们细聊下` : ""; $("inputBioMsg").focus(); }
     });
     if ($("btnBioDmnSnooze")) $("btnBioDmnSnooze").addEventListener("click", () => {
@@ -1600,25 +1996,109 @@
     });
     if ($("btnBioSend")) $("btnBioSend").addEventListener("click", () => {
       const text = $("inputBioMsg").value.trim();
-      if (!text) {
-        if (B && B.bioHandoffGemini) B.bioHandoffGemini("");
-        return;
-      }
+      if (!text) return;
       const rc = ($("inputBioReceiptPtr") && $("inputBioReceiptPtr").value.trim()) || "";
       $("inputBioMsg").value = "";
       if ($("inputBioReceiptPtr")) $("inputBioReceiptPtr").value = "";
-      $("bioReceiptRow").classList.add("hidden");
-      const stream = $("bioChatStream");
-      if (stream) {
-        const row = document.createElement("div");
-        row.className = "v8-bubble-row user";
-        const div = document.createElement("div");
-        div.className = "bio-bubble user";
-        div.textContent = text;
-        row.appendChild(div);
-        stream.appendChild(row);
-      }
-      if (B && B.bioSendTurn) B.bioSendTurn(text, rc, "");
+      if ($("bioReceiptRow")) $("bioReceiptRow").classList.add("hidden");
+      if ($("btnExpandDraft")) $("btnExpandDraft").classList.add("hidden");
+      sendBioMessage(text, rc);
+    });
+    // Home quick actions & DMN Optical Focus
+    if ($("btnHomeGoChat")) $("btnHomeGoChat").addEventListener("click", () => switchTab("chat"));
+    if ($("btnHomeOpenReceipt")) $("btnHomeOpenReceipt").addEventListener("click", () => openSheet("sheetBioReceipt"));
+    if ($("btnHomeSendGemini")) $("btnHomeSendGemini").addEventListener("click", () => B && B.bioHandoffGeminiTicket && B.bioHandoffGeminiTicket("", ""));
+    if ($("btnBioDmnPeek")) $("btnBioDmnPeek").addEventListener("click", () => {
+      const topic = ($("bioDmnTopic") && $("bioDmnTopic").textContent) || "顺手一问";
+      const txt = ($("bioDmnText") && $("bioDmnText").textContent) || "此刻最想先碰哪一步？";
+      openOpticalAsk(topic, txt, ["先看 3 个坑", "拟 1 句问话", "交棒 Gemini", "今晚再碰", "先放着"]);
+    });
+    // Track last focused model role input for chip quick-fill
+    ["cfgA2Model", "cfgA2Sys2Model", "cfgA2DocModel"].forEach((id) => {
+      if ($(id)) $(id).addEventListener("focus", () => { lastModelRoleInputId = id; });
+    });
+    // Chat topbar modality pills + fast/deep toggle + optical field
+    document.querySelectorAll("#chatModalityPills [data-modality]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        activeModalityCode = btn.dataset.modality;
+        document.querySelectorAll("#chatModalityPills [data-modality]").forEach((o) => o.classList.toggle("dark", o === btn));
+        haptic("tick");
+      });
+    });
+    if ($("btnChatRoleToggle")) $("btnChatRoleToggle").addEventListener("click", () => {
+      chatForceSystem2 = !chatForceSystem2;
+      updateChatRolePill();
+      haptic("tick");
+    });
+    if ($("btnOpenOpticalField")) $("btnOpenOpticalField").addEventListener("click", openOpticalField);
+    if ($("btnCloseOpticalField")) $("btnCloseOpticalField").addEventListener("click", () => $("sheetOpticalField").classList.remove("open"));
+    if ($("btnOpenOpticalArcFromP02")) $("btnOpenOpticalArcFromP02").addEventListener("click", openOpticalArc);
+    // Clipboard magnet & paste helpers
+    if ($("btnClipMagnetUse")) $("btnClipMagnetUse").addEventListener("click", () => {
+      const clip = $("v8ClipMagnet").dataset.clip || "";
+      if (clip && $("inputBioMsg")) { $("inputBioMsg").value = clip; $("inputBioMsg").focus(); }
+      $("v8ClipMagnet").classList.add("hidden");
+    });
+    if ($("btnClipMagnetHide")) $("btnClipMagnetHide").addEventListener("click", () => $("v8ClipMagnet").classList.add("hidden"));
+    const pasteInto = (elId) => {
+      const clip = (B && B.readClipboardText && B.readClipboardText()) || "";
+      if (clip && $(elId)) { $(elId).value = ($(elId).value ? $(elId).value + "\n" : "") + clip; toast("已贴入剪贴板内容"); }
+      else toast("剪贴板暂无内容");
+    };
+    if ($("btnOptAskPaste")) $("btnOptAskPaste").addEventListener("click", () => pasteInto("inputOptAsk"));
+    if ($("btnOptArcPaste")) $("btnOptArcPaste").addEventListener("click", () => pasteInto("inputOptArc"));
+    // Plate 86: Elastic Draft Elevation (>45 chars -> clean manuscript sheet)
+    const openManuscript = () => {
+      $("msOriginRef").textContent = `回原问：${activeDraftOrigin}`;
+      $("inputManuscript").value = $("inputBioMsg").value || "";
+      $("msCharCount").textContent = `${$("inputManuscript").value.length} 字`;
+      openSheet("sheetDraftManuscript");
+    };
+    if ($("inputBioMsg")) $("inputBioMsg").addEventListener("input", () => {
+      const len = $("inputBioMsg").value.length;
+      if ($("btnExpandDraft")) $("btnExpandDraft").classList.toggle("hidden", len < 20);
+      if (len > 45 && !$("sheetDraftManuscript").classList.contains("open")) openManuscript();
+    });
+    if ($("btnExpandDraft")) $("btnExpandDraft").addEventListener("click", openManuscript);
+    if ($("inputManuscript")) $("inputManuscript").addEventListener("input", () => {
+      $("msCharCount").textContent = `${$("inputManuscript").value.length} 字`;
+    });
+    if ($("btnMsAutoPara")) $("btnMsAutoPara").addEventListener("click", () => {
+      const raw = $("inputManuscript").value.trim();
+      if (!raw) return;
+      $("inputManuscript").value = raw.replace(/([。？！?!])\s*/g, "$1\n\n").replace(/\n{3,}/g, "\n\n").trim();
+      $("msCharCount").textContent = `${$("inputManuscript").value.length} 字`;
+      haptic("tick");
+    });
+    if ($("btnMsSend")) $("btnMsSend").addEventListener("click", () => {
+      const txt = $("inputManuscript").value.trim();
+      if (!txt) return;
+      $("inputManuscript").value = "";
+      $("inputBioMsg").value = "";
+      if ($("btnExpandDraft")) $("btnExpandDraft").classList.add("hidden");
+      closeSheet("sheetDraftManuscript");
+      sendBioMessage(txt, ($("inputBioReceiptPtr") && $("inputBioReceiptPtr").value.trim()) || "");
+    });
+    // Add Process Sheet
+    if ($("btnOpenAddProcess")) $("btnOpenAddProcess").addEventListener("click", () => {
+      const sel = $("selectProcDep");
+      const procs = (state.data && state.data.bio && state.data.bio.processes) || [];
+      if (sel) sel.innerHTML = `<option value="">无前置依赖</option>` + procs.map((p) => `<option value="${esc(p.id)}">依赖：${esc(p.title)}</option>`).join("");
+      openSheet("sheetAddProcess");
+    });
+    if ($("btnConfirmAddProcess")) $("btnConfirmAddProcess").addEventListener("click", () => {
+      const title = $("inputProcTitle").value.trim();
+      if (!title) { toast("请输入进程标题"); return; }
+      const payload = {
+        id: "", title, state: "READY",
+        dependsOnId: $("selectProcDep").value || "",
+        energyCost: Number($("selectProcEnergy").value || 2),
+        exitProofSpec: $("inputProcProof").value.trim(),
+      };
+      if (B && B.bioUpsertProcess) B.bioUpsertProcess(JSON.stringify(payload));
+      $("inputProcTitle").value = "";
+      $("inputProcProof").value = "";
+      closeSheet("sheetAddProcess");
     });
     if ($("btnBioGeminiShare")) $("btnBioGeminiShare").addEventListener("click", () => {
       const q = ($("inputBioMsg") && $("inputBioMsg").value.trim()) || "";

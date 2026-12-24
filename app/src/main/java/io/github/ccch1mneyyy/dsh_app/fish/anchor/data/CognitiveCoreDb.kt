@@ -4,7 +4,26 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorJson
 import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.bio.*
+
+data class ThinkingTraitRow(
+    val dimension: String,
+    val summary: String,
+    val evidenceQuotes: List<String>,
+    val evidenceCount: Int,
+    val promoted: Boolean,
+    val updatedMs: Long,
+) {
+    fun toMap(): Map<String, Any?> = linkedMapOf(
+        "dimension" to dimension,
+        "summary" to summary,
+        "evidenceQuotes" to evidenceQuotes,
+        "evidenceCount" to evidenceCount,
+        "promoted" to promoted,
+        "updatedMs" to updatedMs,
+    )
+}
 
 data class TomUserStateRow(
     val energyLevel: Int = 72,
@@ -79,17 +98,12 @@ data class SparkBeliefRow(
 }
 
 /**
- * v28.2 Bio-Mimetic Hippocampal & Cognitive Database (`cognitive_core.sqlite`).
- * Strictly 9 core tables as specified by the v28.2 Master Construction Plan:
- * 1. mem_cells
- * 2. mem_scenes
- * 3. temporal_edges (bi-temporal: valid_at / invalid_at)
- * 4. tombstones (anti-relearning)
- * 5. tom_user_state (singleton id = 1)
- * 6. dmn_thoughts (Default Mode Network traces & silent_reclaim tombstones)
- * 7. habituation_traces
- * 8. sensory_slots (30-min integration windows)
- * 9. beliefs (SPARK damped beliefs)
+ * v28.3 Bio-Mimetic Hippocampal & Orchestrator Database (`cognitive_core.sqlite`, DB v2).
+ * 11 core tables:
+ * 1. mem_cells  2. mem_scenes  3. temporal_edges  4. tombstones
+ * 5. tom_user_state  6. dmn_thoughts  7. habituation_traces  8. sensory_slots  9. beliefs
+ * 10. process_board (universal <=5 orchestrator kernel)
+ * 11. thinking_traits (evidence-gated 5D thinking traits, >=2 quotes to promote)
  */
 class CognitiveCoreDb private constructor(context: Context) :
     SQLiteOpenHelper(context.applicationContext ?: context, DB_NAME, null, DB_VERSION) {
@@ -182,7 +196,15 @@ class CognitiveCoreDb private constructor(context: Context) :
     }
 
     fun setScenePinned(sceneId: String, pinned: Boolean) {
-        val cv = ContentValues().apply { put("pinned", if (pinned) 1 else 0) }
+        val cv = ContentValues().apply {
+            put("pinned", if (pinned) 1 else 0)
+            if (pinned) put("availability", 1.0)
+        }
+        writableDatabase.update("mem_scenes", cv, "id = ?", arrayOf(sceneId))
+    }
+
+    fun updateSceneAvailability(sceneId: String, availability: Double) {
+        val cv = ContentValues().apply { put("availability", availability.coerceIn(0.0, 1.0)) }
         writableDatabase.update("mem_scenes", cv, "id = ?", arrayOf(sceneId))
     }
 
@@ -436,6 +458,166 @@ class CognitiveCoreDb private constructor(context: Context) :
         return out
     }
 
+    // --- 10. process_board (universal orchestrator kernel) ---
+    fun upsertProcess(node: ProcessNode) {
+        val cv = ContentValues().apply {
+            put("id", node.id)
+            put("title", node.title.take(80))
+            put("state", node.state.name)
+            put("depends_on_id", node.dependsOnId.trim())
+            put("deadline_ms", node.deadlineMs)
+            put("energy_cost", node.energyCost.coerceIn(1, 3))
+            put("exit_proof_spec", node.exitProofSpec.take(180))
+            put("receipt_ptr", node.receiptPtr.take(180))
+            put("defer_count", node.deferCount.coerceAtLeast(0))
+            put("gemini_ticket_id", node.geminiTicketId.take(40))
+            put("updated_ms", node.updatedMs)
+        }
+        writableDatabase.insertWithOnConflict("process_board", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    fun getProcess(id: String): ProcessNode? {
+        readableDatabase.rawQuery(
+            "SELECT id, title, state, depends_on_id, deadline_ms, energy_cost, exit_proof_spec, receipt_ptr, defer_count, gemini_ticket_id, updated_ms FROM process_board WHERE id = ?",
+            arrayOf(id),
+        ).use { c ->
+            if (c.moveToFirst()) return readProcessRow(c)
+        }
+        return null
+    }
+
+    fun findProcessByTicketId(ticketId: String): ProcessNode? {
+        val clean = ticketId.trim()
+        if (clean.isEmpty()) return null
+        readableDatabase.rawQuery(
+            "SELECT id, title, state, depends_on_id, deadline_ms, energy_cost, exit_proof_spec, receipt_ptr, defer_count, gemini_ticket_id, updated_ms FROM process_board WHERE gemini_ticket_id = ? LIMIT 1",
+            arrayOf(clean),
+        ).use { c ->
+            if (c.moveToFirst()) return readProcessRow(c)
+        }
+        return null
+    }
+
+    fun listProcesses(includeClosed: Boolean = false): List<ProcessNode> {
+        val where = if (includeClosed) "" else "WHERE state NOT IN ('DONE', 'ABANDONED')"
+        val out = mutableListOf<ProcessNode>()
+        readableDatabase.rawQuery(
+            "SELECT id, title, state, depends_on_id, deadline_ms, energy_cost, exit_proof_spec, receipt_ptr, defer_count, gemini_ticket_id, updated_ms FROM process_board $where ORDER BY CASE state WHEN 'RUNNING' THEN 0 WHEN 'WAITING_RECEIPT' THEN 1 WHEN 'BLOCKED_GEMINI' THEN 2 WHEN 'READY' THEN 3 ELSE 4 END, CASE WHEN deadline_ms > 0 THEN 0 ELSE 1 END, deadline_ms ASC, updated_ms DESC LIMIT 40",
+            null,
+        ).use { c ->
+            while (c.moveToNext()) out.add(readProcessRow(c))
+        }
+        return out
+    }
+
+    fun updateProcessState(
+        id: String,
+        state: ProcessState,
+        receiptPtr: String? = null,
+        deferCount: Int? = null,
+        geminiTicketId: String? = null,
+        nowMs: Long = System.currentTimeMillis(),
+    ): Boolean {
+        val cv = ContentValues().apply {
+            put("state", state.name)
+            if (receiptPtr != null) put("receipt_ptr", receiptPtr.take(180))
+            if (deferCount != null) put("defer_count", deferCount.coerceAtLeast(0))
+            if (geminiTicketId != null) put("gemini_ticket_id", geminiTicketId.take(40))
+            put("updated_ms", nowMs)
+        }
+        return writableDatabase.update("process_board", cv, "id = ?", arrayOf(id)) > 0
+    }
+
+    private fun readProcessRow(c: android.database.Cursor): ProcessNode = ProcessNode(
+        id = c.getString(0),
+        title = c.getString(1),
+        state = ProcessState.fromCode(c.getString(2)),
+        dependsOnId = c.getString(3),
+        deadlineMs = c.getLong(4),
+        energyCost = c.getInt(5),
+        exitProofSpec = c.getString(6),
+        receiptPtr = c.getString(7),
+        deferCount = c.getInt(8),
+        geminiTicketId = c.getString(9),
+        updatedMs = c.getLong(10),
+    )
+
+    // --- 11. thinking_traits (evidence-gated >=2 quotes) ---
+    fun recordTraitEvidence(
+        dimension: String,
+        summary: String,
+        quote: String,
+        nowMs: Long = System.currentTimeMillis(),
+    ): ThinkingTraitRow? {
+        val dim = dimension.trim().take(24)
+        val q = quote.trim().take(120)
+        if (dim.isEmpty() || q.length < 3) return null
+        val existing = getThinkingTraitRaw(dim)
+        val quotes = (existing?.evidenceQuotes.orEmpty() + q).map { it.trim() }.filter { it.isNotEmpty() }.distinct().takeLast(6)
+        val promoted = quotes.size >= 2
+        val cleanSum = summary.trim().take(120).ifBlank { existing?.summary.orEmpty() }
+        val cv = ContentValues().apply {
+            put("dimension", dim)
+            put("summary", cleanSum)
+            put("evidence_json", AnchorJson.encode(quotes))
+            put("evidence_count", quotes.size)
+            put("promoted", if (promoted) 1 else 0)
+            put("updated_ms", nowMs)
+        }
+        writableDatabase.insertWithOnConflict("thinking_traits", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+        return ThinkingTraitRow(dim, cleanSum, quotes, quotes.size, promoted, nowMs)
+    }
+
+    private fun getThinkingTraitRaw(dimension: String): ThinkingTraitRow? {
+        readableDatabase.rawQuery(
+            "SELECT dimension, summary, evidence_json, evidence_count, promoted, updated_ms FROM thinking_traits WHERE dimension = ?",
+            arrayOf(dimension),
+        ).use { c ->
+            if (c.moveToFirst()) return readTraitRow(c)
+        }
+        return null
+    }
+
+    fun listThinkingTraits(tombstones: List<TombstoneModel> = emptyList()): List<ThinkingTraitRow> {
+        val out = mutableListOf<ThinkingTraitRow>()
+        readableDatabase.rawQuery(
+            "SELECT dimension, summary, evidence_json, evidence_count, promoted, updated_ms FROM thinking_traits ORDER BY promoted DESC, evidence_count DESC, updated_ms DESC LIMIT 20",
+            null,
+        ).use { c ->
+            while (c.moveToNext()) {
+                val row = readTraitRow(c)
+                if (!HippocampusEngramEngine.matchesTombstone("${row.dimension} ${row.summary}", tombstones)) {
+                    out.add(row)
+                }
+            }
+        }
+        return out
+    }
+
+    private fun readTraitRow(c: android.database.Cursor): ThinkingTraitRow {
+        val quotes = (runCatching { AnchorJson.parse(c.getString(2)) as? List<*> }.getOrNull().orEmpty())
+            .mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.isNotEmpty() } }
+        return ThinkingTraitRow(
+            dimension = c.getString(0),
+            summary = c.getString(1),
+            evidenceQuotes = quotes,
+            evidenceCount = c.getInt(3),
+            promoted = c.getInt(4) == 1,
+            updatedMs = c.getLong(5),
+        )
+    }
+
+    fun countRecentRecordsSince(table: String, tsCol: String, sinceMs: Long): Int {
+        if (table !in CORE_TABLE_NAMES) return 0
+        if (tsCol !in setOf("created_ms", "updated_ms", "valid_at", "slot_start_ms")) return 0
+        return runCatching {
+            readableDatabase.rawQuery(
+                "SELECT COUNT(*) FROM $table WHERE $tsCol >= ?",
+                arrayOf(sinceMs.toString()),
+            ).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
+        }.getOrDefault(0)
+    }
+
     fun tableCount(): Int {
         readableDatabase.rawQuery(
             "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'android_%'",
@@ -445,12 +627,12 @@ class CognitiveCoreDb private constructor(context: Context) :
 
     companion object {
         const val DB_NAME = "cognitive_core.sqlite"
-        const val DB_VERSION = 1
+        const val DB_VERSION = 2
 
         val CORE_TABLE_NAMES = listOf(
             "mem_cells", "mem_scenes", "temporal_edges", "tombstones",
             "tom_user_state", "dmn_thoughts", "habituation_traces",
-            "sensory_slots", "beliefs",
+            "sensory_slots", "beliefs", "process_board", "thinking_traits",
         )
 
         private val ALL_DDL = listOf(
@@ -537,6 +719,28 @@ class CognitiveCoreDb private constructor(context: Context) :
                 centrality REAL NOT NULL DEFAULT 0.3,
                 rigidity REAL NOT NULL DEFAULT 0.2,
                 evidence_count INTEGER NOT NULL DEFAULT 1,
+                updated_ms INTEGER NOT NULL
+            )""",
+            """CREATE TABLE IF NOT EXISTS process_board (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                state TEXT NOT NULL DEFAULT 'READY',
+                depends_on_id TEXT NOT NULL DEFAULT '',
+                deadline_ms INTEGER NOT NULL DEFAULT 0,
+                energy_cost INTEGER NOT NULL DEFAULT 2,
+                exit_proof_spec TEXT NOT NULL DEFAULT '',
+                receipt_ptr TEXT NOT NULL DEFAULT '',
+                defer_count INTEGER NOT NULL DEFAULT 0,
+                gemini_ticket_id TEXT NOT NULL DEFAULT '',
+                updated_ms INTEGER NOT NULL
+            )""",
+            "CREATE INDEX IF NOT EXISTS idx_process_state ON process_board(state, deadline_ms)",
+            """CREATE TABLE IF NOT EXISTS thinking_traits (
+                dimension TEXT PRIMARY KEY,
+                summary TEXT NOT NULL DEFAULT '',
+                evidence_json TEXT NOT NULL DEFAULT '[]',
+                evidence_count INTEGER NOT NULL DEFAULT 0,
+                promoted INTEGER NOT NULL DEFAULT 0,
                 updated_ms INTEGER NOT NULL
             )""",
         )

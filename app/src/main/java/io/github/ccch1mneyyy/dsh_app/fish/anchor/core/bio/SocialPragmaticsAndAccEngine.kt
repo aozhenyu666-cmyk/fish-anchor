@@ -1,15 +1,72 @@
 package io.github.ccch1mneyyy.dsh_app.fish.anchor.core.bio
 
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.AnchorJson
+import io.github.ccch1mneyyy.dsh_app.fish.anchor.core.Stage2RubricNormalizer
+
 /**
  * System 4 (ACC MetaCog) & System 5 (Social Brain, Theory of Mind, Anti-Sycophancy, Human Cadence).
- * Pure JVM, zero Android dependency.
- * - 7-class universal pragmatics decoder + living puzzle board
- * - Leading question neutralizer (`0xcjl/anti-sycophancy`)
- * - System 1 (fast) vs System 2 (slow inner monologue) router
- * - Two-surface prompt assembly (Prefix Cache + `@ Depth 0..2` volatile tail)
- * - ACC meta-cognitive audit: `agreement_streak` breaker + hard de-AI-slop + zero diagnostic leak
- * - Natural multi-bubble splitter (1-2 short WeChat-style bubbles)
+ * v28.3: Adds 4-Modality Orchestrator Skill + tolerant Full-Brain JSON Protocol (ZERO static templates).
  */
+enum class OrchestratorModality(val labelZh: String, val instruction: String) {
+    VERIFY_COMPASS("航道验收", "【当前模态：航道验收（非惩罚罗盘）】明确帮用户校准当前是否偏航、缺哪项外部实锤回执与下一步可验收标准；不骂人不说教，但绝不放过模糊口头结案。"),
+    SCHEDULE_CMD("统筹排兵", "【当前模态：统筹排兵】严格围绕活跃进程(≤5)、前置依赖、今日电量预算与死线进行冷酷排序与取舍，一次只锁 1 个最高杠杆锚点。"),
+    BLACKBOX_SCOUT("拆雾侦察", "【当前模态：拆雾侦察】遇到政策/合同/外包/求职等外部黑盒时，禁止空想编答案；直接给出 1-2 个竞争假设、最容易踩的坑和去外部核验的原话。"),
+    COMPANION_EASE("熟人减压", "【当前模态：熟人减压】识别情绪过载或低电量时先接住、降摩擦，不硬灌清单；但仍保留诚实底线，不盲目顺从画饼。"),
+    ;
+
+    companion object {
+        fun fromCode(raw: String?): OrchestratorModality =
+            entries.firstOrNull { it.name.equals(raw?.trim(), ignoreCase = true) } ?: SCHEDULE_CMD
+    }
+}
+
+data class TraitSignal(
+    val dimension: String,
+    val summary: String,
+    val quote: String,
+)
+
+data class TomDelta(
+    val energyDelta: Int = 0,
+    val defensivenessDelta: Double = 0.0,
+    val topAvoided: String = "",
+)
+
+data class ExtractedTemporalEdge(
+    val subject: String,
+    val predicate: String,
+    val objectVal: String,
+)
+
+data class DispatchActionDraft(
+    val type: String, // PARK_IDEA | SEARCH_OBSIDIAN | UPDATE_ANCHOR | ADD_PROCESS | INVALIDATE_EDGE | SET_BLOCKED_GEMINI
+    val targetId: String = "",
+    val title: String = "",
+    val value: String = "",
+    val reason: String = "",
+) {
+    val isTier1Auto: Boolean get() = type.uppercase() in setOf("PARK_IDEA", "SEARCH_OBSIDIAN")
+
+    fun toMap(): Map<String, Any?> = linkedMapOf(
+        "type" to type.uppercase(),
+        "targetId" to targetId,
+        "title" to title,
+        "value" to value,
+        "reason" to reason,
+        "tier1Auto" to isTier1Auto,
+    )
+}
+
+data class FullBrainJsonOutput(
+    val parsedFromJson: Boolean,
+    val innerThought: String,
+    val userTraitSignal: TraitSignal?,
+    val tomDelta: TomDelta,
+    val extractedEdges: List<ExtractedTemporalEdge>,
+    val memoryCallbacks: List<String>,
+    val dispatchActions: List<DispatchActionDraft>,
+    val bubbles: List<String>,
+)
 enum class PragmaticAct(val code: String, val recommendedMove: String, val labelZh: String) {
     VENTING_ANGER("VENTING_ANGER", "EMPATHIZE_THEN_PROBE", "气话/情绪泄压"),
     FISHING_CONFIRM("FISHING_CONFIRM", "INDEPENDENT_PUSHBACK", "试探/求确认"),
@@ -269,10 +326,14 @@ object SocialPragmaticsAndAccEngine {
         activeBoardMd: String,
         memoryPacket: MemorySupplyPacket,
         selfReflectedEmotion: ReflectedEmotionState,
+        modality: OrchestratorModality = OrchestratorModality.SCHEDULE_CMD,
+        fourSourceAmmo: String = "",
     ): TwoSurfacePrompt {
         val stable = buildString {
-            appendLine("你是认识他半年、脑子清醒、有自己立场的熟人伙伴（绝非客服、监工或心理咨询师）。")
+            appendLine("你是认识他半年、脑子清醒、有独立判断的个人统筹总参谋（绝非客服、监工或心理咨询师）。")
             appendLine("相处底线：短句口语发微信韵律，一次只问 1 个关键点；禁“首先/其次/总之”、冒号清单、翻案腔与诊断术语外泄。")
+            appendLine("严格输出单个合法 JSON 对象（不要用 Markdown 代码块包裹多余解释），字段固定：")
+            appendLine("""{"inner_thought":"真实推理与竞争假设(60-180字)","user_trait_signal":{"dimension":"风险偏好|行动启动摩擦|情绪承压方式|信息核实习惯|逃避诱因","summary":"观察","quote":"原文引用"}或null,"tom_delta":{"energy_delta":0,"defensiveness_delta":0.0,"top_avoided":""},"extracted_edges":[{"subject":"主体","predicate":"维度","object_val":"最新口径"}],"memory_callbacks":["引用的具体证据"],"dispatch_actions":[{"type":"PARK_IDEA|SEARCH_OBSIDIAN|UPDATE_ANCHOR|ADD_PROCESS|INVALIDATE_EDGE|SET_BLOCKED_GEMINI","target_id":"","title":"短标题","value":"动作内容","reason":"依据"}],"bubbles":["第1条短气泡","可选第2条短气泡"]}""")
             if (autobiographicalHistory.isNotBlank()) {
                 appendLine("共同经历：${autobiographicalHistory.take(260)}")
             }
@@ -280,6 +341,7 @@ object SocialPragmaticsAndAccEngine {
         }.trim()
 
         val tail = buildString {
+            appendLine(modality.instruction)
             if (limbicWords.isNotBlank()) appendLine("此刻内在底色：$limbicWords（绝不提数值）")
             if (selfReflectedEmotion.intensity >= 0.5) appendLine("上轮余韵：${selfReflectedEmotion.label}")
             appendLine("对方眼下状态估计：${if (tom.energyLevel < 40) "电量偏低" else "正常"} / ${if (tom.defensiveness > 0.55) "防御心偏高" else "还算敞亮"}")
@@ -292,24 +354,109 @@ object SocialPragmaticsAndAccEngine {
             if (decoding.conflictEvidence.isNotEmpty()) {
                 appendLine("发现前后打架：${decoding.conflictEvidence}")
             }
-            if (activeBoardMd.isNotBlank()) {
-                appendLine("当前活战局摘要：\n${activeBoardMd.lines().take(12).joinToString("\n")}")
+            if (fourSourceAmmo.isNotBlank()) {
+                appendLine("四源热点实时弹药：\n${fourSourceAmmo.take(1400)}")
+            } else {
+                if (activeBoardMd.isNotBlank()) {
+                    appendLine("当前活战局摘要：\n${activeBoardMd.lines().take(12).joinToString("\n")}")
+                }
+                if (memoryPacket.renderedAnchor.isNotBlank()) {
+                    appendLine("按需记忆证据（仅标等级，由你收口）：\n${memoryPacket.renderedAnchor.take(900)}")
+                }
             }
-            if (memoryPacket.renderedAnchor.isNotBlank()) {
-                appendLine("按需记忆证据（仅标等级，由你收口）：\n${memoryPacket.renderedAnchor.take(900)}")
-            }
-            append("本轮动作建议：${decoding.act.recommendedMove}；先说人话，拆成1-2条极短气泡。")
+            append("本轮动作建议：${decoding.act.recommendedMove}；bubbles 里只说人话，1-2 条极短气泡。")
         }.trim()
 
         val msgs = mutableListOf<Map<String, String>>()
         msgs.add(linkedMapOf("role" to "system", "content" to stable))
         val trimmedHistory = recentHistory.takeLast(8)
         msgs.addAll(trimmedHistory)
-        // @ Depth 0..2 volatile tail injected strictly right before the active user turn
         msgs.add(linkedMapOf("role" to "system", "content" to tail))
         msgs.add(linkedMapOf("role" to "user", "content" to userMessage))
 
         return TwoSurfacePrompt(stable, trimmedHistory, tail, msgs)
+    }
+
+    /** Tolerant parser for Full-Brain 7-key JSON (never crashes on fenced/partial/plain responses). */
+    fun parseFullBrainJson(raw: String, reasoningContent: String = ""): FullBrainJsonOutput {
+        val clean = raw.trim()
+        val jsonStr = Stage2RubricNormalizer.extractFirstJson(clean)
+        val obj = jsonStr?.let { runCatching { AnchorJson.parse(it) as? Map<*, *> }.getOrNull() }
+        if (obj != null) {
+            val innerRaw = (obj["inner_thought"] as? String)?.trim().orEmpty()
+            val inner = innerRaw.ifBlank { reasoningContent.trim().take(480) }
+
+            val traitMap = obj["user_trait_signal"] as? Map<*, *>
+            val trait = traitMap?.let {
+                val dim = it["dimension"]?.toString()?.trim().orEmpty()
+                val sum = it["summary"]?.toString()?.trim().orEmpty()
+                val qt = it["quote"]?.toString()?.trim().orEmpty()
+                if (dim.isNotEmpty() && qt.length >= 3) TraitSignal(dim, sum, qt) else null
+            }
+
+            val tdMap = obj["tom_delta"] as? Map<*, *>
+            val tomDelta = TomDelta(
+                energyDelta = ((tdMap?.get("energy_delta") as? Number)?.toInt() ?: 0).coerceIn(-25, 20),
+                defensivenessDelta = ((tdMap?.get("defensiveness_delta") as? Number)?.toDouble() ?: 0.0).coerceIn(-0.3, 0.3),
+                topAvoided = (tdMap?.get("top_avoided") as? String).orEmpty().take(100),
+            )
+
+            val edges = (obj["extracted_edges"] as? List<*>)?.mapNotNull { item ->
+                val m = item as? Map<*, *> ?: return@mapNotNull null
+                val s = m["subject"]?.toString()?.trim().orEmpty()
+                val p = m["predicate"]?.toString()?.trim().orEmpty()
+                val o = (m["object_val"] ?: m["objectVal"] ?: m["object"])?.toString()?.trim().orEmpty()
+                if (s.isNotEmpty() && p.isNotEmpty() && o.isNotEmpty()) ExtractedTemporalEdge(s, p, o) else null
+            }.orEmpty().take(6)
+
+            val callbacks = (obj["memory_callbacks"] as? List<*>)
+                ?.mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.isNotEmpty() } }
+                .orEmpty().take(6)
+
+            val actions = (obj["dispatch_actions"] as? List<*>)?.mapNotNull { item ->
+                val m = item as? Map<*, *> ?: return@mapNotNull null
+                val type = m["type"]?.toString()?.trim()?.uppercase().orEmpty()
+                if (type.isEmpty()) return@mapNotNull null
+                DispatchActionDraft(
+                    type = type,
+                    targetId = (m["target_id"] ?: m["targetId"])?.toString()?.trim().orEmpty(),
+                    title = m["title"]?.toString()?.trim().orEmpty(),
+                    value = m["value"]?.toString()?.trim().orEmpty(),
+                    reason = m["reason"]?.toString()?.trim().orEmpty(),
+                )
+            }.orEmpty().take(4)
+
+            val bubbles = (obj["bubbles"] as? List<*>)
+                ?.mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.isNotEmpty() } }
+                .orEmpty()
+                .ifEmpty {
+                    val alt = (obj["reply"] as? String)?.trim().orEmpty()
+                    if (alt.isNotEmpty()) splitIntoNaturalBubbles(alt) else emptyList()
+                }
+            return FullBrainJsonOutput(
+                parsedFromJson = true,
+                innerThought = inner,
+                userTraitSignal = trait,
+                tomDelta = tomDelta,
+                extractedEdges = edges,
+                memoryCallbacks = callbacks,
+                dispatchActions = actions,
+                bubbles = bubbles.ifEmpty { listOf("先说最卡手的那一步，我接着帮你理。") },
+            )
+        }
+
+        // Plain-text graceful degradation (never fabricates fake template reasoning!)
+        val fallbackBubbles = splitIntoNaturalBubbles(clean.replace(Regex("```[a-zA-Z]*|```"), "").trim())
+        return FullBrainJsonOutput(
+            parsedFromJson = false,
+            innerThought = reasoningContent.trim().take(480),
+            userTraitSignal = null,
+            tomDelta = TomDelta(),
+            extractedEdges = emptyList(),
+            memoryCallbacks = emptyList(),
+            dispatchActions = emptyList(),
+            bubbles = fallbackBubbles.ifEmpty { listOf("刚才网关输出不完整，再说半句我接着推。") },
+        )
     }
 
     /**

@@ -91,6 +91,21 @@ data class SafeConsolidationCheck(
     val reason: String,
 )
 
+data class FadeMetabolismResult(
+    val updatedScenes: List<MemSceneModel>,
+    val hotScenes: List<MemSceneModel>,
+    val coldArchivedScenes: List<MemSceneModel>,
+    val pinnedCount: Int,
+)
+
+data class FourSourceAmmoPack(
+    val rendered: String,
+    val usageSummary: String,
+    val obsidianSummary: String,
+    val processAndEdgesSummary: String,
+    val traitsAndFarSummary: String,
+)
+
 object ObsidianWriteGuard {
     private val ALLOWED_PREFIXES = listOf("02_Staging_Review/", "Yumao_Inbox/")
 
@@ -269,6 +284,87 @@ object HippocampusEngramEngine {
     fun fadeAvailability(currentAvailability: Double, daysIdle: Double, tauDays: Double = 14.0): Double =
         (currentAvailability * exp(-daysIdle.coerceAtLeast(0.0) / tauDays)).coerceIn(0.0, 1.0)
 
+    /**
+     * Batch FadeMem metabolism:
+     * - `pinned == true` scenes NEVER decay (kept at 1.0).
+     * - Normal scenes decay with 14-day tau based on `(nowMs - updatedMs)`.
+     * - Scenes dropping below `coldThreshold` (0.18) are cold-archived out of hot-path recall.
+     */
+    fun applyFadeMetabolism(
+        scenes: List<MemSceneModel>,
+        nowMs: Long,
+        tauDays: Double = 14.0,
+        coldThreshold: Double = 0.18,
+    ): FadeMetabolismResult {
+        val updated = mutableListOf<MemSceneModel>()
+        val hot = mutableListOf<MemSceneModel>()
+        val cold = mutableListOf<MemSceneModel>()
+        var pinnedCnt = 0
+        for (sc in scenes) {
+            if (sc.pinned) {
+                pinnedCnt++
+                val fixed = sc.copy(availability = 1.0)
+                updated.add(fixed)
+                hot.add(fixed)
+            } else {
+                val daysIdle = ((nowMs - sc.updatedMs).coerceAtLeast(0L)) / 86_400_000.0
+                val nextAvail = fadeAvailability(sc.availability, daysIdle, tauDays)
+                val next = sc.copy(availability = nextAvail)
+                updated.add(next)
+                if (nextAvail < coldThreshold) cold.add(next) else hot.add(next)
+            }
+        }
+        return FadeMetabolismResult(updated, hot, cold, pinnedCnt)
+    }
+
+    /**
+     * Module 3: 4-Source Hot-Path Ammo Pack (hard capped <= 1400 chars).
+     * 1) Real phone usage + churn + screen-off silence
+     * 2) Real Obsidian SAF hits
+     * 3) Live process_board (<=5) + bi-temporal edges
+     * 4) Promoted (>=2 evidence) 5D thinking traits (tombstone-filtered) + 1 random distant hot scene
+     */
+    fun buildFourSourceHotAmmo(
+        usageSummary: String,
+        obsidianHits: List<String>,
+        activeProcesses: List<ProcessNode>,
+        activeEdges: List<TemporalEdgeModel>,
+        invalidatedEdges: List<TemporalEdgeModel>,
+        promotedTraits: List<Pair<String, String>>,
+        hotScenes: List<MemSceneModel>,
+        tombstones: List<TombstoneModel>,
+        randomSeed: Long = System.currentTimeMillis(),
+        maxChars: Int = 1400,
+    ): FourSourceAmmoPack {
+        val s1 = usageSummary.trim().ifBlank { "无实时用量数据" }.take(280)
+        val s2 = if (obsidianHits.isEmpty()) "笔记库未绑定或无相关命中" else obsidianHits.joinToString("；").take(280)
+        val procPart = activeProcesses.take(5).joinToString("；") {
+            "${it.title}[${it.state.labelZh}/⚡${it.energyCost}${if (it.deferCount >= 2) "/拖${it.deferCount}次" else ""}]"
+        }.ifBlank { "暂无活跃进程" }
+        val edgePart = activeEdges.filterNot { matchesTombstone("${it.subject}${it.predicate}${it.objectVal}", tombstones) }
+            .take(5).joinToString("；") { "${it.subject}${it.predicate}=${it.objectVal}" }
+        val invPart = invalidatedEdges.take(2).joinToString("；") { "已推翻:${it.subject}${it.predicate}≠${it.objectVal}" }
+        val s3 = listOf(procPart, edgePart, invPart).filter { it.isNotBlank() }.joinToString(" | ").take(420)
+
+        val safeTraits = promotedTraits.filterNot { (d, sm) -> matchesTombstone("$d $sm", tombstones) }
+        val traitPart = safeTraits.take(5).joinToString("；") { (d, sm) -> "$d:$sm" }.ifBlank { "暂未满2条实证特质" }
+        val farCandidates = hotScenes.filter { it.availability >= 0.18 && !matchesTombstone("${it.topic} ${it.summary}", tombstones) }
+        val farPart = if (farCandidates.isNotEmpty()) {
+            val pick = farCandidates[Random(randomSeed).nextInt(farCandidates.size)]
+            "远期闪回:${pick.topic}(${pick.summary.take(50)})"
+        } else ""
+        val s4 = listOf(traitPart, farPart).filter { it.isNotBlank() }.joinToString(" | ").take(320)
+
+        val rendered = buildString {
+            appendLine("[1.手机用量与体感] $s1")
+            appendLine("[2.Obsidian笔记] $s2")
+            appendLine("[3.活进程与双时态] $s3")
+            append("[4.特质与远期闪回] $s4")
+        }.trim().take(maxChars)
+
+        return FourSourceAmmoPack(rendered, s1, s2, s3, s4)
+    }
+
     fun containsSecret(text: String): Boolean = SECRET_PATTERNS.any { it.containsMatchIn(text) }
 
     /**
@@ -318,8 +414,10 @@ object HippocampusEngramEngine {
             }
         }
 
-        // Scenes ranked by relevance + pin + Q + availability (filtered by tombstones)
-        val safeScenes = sortScenes(scenes).filterNot { matchesTombstone("${it.topic} ${it.summary}", tombstones) }
+        // Scenes ranked by relevance + pin + Q + availability (filtered by tombstones & cold-archived < 0.18)
+        val safeScenes = sortScenes(scenes)
+            .filter { it.pinned || it.availability >= 0.18 }
+            .filterNot { matchesTombstone("${it.topic} ${it.summary}", tombstones) }
         val scoredScenes = safeScenes.map { sc ->
             val rel = tokenOverlap(queryTokens, "${sc.topic} ${sc.summary}")
             val score = (rel * 0.65) + (if (sc.pinned) 0.25 else 0.0) + (sc.qValue * 0.1) * sc.availability

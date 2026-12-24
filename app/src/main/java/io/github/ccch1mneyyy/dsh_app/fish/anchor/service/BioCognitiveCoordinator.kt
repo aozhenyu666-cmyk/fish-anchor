@@ -10,14 +10,19 @@ import java.util.Calendar
 import java.util.UUID
 
 /**
- * Single Bio-Mimetic Neural Coordinator (v28.2-bio-mimetic).
- * Unifies all 4 end-to-end neural loops and replaces the 9 retired specialized engines:
- * - Link A: Real-time hot chat (System 1/2 -> ACC MetaCog -> multi-bubble -> self-reflection feedback)
- * - Link B: Background 30m slot clock + Void Detection + DMN wandering + habituation/silent_reclaim
- * - Link C: Sleep-time consolidation (MemCell -> MemScene, bi-temporal, SPARK, ACTIVE_BOARD <= 25L, SKILL.md)
- * - Link D: Lossless native Intent.ACTION_SEND bidirectional Gemini bridge (zero A11y UI scraping)
+ * Single Bio-Mimetic Neural Coordinator (v28.3-orchestrator).
+ * Zero fake templates, zero dead stubs:
+ * - Module 1: Universal Process Scheduler Kernel (`process_board`, <=5 active, DAG, energy budget, 90m cooldown, receipt gate)
+ * - Module 2: Real Full-Brain JSON Protocol (GLM-5.4 fast / GLM-5.3 deep / user-picked doc model), 1-retry brake, 4-Modality Skill, tiered dispatch actions
+ * - Module 3: Real FadeMem metabolism (6h tick + sleep consolidation, 14d tau, <0.18 cold archive) + 4-Source Hot-Path Ammo (<=1400 chars)
+ * - Module 4: 5-part lossless Gemini ticket handoff & return ticket auto-advancing BLOCKED_GEMINI processes
+ * - Module 5: Evidence-gated 5D thinking traits (>=2 quotes + tombstone block) & L0/L1/L2 plugin control plane
  */
 object BioCognitiveCoordinator {
+    const val MAX_INTERNAL_RETRIES = 1
+    const val FADE_TICK_INTERVAL_MS = 6 * 3600_000L
+    private const val PLUGIN_PREFS = "yumao_bio_plugins"
+
     @Volatile private var brainstemState = BrainstemState()
     @Volatile private var densityRho = DensityRho()
     @Volatile private var tension = RelationshipTension()
@@ -25,9 +30,12 @@ object BioCognitiveCoordinator {
     @Volatile private var activeAProcess: Map<String, Double> = emptyMap()
     @Volatile private var activeBProcess: Map<String, Double> = emptyMap()
     @Volatile private var lastSleepConsolidationMs = 0L
+    @Volatile private var lastFadeTickMs = 0L
+    @Volatile private var lastReconcileMs = 0L
     @Volatile private var lastSensoryTickMs = 0L
     @Volatile private var latestDmnOutreach: DmnThoughtRow? = null
     @Volatile private var nonWhitelistChurnWindow = 0
+    @Volatile private var lastFadeStats: Map<String, Any?> = mapOf("hotCount" to 0, "coldCount" to 0, "pinnedCount" to 0, "lastFadeMs" to 0L)
 
     fun recordNonWhitelistChurn() {
         nonWhitelistChurnWindow += 1
@@ -43,12 +51,43 @@ object BioCognitiveCoordinator {
 
     fun getPendingDmnOutreach(): DmnThoughtRow? = latestDmnOutreach
 
-    /** Link A: Real-time hot-path conversational turn. */
+    fun isPluginEnabled(context: Context, pluginId: String, defaultOn: Boolean = true): Boolean {
+        val sp = (context.applicationContext ?: context).getSharedPreferences(PLUGIN_PREFS, Context.MODE_PRIVATE)
+        return sp.getBoolean("pl_$pluginId", defaultOn)
+    }
+
+    fun setPluginEnabled(context: Context, pluginId: String, enabled: Boolean) {
+        val sp = (context.applicationContext ?: context).getSharedPreferences(PLUGIN_PREFS, Context.MODE_PRIVATE)
+        sp.edit().putBoolean("pl_$pluginId", enabled).apply()
+    }
+
+    /** Seed initial active process from NextDb top mainline if process_board is completely empty. */
+    private fun ensureSeededProcesses(app: Context, nowMs: Long) {
+        val db = CognitiveCoreDb.get(app)
+        if (db.listProcesses(includeClosed = true).isNotEmpty()) return
+        val mainlines = NextDb.get(app).listMatters(lane = "MAINLINE", includeDone = false).take(3)
+        mainlines.forEachIndexed { idx, m ->
+            db.upsertProcess(
+                ProcessNode(
+                    id = "pr_${m.id.take(12)}",
+                    title = m.title.take(40),
+                    state = if (idx == 0) ProcessState.RUNNING else ProcessState.READY,
+                    energyCost = if (idx == 0) 2 else 1,
+                    exitProofSpec = m.nextStep.ifBlank { "获取 1 条可核验外部回执" }.take(120),
+                    updatedMs = nowMs,
+                ),
+            )
+        }
+    }
+
+    /** Link A: Real-time hot-path conversational turn with real LLM JSON reasoning & 4-source ammo. */
     fun handleUserTurn(
         context: Context,
         userText: String,
         receiptPtr: String = "",
         attachedImageDesc: String = "",
+        modalityCode: String = "SCHEDULE_CMD",
+        forceSystem2: Boolean = false,
     ): Map<String, Any?> {
         val app = context.applicationContext ?: context
         val now = TestClock.nowMs(app)
@@ -57,6 +96,8 @@ object BioCognitiveCoordinator {
 
         val db = CognitiveCoreDb.get(app)
         val mainDb = NextDb.get(app)
+        ensureSeededProcesses(app, now)
+        val modality = OrchestratorModality.fromCode(modalityCode)
         val correction = HippocampusEngramEngine.detectUserCorrection(trimmed)
 
         // F8 tinkering impulse -> silently park in PARKING_LOT.md during focus hours
@@ -72,31 +113,57 @@ object BioCognitiveCoordinator {
         }
         db.insertMemCell(cellId, cellContent, "user_turn", correction, receiptPtr, false, now)
 
-        // Check quick bi-temporal statements ("已报名...", "不去了...", "进度...")
-        extractTemporalEdgeFromText(trimmed)?.let { (subj, pred, obj) ->
-            db.upsertTemporalEdgeWithInvalidation("te_${UUID.randomUUID().toString().take(8)}", subj, pred, obj, cellId, now)
+        // Optional throttled FadeMem check on active path
+        if (now - lastFadeTickMs >= FADE_TICK_INTERVAL_MS) {
+            runFadeMemMetabolism(app, now)
         }
 
-        // Step 2: Build 6-step memory supply packet + active board + sensory snapshot
+        // Step 2: Gather 4-source hot-path ammo (<= 1400 chars, cold-archived & tombstones excluded)
         val recentCells = db.listRecentMemCells(24)
-        val scenes = db.listMemScenes(60)
+        val allScenes = db.listMemScenes(80)
+        val hotScenes = allScenes.filter { it.pinned || it.availability >= 0.18 }
         val activeEdges = db.listActiveTemporalEdges(40)
-        val tombstones = db.listTombstones(60)
-        val memoryPacket = HippocampusEngramEngine.supplyMemoryContext(trimmed, recentCells, scenes, activeEdges, tombstones, now)
-        val sensorySummary = buildSensorySummary(app, now)
+        val invalidatedEdges = db.listInvalidatedContradictions(10)
+        val tombstones = db.listTombstones(80)
+        val activeProcesses = db.listProcesses(includeClosed = false)
+        val traits = db.listThinkingTraits(tombstones)
+        val promotedTraits = traits.filter { it.promoted }.map { it.dimension to it.summary }
+
+        val usageSummary = buildRealUsageAndSensorySummary(app, now)
+        val obsHits = if (isPluginEnabled(app, "obsidian_saf", true)) {
+            runCatching {
+                ObsidianSafSyncService.findRelatedNotes(app, trimmed, 2)
+                    .map { "${it.title}:${it.summarySnippet.take(70)}" }
+            }.getOrDefault(emptyList())
+        } else listOf("Obsidian检索插件已关闭")
+
+        val ammoPack = HippocampusEngramEngine.buildFourSourceHotAmmo(
+            usageSummary = usageSummary,
+            obsidianHits = obsHits,
+            activeProcesses = activeProcesses,
+            activeEdges = activeEdges,
+            invalidatedEdges = invalidatedEdges,
+            promotedTraits = promotedTraits,
+            hotScenes = hotScenes,
+            tombstones = tombstones,
+            randomSeed = now,
+            maxChars = 1400,
+        )
+
+        val memoryPacket = HippocampusEngramEngine.supplyMemoryContext(trimmed, recentCells, hotScenes, activeEdges, tombstones, now)
         val activeSid = NextPrefs.lastActiveSessionId(app).ifBlank { "default" }
         val recentHistoryMaps = mainDb.listSessionMessages(activeSid, 10).map { mapOf("role" to it.role, "content" to it.content) }
         val recentUserTexts = recentHistoryMaps.filter { it["role"] == "user" }.map { it["content"].orEmpty() }
 
         // Step 3: Pragmatic decoding + ToM update + Limbic non-commutative kick
-        val decoding = SocialPragmaticsAndAccEngine.decodePragmatics(trimmed, recentUserTexts, activeEdges, sensorySummary)
+        val decoding = SocialPragmaticsAndAccEngine.decodePragmatics(trimmed, recentUserTexts, activeEdges, usageSummary)
         val oldTomRow = db.getTomState()
         val oldTom = TomSnapshot(
             oldTomRow.energyLevel, oldTomRow.defensiveness, oldTomRow.avoidanceThreshold,
             oldTomRow.topAvoidedThing, oldTomRow.trustReserve, oldTomRow.agreementStreak,
         )
         val recentSlot = db.listRecentSensorySlots(1).firstOrNull()
-        val nextTom = SocialPragmaticsAndAccEngine.updateTomState(
+        val nextTomBase = SocialPragmaticsAndAccEngine.updateTomState(
             oldTom, decoding.act, recentSlot?.voidSilentMin ?: 0, nonWhitelistChurnWindow,
         )
         val isWarm = decoding.act == PragmaticAct.CONCRETE_PROGRESS
@@ -121,72 +188,175 @@ object BioCognitiveCoordinator {
         activeBProcess = mapOf("anger" to 0.15, "sadness" to 0.10)
         val limbicWords = getCurrentLimbicWords()
 
-        // Step 4: Two-Surface Cache Split + @ Depth 0..2 assembly
+        // Step 4: Two-Surface Cache Split + 4-Modality Skill + 4-Source Ammo
         val activeBoardMd = ensureActiveBoardExists(app, now)
-        val autoHistory = scenes.filter { it.pinned || it.hitCount >= 2 }.take(3).joinToString("；") { "${it.topic}：${it.summary.take(50)}" }
+        val autoHistory = hotScenes.filter { it.pinned || it.hitCount >= 2 }.take(3).joinToString("；") { "${it.topic}：${it.summary.take(50)}" }
         val prompt = SocialPragmaticsAndAccEngine.assembleTwoSurfaceMessages(
             autobiographicalHistory = autoHistory,
             recentHistory = recentHistoryMaps,
             userMessage = trimmed,
             decoding = decoding,
             limbicWords = limbicWords,
-            tom = nextTom,
+            tom = nextTomBase,
             activeBoardMd = activeBoardMd,
             memoryPacket = memoryPacket,
             selfReflectedEmotion = lastReflected,
+            modality = modality,
+            fourSourceAmmo = ammoPack.rendered,
         )
 
-        // Step 5: System 1 / System 2 inference (API with clean local cognitive fallback)
-        val useSys2 = decoding.thinkingTier == ThinkingTier.SYSTEM_2_SLOW
-        val apiRaw = runCatching {
-            Agent2ApiClient.postMessagesWithFailover(
-                app, prompt.messagesForApi, useSystem2 = useSys2, maxTokens = if (useSys2) 420 else 220, budgetMs = 15_000L,
+        // Step 5: Real LLM Full-Brain JSON Call (950 / 1200 tokens, 22s budget, 1 internal retry brake)
+        val useSys2 = forceSystem2 || decoding.thinkingTier == ThinkingTier.SYSTEM_2_SLOW || modality == OrchestratorModality.SCHEDULE_CMD
+        val maxTokens = if (useSys2) 1200 else 950
+        val callStart = System.currentTimeMillis()
+        var retryCount = 0
+        var modelUsed = ""
+        var rawOutcome = runCatching {
+            Agent2ApiClient.postMessagesWithOutcome(
+                app, prompt.messagesForApi, useSystem2 = useSys2, role = if (useSys2) "deep" else "fast",
+                maxTokens = maxTokens, budgetMs = Agent2ApiClient.TOTAL_BUDGET_MS,
             )
-        }.getOrNull()
+        }.getOrDefault(Agent2ApiClient.ApiCallOutcome(false))
 
-        val (innerOs, candidateReply) = if (!apiRaw.isNullOrBlank()) {
-            val baseInner = "[${decoding.thinkingTier.name}] ${decoding.act.labelZh} | 底色:${limbicWords.ifBlank { "平稳" }} | 拼图缺口:${decoding.puzzleBoard.missingPieces.joinToString("、")}"
-            baseInner to apiRaw
+        var brainJson: FullBrainJsonOutput? = if (rawOutcome.ok && rawOutcome.content.isNotBlank()) {
+            modelUsed = rawOutcome.modelUsed
+            SocialPragmaticsAndAccEngine.parseFullBrainJson(rawOutcome.content, rawOutcome.reasoningContent)
+        } else null
+
+        // Internal self-critique / format retry (strictly <= 1 retry)
+        val needsRetry = (brainJson == null || !brainJson.parsedFromJson || brainJson.innerThought.isBlank()) &&
+            (System.currentTimeMillis() - callStart) < 12_000L
+        if (needsRetry && retryCount < MAX_INTERNAL_RETRIES) {
+            retryCount++
+            val retryMsgs = prompt.messagesForApi + listOf(
+                linkedMapOf("role" to "system", "content" to "上轮未按合法JSON输出或缺少真实inner_thought。只输出单个合法JSON对象，含inner_thought/extracted_edges/dispatch_actions/bubbles。"),
+            )
+            val second = runCatching {
+                Agent2ApiClient.postMessagesWithOutcome(
+                    app, retryMsgs, useSystem2 = useSys2, role = if (useSys2) "deep" else "fast",
+                    maxTokens = maxTokens, budgetMs = 10_000L,
+                )
+            }.getOrDefault(Agent2ApiClient.ApiCallOutcome(false))
+            if (second.ok && second.content.isNotBlank()) {
+                rawOutcome = second
+                modelUsed = second.modelUsed
+                brainJson = SocialPragmaticsAndAccEngine.parseFullBrainJson(second.content, second.reasoningContent)
+            }
+        }
+
+        val (realInnerOs, candidateReply, isOfflineFallback) = if (brainJson != null) {
+            val thought = brainJson.innerThought.ifBlank { rawOutcome.reasoningContent.take(360) }
+            Triple(thought, brainJson.bubbles.joinToString("\n"), false)
         } else {
-            SocialPragmaticsAndAccEngine.buildLocalCognitiveFallback(
+            val (localInner, localReply) = SocialPragmaticsAndAccEngine.buildLocalCognitiveFallback(
                 trimmed, decoding, limbicWords, memoryPacket.randomFarMemory, oldTom.agreementStreak,
             )
+            Triple("（网关离线·本地回退）$localInner", localReply, true)
+        }
+
+        // Persist real LLM-extracted bi-temporal edges (replaces old 3 hardcoded regexes)
+        val savedEdges = mutableListOf<String>()
+        if (brainJson != null) {
+            brainJson.extractedEdges.forEachIndexed { idx, edge ->
+                val rec = db.upsertTemporalEdgeWithInvalidation(
+                    "te_${UUID.randomUUID().toString().take(6)}_$idx",
+                    edge.subject, edge.predicate, edge.objectVal, cellId, now,
+                )
+                savedEdges.add(if (rec.contradiction != null) "${edge.subject}${edge.predicate}:${edge.objectVal}(推翻旧:${rec.contradiction.oldVal})" else "${edge.subject}${edge.predicate}:${edge.objectVal}")
+            }
+        }
+
+        // Persist evidence-gated 5D thinking trait signal (tombstone-checked, >=2 quotes to promote)
+        var savedTraitLabel = ""
+        if (brainJson?.userTraitSignal != null) {
+            val sig = brainJson.userTraitSignal
+            if (!HippocampusEngramEngine.matchesTombstone("${sig.dimension} ${sig.summary}", tombstones)) {
+                val updated = db.recordTraitEvidence(sig.dimension, sig.summary, sig.quote, now)
+                if (updated != null) {
+                    savedTraitLabel = "${updated.dimension}(${updated.evidenceCount}/2${if (updated.promoted) "·已晋升" else "·观察中"})"
+                }
+            }
+        }
+
+        // Tiered dispatch_actions: Tier-1 auto-executes, Tier-2 waits for inline user confirm/reject
+        val autoExecuted = mutableListOf<String>()
+        val pendingActions = mutableListOf<Map<String, Any?>>()
+        if (brainJson != null) {
+            for (act in brainJson.dispatchActions) {
+                when (act.type.uppercase()) {
+                    "PARK_IDEA" -> if (act.value.isNotBlank() || act.title.isNotBlank()) {
+                        BioContractStore.appendParkingLot(app, "${act.title} ${act.value}".trim(), now)
+                        autoExecuted.add("已自动泊车：${act.title.ifBlank { act.value.take(20) }}")
+                    }
+                    "SEARCH_OBSIDIAN" -> {
+                        val hitCnt = runCatching { ObsidianSafSyncService.findRelatedNotes(app, act.value.ifBlank { trimmed }, 2).size }.getOrDefault(0)
+                        autoExecuted.add("已查本地笔记(${hitCnt}条)")
+                    }
+                    "UPDATE_ANCHOR", "ADD_PROCESS", "INVALIDATE_EDGE", "SET_BLOCKED_GEMINI" -> {
+                        pendingActions.add(act.toMap())
+                    }
+                }
+            }
         }
 
         // Step 6: ACC MetaCog Audit (anti-sycophancy breaker + de-AI-slop + multi-bubble)
-        val audit = SocialPragmaticsAndAccEngine.auditAndPolishReply(candidateReply, innerOs, oldTom.agreementStreak, decoding)
+        val audit = SocialPragmaticsAndAccEngine.auditAndPolishReply(candidateReply, realInnerOs, oldTom.agreementStreak, decoding)
         val finalBubbles = if (parked) {
-            listOf("这个点子我先悄悄丢进 21:30 的停车场了，现在别分心。", audit.bubbles.first())
+            listOf("这个点子我先悄悄丢进 21:30 的泊位了，现在别分心。", audit.bubbles.first())
         } else audit.bubbles
 
-        // Save ToM & turn-end self-reflection feedback
+        // Merge ToM deltas from real LLM
+        val td = brainJson?.tomDelta ?: TomDelta()
+        val finalTom = TomSnapshot(
+            energyLevel = (nextTomBase.energyLevel + td.energyDelta).coerceIn(10, 100),
+            defensiveness = (nextTomBase.defensiveness + td.defensivenessDelta).coerceIn(0.05, 1.0),
+            avoidanceThreshold = nextTomBase.avoidanceThreshold,
+            topAvoidedThing = td.topAvoided.ifBlank { nextTomBase.topAvoidedThing },
+            trustReserve = nextTomBase.trustReserve,
+            agreementStreak = audit.nextAgreementStreak,
+        )
         db.saveTomState(
             TomUserStateRow(
-                nextTom.energyLevel, nextTom.defensiveness, nextTom.avoidanceThreshold,
-                nextTom.topAvoidedThing, nextTom.trustReserve, audit.nextAgreementStreak, now,
+                finalTom.energyLevel, finalTom.defensiveness, finalTom.avoidanceThreshold,
+                finalTom.topAvoidedThing, finalTom.trustReserve, finalTom.agreementStreak, now,
             ),
         )
         lastReflected = LimbicEmotionEngine.reflectAssistantTurn(lastReflected, audit.cleanedReply)
 
-        // Persist message + X-ray JSON into pingpong_threads (no new table in NextDb)
+        // 4-Layer Honest X-Ray payload
         val xrayMap = linkedMapOf(
             "innerOs" to audit.innerOs,
+            "modelUsed" to (modelUsed.ifBlank { "local_offline" }),
+            "parsedFromJson" to (brainJson?.parsedFromJson ?: false),
+            "retryCount" to retryCount,
+            "offlineFallback" to isOfflineFallback,
+            "modality" to modality.labelZh,
             "limbicWords" to limbicWords.ifBlank { "平稳" },
             "reflectedSelf" to lastReflected.label,
             "tom" to linkedMapOf(
-                "energy" to nextTom.energyLevel,
-                "defensiveness" to nextTom.defensiveness,
-                "trust" to nextTom.trustReserve,
-                "agreementStreak" to audit.nextAgreementStreak,
+                "energy" to finalTom.energyLevel,
+                "defensiveness" to finalTom.defensiveness,
+                "trust" to finalTom.trustReserve,
+                "agreementStreak" to finalTom.agreementStreak,
             ),
             "pragmaticAct" to decoding.act.labelZh,
-            "thinkingTier" to decoding.thinkingTier.name,
+            "thinkingTier" to if (useSys2) "SYSTEM_2_DEEP" else "SYSTEM_1_FAST",
             "puzzle" to linkedMapOf(
                 "core" to decoding.puzzleBoard.coreSituation,
                 "known" to decoding.puzzleBoard.knownPieces,
                 "missing" to decoding.puzzleBoard.missingPieces,
             ),
-            "evidences" to memoryPacket.items.map { "[${it.grade.name}] ${it.text}" },
+            "fourSourceAmmo" to linkedMapOf(
+                "usage" to ammoPack.usageSummary,
+                "obsidian" to ammoPack.obsidianSummary,
+                "processAndEdges" to ammoPack.processAndEdgesSummary,
+                "traitsAndFar" to ammoPack.traitsAndFarSummary,
+            ),
+            "evidences" to (brainJson?.memoryCallbacks.orEmpty().ifEmpty { memoryPacket.items.map { "[${it.grade.name}] ${it.text}" } }),
+            "extractedEdges" to savedEdges,
+            "traitSignal" to savedTraitLabel,
+            "autoExecuted" to autoExecuted,
+            "pendingActions" to pendingActions,
             "randomFar" to memoryPacket.randomFarMemory,
             "accRaw" to audit.rawReply,
             "accFixed" to audit.violationsFixed,
@@ -204,36 +374,189 @@ object BioCognitiveCoordinator {
         mainDb.appendPingPong(PingPongRow(id = userMsgId, dayKey = dayKey, sessionId = activeSid, sessionTitle = "语锚对话", role = "user", content = trimmed, actionCardsJson = "[]", createdMs = now))
         mainDb.appendPingPong(PingPongRow(id = replyMsgId, dayKey = dayKey, sessionId = activeSid, sessionTitle = "语锚对话", role = "assistant", content = finalBubbles.joinToString("\n"), actionCardsJson = xrayJson, createdMs = now + 1))
 
-        // Append to dialogue_stack.jsonl (progress locked to 0 without external receipt)
         BioContractStore.appendDialogueStack(
             app,
             DialogueStackRecord(
-                ts = now, userText = trimmed, sensorySnapshot = sensorySummary,
+                ts = now, userText = trimmed, sensorySnapshot = usageSummary.take(180),
                 pragmaticTag = decoding.act.code,
-                tomSnapshot = "e=${nextTom.energyLevel},d=${"%.2f".format(nextTom.defensiveness)}",
-                innerOs = audit.innerOs, bubbles = finalBubbles, receiptPtr = receiptPtr,
+                tomSnapshot = "e=${finalTom.energyLevel},d=${"%.2f".format(finalTom.defensiveness)}",
+                innerOs = audit.innerOs.take(400), bubbles = finalBubbles, receiptPtr = receiptPtr,
                 progress = BioContractFormat.enforceReceiptProgress(receiptPtr), xrayJson = xrayJson,
             ),
         )
 
-        // Reset churn counter after conversational check-in
         nonWhitelistChurnWindow = 0
-        if (receiptPtr.isNotBlank()) {
-            refreshActiveBoard(app, now)
-        }
+        if (receiptPtr.isNotBlank() || savedEdges.isNotEmpty()) refreshActiveBoard(app, now)
 
         return linkedMapOf(
             "ok" to true,
             "messageId" to replyMsgId,
             "bubbles" to finalBubbles,
             "content" to finalBubbles.joinToString("\n"),
+            "pendingActions" to pendingActions,
+            "autoExecuted" to autoExecuted,
             "xray" to xrayMap,
             "parked" to parked,
             "activeBoard" to BioContractStore.readActiveBoard(app),
         )
     }
 
-    /** Link B: 30m brainstem slot integration + Void Detection + DMN collision & 3-gate filter. */
+    /** Execute or reject a Tier-2 dispatch action surfaced inline in chat. */
+    fun applyPendingDispatchAction(context: Context, actionJson: String, approved: Boolean): Map<String, Any?> {
+        val app = context.applicationContext ?: context
+        val now = TestClock.nowMs(app)
+        val m = runCatching { AnchorJson.parse(actionJson) as? Map<*, *> }.getOrNull()
+            ?: return mapOf("ok" to false, "message" to "动作数据格式异常")
+        val type = m["type"]?.toString()?.trim()?.uppercase().orEmpty()
+        val title = m["title"]?.toString()?.trim().orEmpty()
+        val value = m["value"]?.toString()?.trim().orEmpty()
+        val targetId = m["targetId"]?.toString()?.trim().orEmpty()
+        if (!approved) return mapOf("ok" to true, "message" to "已驳回：$type")
+
+        val db = CognitiveCoreDb.get(app)
+        ensureSeededProcesses(app, now)
+        return when (type) {
+            "ADD_PROCESS" -> {
+                val res = upsertProcess(app, "", title.ifBlank { value.take(24) }, "READY", "", 0L, 2, value, now)
+                refreshActiveBoard(app, now)
+                res
+            }
+            "UPDATE_ANCHOR" -> {
+                val target = if (targetId.isNotBlank()) db.getProcess(targetId) else db.listProcesses(false).firstOrNull()
+                if (target != null) {
+                    db.upsertProcess(target.copy(exitProofSpec = value.ifBlank { title }.take(140), state = ProcessState.RUNNING, updatedMs = now))
+                    refreshActiveBoard(app, now)
+                    mapOf("ok" to true, "message" to "已更新唯一锚点：${target.title}")
+                } else {
+                    upsertProcess(app, "", title.ifBlank { "当前锚点" }, "RUNNING", "", 0L, 2, value, now)
+                }
+            }
+            "INVALIDATE_EDGE" -> {
+                val parts = value.split(":", "：", limit = 2)
+                val subj = title.ifBlank { parts.firstOrNull().orEmpty().ifBlank { "主线" } }
+                val newVal = parts.getOrNull(1)?.trim().orEmpty().ifBlank { value }
+                db.upsertTemporalEdgeWithInvalidation("te_${UUID.randomUUID().toString().take(8)}", subj, "口径", newVal, "confirm_action", now)
+                refreshActiveBoard(app, now)
+                mapOf("ok" to true, "message" to "已记录口径变更并留痕旧记录")
+            }
+            "SET_BLOCKED_GEMINI" -> {
+                val target = if (targetId.isNotBlank()) db.getProcess(targetId) else db.listProcesses(false).firstOrNull()
+                val res = handoffToGemini(app, value.ifBlank { title }, target?.id.orEmpty())
+                res
+            }
+            else -> mapOf("ok" to false, "message" to "未知动作类型：$type")
+        }
+    }
+
+    /** Module 1: Create or update a process with hard <=5 cap and DAG cycle checks. */
+    fun upsertProcess(
+        context: Context,
+        id: String,
+        title: String,
+        stateCode: String = "READY",
+        dependsOnId: String = "",
+        deadlineMs: Long = 0L,
+        energyCost: Int = 2,
+        exitProofSpec: String = "",
+        nowMs: Long = TestClock.nowMs(context),
+    ): Map<String, Any?> {
+        val app = context.applicationContext ?: context
+        val db = CognitiveCoreDb.get(app)
+        val cleanTitle = title.trim()
+        if (cleanTitle.isEmpty()) return mapOf("ok" to false, "message" to "进程标题不能为空")
+        val existingList = db.listProcesses(includeClosed = true)
+        val pid = id.trim().ifBlank { "pr_${UUID.randomUUID().toString().take(8)}" }
+        val isNew = existingList.none { it.id == pid }
+        if (isNew) {
+            val capCheck = ProcessSchedulerEngine.canAddActiveProcess(existingList)
+            if (!capCheck.ok) return mapOf("ok" to false, "message" to capCheck.reason)
+        }
+        val depCheck = ProcessSchedulerEngine.validateDependency(existingList, pid, dependsOnId)
+        if (!depCheck.ok) return mapOf("ok" to false, "message" to depCheck.reason)
+
+        val desiredState = ProcessState.fromCode(stateCode)
+        val existingNode = existingList.firstOrNull { it.id == pid }
+        val node = ProcessNode(
+            id = pid,
+            title = cleanTitle.take(48),
+            state = desiredState,
+            dependsOnId = dependsOnId.trim(),
+            deadlineMs = deadlineMs,
+            energyCost = energyCost.coerceIn(1, 3),
+            exitProofSpec = exitProofSpec.trim().take(140),
+            receiptPtr = existingNode?.receiptPtr.orEmpty(),
+            deferCount = existingNode?.deferCount ?: 0,
+            geminiTicketId = existingNode?.geminiTicketId.orEmpty(),
+            updatedMs = nowMs,
+        )
+        if (desiredState == ProcessState.RUNNING && node.dependsOnId.isNotEmpty()) {
+            val startCheck = ProcessSchedulerEngine.canStartRunning(existingList + node, pid)
+            if (!startCheck.ok) return mapOf("ok" to false, "message" to startCheck.reason)
+        }
+        db.upsertProcess(node)
+        refreshActiveBoard(app, nowMs)
+        return mapOf("ok" to true, "message" to "已保存进程：${node.title}", "process" to node.toMap())
+    }
+
+    /** Module 1: Transition state strictly honoring dependency & non-blank receiptPtr gates. */
+    fun updateProcessState(
+        context: Context,
+        id: String,
+        targetStateCode: String,
+        receiptPtr: String = "",
+        nowMs: Long = TestClock.nowMs(context),
+    ): Map<String, Any?> {
+        val app = context.applicationContext ?: context
+        val db = CognitiveCoreDb.get(app)
+        val all = db.listProcesses(includeClosed = true)
+        val node = all.firstOrNull { it.id == id } ?: return mapOf("ok" to false, "message" to "未找到进程")
+        val target = ProcessState.fromCode(targetStateCode)
+
+        if (target == ProcessState.DONE) {
+            val doneCheck = ProcessSchedulerEngine.markProcessDone(node, receiptPtr, nowMs)
+            if (!doneCheck.ok) return mapOf("ok" to false, "message" to doneCheck.reason)
+            db.upsertProcess(doneCheck.updatedNode!!)
+            refreshActiveBoard(app, nowMs)
+            return mapOf("ok" to true, "message" to doneCheck.reason)
+        }
+        if (target == ProcessState.RUNNING) {
+            val runCheck = ProcessSchedulerEngine.canStartRunning(all, id)
+            if (!runCheck.ok) return mapOf("ok" to false, "message" to runCheck.reason)
+        }
+        val nextDefer = if (target == ProcessState.READY && node.state == ProcessState.RUNNING) node.deferCount + 1 else node.deferCount
+        db.updateProcessState(id, target, deferCount = nextDefer, nowMs = nowMs)
+        refreshActiveBoard(app, nowMs)
+        return mapOf("ok" to true, "message" to "「${node.title}」已切为 ${target.labelZh}")
+    }
+
+    /** Reject a thinking trait dimension -> permanently tombstoned. */
+    fun rejectTraitDimension(context: Context, dimension: String): Map<String, Any?> {
+        val app = context.applicationContext ?: context
+        val dim = dimension.trim()
+        if (dim.isEmpty()) return mapOf("ok" to false, "message" to "维度为空")
+        CognitiveCoreDb.get(app).addTombstone("tb_tr_${UUID.randomUUID().toString().take(6)}", dim, "用户不认该思维特质", System.currentTimeMillis())
+        return mapOf("ok" to true, "message" to "已把「$dim」写入墓碑，后续不再推断展示")
+    }
+
+    /** Module 3: Real FadeMem metabolism persisted into `mem_scenes.availability`. */
+    fun runFadeMemMetabolism(context: Context, nowMs: Long = TestClock.nowMs(context)): Map<String, Any?> {
+        val app = context.applicationContext ?: context
+        val db = CognitiveCoreDb.get(app)
+        val scenes = db.listMemScenes(200)
+        val res = HippocampusEngramEngine.applyFadeMetabolism(scenes, nowMs, tauDays = 14.0, coldThreshold = 0.18)
+        res.updatedScenes.forEach { sc -> db.updateSceneAvailability(sc.id, sc.availability) }
+        lastFadeTickMs = nowMs
+        val stats = linkedMapOf(
+            "hotCount" to res.hotScenes.size,
+            "coldCount" to res.coldArchivedScenes.size,
+            "pinnedCount" to res.pinnedCount,
+            "lastFadeMs" to nowMs,
+        )
+        lastFadeStats = stats
+        return stats
+    }
+
+    /** Link B: 30m brainstem slot integration + Void Detection + FadeMem + DMN collision. */
     fun onSensoryTick(context: Context, nowMs: Long = System.currentTimeMillis(), screenOff: Boolean = false, frontPkg: String = "") {
         val app = context.applicationContext ?: context
         if (nowMs - lastSensoryTickMs < 60_000L && lastSensoryTickMs > 0L) return
@@ -247,7 +570,6 @@ object BioCognitiveCoordinator {
         val voidSilentMin = if (screenOff && offAt > 0L) ((nowMs - offAt) / 60_000L).toInt().coerceAtLeast(0) else 0
         val screenOnMin = NextPrefs.continuousScreenOnSec(app) / 60
 
-        // Integrate explicit 30-min slots
         val prevMs = brainstemState.lastIntegratedMs
         val activity = if (screenOff) 0.0 else if (nonWhitelistChurnWindow > 0) 0.8 else 0.45
         val prevSlots = brainstemState.integratedSlotCount
@@ -262,20 +584,28 @@ object BioCognitiveCoordinator {
                     summary = if (voidSilentMin >= 20) "离屏死寂 ${voidSilentMin}m" else if (nonWhitelistChurnWindow >= 4) "非白名单狂滑 ${nonWhitelistChurnWindow}次" else "正常节律",
                 ),
             )
-            // Trigger sleep consolidation automatically inside sleep window (once per 6h)
+            if (isPluginEnabled(app, "fademem", true) && nowMs - lastFadeTickMs >= FADE_TICK_INTERVAL_MS) {
+                runFadeMemMetabolism(app, nowMs)
+            }
             val drowsy = BrainstemClockEngine.drowsinessOf(hour, minute, screenOnMin)
             if (drowsy >= 1.0 && nowMs - lastSleepConsolidationMs >= 6 * 3600_000L) {
                 runSleepConsolidationNow(app, nowMs)
             }
-            // Run DMN collision against top unresolved matter
-            evaluateDmnOnce(app, nowMs, hour, minute, screenOnMin, voidSilentMin)
+            if (isPluginEnabled(app, "dmn_wander", true)) {
+                evaluateDmnOnce(app, nowMs, hour, minute, screenOnMin, voidSilentMin)
+            }
         }
     }
 
     private fun evaluateDmnOnce(app: Context, nowMs: Long, hour: Int, minute: Int, screenOnMin: Int, voidSilentMin: Int) {
         val db = CognitiveCoreDb.get(app)
-        val topMatter = NextDb.get(app).listMatters(lane = "MAINLINE", includeDone = false).firstOrNull() ?: return
-        val ageDays = ((nowMs - topMatter.lastTouchedMs).coerceAtLeast(0L)) / 86_400_000.0
+        ensureSeededProcesses(app, nowMs)
+        val topProc = db.listProcesses(false).firstOrNull()
+        val topMatter = NextDb.get(app).listMatters(lane = "MAINLINE", includeDone = false).firstOrNull()
+        val topic = topProc?.title ?: topMatter?.title ?: return
+        val hypothesis = topProc?.exitProofSpec?.ifBlank { "拿到 1 个外部真实回执" } ?: topMatter?.nextStep.orEmpty()
+        val lastTouched = topProc?.updatedMs ?: topMatter?.lastTouchedMs ?: nowMs
+        val ageDays = ((nowMs - lastTouched).coerceAtLeast(0L)) / 86_400_000.0
         val uWeight = BrainstemClockEngine.unresolvedWeight(ageDays, hasExternalReceipt = false)
         val anomalyBoost = when {
             nonWhitelistChurnWindow >= 5 -> 0.40
@@ -283,11 +613,11 @@ object BioCognitiveCoordinator {
             else -> 0.12
         }
         val cand = DmnCandidate(
-            topic = topMatter.title,
-            hypothesis = topMatter.nextStep.ifBlank { "拿到 1 个外部真实回执" },
+            topic = topic,
+            hypothesis = hypothesis.ifBlank { "拿到 1 个外部真实回执" },
             rawUrgency = (0.35 + anomalyBoost + (ageDays * 0.08)).coerceIn(0.0, 1.0),
             unresolvedWeight = uWeight.coerceIn(0.0, 1.0),
-            sourceAnchor = topMatter.id,
+            sourceAnchor = topProc?.id ?: topMatter?.id.orEmpty(),
         )
         val habitRow = db.getHabituation(cand.topic)?.let {
             HabituationState(it.topicKey, it.lastTriggeredMs, it.trace, it.snoozeCount, it.snoozeUntilMs)
@@ -329,24 +659,24 @@ object BioCognitiveCoordinator {
         return mapOf("ok" to true, "message" to "已降温，${cooldownMs / 3600_000L} 小时内不再提这事")
     }
 
-    /** Link C: Sleep-time consolidation (heat/cold separation). */
+    /** Link C: Sleep-time consolidation (heat/cold separation + FadeMem decay). */
     fun runSleepConsolidationNow(context: Context, nowMs: Long = TestClock.nowMs(context)): Map<String, Any?> {
         val app = context.applicationContext ?: context
         lastSleepConsolidationMs = nowMs
         val db = CognitiveCoreDb.get(app)
         val cells = db.listRecentMemCells(60, onlyUnconsolidated = true)
         val scenes = db.listMemScenes(80)
-        val mainlines = NextDb.get(app).listMatters(lane = "MAINLINE", includeDone = false)
-        val cases = mainlines.map { m ->
+        val activeProcs = db.listProcesses(false)
+        val cases = activeProcs.map { p ->
             ActiveBoardCase(
-                title = m.title,
-                ageDays = ((nowMs - m.lastTouchedMs).coerceAtLeast(0L)) / 86_400_000.0,
-                hasReceipt = m.status == "DONE",
-                nextAction = m.nextStep.ifBlank { m.stage },
+                title = p.title,
+                ageDays = ((nowMs - p.updatedMs).coerceAtLeast(0L)) / 86_400_000.0,
+                hasReceipt = p.state == ProcessState.DONE,
+                nextAction = p.exitProofSpec.ifBlank { p.state.labelZh },
             )
         }
         val facts = db.listActiveTemporalEdges(6).map { "${it.subject}${it.predicate}：${it.objectVal}" }
-        val pendingReceipts = mainlines.filter { it.status != "DONE" }.map { "${it.title} · 等外部回执" }
+        val pendingReceipts = activeProcs.map { "${it.title} · ${it.state.labelZh}" }
         val prevBoard = BioContractStore.readActiveBoard(app)
         val res = DmnAndSleepConsolidationEngine.runSleepTimeConsolidation(
             unconsolidatedCells = cells, existingScenes = scenes, cases = cases,
@@ -355,9 +685,9 @@ object BioCognitiveCoordinator {
         )
         res.mergedScenes.forEach(db::upsertMemScene)
         db.markCellsConsolidated(cells.map { it.id })
+        val fadeStats = runFadeMemMetabolism(app, nowMs)
         val (boardOk, boardMsg) = BioContractStore.overwriteActiveBoard(app, res.activeBoardMd)
 
-        // Update SPARK beliefs gently from verified cells
         val existingBeliefs = db.listBeliefs(10)
         val baseBelief = existingBeliefs.firstOrNull()?.let {
             SparkBeliefState(it.statement, it.predictedValence, it.confidence, it.centrality, it.rigidity, it.evidenceCount)
@@ -374,21 +704,34 @@ object BioCognitiveCoordinator {
             "ok" to boardOk,
             "mergedCount" to res.mergedCount,
             "newCount" to res.newCount,
-            "boardMsg" to boardMsg,
+            "boardMsg" to "$boardMsg · 热${fadeStats["hotCount"]}/冷${fadeStats["coldCount"]}",
             "safeCheck" to res.safeCheck.reason,
             "activeBoard" to res.activeBoardMd,
             "candidateSkillSaved" to savedSkill.isNotBlank(),
+            "fadeStats" to fadeStats,
         )
     }
 
-    /** External real-world collision receipt clearing unresolved_weight to 0.0. */
+    /** External real-world collision receipt clearing unresolved_weight & closing matching process. */
     fun submitExternalReceipt(context: Context, matterIdOrTitle: String, receiptSummary: String): Map<String, Any?> {
         val app = context.applicationContext ?: context
         val now = TestClock.nowMs(app)
         val clean = receiptSummary.trim()
-        if (clean.length < 3) return mapOf("ok" to false, "reason" to "请填写至少 3 字的真实回执凭证")
+        if (clean.length < ProcessSchedulerEngine.MIN_RECEIPT_LEN) {
+            return mapOf("ok" to false, "reason" to "请填写至少 3 字的真实回执凭证")
+        }
         val db = CognitiveCoreDb.get(app)
         db.insertMemCell("rc_${UUID.randomUUID().toString().take(8)}", "回执：$matterIdOrTitle — $clean", "external_receipt", CorrectionStrength.NONE, "receipt:$now", false, now)
+
+        val matchedProc = db.listProcesses(false).firstOrNull {
+            matterIdOrTitle.isBlank() || it.id == matterIdOrTitle || it.title.contains(matterIdOrTitle)
+        }
+        if (matchedProc != null) {
+            val doneCheck = ProcessSchedulerEngine.markProcessDone(matchedProc, clean, now)
+            if (doneCheck.ok && doneCheck.updatedNode != null) {
+                db.upsertProcess(doneCheck.updatedNode)
+            }
+        }
         val mainDb = NextDb.get(app)
         val hit = mainDb.listMatters(includeDone = false).firstOrNull { it.id == matterIdOrTitle || it.title.contains(matterIdOrTitle) }
         if (hit != null) {
@@ -405,54 +748,102 @@ object BioCognitiveCoordinator {
             ),
         )
         refreshActiveBoard(app, now)
-        return mapOf("ok" to true, "message" to "外部回执已核销，已更新活战局", "activeBoard" to BioContractStore.readActiveBoard(app))
+        return mapOf("ok" to true, "message" to "外部回执已核销，已刷新活战局", "activeBoard" to BioContractStore.readActiveBoard(app))
     }
 
-    /** Link D: Outbound native Intent.ACTION_SEND to Gemini Live / Deep Research. */
-    fun handoffToGemini(context: Context, focusedQuestion: String): Map<String, Any?> {
+    /** Module 4: Outbound 5-part Gemini ticket over native Intent.ACTION_SEND (zero A11y scraping). */
+    fun handoffToGemini(context: Context, focusedQuestion: String, processId: String = ""): Map<String, Any?> {
         val app = context.applicationContext ?: context
-        val board = ensureActiveBoardExists(app, TestClock.nowMs(app))
-        val payload = GeminiHandoffBridge.buildOutboundContext(board, focusedQuestion)
-        val (ok, msg) = GeminiHandoffBridge.launchShareToGemini(app, payload)
-        return mapOf("ok" to ok, "message" to msg, "payloadPreview" to payload.take(240))
+        val now = TestClock.nowMs(app)
+        val db = CognitiveCoreDb.get(app)
+        ensureSeededProcesses(app, now)
+        val targetProc = if (processId.isNotBlank()) db.getProcess(processId) else db.listProcesses(false).firstOrNull()
+        val board = ensureActiveBoardExists(app, now)
+        val activeSid = NextPrefs.lastActiveSessionId(app).ifBlank { "default" }
+        val recentTurns = NextDb.get(app).listSessionMessages(activeSid, 5)
+            .map { "${if (it.role == "user") "我" else "语锚"}：${it.content.take(90)}" }
+        val knownFacts = db.listActiveTemporalEdges(4).map { "${it.subject}${it.predicate}=${it.objectVal}" }
+        val usage = buildRealUsageAndSensorySummary(app, now)
+        val obsHits = runCatching {
+            ObsidianSafSyncService.findRelatedNotes(app, "${targetProc?.title.orEmpty()} $focusedQuestion", 2)
+                .map { "${it.title}:${it.summarySnippet.take(60)}" }
+        }.getOrDefault(emptyList())
+
+        val ticket = GeminiHandoffBridge.buildOutboundTicket(
+            activeBoardMd = board,
+            recentTurns = recentTurns,
+            knownFacts = knownFacts,
+            unknowns = listOf("最容易踩坑的隐藏条款/口径是什么", "如何用 1 句问话拿回书面实锤"),
+            exitProofSpec = targetProc?.exitProofSpec.orEmpty(),
+            usageSummary = usage,
+            obsidianHits = obsHits,
+            focusedQuestion = focusedQuestion,
+            targetProcessTitle = targetProc?.title.orEmpty(),
+        )
+        if (targetProc != null && targetProc.state.isActive) {
+            db.updateProcessState(targetProc.id, ProcessState.BLOCKED_GEMINI, geminiTicketId = ticket.ticketId, nowMs = now)
+            refreshActiveBoard(app, now)
+        }
+        val (ok, msg) = GeminiHandoffBridge.launchShareToGemini(app, ticket.payload)
+        return mapOf("ok" to ok, "ticketId" to ticket.ticketId, "message" to "$msg（#${ticket.ticketId}）", "payloadPreview" to ticket.payload.take(280))
     }
 
-    /** Link D: Inbound share return from Gemini app -> MemCell + bi-temporal + active board refresh. */
+    /** Module 4: Inbound share return from Gemini app -> parse ticket -> auto-advance BLOCKED_GEMINI process. */
     fun ingestGeminiShare(context: Context, sharedText: String, imageUri: Uri? = null): Map<String, Any?> {
         val app = context.applicationContext ?: context
         val now = TestClock.nowMs(app)
         val clean = sharedText.trim()
         val db = CognitiveCoreDb.get(app)
+        val parsed = GeminiHandoffBridge.parseReturnTicket(clean)
         val cellId = "gm_${UUID.randomUUID().toString().take(8)}"
         val content = buildString {
-            append(if (clean.isNotBlank()) "Gemini回流：$clean" else "Gemini回流图片")
+            append(if (clean.isNotBlank()) "Gemini回流：${parsed.conclusion.ifBlank { clean.take(600) }}" else "Gemini回流图片")
             if (imageUri != null) append(" [图:$imageUri]")
+            if (parsed.ticketId.isNotBlank()) append(" [#${parsed.ticketId}]")
         }
         db.insertMemCell(cellId, content, "gemini_share_return", CorrectionStrength.NONE, imageUri?.toString().orEmpty(), false, now)
-        val facts = GeminiHandoffBridge.extractReturnFacts(clean)
-        facts.take(2).forEachIndexed { idx, line ->
+
+        parsed.facts.take(2).forEachIndexed { idx, line ->
             db.upsertTemporalEdgeWithInvalidation("gte_${UUID.randomUUID().toString().take(6)}_$idx", "Gemini结论", "核查点${idx + 1}", line.take(80), cellId, now)
         }
+
+        // Auto-advance matched BLOCKED_GEMINI process
+        var advancedTitle = ""
+        val matchedProc = (if (parsed.ticketId.isNotBlank()) db.findProcessByTicketId(parsed.ticketId) else null)
+            ?: db.listProcesses(false).firstOrNull { it.state == ProcessState.BLOCKED_GEMINI }
+        if (matchedProc != null) {
+            val nextState = if (parsed.proofNeeded.isNotBlank()) ProcessState.WAITING_RECEIPT else ProcessState.READY
+            val nextProof = parsed.proofNeeded.ifBlank { parsed.nextAction }.ifBlank { matchedProc.exitProofSpec }
+            db.upsertProcess(matchedProc.copy(state = nextState, exitProofSpec = nextProof.take(140), updatedMs = now))
+            advancedTitle = "${matchedProc.title} → ${nextState.labelZh}"
+        }
+
         val dayKey = NextDb.todayKey(now)
         val activeSid = NextPrefs.lastActiveSessionId(app).ifBlank { "default" }
-        NextDb.get(app).appendPingPong(PingPongRow(id = "gm_${UUID.randomUUID().toString().take(8)}", dayKey = dayKey, sessionId = activeSid, sessionTitle = "语锚对话", role = "assistant", content = "刚接回 Gemini 分享回流，已落入海马体（${facts.size} 条要点）。", actionCardsJson = "{}", createdMs = now))
+        val replyLine = if (advancedTitle.isNotBlank()) {
+            "已接回 Gemini 工单回流，自动推进「$advancedTitle」并写入海马体（${parsed.facts.size} 条要点）。"
+        } else {
+            "刚接回 Gemini 分享回流，已落入海马体（${parsed.facts.size} 条要点）。"
+        }
+        NextDb.get(app).appendPingPong(PingPongRow(id = "gm_${UUID.randomUUID().toString().take(8)}", dayKey = dayKey, sessionId = activeSid, sessionTitle = "语锚对话", role = "assistant", content = replyLine, actionCardsJson = "{}", createdMs = now))
         refreshActiveBoard(app, now)
-        return mapOf("ok" to true, "factCount" to facts.size, "message" to "已无损接回 Gemini 结论并刷新活战局")
+        return mapOf("ok" to true, "factCount" to parsed.facts.size, "ticketId" to parsed.ticketId, "advancedProcess" to advancedTitle, "message" to replyLine)
     }
 
     fun refreshActiveBoard(context: Context, nowMs: Long = TestClock.nowMs(context)): String {
         val app = context.applicationContext ?: context
-        val mainlines = NextDb.get(app).listMatters(lane = "MAINLINE", includeDone = false)
         val db = CognitiveCoreDb.get(app)
-        val cases = mainlines.map { m ->
-            ActiveBoardCase(m.title, ((nowMs - m.lastTouchedMs).coerceAtLeast(0L)) / 86_400_000.0, m.status == "DONE", m.nextStep.ifBlank { m.stage })
+        ensureSeededProcesses(app, nowMs)
+        val activeProcs = db.listProcesses(false)
+        val cases = activeProcs.map { p ->
+            ActiveBoardCase(p.title, ((nowMs - p.updatedMs).coerceAtLeast(0L)) / 86_400_000.0, p.state == ProcessState.DONE, p.exitProofSpec.ifBlank { p.state.labelZh })
         }
         val facts = db.listActiveTemporalEdges(4).map { "${it.subject}${it.predicate}：${it.objectVal}" }
-        val anchor = cases.maxByOrNull { BrainstemClockEngine.unresolvedWeight(it.ageDays, it.hasReceipt) }
-            ?.let { "${it.title}：${it.nextAction.ifBlank { "获取 1 个外部回执" }}" }.orEmpty()
+        val anchor = activeProcs.firstOrNull { it.state == ProcessState.RUNNING }?.let { "${it.title}：${it.exitProofSpec.ifBlank { "拿到 1 个外部回执" }}" }
+            ?: cases.firstOrNull()?.let { "${it.title}：${it.nextAction}" }.orEmpty()
         val md = BioContractFormat.renderActiveBoard(
             anchor = anchor, blackboxFacts = facts, cases = cases,
-            pendingReceipts = mainlines.filter { it.status != "DONE" }.map { "${it.title} · 待回执" },
+            pendingReceipts = activeProcs.filter { it.state != ProcessState.DONE }.map { "${it.title} · ${it.state.labelZh}" },
             updatedDate = NextDb.todayKey(nowMs),
         )
         BioContractStore.overwriteActiveBoard(app, md)
@@ -468,30 +859,51 @@ object BioCognitiveCoordinator {
         val app = context.applicationContext ?: context
         val now = TestClock.nowMs(app)
         val db = CognitiveCoreDb.get(app)
-        val scenes = db.listMemScenes(20).map {
-            linkedMapOf("id" to it.id, "topic" to it.topic, "summary" to it.summary, "hitCount" to it.hitCount, "pinned" to it.pinned)
+        ensureSeededProcesses(app, now)
+        val since24h = now - 86_400_000L
+        val tombstones = db.listTombstones(40)
+        val allScenes = db.listMemScenes(40)
+        val scenes = allScenes.map {
+            linkedMapOf("id" to it.id, "topic" to it.topic, "summary" to it.summary, "hitCount" to it.hitCount, "pinned" to it.pinned, "availability" to it.availability, "cold" to (!it.pinned && it.availability < 0.18))
         }
         val contradictions = db.listInvalidatedContradictions(10).map {
             linkedMapOf("subject" to it.subject, "predicate" to it.predicate, "oldVal" to it.objectVal, "invalidAt" to it.invalidAt)
-        }
-        val tombstones = db.listTombstones(20).map {
-            linkedMapOf("id" to it.id, "pattern" to it.pattern, "reason" to it.reason)
         }
         val beliefs = db.listBeliefs(10).map { it.toMap() }
         val dmn = db.listRecentDmnThoughts(10).map { it.toMap() }
         val totalDmn = dmn.size
         val reclaimCount = dmn.count { it["decision"] == "SILENT_RECLAIM" }
+        val activeProcs = db.listProcesses(includeClosed = false)
+        val energyPlan = ProcessSchedulerEngine.scheduleWithinEnergyBudget(activeProcs, dailyBudget = 4, nowMs = now)
+        val reconcilePlan = ProcessSchedulerEngine.evaluateReconcile(activeProcs, lastReconcileMs, now, driftLevel = 0)
+        val traits = db.listThinkingTraits(tombstones).map { it.toMap() }
+
+        val plugins = listOf(
+            linkedMapOf("id" to "sensory_clock", "layer" to "L0", "name" to "30m 体感钟", "enabled" to isPluginEnabled(app, "sensory_clock", true), "count24h" to db.countRecentRecordsSince("sensory_slots", "slot_start_ms", since24h)),
+            linkedMapOf("id" to "fademem", "layer" to "L1", "name" to "FadeMem 代谢", "enabled" to isPluginEnabled(app, "fademem", true), "count24h" to (lastFadeStats["coldCount"] ?: 0)),
+            linkedMapOf("id" to "bitemporal", "layer" to "L1", "name" to "双时态事实账本", "enabled" to isPluginEnabled(app, "bitemporal", true), "count24h" to db.countRecentRecordsSince("temporal_edges", "valid_at", since24h)),
+            linkedMapOf("id" to "dmn_wander", "layer" to "L1", "name" to "DMN 后台游走", "enabled" to isPluginEnabled(app, "dmn_wander", true), "count24h" to db.countRecentRecordsSince("dmn_thoughts", "created_ms", since24h)),
+            linkedMapOf("id" to "obsidian_saf", "layer" to "L2", "name" to "Obsidian 检索桥", "enabled" to isPluginEnabled(app, "obsidian_saf", true), "count24h" to ObsidianSafSyncService.indexCount(app)),
+            linkedMapOf("id" to "gemini_ticket", "layer" to "L2", "name" to "Gemini 工单桥", "enabled" to isPluginEnabled(app, "gemini_ticket", true), "count24h" to activeProcs.count { it.state == ProcessState.BLOCKED_GEMINI }),
+        )
+
         return linkedMapOf(
-            "version" to "28.2.0-bio-mimetic",
+            "version" to "28.3.0-orchestrator",
             "activeBoard" to ensureActiveBoardExists(app, now),
             "parkingLot" to BioContractStore.readParkingLot(app),
             "parkingOpen" to BioContractFormat.isUnboxWindowOpen(now),
             "limbicWords" to getCurrentLimbicWords().ifBlank { "平稳" },
             "reflectedSelf" to lastReflected.label,
             "tom" to db.getTomState().toMap(),
+            "processes" to activeProcs.map { it.toMap() },
+            "energyPlan" to linkedMapOf("budget" to energyPlan.dailyBudget, "used" to energyPlan.usedEnergy, "todayIds" to energyPlan.todayIds, "deferredIds" to energyPlan.deferredIds),
+            "reconcile" to linkedMapOf("cooldownBlocked" to reconcilePlan.cooldownBlocked, "reason" to reconcilePlan.reason, "actions" to reconcilePlan.actions.map { mapOf("kind" to it.kind.name, "targetId" to it.targetId, "summary" to it.summary) }),
+            "traits" to traits,
+            "fadeStats" to lastFadeStats,
+            "plugins" to plugins,
             "scenes" to scenes,
             "contradictions" to contradictions,
-            "tombstones" to tombstones,
+            "tombstones" to tombstones.map { linkedMapOf("id" to it.id, "pattern" to it.pattern, "reason" to it.reason) },
             "beliefs" to beliefs,
             "dmnThoughts" to dmn,
             "pendingDmn" to latestDmnOutreach?.toMap(),
@@ -501,19 +913,21 @@ object BioCognitiveCoordinator {
         )
     }
 
-    private fun buildSensorySummary(app: Context, nowMs: Long): String {
+    private fun buildRealUsageAndSensorySummary(app: Context, nowMs: Long): String {
         val db = CognitiveCoreDb.get(app)
         val slot = db.listRecentSensorySlots(1).firstOrNull()
-        val parts = mutableListOf<String>()
-        if (nonWhitelistChurnWindow >= 4) parts.add("非白名单狂滑${nonWhitelistChurnWindow}次")
-        if (slot != null && slot.voidSilentMin >= 20) parts.add("离屏死寂${slot.voidSilentMin}m")
-        return parts.joinToString("，")
-    }
-
-    private fun extractTemporalEdgeFromText(text: String): Triple<String, String, String>? = when {
-        text.contains("决定报名") || text.contains("准备报名") -> Triple("当前主线", "口径", "准备报名冲刺")
-        text.contains("放弃报名") || text.contains("不报名了") -> Triple("当前主线", "口径", "放弃报名")
-        text.contains("已投递") -> Triple("求职", "投递状态", text.take(36))
-        else -> null
+        val usageText = runCatching {
+            val sum = UsageStatsCollector.collectToday(app, nowMs)
+            val top5 = sum.topApps.take(5).joinToString("、") { "${it.appLabel}${it.foregroundMin}m" }
+            val parts = mutableListOf<String>()
+            if (top5.isNotBlank()) parts.add("Top5:$top5")
+            parts.add("学习${sum.studyMin}m/娱乐${sum.entertainmentMin}m/灰区${sum.rawGreyZoneMin}m")
+            parts.joinToString("；")
+        }.getOrDefault("")
+        val extra = mutableListOf<String>()
+        if (usageText.isNotBlank()) extra.add(usageText)
+        if (nonWhitelistChurnWindow > 0) extra.add("近45m非白名单切屏${nonWhitelistChurnWindow}次")
+        if (slot != null && slot.voidSilentMin >= 20) extra.add("离屏死寂${slot.voidSilentMin}m")
+        return extra.joinToString(" | ")
     }
 }

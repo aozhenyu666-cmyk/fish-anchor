@@ -2,16 +2,91 @@ package io.github.ccch1mneyyy.dsh_app.fish.anchor.core.bio
 
 import android.content.Context
 import android.content.Intent
+import java.util.UUID
+
+data class GeminiOutboundTicket(
+    val ticketId: String,
+    val payload: String,
+)
+
+data class GeminiReturnParsed(
+    val ticketId: String,
+    val conclusion: String,
+    val nextAction: String,
+    val proofNeeded: String,
+    val facts: List<String>,
+)
 
 /**
- * Link D · Lossless Native `Intent.ACTION_SEND` Bidirectional Gemini Bridge.
+ * Link D · Lossless Native `Intent.ACTION_SEND` Bidirectional Gemini Ticket Bridge (v28.3).
  * Replaces fragile Accessibility UI-tree scraping & 90-char truncation completely.
  * Zero dependency on Gemini app UI hierarchy changes.
  */
 object GeminiHandoffBridge {
     const val GEMINI_PKG = "com.google.android.apps.bard"
 
-    /** Build complete lossless handoff packet (<= 25-line active board + 1 focused question + redlines). */
+    /** Generate a short human-readable ticket id such as `#TK-A1B2`. */
+    fun generateTicketId(seed: String = UUID.randomUUID().toString()): String {
+        val hex = seed.replace("-", "").uppercase().take(4).padEnd(4, '0')
+        return "TK-$hex"
+    }
+
+    /** Module 4: 5-part structured outbound ticket with fixed 3-line return footer. */
+    fun buildOutboundTicket(
+        activeBoardMd: String,
+        recentTurns: List<String>,
+        knownFacts: List<String>,
+        unknowns: List<String>,
+        exitProofSpec: String,
+        usageSummary: String,
+        obsidianHits: List<String>,
+        focusedQuestion: String,
+        ticketId: String = generateTicketId(),
+        targetProcessTitle: String = "",
+        redlines: List<String> = listOf(
+            "别顺着我说，优先事实、竞争假设和盲区",
+            "给我能拿去现实核验的具体动作或问话原话",
+            "少写泛泛清单，直奔要害",
+        ),
+    ): GeminiOutboundTicket {
+        val board = BioContractFormat.enforceActiveBoardLineCap(activeBoardMd.trim())
+        val q = focusedQuestion.trim().ifBlank { "帮我针对当前唯一破局锚点查出最容易漏掉的现实黑盒与核问话术。" }
+        val payload = buildString {
+            appendLine("【1. 工单 #$ticketId 与当前活战局】")
+            if (targetProcessTitle.isNotBlank()) appendLine("关联进程：$targetProcessTitle")
+            appendLine(board.ifBlank { "（活战局暂空）" })
+            appendLine()
+
+            appendLine("【2. 最近对话脉络】")
+            if (recentTurns.isEmpty()) appendLine("- 暂无近期对话")
+            else recentTurns.takeLast(5).forEach { appendLine("- ${it.take(120)}") }
+            appendLine()
+
+            appendLine("【3. 已知 / 待破黑盒 / 退出验收标准】")
+            appendLine("已知：${knownFacts.take(4).joinToString("；").ifBlank { "暂无" }}")
+            appendLine("待查黑盒：${unknowns.take(3).joinToString("；").ifBlank { "需外部核实关键口径与隐蔽风险" }}")
+            appendLine("退出验收标准：${exitProofSpec.ifBlank { "拿到 1 条可验证的外部书面/实测回执" }}")
+            appendLine()
+
+            appendLine("【4. 现实佐证（手机用量 & 本地笔记）】")
+            appendLine("用量与体感：${usageSummary.ifBlank { "无实时用量" }}")
+            appendLine("本地笔记：${if (obsidianHits.isEmpty()) "未命中或未绑库" else obsidianHits.take(2).joinToString("；")}")
+            appendLine()
+
+            appendLine("【5. 本次唯一聚焦问题与回传格式】")
+            appendLine("问题：$q")
+            redlines.forEach { appendLine("- 红线：$it") }
+            appendLine()
+            appendLine("请在回复末尾严格附上 3 行回传尾标（方便我一键分享回语锚销账）：")
+            appendLine("[回传尾标 #$ticketId]")
+            appendLine("结论：（1句核心判断）")
+            appendLine("下一步物理动作：（1个可执行动作）")
+            append("需核验回执：（拿什么凭证算过关）")
+        }.trim()
+        return GeminiOutboundTicket(ticketId, payload)
+    }
+
+    /** Backwards-compatible wrapper for older callers/tests. */
     fun buildOutboundContext(
         activeBoardMd: String,
         focusedQuestion: String,
@@ -71,11 +146,25 @@ object GeminiHandoffBridge {
         }
     }
 
+    /** Parse returned Gemini shared text & optional `[回传尾标 #TK-xxxx]` footer. */
+    fun parseReturnTicket(sharedText: String): GeminiReturnParsed {
+        val clean = sharedText.trim()
+        val idMatch = Regex("""#?(TK-[A-Z0-9]{4,8})""", RegexOption.IGNORE_CASE).find(clean)
+        val ticketId = idMatch?.groupValues?.get(1)?.uppercase().orEmpty()
+        fun grab(prefix: String): String =
+            Regex("""^$prefix[：:]\s*(.+)$""", RegexOption.MULTILINE).find(clean)?.groupValues?.get(1)?.trim().orEmpty()
+        val conclusion = grab("结论")
+        val nextAction = grab("下一步物理动作").ifBlank { grab("下一步") }
+        val proofNeeded = grab("需核验回执").ifBlank { grab("核验回执") }
+        val facts = extractReturnFacts(clean)
+        return GeminiReturnParsed(ticketId, conclusion, nextAction, proofNeeded, facts)
+    }
+
     /** Parse returned Gemini shared text into clean fact summary lines for MemCell & reconciliation. */
     fun extractReturnFacts(sharedText: String): List<String> {
         val lines = sharedText.lines()
             .map { it.trim().trimStart('-', '*', '•', '·', ' ') }
-            .filter { it.length >= 8 }
+            .filter { it.length >= 8 && !it.startsWith("[回传尾标") }
         return lines.take(8)
     }
 }

@@ -158,23 +158,25 @@ data class RewardRedemptionConfig(
 
 data class Agent2ApiConfig(
     val baseUrl: String = "",
-    val modelsChain: List<String> = listOf("gemini-3-flash", "deepseek-v4.1-flash", "glm-5.3-flash"),
-    val activeModel: String = "gemini-3-flash", val system2Model: String = "gemini-2.5-pro",
-    val screenpipeBaseUrl: String = "", val connectTimeoutSec: Int = 4, val readTimeoutSec: Int = 8,
+    val modelsChain: List<String> = listOf("glm-5.4", "glm-5.3", "glm-5.2"),
+    val activeModel: String = "glm-5.4", val system2Model: String = "glm-5.3",
+    val docModel: String = "glm-5.4",
+    val screenpipeBaseUrl: String = "", val connectTimeoutSec: Int = 5, val readTimeoutSec: Int = 18,
     val pcHubBaseUrl: String = "", val pcVaultBriefEnabled: Boolean = false, val pcSyncEnabled: Boolean = false,
     val deepTutorUrl: String = "",
 ) {
     fun normalized(): Agent2ApiConfig {
         val cleanChain = modelsChain.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(8)
-        val safeModel = activeModel.trim().ifBlank { cleanChain.firstOrNull() ?: "gemini-3-flash" }
+        val safeModel = activeModel.trim().ifBlank { cleanChain.firstOrNull() ?: "glm-5.4" }
         val finalChain = if (cleanChain.isEmpty()) listOf(safeModel) else cleanChain
         return copy(
             baseUrl = baseUrl.trim().trimEnd('/'),
             modelsChain = finalChain, activeModel = safeModel,
-            system2Model = system2Model.trim().ifBlank { "gemini-2.5-pro" },
+            system2Model = system2Model.trim().ifBlank { "glm-5.3" },
+            docModel = docModel.trim().ifBlank { safeModel },
             screenpipeBaseUrl = screenpipeBaseUrl.trim().trimEnd('/'),
             connectTimeoutSec = connectTimeoutSec.coerceIn(2, 10),
-            readTimeoutSec = readTimeoutSec.coerceIn(3, 16),
+            readTimeoutSec = readTimeoutSec.coerceIn(5, 25),
             pcHubBaseUrl = pcHubBaseUrl.trim().trimEnd('/'),
             deepTutorUrl = deepTutorUrl.trim(),
         )
@@ -182,7 +184,7 @@ data class Agent2ApiConfig(
 
     fun toMap(): Map<String, Any?> = linkedMapOf(
         "baseUrl" to baseUrl, "modelsChain" to modelsChain, "activeModel" to activeModel,
-        "system2Model" to system2Model, "screenpipeBaseUrl" to screenpipeBaseUrl,
+        "system2Model" to system2Model, "docModel" to docModel, "screenpipeBaseUrl" to screenpipeBaseUrl,
         "connectTimeoutSec" to connectTimeoutSec, "readTimeoutSec" to readTimeoutSec, "pcHubBaseUrl" to pcHubBaseUrl,
         "pcVaultBriefEnabled" to pcVaultBriefEnabled, "pcSyncEnabled" to pcSyncEnabled, "deepTutorUrl" to deepTutorUrl,
     )
@@ -193,14 +195,16 @@ data class Agent2ApiConfig(
             val chain = (m["modelsChain"] as? List<*>)
                 ?.mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.isNotEmpty() } }
                 .orEmpty()
+            val active = (m["activeModel"] as? String).orEmpty().ifBlank { "glm-5.4" }
             return Agent2ApiConfig(
                 baseUrl = (m["baseUrl"] as? String).orEmpty(),
                 modelsChain = chain.ifEmpty { Agent2ApiConfig().modelsChain },
-                activeModel = (m["activeModel"] as? String).orEmpty().ifBlank { "gemini-3-flash" },
-                system2Model = (m["system2Model"] as? String).orEmpty().ifBlank { "gemini-2.5-pro" },
+                activeModel = active,
+                system2Model = (m["system2Model"] as? String).orEmpty().ifBlank { "glm-5.3" },
+                docModel = (m["docModel"] as? String).orEmpty().ifBlank { active },
                 screenpipeBaseUrl = (m["screenpipeBaseUrl"] as? String).orEmpty(),
-                connectTimeoutSec = (m["connectTimeoutSec"] as? Number)?.toInt() ?: 4,
-                readTimeoutSec = (m["readTimeoutSec"] as? Number)?.toInt() ?: 8,
+                connectTimeoutSec = (m["connectTimeoutSec"] as? Number)?.toInt() ?: 5,
+                readTimeoutSec = (m["readTimeoutSec"] as? Number)?.toInt() ?: 18,
                 pcHubBaseUrl = (m["pcHubBaseUrl"] as? String).orEmpty(),
                 pcVaultBriefEnabled = (m["pcVaultBriefEnabled"] as? Boolean) ?: false,
                 pcSyncEnabled = (m["pcSyncEnabled"] as? Boolean) ?: false,

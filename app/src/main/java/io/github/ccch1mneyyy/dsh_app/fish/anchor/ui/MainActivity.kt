@@ -815,6 +815,8 @@ class MainActivity : Activity() {
         }
 
         // ── Config: Agent2API, Obsidian SAF, App Tiers, Policy Rollback ────────
+        @Volatile private var lastKnownClipText = ""
+
         @JavascriptInterface fun saveAgent2ApiConfig(json: String) = safe("saveA2") {
             val m = runCatching { AnchorJson.parse(json) as? Map<*, *> }.getOrNull() ?: return@safe
             val key = m["apiKey"]?.toString()
@@ -828,7 +830,9 @@ class MainActivity : Activity() {
             val chainRaw = m["modelsChainCsv"]?.toString().orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }
             val nextA2 = cur.agent2Api.copy(
                 baseUrl = m["baseUrl"]?.toString() ?: cur.agent2Api.baseUrl,
-                activeModel = m["activeModel"]?.toString() ?: cur.agent2Api.activeModel,
+                activeModel = m["activeModel"]?.toString()?.trim()?.ifBlank { cur.agent2Api.activeModel } ?: cur.agent2Api.activeModel,
+                system2Model = m["system2Model"]?.toString()?.trim()?.ifBlank { cur.agent2Api.system2Model } ?: cur.agent2Api.system2Model,
+                docModel = m["docModel"]?.toString()?.trim()?.ifBlank { cur.agent2Api.docModel } ?: cur.agent2Api.docModel,
                 modelsChain = if (chainRaw.isNotEmpty()) chainRaw else cur.agent2Api.modelsChain,
                 pcHubBaseUrl = m["pcHubBaseUrl"]?.toString() ?: cur.agent2Api.pcHubBaseUrl,
                 pcVaultBriefEnabled = (m["pcVaultBriefEnabled"] as? Boolean) ?: cur.agent2Api.pcVaultBriefEnabled,
@@ -840,9 +844,17 @@ class MainActivity : Activity() {
                 baseUrl = m["backupBaseUrl"]?.toString() ?: cur.backupApi.baseUrl,
                 model = m["backupModel"]?.toString() ?: cur.backupApi.model,
             )
-            RuntimePolicyStore.save(applicationContext, cur.copy(agent2Api = nextA2, backupApi = nextBk), "user", "更新 Agent2API 与备用网关配置")
+            RuntimePolicyStore.save(applicationContext, cur.copy(agent2Api = nextA2, backupApi = nextBk), "user", "更新 Agent2API 多模型分工与备用网关配置")
             emitAsync("refresh", buildFullStateMap())
-            emitAsync("toast", mapOf("message" to "网关配置已保存"))
+            emitAsync("toast", mapOf("message" to "网关与多模型分工已保存"))
+        }
+
+        @JavascriptInterface fun probeAgent2ApiModels(modelsCsv: String) {
+            runBg("probeA2") {
+                val list = modelsCsv.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+                val res = Agent2ApiClient.probeModelsHealth(applicationContext, list)
+                emitAsync("a2ProbeResult", mapOf("items" to res.map { it.toMap() }))
+            }
         }
 
         @JavascriptInterface fun testAgent2ApiModels(baseUrl: String, apiKey: String) {
@@ -1131,8 +1143,15 @@ class MainActivity : Activity() {
 
         @JavascriptInterface fun haptic(kind: String) {
             val now = System.currentTimeMillis()
-            if (kind == "tick" && now - lastHapticMs < 35L) return
+            if (kind == "tick" && now - lastHapticMs < 32L) return
             lastHapticMs = now
+            if (kind == "tick") {
+                runOnUiThread {
+                    runCatching {
+                        webView?.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                    }
+                }
+            }
             runCatching {
                 val vib = if (Build.VERSION.SDK_INT >= 31) {
                     (getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
@@ -1143,7 +1162,7 @@ class MainActivity : Activity() {
                 val (ms, amp) = when (kind) {
                     "stamp" -> 42L to 220
                     "tap" -> 16L to 120
-                    else -> 8L to 70
+                    else -> 8L to 65
                 }
                 vib?.vibrate(VibrationEffect.createOneShot(ms, amp))
             }
@@ -1685,6 +1704,70 @@ class MainActivity : Activity() {
             emitAsync("bioReply", res)
             emitAsync("refresh", buildFullStateMap())
         }
+
+        @JavascriptInterface fun bioSendTurnV2(
+            text: String,
+            receiptPtr: String,
+            modalityCode: String,
+            forceSystem2: Boolean,
+            attachedImageDesc: String,
+        ) = runBg("bio_turn_v2") {
+            val res = BioCognitiveCoordinator.handleUserTurn(applicationContext, text, receiptPtr, attachedImageDesc, modalityCode, forceSystem2)
+            emitAsync("bioReply", res)
+            emitAsync("refresh", buildFullStateMap())
+        }
+
+        @JavascriptInterface fun bioApplyDispatchAction(actionJson: String, approved: Boolean) = runBg("bio_act") {
+            val res = BioCognitiveCoordinator.applyPendingDispatchAction(applicationContext, actionJson, approved)
+            emitAsync("toast", mapOf("message" to (res["message"]?.toString() ?: "已处理")))
+            emitAsync("refresh", buildFullStateMap())
+        }
+
+        @JavascriptInterface fun bioUpsertProcess(json: String) = runBg("bio_proc") {
+            val m = runCatching { AnchorJson.parse(json) as? Map<*, *> }.getOrNull() ?: return@runBg
+            val res = BioCognitiveCoordinator.upsertProcess(
+                context = applicationContext,
+                id = m["id"]?.toString().orEmpty(),
+                title = m["title"]?.toString().orEmpty(),
+                stateCode = m["state"]?.toString().orEmpty().ifBlank { "READY" },
+                dependsOnId = m["dependsOnId"]?.toString().orEmpty(),
+                deadlineMs = (m["deadlineMs"] as? Number)?.toLong() ?: 0L,
+                energyCost = (m["energyCost"] as? Number)?.toInt() ?: 2,
+                exitProofSpec = m["exitProofSpec"]?.toString().orEmpty(),
+            )
+            emitAsync("toast", mapOf("message" to (res["message"]?.toString() ?: "已更新进程")))
+            emitAsync("refresh", buildFullStateMap())
+        }
+
+        @JavascriptInterface fun bioUpdateProcessState(id: String, state: String, receiptPtr: String) = runBg("bio_proc_st") {
+            val res = BioCognitiveCoordinator.updateProcessState(applicationContext, id, state, receiptPtr)
+            emitAsync("toast", mapOf("message" to (res["message"]?.toString() ?: "已更新状态")))
+            emitAsync("refresh", buildFullStateMap())
+        }
+
+        @JavascriptInterface fun bioRejectTraitDimension(dimension: String) = runBg("bio_rej_trait") {
+            val res = BioCognitiveCoordinator.rejectTraitDimension(applicationContext, dimension)
+            emitAsync("toast", mapOf("message" to (res["message"]?.toString() ?: "已加入墓碑")))
+            emitAsync("refresh", buildFullStateMap())
+        }
+
+        @JavascriptInterface fun bioHandoffGeminiTicket(focusedQuestion: String, processId: String) = safe("bio_gemini_tk") {
+            val res = BioCognitiveCoordinator.handoffToGemini(applicationContext, focusedQuestion, processId)
+            emitAsync("toast", mapOf("message" to (res["message"]?.toString() ?: "已发起工单交接")))
+            emitAsync("refresh", buildFullStateMap())
+        }
+
+        @JavascriptInterface fun bioSetPluginToggle(pluginId: String, enabled: Boolean) = safe("bio_plugin") {
+            BioCognitiveCoordinator.setPluginEnabled(applicationContext, pluginId, enabled)
+            emitAsync("refresh", buildFullStateMap())
+        }
+
+        @JavascriptInterface fun readClipboardText(): String = runCatching {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return ""
+            val txt = cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(applicationContext)?.toString()?.trim().orEmpty()
+            if (txt.isNotEmpty() && txt != lastKnownClipText) lastKnownClipText = txt.take(600)
+            txt.take(600)
+        }.getOrDefault("")
 
         @JavascriptInterface fun bioSnoozeDmn(topic: String) = runBg("bio_snooze") {
             val res = BioCognitiveCoordinator.snoozeDmnTopic(applicationContext, topic)
