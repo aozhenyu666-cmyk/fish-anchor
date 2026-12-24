@@ -1954,7 +1954,10 @@
     // 81: Living Orb & 3 Satellites & Anchor Card
     if ($("btnV8CoreOrb")) $("btnV8CoreOrb").addEventListener("click", openV8Orbit);
     if ($("btnV8OrbitFromP02")) $("btnV8OrbitFromP02").addEventListener("click", openV8Orbit);
-    if ($("btnV8SatBoard")) $("btnV8SatBoard").addEventListener("click", () => switchTab("p02"));
+    if ($("btnV8SatBoard")) $("btnV8SatBoard").addEventListener("click", () => {
+      switchTab("p02");
+      if ($("btnV8ModeFree")) $("btnV8ModeFree").click();
+    });
     if ($("btnV8SatGemini")) $("btnV8SatGemini").addEventListener("click", () => {
       const q = ($("inputBioMsg") && $("inputBioMsg").value.trim()) || "";
       if (B && B.bioHandoffGemini) B.bioHandoffGemini(q);
@@ -1978,7 +1981,10 @@
       btn.addEventListener("click", () => {
         const act = btn.dataset.v8Orbit;
         closeV8Orbit();
-        if (act === "board") switchTab("p02");
+        if (act === "board") {
+          switchTab("p02");
+          if ($("btnV8ModeFree")) $("btnV8ModeFree").click();
+        }
         else if (act === "live") B && B.bioHandoffGemini && B.bioHandoffGemini("");
         else if (act === "deep") B && B.bioHandoffGemini && B.bioHandoffGemini("请针对当前核心锚点深度核查外部政策/合同细节与隐蔽坑点");
         else if (act === "xray") {
@@ -1998,6 +2004,7 @@
     if ($("btnBioDmnChat")) $("btnBioDmnChat").addEventListener("click", () => {
       const txt = ($("bioDmnText") && $("bioDmnText").textContent) || "";
       switchTab("chat");
+      if ($("btnBrainSubChat")) $("btnBrainSubChat").click();
       if ($("inputBioMsg")) { $("inputBioMsg").value = txt ? `关于刚才那句「${txt.slice(0, 18)}」，咱们细聊下` : ""; $("inputBioMsg").focus(); }
     });
     if ($("btnBioDmnSnooze")) $("btnBioDmnSnooze").addEventListener("click", () => {
@@ -2058,7 +2065,7 @@
       sendBioMessage(text, rc);
     });
     // Home quick actions & DMN Optical Focus
-    if ($("btnHomeGoChat")) $("btnHomeGoChat").addEventListener("click", () => switchTab("chat"));
+    if ($("btnHomeGoChat")) $("btnHomeGoChat").addEventListener("click", () => { switchTab("chat"); switchBrainSubView("chat"); });
     if ($("btnHomeOpenReceipt")) $("btnHomeOpenReceipt").addEventListener("click", () => openSheet("sheetBioReceipt"));
     if ($("btnHomeSendGemini")) $("btnHomeSendGemini").addEventListener("click", () => B && B.bioHandoffGeminiTicket && B.bioHandoffGeminiTicket("", ""));
     if ($("btnBioDmnPeek")) $("btnBioDmnPeek").addEventListener("click", () => {
@@ -2066,6 +2073,17 @@
       const txt = ($("bioDmnText") && $("bioDmnText").textContent) || "此刻最想先碰哪一步？";
       openOpticalAsk(topic, txt, ["先看 3 个坑", "拟 1 句问话", "交棒 Gemini", "今晚再碰", "先放着"]);
     });
+    // Dual-wing AI Brain sub-view switch (对话 ｜ 活体中枢)
+    const switchBrainSubView = (mode) => {
+      const isHub = mode === "hub";
+      if ($("btnBrainSubChat")) $("btnBrainSubChat").classList.toggle("active", !isHub);
+      if ($("btnBrainSubHub")) $("btnBrainSubHub").classList.toggle("active", isHub);
+      if ($("brainChatSubView")) $("brainChatSubView").classList.toggle("hidden", isHub);
+      if ($("brainHubSubView")) $("brainHubSubView").classList.toggle("hidden", !isHub);
+      haptic("tick");
+    };
+    if ($("btnBrainSubChat")) $("btnBrainSubChat").addEventListener("click", () => switchBrainSubView("chat"));
+    if ($("btnBrainSubHub")) $("btnBrainSubHub").addEventListener("click", () => switchBrainSubView("hub"));
     // Track last focused model role input & explicit role target pills for chip quick-fill
     const syncRolePills = (targetId) => {
       lastModelRoleInputId = targetId;

@@ -302,5 +302,14 @@ class V283SchedulerAndAntiStubTest {
         assertTrue("Live FadeMem stats MUST compute from SQLite scenes instead of cold-start zeros", coordSrc.contains("val liveCold = allScenes.count"))
         assertTrue("Chat UX polish: thinking row, dynamic draft origin, pointercancel guards", js.contains("bioThinkingRow") && js.contains("activeDraftOrigin = String(bubbles") && js.contains("onpointercancel"))
         assertTrue("Settings MUST expose explicit role target pills & Plate 85 evidence row", html.contains("cfgA2RoleTargetBar") && html.contains("optAskEvidence") && html.contains("btnTriggerReconcile"))
+
+        // Dual-wing separation: Tab 1 restores v27.7.0 journey-feed; Tab 2 houses AI Brain dual sub-views
+        val tab1Start = html.indexOf("id=\"tabP01\"")
+        val tab2Start = html.indexOf("id=\"tabP02\"")
+        assertTrue("tabP01 must appear before tabP02", tab1Start > 0 && tab2Start > tab1Start)
+        val tab1Html = html.substring(tab1Start, tab2Start)
+        assertTrue("Tab 1 MUST restore visible journey-feed & hero-stop-card", tab1Html.contains("class=\"journey-feed\"") && tab1Html.contains("class=\"hero-stop-card\""))
+        assertFalse("Tab 1 MUST NOT wrap journey-feed inside legacy hidden container", tab1Html.contains("Legacy compatibility containers kept hidden"))
+        assertTrue("AI Brain tab MUST include dual sub-view switcher (对话 / 活体中枢)", html.contains("id=\"btnBrainSubChat\"") && html.contains("id=\"btnBrainSubHub\"") && html.contains("id=\"brainHubSubView\""))
     }
 }
