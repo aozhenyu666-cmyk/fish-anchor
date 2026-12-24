@@ -52,7 +52,7 @@ class MainActivity : Activity() {
     private fun ensureWebViewAttached() {
         if (webView != null || !::webHost.isInitialized || isFinishing || isDestroyed) return
         val wv = WebView(this).apply {
-            setBackgroundColor(Color.parseColor("#FBF9F6"))
+            setBackgroundColor(Color.parseColor("#FAF8F4"))
             settings.apply { javaScriptEnabled = true; domStorageEnabled = true; allowFileAccess = false; allowContentAccess = false; cacheMode = WebSettings.LOAD_NO_CACHE; textZoom = 100 }
             webChromeClient = object : WebChromeClient() { override fun onConsoleMessage(cm: ConsoleMessage?): Boolean { if (cm?.messageLevel() == ConsoleMessage.MessageLevel.ERROR) Log.e("CompanionNextWeb", "${cm.message()} @${cm.lineNumber()}"); return super.onConsoleMessage(cm) } }
             webViewClient = object : WebViewClient() {
@@ -76,7 +76,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         requestNotificationPermissionIfNeeded()
-        webHost = android.widget.FrameLayout(this).apply { setBackgroundColor(Color.parseColor("#FBF9F6")) }
+        webHost = android.widget.FrameLayout(this).apply { setBackgroundColor(Color.parseColor("#FAF8F4")) }
         setContentView(webHost); setupLightSystemBars(); ensureWebViewAttached()
         runBg("seed_default_mainline") {
             runCatching { NextDb.get(applicationContext).purgeValidationErrorPollution() }
@@ -194,9 +194,9 @@ class MainActivity : Activity() {
         runCatching {
             val w = window ?: return
             @Suppress("DEPRECATION")
-            w.statusBarColor = Color.parseColor("#6B9AC8")
+            w.statusBarColor = Color.parseColor("#DAE7F2")
             @Suppress("DEPRECATION")
-            w.navigationBarColor = Color.parseColor("#FBF9F6")
+            w.navigationBarColor = Color.parseColor("#FAF8F4")
             @Suppress("DEPRECATION")
             w.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {

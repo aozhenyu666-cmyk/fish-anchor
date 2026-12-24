@@ -1,10 +1,11 @@
 :root {
-  --paper: #FBF9F6;
-  --paper-2: #F3EFEA;
-  --hairline: #EAE5DF;
+  --paper: #FAF8F4;
+  --paper-2: #F2EEE8;
+  --surface: #FFFFFF;
+  --hairline: rgba(20, 23, 31, 0.065);
   --ink-1: #14171F;
-  --ink-2: #52525B;
-  --ink-3: #8E929B;
+  --ink-2: #4B4F5A;
+  --ink-3: #8C909A;
 
   --sky-top: #4B82B8;
   --sky-mid: #97C1E3;
@@ -22,11 +23,27 @@
   --violet: #6D5ACF;
   --mint: #2D9C76;
 
+  /* V8 Porcelain & Morning Watercolor Sky Palette */
+  --v8-sky-wash: linear-gradient(180deg, #D5E5F2 0%, #F1EAE0 26%, #FAF8F4 52%, #FAF8F4 100%);
+  --v8-obsidian: radial-gradient(circle at 35% 28%, #343A46 0%, #171A21 62%, #0F1116 100%);
+  --v8-sage-card: #ECF2EE;
+  --v8-blush-card: #FAF0EC;
+  --v8-mist-card: #EEF0F8;
+  --v8-orb-terra: radial-gradient(circle at 34% 28%, #DF9B7B 0%, #BE7B5B 62%, #A66547 100%);
+  --v8-orb-blue: radial-gradient(circle at 34% 28%, #82B6F8 0%, #4E8DE6 62%, #3972C7 100%);
+  --v8-orb-indigo: radial-gradient(circle at 34% 28%, #7792AB 0%, #4E667D 62%, #364B5E 100%);
+  --v8-orb-sage: radial-gradient(circle at 34% 28%, #CEE3CF 0%, #A6C6A8 62%, #8BAE8E 100%);
+  --v8-orb-amber: radial-gradient(circle at 34% 28%, #F8CA88 0%, #E7AE63 62%, #CF9246 100%);
+  --v8-orb-ivory: radial-gradient(circle at 34% 28%, #FFFFFF 0%, #EFEAE2 65%, #DFD8CD 100%);
+
   --glass-bg: rgba(255, 255, 255, 0.72);
-  --glass-bg-strong: rgba(255, 255, 255, 0.86);
-  --glass-rim: inset 0 1.5px 0 rgba(255, 255, 255, 0.92), inset 0 -1px 0 rgba(15, 23, 42, 0.08);
-  --shadow-soft: 0 10px 28px rgba(20, 23, 31, 0.08);
-  --shadow-pop: 0 16px 38px rgba(20, 23, 31, 0.14);
+  --glass-bg-strong: rgba(255, 255, 255, 0.88);
+  --glass-rim: inset 0 1.5px 0 rgba(255, 255, 255, 0.94), inset 0 -1px 0 rgba(15, 23, 42, 0.06);
+  --shadow-soft: 0 10px 28px rgba(20, 23, 31, 0.065);
+  --shadow-pop: 0 16px 38px rgba(20, 23, 31, 0.13);
+  --v8-shadow-card: 0 10px 30px rgba(28, 34, 46, 0.055), 0 2px 6px rgba(28, 34, 46, 0.03);
+  --v8-shadow-pill: 0 6px 18px rgba(28, 34, 46, 0.07), inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  --v8-shadow-orb: 0 16px 34px rgba(17, 20, 28, 0.22), inset 0 1.5px 1px rgba(255, 255, 255, 0.28);
 
   --font-display: "SF Pro Rounded", "HarmonyOS Sans SC", "PingFang SC", system-ui, -apple-system, sans-serif;
   --spring: cubic-bezier(0.22, 1, 0.36, 1);

@@ -283,5 +283,14 @@ class V282BioMimeticArchitectureTest {
         val declared = Regex("""@JavascriptInterface\s+fun\s+([a-zA-Z0-9_]+)\s*\(""").findAll(main).map { it.groupValues[1] }.toSet()
         val missing = called - declared
         assertTrue("JS->KT NextBridge missing methods: $missing", missing.isEmpty())
+
+        // V8 81/82/83/84 visual system assertions
+        val html = File(appDir(), "src/main/assets/next/index.html").readText(Charsets.UTF_8)
+        assertTrue("V8 living core stage must exist", html.contains("v8-core-stage") && html.contains("btnV8CoreOrb"))
+        assertTrue("V8 orbital hub sheet must exist with 6 nodes", html.contains("sheetV8Orbit") && Regex("""data-v8-orbit=""").findAll(html).count() == 6)
+        assertTrue("V8 panoramic bento grid must exist", html.contains("v8BentoView") && html.contains("btnV8ModeFree") && html.contains("btnV8ModeDeep"))
+        assertTrue("V8 DMN frosted card must exist", html.contains("v8-dmn-card") && html.contains("v8-dmn-ring-badge"))
+        assertTrue("V8 floating X光 pill must be styled and emitted", css.contains(".v8-xray-pill") && js.contains("v8-xray-pill"))
+        assertFalse("UI copy must not contain banned terms", html.contains("峰价") || html.contains("谷价"))
     }
 }
