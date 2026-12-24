@@ -29,10 +29,29 @@ class YumaoApplication : Application() {
         runCatching {
             val cur = io.github.ccch1mneyyy.dsh_app.fish.anchor.data.RuntimePolicyStore.load(this)
             var a2 = cur.agent2Api; var changed = false
-            if (BuildConfig.PRESET_API_KEY.isNotBlank() && (NextPrefs.agent2ApiKey(this).isBlank() || a2.baseUrl.isBlank() || a2.activeModel == "gemini-3-flash")) {
-                val m = BuildConfig.PRESET_API_MODEL.ifBlank { a2.activeModel }
-                a2 = a2.copy(baseUrl = BuildConfig.PRESET_API_BASE_URL.ifBlank { a2.baseUrl }, activeModel = m, modelsChain = (listOf(m, "GLM-5.3-Flash", "hy4flash-free") + a2.modelsChain).distinct().take(6))
+            val needsModelUpgrade = a2.activeModel.equals("gemini-3-flash", true) ||
+                a2.activeModel.equals("deepseek-v4.1-flash", true) ||
+                a2.readTimeoutSec < 20 ||
+                a2.modelsChain.any { it.equals("GLM-5.3-Flash", true) || it.equals("hy4flash-free", true) }
+            if (BuildConfig.PRESET_API_KEY.isNotBlank() && (NextPrefs.agent2ApiKey(this).isBlank() || a2.baseUrl.isBlank() || needsModelUpgrade)) {
+                val rawPreset = BuildConfig.PRESET_API_MODEL.trim().lowercase()
+                val m = if (rawPreset.isBlank() || rawPreset == "deepseek-v4.1-flash") "glm-5.4" else rawPreset
+                a2 = a2.copy(
+                    baseUrl = BuildConfig.PRESET_API_BASE_URL.ifBlank { a2.baseUrl },
+                    activeModel = m,
+                    system2Model = if (a2.system2Model.isBlank() || a2.system2Model.equals("gemini-2.5-pro", true)) "glm-5.3" else a2.system2Model.lowercase(),
+                    docModel = m,
+                    readTimeoutSec = 25,
+                    modelsChain = listOf(m, "glm-5.4", "glm-5.3", "glm-5.2").distinct(),
+                ).normalized()
                 NextPrefs.setAgent2ApiKey(this, BuildConfig.PRESET_API_KEY); changed = true
+            } else if (needsModelUpgrade) {
+                a2 = a2.copy(
+                    activeModel = if (a2.activeModel.equals("deepseek-v4.1-flash", true) || a2.activeModel.equals("gemini-3-flash", true)) "glm-5.4" else a2.activeModel.lowercase(),
+                    readTimeoutSec = maxOf(a2.readTimeoutSec, 25),
+                    modelsChain = listOf("glm-5.4", "glm-5.3", "glm-5.2"),
+                ).normalized()
+                changed = true
             }
             if (BuildConfig.PRESET_PC_TOKEN.isNotBlank() && (NextPrefs.pcHubToken(this).isBlank() || a2.pcHubBaseUrl.isBlank())) {
                 val host = BuildConfig.PRESET_PC_PRIMARY_HOST.trim()

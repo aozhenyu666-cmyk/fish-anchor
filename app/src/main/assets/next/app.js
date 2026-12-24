@@ -258,42 +258,67 @@
       return `<div style="margin:0 16px 14px;">${briefHtml}<div style="display:flex;align-items:center;justify-content:space-between;padding:0 4px 4px;"><span style="font-size:18px;font-weight:900;">${esc(m.title)}</span><button class="mini-pill" data-madv="${esc(m.id)}">完成当前步</button></div><div class="step-chain">${stepRows || `<div class="step-row ready"><button class="mini-pill dark" data-mdet="${esc(m.id)}">添加步骤链</button></div>`}</div></div>`;
     }).join("") || `<div style="margin:0 16px;padding:18px;border-radius:20px;background:#FFF;text-align:center;color:var(--ink-3);font-weight:800;">点右上 + 建立第 1 条主线</div>`;
 
-    // Usage & Chores
+    // Usage & Chores (fixed v28.4 keys matching UsageStatsCollector.resolveSplitUsageMap)
     const u = d.usage || {};
-    const total = Number(u.studyMin || 0) + Number(u.metaToolMin || 0) + Number(u.aiMin || 0) + Number(u.entertainmentMin || 0);
+    const studyMin = Number(u.studyMin || 0);
+    const metaMin = Number(u.metaToolMin || 0);
+    const aiMin = Number(u.aiChatMin ?? u.aiMin ?? 0);
+    const commMin = Number(u.commMin || 0);
+    const hybMin = Number(u.hybridMin || 0);
+    const entMin = Number(u.entMin ?? u.entertainmentMin ?? 0);
+    const total = Number(u.totalMin ?? (studyMin + metaMin + aiMin + commMin + hybMin + entMin));
     $("usageTotalMin").textContent = `${total}m`;
-    const avoidPct = Number(u.avoidancePct || 0);
-    $("usageAvoidPct").textContent = `${avoidPct}%`;
-    $("usageAvoidPct").classList.toggle("warn", avoidPct >= 30);
+    const focusPct = Math.max(0, Math.min(100, Number(u.focusPct ?? (total > 0 ? Math.round(studyMin * 100 / total) : 0))));
+    const avoidPct = Math.max(0, Math.min(100, Number(u.avoidancePct || 0)));
+    $("usageAvoidPct").textContent = total > 0 ? `专注 ${focusPct}% · 避险 ${avoidPct}%` : "今日稳步推进";
+    $("usageAvoidPct").classList.toggle("warn", avoidPct >= 45);
+    if ($("v10CapillaryFill")) $("v10CapillaryFill").style.width = total > 0 ? `${Math.max(6, focusPct)}%` : "0%";
     const segs = [
-      { v: Number(u.studyMin || 0), c: "#16A37A", lbl: "正事" },
-      { v: Number(u.metaToolMin || 0), c: "#0EA5A8", lbl: "工具" },
-      { v: Number(u.aiMin || 0), c: "#5B4FCF", lbl: "AI" },
-      { v: Number(u.entertainmentMin || 0), c: "#E04F33", lbl: "娱乐" },
+      { v: studyMin, c: "#16A37A", lbl: "正事" },
+      { v: metaMin, c: "#0EA5A8", lbl: "工具" },
+      { v: aiMin, c: "#5B4FCF", lbl: "AI" },
+      { v: commMin + hybMin, c: "#D99B38", lbl: "沟通/灰区" },
+      { v: entMin, c: "#E04F33", lbl: "娱乐" },
     ];
     $("usageCapsuleBar").innerHTML = total > 0 ? segs.filter((s) => s.v > 0).map((s) => `<div class="cap-seg" style="flex:${s.v};background:${s.c};"></div>`).join("") : `<div class="cap-seg" style="flex:1;background:#EAE5DF;"></div>`;
-    $("usageDetailDrawer").innerHTML = segs.map((s) => `<div class="ledger-row"><span>${s.lbl}</span><span class="tabular">${s.v}m</span></div>`).join("") + ((u.topApps || []).slice(0, 8).map((a) => `<div class="ledger-row" style="font-size:13px;color:var(--ink-2);"><span>${esc(a.label || a.pkg)}</span><span class="tabular">${a.minutes || a.foregroundMin || 0}m</span></div>`).join(""));
+    $("usageDetailDrawer").innerHTML = segs.map((s) => `<div class="ledger-row"><span>${s.lbl}</span><span class="tabular">${s.v}m</span></div>`).join("") + ((u.topApps || []).slice(0, 8).map((a) => `<div class="ledger-row" style="font-size:13px;color:var(--ink-2);"><span>${esc(a.label || a.pkg)}</span><span class="tabular">${a.min ?? a.minutes ?? a.foregroundMin ?? 0}m</span></div>`).join(""));
     const chores = d.chores || [];
     $("btnToggleChores").textContent = `杂事 · ${chores.length}`;
     $("btnToggleAchieve").textContent = `实绩 · ${ach.length}`;
     $("choreListMini").innerHTML = chores.slice(0, 5).map((c) => `<div class="ledger-row"><span>${esc(c.title)}</span><button class="mini-pill" data-done-chore="${esc(c.id)}">清</button></div>`).join("");
     $("achieveDrawer").innerHTML = ach.map((a, idx) => buildAchDrawerRowHtml(a, idx, mainlines)).join("") || `<div class="ledger-row" style="color:var(--ink-3);">暂无实绩</div>`;
+    if ($("v10StampLedger")) {
+      $("v10StampLedger").innerHTML = ach.length
+        ? ach.map((a, idx) => buildAchDrawerRowHtml(a, idx, mainlines)).join("")
+        : `<div class="v8-proc-meta" style="padding:8px 0;">今日尚未盖章，拿到真实回执或完成专注切片后自动归档。</div>`;
+    }
 
-    // Tab 3: Guard
+    // Tab 3: Guard + Hub Drawer 6 lights
     const bal = Number(d.breakBankMin || 0);
     const maxB = Number(d.breakBankMaxMin || 240);
     $("bankVal").textContent = String(bal);
     $("bankMax").textContent = `/${maxB}`;
-    $("bankFill").style.width = `${Math.max(4, Math.min(100, Math.round(bal * 100 / maxB)))}%`;
+    $("bankFill").style.width = bal <= 0 ? "0%" : `${Math.max(4, Math.min(100, Math.round(bal * 100 / maxB)))}%`;
     $("btnDayModeChip").textContent = d.isWeekend ? "周末放松" : eb.isRelaxed ? "闲时放松" : "学习时段";
 
-    const setLt = (id, ok, warn) => { $(id).className = `light-dot ${ok ? "ok" : warn ? "warn" : "bad"}`; };
+    const setLt = (id, ok, warn) => { if ($(id)) $(id).className = `light-dot ${ok ? "ok" : warn ? "warn" : "bad"}`; };
     setLt("ltA11y", h.a11y && h.a11yAlive, h.a11y && !h.a11yAlive);
     setLt("ltNotif", h.notif, false);
     setLt("ltUsage", h.usage, false);
     setLt("ltOverlay", h.overlay, false);
     setLt("ltShizuku", h.shizuku, true);
     setLt("ltBattery", h.battery, false);
+    // Mirror onto V9-92 Global Compass Hub Drawer
+    setLt("hltA11y", h.a11y && h.a11yAlive, h.a11y && !h.a11yAlive);
+    setLt("hltNotif", h.notif, false);
+    setLt("hltUsage", h.usage, false);
+    setLt("hltOverlay", h.overlay, false);
+    setLt("hltShizuku", h.shizuku, true);
+    setLt("hltBattery", h.battery, false);
+    if ($("hubGuardStatusText")) {
+      $("hubGuardStatusText").textContent = missing <= 0 ? "● 全绿运行" : `● 需检查 ${missing} 项`;
+      $("hubGuardStatusText").style.color = missing <= 0 ? "#1D7A46" : "#B45309";
+    }
 
     $("kcFreeze").classList.toggle("on", !!g.shizukuFreezeEnabled);
     $("kcBreath8s").classList.toggle("on", g.breathingGateEnabled !== false);
@@ -356,6 +381,9 @@
       if (!$("cfgBkUrl").matches(":focus")) $("cfgBkUrl").value = g.backupApi.baseUrl || "";
       if (!$("cfgBkModel").matches(":focus")) $("cfgBkModel").value = g.backupApi.model || "";
     }
+    if ($("v10ObsStatusMini")) {
+      $("v10ObsStatusMini").textContent = g.obsidianBound ? `已绑 · ${g.obsidianCount || 0} 篇` : "点击配置或重建索引";
+    }
     $("cfgObsStatus").textContent = `${g.obsidianBound ? `已绑 · ${g.obsidianCount || 0} 篇` : "未绑目录"} · ${g.obsidianStatus || ""}`;
     state.dropThresh = Number(g.liveDropThresholdSec || 15);
     $("btnDrop15").style.background = state.dropThresh === 15 ? "var(--ink-1)" : "";
@@ -365,7 +393,7 @@
     if (!$("cfgWifiSsid").matches(":focus")) $("cfgWifiSsid").value = g.homeWifiSsid || "";
     $("toggleNightCurfew").classList.toggle("on", g.nightCurfewEnabled !== false);
     $("toggleAllDayLive").classList.toggle("on", g.allDayStudyLiveEnforce !== false);
-    $("toggleGrayscale").classList.toggle("on", g.grayscaleDetoxEnabled !== false);
+    $("toggleGrayscale").classList.toggle("on", g.grayscaleDetoxEnabled === true);
     $("toggleBrick").classList.toggle("on", g.offscreenBrickEnabled !== false);
     $("toggleDaytimeQuiet").classList.toggle("on", g.daytimeRandomQuietEnabled !== false);
     if (!$("cfgBrickThresh").matches(":focus")) $("cfgBrickThresh").value = String(g.brickThresholdMin || 45);
@@ -1214,8 +1242,8 @@
     // Engine controls (v28.3 multi-role model picker & live health probe)
     $("btnTestA2").addEventListener("click", () => B && B.testAgent2ApiModels($("cfgA2Url").value, $("cfgA2Key").value || "***KEEP***"));
     if ($("btnProbeA2")) $("btnProbeA2").addEventListener("click", () => {
-      const csv = fetchedModelsCache.length ? fetchedModelsCache.slice(0, 8).join(",") : ($("cfgA2Chain").value || "glm-5.4,glm-5.3,glm-5.2");
-      $("cfgA2Status").textContent = "正在探测网关模型活性…";
+      const csv = fetchedModelsCache.length ? fetchedModelsCache.slice(0, 20).join(",") : ($("cfgA2Chain").value || "glm-5.4,glm-5.3,glm-5.2");
+      $("cfgA2Status").textContent = "正在并发探测全部网关模型活性…";
       if (B && B.probeAgent2ApiModels) B.probeAgent2ApiModels(csv);
     });
     $("btnSaveA2").addEventListener("click", () => B && B.saveAgent2ApiConfig(JSON.stringify({
@@ -1298,7 +1326,7 @@
     } else if (event === "a2ModelsResult") {
       $("cfgA2Status").textContent = (payload && payload.message) || "";
       if (payload && Array.isArray(payload.models) && payload.models.length) {
-        fetchedModelsCache = payload.models.slice(0, 24);
+        fetchedModelsCache = payload.models.slice(0, 20);
         renderModelPickerChips(fetchedModelsCache, {});
       }
     } else if (event === "a2ProbeResult") {
@@ -1374,6 +1402,13 @@
     const mName = chatForceSystem2 ? (a2.system2Model || "glm-5.3") : (a2.activeModel || "glm-5.4");
     btn.textContent = `${chatForceSystem2 ? "深脑" : "快脑"} · ${mName}`;
     btn.classList.toggle("dark", chatForceSystem2);
+    // Keep Braun x TE vernier slider synchronized
+    const engIdx = chatForceSystem2 ? 1 : 0;
+    if ($("v10VernierThumb")) $("v10VernierThumb").style.transform = `translate3d(${engIdx * 100}%, 0, 0)`;
+    document.querySelectorAll("#v10EngineSlider .v10-vernier-opt").forEach((o) => {
+      const target = chatForceSystem2 ? "deep" : "fast";
+      o.classList.toggle("active", o.dataset.eng === target);
+    });
   }
 
   function renderModelPickerChips(models, probeMap) {
@@ -1381,7 +1416,7 @@
     const dl = $("a2FetchedModels");
     if (dl) dl.innerHTML = models.map((m) => `<option value="${esc(m)}"></option>`).join("");
     if (!box) return;
-    box.innerHTML = models.slice(0, 14).map((m) => {
+    box.innerHTML = models.slice(0, 20).map((m) => {
       const p = probeMap && probeMap[m];
       const cls = p ? (p.status === "ALIVE" ? "alive" : "dead") : "";
       const tag = p ? (p.status === "ALIVE" ? ` ✓${Math.round(p.latencyMs / 100) / 10}s` : ` ✕`) : "";
@@ -1417,10 +1452,13 @@
   function sendBioMessage(text, receiptPtr) {
     const clean = String(text || "").trim();
     if (!clean) return;
+    if ($("v8ClipMagnet")) $("v8ClipMagnet").classList.add("hidden");
     const stream = $("bioChatStream");
     if (stream) {
+      stream.querySelectorAll('[data-optimistic="1"]').forEach((n) => n.remove());
       const row = document.createElement("div");
       row.className = "v8-bubble-row user";
+      row.dataset.optimistic = "1";
       const div = document.createElement("div");
       div.className = "bio-bubble user";
       div.textContent = clean;
@@ -1480,15 +1518,104 @@
     }
 
     if ($("v8BentoParkingRow")) {
-      $("v8BentoParkingRow").innerHTML = pkList.length
-        ? pkList.map((item) => `<button class="v8-parking-chip">${esc(String(item).replace(/^\[[^\]]+\]\s*/, "").slice(0, 14))}</button>`).join("")
-        : `<button class="v8-parking-chip">暂无泊位 · 点此查看</button>`;
-      $("v8BentoParkingRow").querySelectorAll(".v8-parking-chip").forEach((b) => {
+      const chips = pkList.map((item) => `<button class="v8-parking-chip" data-pk-open="1">${esc(String(item).replace(/^\[[^\]]+\]\s*/, "").slice(0, 14))}</button>`).join("");
+      $("v8BentoParkingRow").innerHTML = chips + `<button class="v8-parking-chip v10-stitched-add" data-pk-open="1">+ 夹 1 张</button>`;
+      $("v8BentoParkingRow").querySelectorAll("[data-pk-open]").forEach((b) => {
         b.addEventListener("click", () => {
           renderBioParking(bio);
           openSheet("sheetBioParking");
         });
       });
+    }
+
+    // V10-101 Notched Boarding-Pass Ticket Board (Tab 3: 主线)
+    if ($("v10TicketBoard")) {
+      const procById = new Map(procs.map((p) => [p.id, p]));
+      $("v10TicketBoard").innerHTML = procs.length ? procs.map((p, idx) => {
+        const depNode = p.dependsOnId ? procById.get(p.dependsOnId) : null;
+        const depBlocked = depNode && depNode.state !== "DONE";
+        const depHtml = depBlocked ? `<div class="v10-ticket-dep-tag">前置未完 · 需先完成「${esc(depNode.title)}」</div>` : "";
+        const noStr = `NO.${String(idx + 1).padStart(2, "0")}`;
+        return `
+          <div class="v10-ticket-card">
+            <div class="v10-ticket-top">
+              <span class="v10-ticket-no">${noStr} · ${esc(p.title)}</span>
+              <button class="v10-ticket-done-link" data-tk-act="RECEIPT" data-tk-title="${esc(p.title)}">完成当前步 ›</button>
+            </div>
+            <div class="v10-ticket-step">${esc(p.exitProofSpec || p.title)}</div>
+            ${depHtml}
+            <div class="v10-ticket-divider"></div>
+            <div class="v10-ticket-actions">
+              <button class="v10-btn-run" data-tk-act="RUN" data-tk-id="${esc(p.id)}" data-tk-title="${esc(p.title)}" data-tk-blocked="${depBlocked ? "1" : "0"}"><i></i>${p.state === "RUNNING" ? "推进中 ›" : "开跑 15m ›"}</button>
+              <button class="v10-btn-ghost" data-tk-act="GEMINI" data-tk-id="${esc(p.id)}" data-tk-title="${esc(p.title)}">Gemini</button>
+              <button class="v10-btn-ghost" data-tk-act="CHAT" data-tk-title="${esc(p.title)}">问大脑</button>
+            </div>
+          </div>`;
+      }).join("") : "";
+      $("v10TicketBoard").querySelectorAll("[data-tk-act]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const act = btn.dataset.tkAct;
+          if (act === "RUN") {
+            if (btn.dataset.tkBlocked === "1") { toast("前置依赖尚未核销完成，先完成前置步骤"); return; }
+            if (B && B.bioUpdateProcessState) B.bioUpdateProcessState(btn.dataset.tkId, "RUNNING", "");
+            haptic("tap");
+          } else if (act === "GEMINI") {
+            if (B && B.bioHandoffGeminiTicket) B.bioHandoffGeminiTicket(`针对「${btn.dataset.tkTitle}」找出最关键的现实盲区与核验原话`, btn.dataset.tkId);
+          } else if (act === "CHAT") {
+            switchTab("chat");
+            if (typeof window.__v10SwitchBrainSub === "function") window.__v10SwitchBrainSub("chat");
+            if ($("inputBioMsg")) { $("inputBioMsg").value = `帮我推演「${btn.dataset.tkTitle}」的唯一物理下一步`; $("inputBioMsg").focus(); }
+          } else if (act === "RECEIPT") {
+            if ($("inputReceiptMatter")) $("inputReceiptMatter").value = btn.dataset.tkTitle || "";
+            openSheet("sheetBioReceipt");
+          }
+        });
+      });
+    }
+
+    // P0-3 Pending Gemini Return Confirmation Banner
+    const gpCard = $("v10GeminiPendingCard");
+    const gp = bio.pendingGeminiReturn;
+    if (gpCard && gp && (gp.conclusion || gp.ticketId)) {
+      gpCard.classList.remove("hidden");
+      if ($("v10GpTicket")) $("v10GpTicket").textContent = gp.ticketId ? `#${gp.ticketId}` : "";
+      if ($("v10GpBody")) {
+        const procPart = gp.matchedProcessTitle ? `（关联：${gp.matchedProcessTitle}）` : "";
+        $("v10GpBody").textContent = `${gp.conclusion || ""}${procPart}${gp.proofNeeded ? `\n需核验：${gp.proofNeeded}` : ""}`;
+      }
+    } else if (gpCard) {
+      gpCard.classList.add("hidden");
+    }
+
+    // Star Beads (记忆星盘)
+    if ($("v10StarBeadRow")) {
+      const scenes = Array.isArray(bio.scenes) ? bio.scenes.slice(0, 6) : [];
+      $("v10StarBeadRow").innerHTML = scenes.map((sc) =>
+        `<button class="v10-star-bead ${sc.pinned ? "pinned" : ""}" data-bead-id="${esc(sc.id)}" data-bead-pin="${sc.pinned ? "1" : "0"}">${sc.pinned ? "★ " : "· "}${esc(sc.topic || String(sc.summary || "").slice(0, 8))}</button>`
+      ).join("") || `<span class="v8-proc-meta">对话或确认回执后自动凝结星珠</span>`;
+      $("v10StarBeadRow").querySelectorAll("[data-bead-id]").forEach((b) => {
+        b.addEventListener("click", () => {
+          if (B && B.bioPinScene) B.bioPinScene(b.dataset.beadId, b.dataset.beadPin !== "1");
+          haptic("tick");
+        });
+      });
+    }
+
+    // Braun Organ Deck DMN switch sync + Sleep Audit History
+    const dmnPlug = (Array.isArray(bio.plugins) ? bio.plugins : []).find((x) => x.id === "dmn_wander");
+    if ($("toggleBraunDmn") && dmnPlug) $("toggleBraunDmn").classList.toggle("on", !!dmnPlug.enabled);
+    if ($("v10DmnStateLbl") && dmnPlug) $("v10DmnStateLbl").textContent = dmnPlug.enabled ? "后台静默巡检" : "已静音暂停";
+    if ($("v10SleepDmnRate")) $("v10SleepDmnRate").textContent = `DMN 静默撤回率：${bio.silentReclaimRate ?? 100}% · ${bio.lastAutoReconcileSummary || "暂无自动重排"}`;
+    if ($("btnUndoAutoReconcile")) {
+      const canUndo = !!bio.hasUndoReconcile;
+      $("btnUndoAutoReconcile").disabled = !canUndo;
+      $("btnUndoAutoReconcile").style.opacity = canUndo ? "1" : "0.42";
+    }
+    if ($("v10ReconcileAuditList")) {
+      const hist = Array.isArray(bio.autoReconcileHistory) ? bio.autoReconcileHistory : [];
+      $("v10ReconcileAuditList").innerHTML = hist.length
+        ? hist.map((line) => `<div class="v8-proc-row"><div class="v8-proc-meta" style="color:var(--ink-2);">${esc(line)}</div></div>`).join("")
+        : `<div class="v8-proc-meta">暂无自动重排记录；偏离或手动校准后自动写入审计轨。</div>`;
     }
 
     // Tab 2 Layer 1: Process Board (<=5) + FadeMem strip
@@ -1747,12 +1874,14 @@
     const edges = Array.isArray(x.extractedEdges) ? x.extractedEdges : [];
     const fixed = Array.isArray(x.accFixed) ? x.accFixed : [];
     const autoEx = Array.isArray(x.autoExecuted) ? x.autoExecuted : [];
+    const errLine = x.errorTrace ? `<div class="bio-xray-block" style="background:#FBEAE6;color:#9A2C1B;"><strong>异常链路追踪（未静默吞错）</strong>${esc(x.errorTrace)}</div>` : "";
     $("bioXrayBody").innerHTML = [
-      `<div class="bio-xray-block"><strong>1. LLM 原生内心推理 · ${esc(x.modelUsed || "unknown")}</strong>状态：${x.parsedFromJson ? "真JSON结构化" : "宽容降级"} ｜ 模态：${esc(x.modality || "")} ｜ 重试：${x.retryCount || 0}次<br/>${esc(x.innerOs || "（无推理返回）")}</div>`,
+      errLine,
+      `<div class="bio-xray-block"><strong>1. LLM 原生内心推理 · ${esc(x.modelUsed || "unknown")}</strong>状态：${x.parsedFromJson ? "真JSON结构化" : x.errorTrace ? "真实报错暴露" : "宽容降级"} ｜ 模态：${esc(x.modality || "")} ｜ 重试：${x.retryCount || 0}次<br/>${esc(x.innerOs || "（无推理返回）")}</div>`,
       `<div class="bio-xray-block"><strong>2. 四源热点实时弹药</strong>用量：${esc(ammo.usage || "无")}<br/>笔记：${esc(ammo.obsidian || "未绑定")}<br/>进程/双时态：${esc(ammo.processAndEdges || "无")}<br/>特质/闪回：${esc(ammo.traitsAndFar || "无")}</div>`,
-      `<div class="bio-xray-block"><strong>3. 思维特质与双时态更新</strong>特质信号：${esc(x.traitSignal || "本轮无")}<br/>边更新：${edges.length ? edges.map((i) => esc(i)).join("；") : "无"}<br/>ToM：电量 ${esc(tom.energy ?? "-")} ｜ 防御 ${esc(tom.defensiveness ?? "-")} ｜ 连附和 ${esc(tom.agreementStreak ?? 0)}</div>`,
+      `<div class="bio-xray-block"><strong>3. 思维特质与双时态更新</strong>特质信号：${esc(x.traitSignal || "本轮无")}<br/>边更新：${edges.length ? edges.map((i) => esc(i)).join("；") : "无"}<br/>ToM：电量 ${esc(tom.energy ?? "-")} ｜ 防御 ${esc(tom.defensiveness ?? "-")} ｜ 连续附和 ${esc(tom.agreementStreak ?? 0)}</div>`,
       `<div class="bio-xray-block"><strong>4. 调度动作回执与 ACC 审计</strong>自动执行：${autoEx.length ? autoEx.map((i) => esc(i)).join("；") : "无"}<br/>熔断：${x.accBreaker ? "已触发" : "未触发"} ｜ 修正：${esc(fixed.join(", ") || "无")}<br/>现实回执：${x.receiptPtr ? esc(x.receiptPtr) : "无（progress=0）"}</div>`,
-    ].join("");
+    ].filter(Boolean).join("");
     openSheet("sheetBioXray");
   }
 
@@ -1814,11 +1943,31 @@
     track.querySelectorAll(".v8-hlens-item").forEach((el) => {
       el.addEventListener("click", () => { curOff = Number(el.dataset.oi) * itemW; applyLayout(curOff); });
     });
+    const slotMoves = ["先看这 3 个坑", "拟 1 句问话", "直接找反证", "先理依赖链"];
+    const slotPaces = ["今晚再问", "立刻核查", "明天上午", "先放 1 天"];
+    let slotMoveIdx = 0; let slotPaceIdx = 0;
+    if ($("btnOptSlotMove")) {
+      $("btnOptSlotMove").textContent = `${slotMoves[0]} ▾`;
+      $("btnOptSlotMove").onclick = () => {
+        slotMoveIdx = (slotMoveIdx + 1) % slotMoves.length;
+        $("btnOptSlotMove").textContent = `${slotMoves[slotMoveIdx]} ▾`;
+        haptic("tick");
+      };
+    }
+    if ($("btnOptSlotPace")) {
+      $("btnOptSlotPace").textContent = `${slotPaces[0]} ▾`;
+      $("btnOptSlotPace").onclick = () => {
+        slotPaceIdx = (slotPaceIdx + 1) % slotPaces.length;
+        $("btnOptSlotPace").textContent = `${slotPaces[slotPaceIdx]} ▾`;
+        haptic("tick");
+      };
+    }
     $("btnOptAskSend").onclick = () => {
       const extra = $("inputOptAsk").value.trim();
+      const slotPrefix = $("btnOptSlotMove") ? `（${slotMoves[slotMoveIdx]} · ${slotPaces[slotPaceIdx]}）` : "";
       closeSheet("sheetOpticalAsk");
       switchTab("chat");
-      sendBioMessage(`${list[activeIdx]}${extra ? "：" + extra : ""}`, "");
+      sendBioMessage(`${list[activeIdx]}${slotPrefix}${extra ? "：" + extra : ""}`, "");
       $("inputOptAsk").value = "";
     };
     openSheet("sheetOpticalAsk");
@@ -2004,7 +2153,7 @@
     if ($("btnBioDmnChat")) $("btnBioDmnChat").addEventListener("click", () => {
       const txt = ($("bioDmnText") && $("bioDmnText").textContent) || "";
       switchTab("chat");
-      if ($("btnBrainSubChat")) $("btnBrainSubChat").click();
+      if (typeof window.__v10SwitchBrainSub === "function") window.__v10SwitchBrainSub("chat");
       if ($("inputBioMsg")) { $("inputBioMsg").value = txt ? `关于刚才那句「${txt.slice(0, 18)}」，咱们细聊下` : ""; $("inputBioMsg").focus(); }
     });
     if ($("btnBioDmnSnooze")) $("btnBioDmnSnooze").addEventListener("click", () => {
@@ -2013,24 +2162,101 @@
       else $("bioDmnStrip").classList.add("hidden");
     });
 
-    // 84: Panoramic Bento / Deep Dive Segmented Switch
-    if ($("btnV8ModeFree") && $("btnV8ModeDeep")) {
-      $("btnV8ModeFree").addEventListener("click", () => {
-        $("btnV8ModeFree").classList.add("active");
-        $("btnV8ModeDeep").classList.remove("active");
-        $("v8BentoView").classList.remove("hidden");
-        $("v8DeepView").classList.add("hidden");
-        haptic("tick");
-      });
-      $("btnV8ModeDeep").addEventListener("click", () => {
-        $("btnV8ModeDeep").classList.add("active");
-        $("btnV8ModeFree").classList.remove("active");
-        $("v8DeepView").classList.remove("hidden");
-        $("v8BentoView").classList.add("hidden");
-        haptic("tick");
-      });
-    }
+    // V10-101/102 Matters Editorial Parallax Horizon Rail (主线 ｜ 全景 ｜ 印章)
+    const switchMattersSubView = (mode) => {
+      const isMain = mode === "main";
+      const isBento = mode === "bento";
+      const isStamp = mode === "stamp";
+      if ($("btnV8ModeDeep")) $("btnV8ModeDeep").classList.toggle("active", isMain);
+      if ($("btnV8ModeFree")) $("btnV8ModeFree").classList.toggle("active", isBento);
+      if ($("btnMattersStampTab")) $("btnMattersStampTab").classList.toggle("active", isStamp);
+      if ($("v8DeepView")) $("v8DeepView").classList.toggle("hidden", !isMain);
+      if ($("v8BentoView")) $("v8BentoView").classList.toggle("hidden", !isBento);
+      if ($("v10StampView")) $("v10StampView").classList.toggle("hidden", !isStamp);
+      if ($("v10MattersCanopy")) {
+        const shift = isStamp ? "-16%" : isBento ? "-8%" : "0%";
+        $("v10MattersCanopy").style.transform = `translate3d(${shift}, 0, 0)`;
+      }
+      haptic("tick");
+    };
+    if ($("btnV8ModeDeep")) $("btnV8ModeDeep").addEventListener("click", () => switchMattersSubView("main"));
+    if ($("btnV8ModeFree")) $("btnV8ModeFree").addEventListener("click", () => switchMattersSubView("bento"));
+    if ($("btnMattersStampTab")) $("btnMattersStampTab").addEventListener("click", () => switchMattersSubView("stamp"));
     if ($("btnV8BentoReceipt")) $("btnV8BentoReceipt").addEventListener("click", () => openSheet("sheetBioReceipt"));
+    if ($("btnV10StampReceipt")) $("btnV10StampReceipt").addEventListener("click", () => openSheet("sheetBioReceipt"));
+    if ($("btnStampOpenReceipt")) $("btnStampOpenReceipt").addEventListener("click", () => openSheet("sheetBioReceipt"));
+    if ($("btnV10CompassGemini")) $("btnV10CompassGemini").addEventListener("click", () => B && B.bioHandoffGeminiTicket && B.bioHandoffGeminiTicket("", ""));
+    if ($("btnV10TapCase")) $("btnV10TapCase").addEventListener("click", () => switchMattersSubView("main"));
+    if ($("btnV10TapMood")) $("btnV10TapMood").addEventListener("click", () => { switchTab("chat"); switchBrainSubView("star"); });
+
+    // V9-92 Global Compass Hub Drawer (right bottom ◎ button)
+    if ($("btnOpenHubDrawer")) $("btnOpenHubDrawer").addEventListener("click", () => openSheet("sheetHubDrawer"));
+    if ($("btnHubOpenSearch")) $("btnHubOpenSearch").addEventListener("click", () => {
+      closeSheet("sheetHubDrawer");
+      openSheet("sheetSearch");
+      setTimeout(() => { $("inputGlobalSearch").focus(); runFuzzySearch(); }, 80);
+    });
+    if ($("btnHubOpenFullGuard")) $("btnHubOpenFullGuard").addEventListener("click", () => {
+      closeSheet("sheetHubDrawer");
+      switchTab("p03");
+    });
+    if ($("btnHubRestoreColor")) $("btnHubRestoreColor").addEventListener("click", () => B && B.bioRestoreColorNow && B.bioRestoreColorNow());
+    if ($("btnHubBypass30m")) $("btnHubBypass30m").addEventListener("click", () => B && B.bioGrantCurfewBypass30m && B.bioGrantCurfewBypass30m());
+    if ($("btnHubAiConfig")) $("btnHubAiConfig").addEventListener("click", () => {
+      closeSheet("sheetHubDrawer");
+      openEngineAtFold("foldAi");
+    });
+    if ($("btnHubQuickGemini")) $("btnHubQuickGemini").addEventListener("click", () => {
+      closeSheet("sheetHubDrawer");
+      B && B.bioHandoffGeminiTicket && B.bioHandoffGeminiTicket("", "");
+    });
+    if ($("btnHubQuickIdea")) $("btnHubQuickIdea").addEventListener("click", () => {
+      closeSheet("sheetHubDrawer");
+      renderBioParking((state.data && state.data.bio) || {});
+      openSheet("sheetBioParking");
+    });
+    if ($("btnHubQuickMeditate")) $("btnHubQuickMeditate").addEventListener("click", () => {
+      closeSheet("sheetHubDrawer");
+      $("breathClockLbl").textContent = fmtMmSs(state.medDurationSec);
+      openSheet("sheetMeditate");
+    });
+    if ($("btnHubQuickField")) $("btnHubQuickField").addEventListener("click", () => {
+      closeSheet("sheetHubDrawer");
+      openOpticalField();
+    });
+
+    // P0-3 Inbound Gemini Pending Confirmation Actions
+    if ($("btnGpApply")) $("btnGpApply").addEventListener("click", () => B && B.bioConfirmGeminiReturn && B.bioConfirmGeminiReturn("apply"));
+    if ($("btnGpSaveOnly")) $("btnGpSaveOnly").addEventListener("click", () => B && B.bioConfirmGeminiReturn && B.bioConfirmGeminiReturn("save_only"));
+    if ($("btnGpIgnore")) $("btnGpIgnore").addEventListener("click", () => B && B.bioConfirmGeminiReturn && B.bioConfirmGeminiReturn("ignore"));
+
+    // Sleep tab & Braun Organ Deck actions
+    if ($("btnBrainTopOrbit")) $("btnBrainTopOrbit").addEventListener("click", openV8Orbit);
+    if ($("btnBrainCoreMemory")) $("btnBrainCoreMemory").addEventListener("click", () => {
+      if ($("btnOpenCoreMemory")) $("btnOpenCoreMemory").click();
+    });
+    if ($("btnSleepConsolidateTab")) $("btnSleepConsolidateTab").addEventListener("click", () => B && B.bioRunSleepConsolidation && B.bioRunSleepConsolidation());
+    if ($("btnUndoAutoReconcile")) $("btnUndoAutoReconcile").addEventListener("click", () => B && B.bioUndoLastReconcile && B.bioUndoLastReconcile());
+    if ($("toggleBraunDmn")) $("toggleBraunDmn").addEventListener("click", () => {
+      const next = !$("toggleBraunDmn").classList.contains("on");
+      $("toggleBraunDmn").classList.toggle("on", next);
+      if (B && B.bioSetPluginToggle) B.bioSetPluginToggle("dmn_wander", next);
+    });
+    if ($("btnBraunGeminiBridge")) $("btnBraunGeminiBridge").addEventListener("click", () => B && B.bioHandoffGeminiTicket && B.bioHandoffGeminiTicket("", ""));
+    if ($("btnBraunObsidian")) $("btnBraunObsidian").addEventListener("click", () => openEngineAtFold("foldAi"));
+    if ($("btnOpenAiGatewayFromBrain")) $("btnOpenAiGatewayFromBrain").addEventListener("click", () => openEngineAtFold("foldAi"));
+    document.querySelectorAll("#v10EngineSlider .v10-vernier-opt").forEach((opt) => {
+      opt.addEventListener("click", () => {
+        const eng = opt.dataset.eng;
+        if (eng === "gemini") {
+          B && B.bioHandoffGeminiTicket && B.bioHandoffGeminiTicket("", "");
+          return;
+        }
+        chatForceSystem2 = (eng === "deep");
+        updateChatRolePill();
+        haptic("tick");
+      });
+    });
 
     // Existing bio contract bindings
     if ($("btnToggleBioBoard")) $("btnToggleBioBoard").addEventListener("click", () => {
@@ -2073,17 +2299,24 @@
       const txt = ($("bioDmnText") && $("bioDmnText").textContent) || "此刻最想先碰哪一步？";
       openOpticalAsk(topic, txt, ["先看 3 个坑", "拟 1 句问话", "交棒 Gemini", "今晚再碰", "先放着"]);
     });
-    // Dual-wing AI Brain sub-view switch (对话 ｜ 活体中枢)
+    // Brain 4-chapter Editorial Horizon Rail (对话 ｜ 记忆星盘 ｜ 器官仪 ｜ 睡眠志)
     const switchBrainSubView = (mode) => {
-      const isHub = mode === "hub";
-      if ($("btnBrainSubChat")) $("btnBrainSubChat").classList.toggle("active", !isHub);
-      if ($("btnBrainSubHub")) $("btnBrainSubHub").classList.toggle("active", isHub);
-      if ($("brainChatSubView")) $("brainChatSubView").classList.toggle("hidden", isHub);
-      if ($("brainHubSubView")) $("brainHubSubView").classList.toggle("hidden", !isHub);
+      const m = (mode === "hub") ? "organs" : (mode || "chat");
+      if ($("btnBrainSubChat")) $("btnBrainSubChat").classList.toggle("active", m === "chat");
+      if ($("btnBrainSubStar")) $("btnBrainSubStar").classList.toggle("active", m === "star");
+      if ($("btnBrainSubHub")) $("btnBrainSubHub").classList.toggle("active", m === "organs");
+      if ($("btnBrainSubSleep")) $("btnBrainSubSleep").classList.toggle("active", m === "sleep");
+      if ($("brainChatSubView")) $("brainChatSubView").classList.toggle("hidden", m !== "chat");
+      if ($("brainStarSubView")) $("brainStarSubView").classList.toggle("hidden", m !== "star");
+      if ($("brainHubSubView")) $("brainHubSubView").classList.toggle("hidden", m !== "organs");
+      if ($("brainSleepSubView")) $("brainSleepSubView").classList.toggle("hidden", m !== "sleep");
       haptic("tick");
     };
+    window.__v10SwitchBrainSub = switchBrainSubView;
     if ($("btnBrainSubChat")) $("btnBrainSubChat").addEventListener("click", () => switchBrainSubView("chat"));
-    if ($("btnBrainSubHub")) $("btnBrainSubHub").addEventListener("click", () => switchBrainSubView("hub"));
+    if ($("btnBrainSubStar")) $("btnBrainSubStar").addEventListener("click", () => switchBrainSubView("star"));
+    if ($("btnBrainSubHub")) $("btnBrainSubHub").addEventListener("click", () => switchBrainSubView("organs"));
+    if ($("btnBrainSubSleep")) $("btnBrainSubSleep").addEventListener("click", () => switchBrainSubView("sleep"));
     // Track last focused model role input & explicit role target pills for chip quick-fill
     const syncRolePills = (targetId) => {
       lastModelRoleInputId = targetId;
@@ -2106,11 +2339,11 @@
     window.addEventListener("focus", () => {
       if (state.tab === "chat") checkClipboardMagnet();
     });
-    // Chat topbar modality pills + fast/deep toggle + optical field
+    // Chat topbar bare-text modality pills + fast/deep toggle + optical field
     document.querySelectorAll("#chatModalityPills [data-modality]").forEach((btn) => {
       btn.addEventListener("click", () => {
         activeModalityCode = btn.dataset.modality;
-        document.querySelectorAll("#chatModalityPills [data-modality]").forEach((o) => o.classList.toggle("dark", o === btn));
+        document.querySelectorAll("#chatModalityPills [data-modality]").forEach((o) => o.classList.toggle("active", o === btn));
         haptic("tick");
       });
     });
@@ -2154,9 +2387,15 @@
     });
     if ($("btnMsAutoPara")) $("btnMsAutoPara").addEventListener("click", () => {
       const raw = $("inputManuscript").value.trim();
-      if (!raw) return;
-      $("inputManuscript").value = raw.replace(/([。？！?!])\s*/g, "$1\n\n").replace(/\n{3,}/g, "\n\n").trim();
-      $("msCharCount").textContent = `${$("inputManuscript").value.length} 字`;
+      if (!raw) { toast("先写一段话再自动理段"); return; }
+      const formatted = raw.replace(/([。？！?!])\s*/g, "$1\n\n").replace(/\n{3,}/g, "\n\n").trim();
+      if (formatted === raw) {
+        toast("当前文本已是清晰段落，无需拆分");
+      } else {
+        $("inputManuscript").value = formatted;
+        $("msCharCount").textContent = `${formatted.length} 字`;
+        toast("已按句末标点整理段落");
+      }
       haptic("tick");
     });
     if ($("btnMsSend")) $("btnMsSend").addEventListener("click", () => {

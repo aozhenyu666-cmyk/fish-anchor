@@ -507,6 +507,12 @@ object NextPrefs {
     fun lastFgsError(ctx: Context): String = sp(ctx).getString("guardian_fgs_err", "").orEmpty()
     fun setLastFgsError(ctx: Context, msg: String) { sp(ctx).edit().putString("guardian_fgs_err", msg.take(80)).apply() }
 
+    // v28.4: Night curfew / brick 30m emergency bypass + pending Gemini return ticket queue
+    fun curfewBypassUntilMs(ctx: Context): Long = sp(ctx).getLong("curfew_bypass_until_ms", 0L)
+    fun setCurfewBypassUntilMs(ctx: Context, ms: Long) { sp(ctx).edit().putLong("curfew_bypass_until_ms", ms).apply() }
+    fun pendingGeminiReturnJson(ctx: Context): String = sp(ctx).getString("pending_gemini_ret_json", "").orEmpty()
+    fun setPendingGeminiReturnJson(ctx: Context, json: String) { sp(ctx).edit().putString("pending_gemini_ret_json", json.take(4000)).apply() }
+
     private fun decodeStringList(raw: String?): List<String>? {
         if (raw.isNullOrBlank()) return null
         val arr = runCatching { AnchorJson.parse(raw) as? List<*> }.getOrNull() ?: return null

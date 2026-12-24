@@ -4531,3 +4531,856 @@ button {
 .v8-hub-layers-wrap {
   padding: 12px 16px 0;
 }
+
+/* =====================================================================
+ * v28.4 V10 Atelier / V9 Hub / V8 Optical Precision Craft Styles
+ * Strictly zero banned tokens, GPU-only transform/opacity transitions
+ * ===================================================================== */
+
+/* 3-Golden-Tab Dock + Obsidian Compass Hub ◎ (V9-92) */
+.dock-pill.three-golden {
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  padding: 5px;
+}
+
+.dock-pill.three-golden .dock-tab {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: #4E535F;
+  border-radius: 999px;
+}
+
+.dock-pill.three-golden .dock-tab.active {
+  background: radial-gradient(circle at 35% 25%, #2D3340, #14171F);
+  color: #FAF8F4;
+  box-shadow: 0 8px 20px rgba(20, 23, 31, 0.22);
+}
+
+.v10-hub-btn {
+  background: radial-gradient(circle at 30% 25%, #343A47, #14171F);
+  color: #FAF8F4;
+  border: 1.5px solid rgba(255, 255, 255, 0.3);
+  box-shadow: 0 12px 26px rgba(20, 23, 31, 0.28);
+}
+
+/* P2 Contrast & Sticky Header Fixes */
+.v10-crisp-orb {
+  border: 1px solid rgba(20, 23, 31, 0.12);
+  background: rgba(255, 255, 255, 0.88);
+  color: #14171F;
+  box-shadow: 0 6px 16px rgba(20, 23, 31, 0.08);
+}
+
+.sheet-head {
+  position: sticky;
+  top: -12px;
+  z-index: 6;
+  background: var(--paper, #FBF9F6);
+  padding: 10px 0 8px;
+  margin: -4px 0 8px;
+  border-bottom: 1px solid rgba(20, 23, 31, 0.05);
+}
+
+.ticket-fill[style*="width:0%"],
+.ticket-fill[style*="width: 0%"] {
+  min-width: 0;
+  opacity: 0;
+}
+
+.wash-canopy .canopy-fade {
+  background: linear-gradient(180deg, rgba(251, 249, 246, 0.34) 0%, rgba(251, 249, 246, 0.72) 62%, var(--paper, #FBF9F6) 100%);
+}
+
+/* M6 Editorial Parallax Horizon Rail (Replaces Plastic Capsules) */
+.v10-horizon-head {
+  position: relative;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: calc(106px + env(safe-area-inset-top, 0px)) 20px 10px;
+}
+
+.v10-brain-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: calc(14px + env(safe-area-inset-top, 0px)) 16px 8px;
+  background: rgba(251, 249, 246, 0.94);
+  backdrop-filter: blur(14px);
+  border-bottom: 1px solid rgba(20, 23, 31, 0.06);
+  flex-shrink: 0;
+}
+
+.v10-horizon-rail {
+  display: flex;
+  align-items: baseline;
+  gap: 18px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.v10-hr-tab {
+  position: relative;
+  border: none;
+  background: transparent;
+  padding: 2px 0 8px;
+  font-size: 20px;
+  font-weight: 700;
+  color: rgba(20, 23, 31, 0.32);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 200ms ease, transform 200ms var(--spring);
+}
+
+.v10-horizon-rail.compact .v10-hr-tab {
+  font-size: 16.5px;
+  gap: 14px;
+}
+
+.v10-hr-tab.active {
+  font-size: 26px;
+  font-weight: 900;
+  color: #14171F;
+}
+
+.v10-horizon-rail.compact .v10-hr-tab.active {
+  font-size: 20px;
+}
+
+.v10-hr-tab.active::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3.5px;
+  border-radius: 999px;
+  background: #14171F;
+}
+
+.v10-parallax-canopy {
+  transition: transform 320ms var(--spring);
+  will-change: transform;
+}
+
+/* Bare-text 4-modality strip (zero boxes on unselected!) */
+.v10-bare-modality-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 16px 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  flex-shrink: 0;
+}
+
+.v10-bare-mod {
+  border: none;
+  background: transparent;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: rgba(20, 23, 31, 0.42);
+  white-space: nowrap;
+  padding: 4px 2px;
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+}
+
+.v10-bare-mod.active {
+  color: #14171F;
+  font-weight: 800;
+  border-bottom-color: #14171F;
+}
+
+.v10-role-mini {
+  margin-left: auto;
+  flex-shrink: 0;
+  border: 1px solid rgba(20, 23, 31, 0.14);
+  background: #FFFFFF;
+  color: #14171F;
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+/* P0-3 Inbound Gemini Pending Confirmation Card */
+.v10-gemini-pending {
+  margin: 4px 16px 6px;
+  padding: 12px;
+  border-radius: 18px;
+  background: #EFF5FC;
+  border: 1px solid rgba(59, 130, 246, 0.28);
+  flex-shrink: 0;
+}
+
+.v10-gp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 5px;
+}
+
+.v10-gp-badge {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #1D4E89;
+}
+
+.v10-gp-id {
+  font-size: 11px;
+  font-weight: 700;
+  color: #4A6A94;
+}
+
+.v10-gp-body {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: #1C2736;
+  margin-bottom: 8px;
+}
+
+.v10-gp-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+}
+
+/* V10-101 Notched Boarding-Pass Ticket Card */
+.v10-matters-pane,
+.v10-stamp-pane {
+  padding: 4px 16px 124px;
+}
+
+.v10-ticket-board {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.v10-ticket-card {
+  position: relative;
+  background: #FFFFFF;
+  border-radius: 22px;
+  padding: 16px 18px 14px;
+  box-shadow: 0 10px 26px rgba(20, 23, 31, 0.06);
+  border: 1px solid rgba(20, 23, 31, 0.05);
+}
+
+.v10-ticket-card::before,
+.v10-ticket-card::after {
+  content: "";
+  position: absolute;
+  bottom: 56px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--paper, #FBF9F6);
+}
+
+.v10-ticket-card::before { left: -7px; }
+.v10-ticket-card::after { right: -7px; }
+
+.v10-ticket-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.v10-ticket-no {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #9C5B42;
+  background: #F6E6DC;
+  padding: 3px 9px;
+  border-radius: 7px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.v10-ticket-done-link {
+  border: none;
+  background: transparent;
+  font-size: 12px;
+  font-weight: 600;
+  color: #6B707B;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.v10-ticket-step {
+  font-size: 19px;
+  font-weight: 900;
+  line-height: 1.32;
+  color: #14171F;
+  margin-bottom: 12px;
+}
+
+.v10-ticket-dep-tag {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 700;
+  color: #8A4D16;
+  background: #FCEAD5;
+  padding: 2px 8px;
+  border-radius: 6px;
+  margin-bottom: 10px;
+}
+
+.v10-ticket-divider {
+  border-top: 1.5px dashed #E5DFD7;
+  margin: 4px 0 12px;
+}
+
+.v10-ticket-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+}
+
+.v10-btn-run {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: #14171F;
+  color: #FAF8F4;
+  border: none;
+  border-radius: 999px;
+  padding: 9px 16px;
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.v10-btn-run i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #E8C59B;
+}
+
+.v10-btn-ghost {
+  border: 1px solid #DFDAD2;
+  background: #FFFFFF;
+  color: #2B2F3A;
+  border-radius: 999px;
+  padding: 8px 13px;
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+/* V10-101 Jade Capillary Glass Gauge */
+.v10-gauge-card {
+  margin-top: 8px;
+  padding: 14px 4px 8px;
+}
+
+.v10-capillary-track {
+  position: relative;
+  height: 28px;
+  border-radius: 999px;
+  background: repeating-linear-gradient(90deg, transparent 0 11px, rgba(20, 23, 31, 0.14) 11px 12px),
+              linear-gradient(180deg, #E8E3DC, #F4F0EA);
+  box-shadow: inset 0 2px 5px rgba(20, 23, 31, 0.12), inset 0 -1px 2px rgba(255, 255, 255, 0.9);
+  padding: 4px;
+  overflow: hidden;
+  margin: 8px 0 14px;
+}
+
+.v10-capillary-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #62B89A, #86D1B7);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65);
+  transition: width 360ms var(--spring);
+}
+
+.v10-stitched-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.v10-stitched-btn {
+  padding: 11px 12px;
+  border-radius: 14px;
+  font-size: 14px;
+  font-weight: 700;
+  text-align: center;
+  border: 1.5px dashed rgba(20, 23, 31, 0.16);
+  cursor: pointer;
+}
+
+.v10-stitched-btn.terra {
+  background: #F4E7E0;
+  color: #7D442B;
+}
+
+.v10-stitched-btn.sage {
+  background: #E2EDE4;
+  color: #2B593B;
+}
+
+.v10-matters-aux-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 4px 2px;
+}
+
+.v10-bare-action {
+  border: none;
+  background: transparent;
+  font-size: 12px;
+  font-weight: 600;
+  color: #6B707B;
+  cursor: pointer;
+}
+
+.v10-bare-link {
+  border: none;
+  background: transparent;
+  font-size: 13px;
+  font-weight: 700;
+  color: #54625A;
+  padding: 2px 0;
+  cursor: pointer;
+}
+
+/* V10-102 Architect Journal Panorama */
+.v10-anchor-journal {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: #FFFFFF;
+  border-radius: 22px;
+  padding: 18px 16px;
+  box-shadow: 0 10px 26px rgba(20, 23, 31, 0.055);
+  margin-bottom: 12px;
+  overflow: hidden;
+}
+
+.v10-bookmark-ribbon {
+  position: absolute;
+  top: 0;
+  right: 26px;
+  width: 14px;
+  height: 22px;
+  background: linear-gradient(180deg, #C8795B, #A85B3E);
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 76%, 0 100%);
+}
+
+.v10-postage-stamp {
+  position: relative;
+  width: 96px;
+  flex-shrink: 0;
+  padding: 6px;
+  background: #FBF8F3;
+  border: 2px dotted #CFC6B9;
+  border-radius: 8px;
+  text-align: center;
+  cursor: pointer;
+  box-shadow: 0 4px 12px rgba(20, 23, 31, 0.06);
+}
+
+.v10-stamp-label {
+  display: block;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #5E554B;
+  margin-bottom: 4px;
+}
+
+.v10-postage-stamp img {
+  width: 100%;
+  height: 62px;
+  object-fit: cover;
+  border-radius: 4px;
+}
+
+.v10-compass-box {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(145deg, #EBF1EC, #DEE8E0);
+  text-align: left;
+  cursor: pointer;
+  min-height: 152px;
+}
+
+.v10-compass-wm {
+  position: absolute;
+  right: -20px;
+  top: -16px;
+  width: 124px;
+  height: 124px;
+  pointer-events: none;
+}
+
+.v10-compass-copy {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  height: 100%;
+  gap: 8px;
+}
+
+.v10-compass-title {
+  font-size: 17px;
+  font-weight: 900;
+  color: #1A2F22;
+}
+
+.v10-tap-tile {
+  text-align: left;
+  cursor: pointer;
+  width: 100%;
+}
+
+/* V10-104 Braun x TE Organ Instrument Deck */
+.v10-organ-canopy {
+  position: relative;
+  height: 92px;
+  overflow: hidden;
+}
+
+.v10-organ-canopy img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.72;
+}
+
+.v10-organ-fade {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(251, 249, 246, 0.1) 0%, var(--paper, #FBF9F6) 100%);
+}
+
+.v10-vernier-wrap {
+  margin-bottom: 14px;
+}
+
+.v10-vernier-label {
+  font-size: 13px;
+  font-weight: 800;
+  color: #14171F;
+  margin-bottom: 8px;
+}
+
+.v10-vernier-track {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  height: 58px;
+  border-radius: 16px;
+  background: repeating-linear-gradient(90deg, transparent 0 11px, rgba(20, 23, 31, 0.14) 11px 12px) bottom / 100% 10px no-repeat,
+              #EFECE6;
+  box-shadow: inset 0 2px 6px rgba(20, 23, 31, 0.08);
+  padding: 5px;
+}
+
+.v10-vernier-thumb {
+  position: absolute;
+  top: 5px;
+  bottom: 5px;
+  left: 5px;
+  width: calc((100% - 10px) / 3);
+  border-radius: 12px;
+  background: #FFFFFF;
+  box-shadow: 0 6px 16px rgba(20, 23, 31, 0.12);
+  transition: transform 240ms var(--spring);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding-bottom: 4px;
+  pointer-events: none;
+}
+
+.v10-orange-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #EC5E2B;
+}
+
+.v10-vernier-opt {
+  position: relative;
+  z-index: 2;
+  border: none;
+  background: transparent;
+  font-size: 13px;
+  font-weight: 700;
+  color: #70747E;
+  cursor: pointer;
+}
+
+.v10-vernier-opt.active {
+  color: #14171F;
+  font-weight: 900;
+}
+
+.v10-braun-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.v10-braun-card {
+  background: #F4F1EC;
+  border-radius: 18px;
+  padding: 14px 13px;
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  box-shadow: 0 6px 14px rgba(20, 23, 31, 0.05);
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-height: 92px;
+  cursor: pointer;
+}
+
+.v10-braun-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 800;
+  color: #14171F;
+}
+
+.v10-braun-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.v10-led-triple {
+  display: inline-flex;
+  gap: 3px;
+}
+
+.v10-led {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.v10-led.green { background: #31C46F; box-shadow: 0 0 6px rgba(49, 196, 111, 0.5); }
+.v10-led.amber { background: #F0AD35; box-shadow: 0 0 6px rgba(240, 173, 53, 0.5); }
+.v10-led.blue { background: #4F8CF6; box-shadow: 0 0 6px rgba(79, 140, 246, 0.5); }
+
+.v10-ext-slot {
+  width: 100%;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: #ECE8E1;
+  border: 1.5px dashed rgba(20, 23, 31, 0.16);
+  font-size: 13px;
+  font-weight: 700;
+  color: #4D515B;
+  margin-bottom: 14px;
+  cursor: pointer;
+}
+
+.v10-star-bead-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  padding: 6px 16px 12px;
+}
+
+.v10-star-bead {
+  border: none;
+  background: rgba(255, 255, 255, 0.85);
+  box-shadow: 0 4px 10px rgba(20, 23, 31, 0.06);
+  border-radius: 999px;
+  padding: 5px 11px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #2A2F3A;
+  cursor: pointer;
+}
+
+.v10-star-bead.pinned {
+  background: #FBF1DF;
+  color: #7D5312;
+}
+
+.v10-core-mem-entry {
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+}
+
+/* V9-92 Global Compass Hub Drawer */
+.v10-hub-sheet {
+  position: relative;
+  border-radius: 30px 30px 0 0;
+  background: #FAF8F4;
+  padding-top: 10px;
+}
+
+.v10-hub-stack-shadow {
+  position: absolute;
+  top: -12px;
+  left: 22px;
+  right: 22px;
+  height: 12px;
+  border-radius: 20px 20px 0 0;
+  background: rgba(235, 231, 224, 0.82);
+  pointer-events: none;
+}
+
+.v10-hub-search-bar {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 13px 16px;
+  border-radius: 999px;
+  border: none;
+  background: #EFECE6;
+  color: #5C606B;
+  font-size: 14px;
+  font-weight: 600;
+  text-align: left;
+  margin-bottom: 14px;
+  cursor: pointer;
+}
+
+.v10-hub-guard-card {
+  background: #FFFFFF;
+  border-radius: 22px;
+  padding: 14px 15px;
+  box-shadow: 0 8px 22px rgba(20, 23, 31, 0.055);
+  margin-bottom: 16px;
+}
+
+.v10-hub-guard-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.v10-hub-guard-title {
+  font-size: 16px;
+  font-weight: 800;
+  color: #14171F;
+}
+
+.v10-hub-guard-status {
+  font-size: 12px;
+  font-weight: 700;
+  color: #1D7A46;
+  margin-top: 2px;
+}
+
+.v10-hub-lights-row {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 4px;
+  background: #F4F1EC;
+  border-radius: 14px;
+  padding: 9px 4px;
+  margin-bottom: 10px;
+}
+
+.v10-hub-rescue-row {
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+}
+
+.v10-hub-rescue-row .mini-pill {
+  flex: 1;
+  text-align: center;
+}
+
+.v10-hub-stones {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.v10-stone-item {
+  border: none;
+  background: transparent;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #363A45;
+  cursor: pointer;
+}
+
+.v10-stone-circle {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: #EFECE6;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #14171F;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+.v10-hub-footnote {
+  text-align: center;
+  font-size: 11px;
+  color: #8E929B;
+  padding-bottom: 6px;
+}
+
+/* Plate 85 Live Sentence Inline Slots */
+.v10-live-sentence {
+  font-size: 14px;
+  font-weight: 600;
+  color: #2B2F3A;
+  margin-bottom: 10px;
+  line-height: 1.7;
+}
+
+.v10-slot-pill {
+  border: none;
+  border-radius: 999px;
+  background: #E2EDE4;
+  color: #1C4A2E;
+  font-size: 13px;
+  font-weight: 700;
+  padding: 3px 10px;
+  cursor: pointer;
+}
+
+.v10-slot-pill + .v10-slot-pill,
+#btnOptSlotPace {
+  background: #E4EEF9;
+  color: #1C4678;
+}

@@ -332,15 +332,16 @@ class AnchorGuardianService : Service() {
             return
         }
 
-        // 2. Hard Night Curfew (23:30-06:30 Sun-Thu)
-        if (!screenOff && DispatchGovernor.isHardCurfewLock(dayMode, now, policy.nightCurfewEnabled) &&
+        // 2. Hard Night Curfew (23:30-06:30 Sun-Thu; respects explicit 30m bypass & TestMode)
+        val curfewBypassed = System.currentTimeMillis() < NextPrefs.curfewBypassUntilMs(app) || TestClock.isTestMode(app)
+        if (!screenOff && !curfewBypassed && DispatchGovernor.isHardCurfewLock(dayMode, now, policy.nightCurfewEnabled) &&
             modality != TimeModality.LEISURE && !AnchorA11yService.ownUiResumed && !EnforcerGateActivity.isShowing
         ) {
             if (wallNow - lastGateMs > 20_000L) {
                 lastGateMs = wallNow
                 val brokenForDay = if (dayMode.minuteOfDay >= 23 * 60 + 30) NextDb.todayKey(now + 12 * 3_600_000L) else todayKey
                 NextPrefs.markCurfewBrokenDay(app, brokenForDay)
-                EnforcerGateActivity.launchMode(app, EnforcerGateActivity.MODE_NIGHT_CURFEW, reason = "深夜护眠锁已生效，写 1 句明早首步书签并息屏。")
+                EnforcerGateActivity.launchMode(app, EnforcerGateActivity.MODE_NIGHT_CURFEW, reason = "规则：23:30–06:30 深夜护眠锁已生效。写 1 句明早首步后息屏，或点下方临时豁免 30 分钟。")
             }
             return
         }

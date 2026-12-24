@@ -161,22 +161,27 @@ data class Agent2ApiConfig(
     val modelsChain: List<String> = listOf("glm-5.4", "glm-5.3", "glm-5.2"),
     val activeModel: String = "glm-5.4", val system2Model: String = "glm-5.3",
     val docModel: String = "glm-5.4",
-    val screenpipeBaseUrl: String = "", val connectTimeoutSec: Int = 5, val readTimeoutSec: Int = 18,
+    val screenpipeBaseUrl: String = "", val connectTimeoutSec: Int = 6, val readTimeoutSec: Int = 25,
     val pcHubBaseUrl: String = "", val pcVaultBriefEnabled: Boolean = false, val pcSyncEnabled: Boolean = false,
     val deepTutorUrl: String = "",
 ) {
     fun normalized(): Agent2ApiConfig {
-        val cleanChain = modelsChain.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(8)
-        val safeModel = activeModel.trim().ifBlank { cleanChain.firstOrNull() ?: "glm-5.4" }
-        val finalChain = if (cleanChain.isEmpty()) listOf(safeModel) else cleanChain
+        val deadSet = setOf("glm-5.3-flash", "hy4flash-free", "gemini-3-flash", "gemini-2.5-pro")
+        val cleanChain = modelsChain.map { it.trim().lowercase() }
+            .filter { it.isNotEmpty() && it !in deadSet }.distinct().take(8)
+        val rawActive = activeModel.trim().lowercase().let { if (it in deadSet || it.isBlank()) "glm-5.4" else it }
+        val safeModel = rawActive.ifBlank { cleanChain.firstOrNull() ?: "glm-5.4" }
+        val finalChain = (if (cleanChain.isEmpty()) listOf("glm-5.4", "glm-5.3", "glm-5.2") else cleanChain).distinct()
+        val safeSys2 = system2Model.trim().lowercase().let { if (it in deadSet || it.isBlank()) "glm-5.3" else it }
+        val safeDoc = docModel.trim().lowercase().let { if (it in deadSet || it.isBlank()) safeModel else it }
         return copy(
             baseUrl = baseUrl.trim().trimEnd('/'),
             modelsChain = finalChain, activeModel = safeModel,
-            system2Model = system2Model.trim().ifBlank { "glm-5.3" },
-            docModel = docModel.trim().ifBlank { safeModel },
+            system2Model = safeSys2,
+            docModel = safeDoc,
             screenpipeBaseUrl = screenpipeBaseUrl.trim().trimEnd('/'),
-            connectTimeoutSec = connectTimeoutSec.coerceIn(2, 10),
-            readTimeoutSec = readTimeoutSec.coerceIn(5, 25),
+            connectTimeoutSec = connectTimeoutSec.coerceIn(4, 12),
+            readTimeoutSec = readTimeoutSec.coerceIn(20, 45),
             pcHubBaseUrl = pcHubBaseUrl.trim().trimEnd('/'),
             deepTutorUrl = deepTutorUrl.trim(),
         )
@@ -193,18 +198,18 @@ data class Agent2ApiConfig(
         fun fromMap(m: Map<*, *>?): Agent2ApiConfig {
             if (m == null) return Agent2ApiConfig()
             val chain = (m["modelsChain"] as? List<*>)
-                ?.mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.isNotEmpty() } }
+                ?.mapNotNull { it?.toString()?.trim()?.lowercase()?.takeIf { s -> s.isNotEmpty() } }
                 .orEmpty()
-            val active = (m["activeModel"] as? String).orEmpty().ifBlank { "glm-5.4" }
+            val active = (m["activeModel"] as? String).orEmpty().trim().lowercase().ifBlank { "glm-5.4" }
             return Agent2ApiConfig(
                 baseUrl = (m["baseUrl"] as? String).orEmpty(),
                 modelsChain = chain.ifEmpty { Agent2ApiConfig().modelsChain },
                 activeModel = active,
-                system2Model = (m["system2Model"] as? String).orEmpty().ifBlank { "glm-5.3" },
-                docModel = (m["docModel"] as? String).orEmpty().ifBlank { active },
+                system2Model = (m["system2Model"] as? String).orEmpty().trim().lowercase().ifBlank { "glm-5.3" },
+                docModel = (m["docModel"] as? String).orEmpty().trim().lowercase().ifBlank { active },
                 screenpipeBaseUrl = (m["screenpipeBaseUrl"] as? String).orEmpty(),
-                connectTimeoutSec = (m["connectTimeoutSec"] as? Number)?.toInt() ?: 5,
-                readTimeoutSec = (m["readTimeoutSec"] as? Number)?.toInt() ?: 18,
+                connectTimeoutSec = (m["connectTimeoutSec"] as? Number)?.toInt() ?: 6,
+                readTimeoutSec = (m["readTimeoutSec"] as? Number)?.toInt() ?: 25,
                 pcHubBaseUrl = (m["pcHubBaseUrl"] as? String).orEmpty(),
                 pcVaultBriefEnabled = (m["pcVaultBriefEnabled"] as? Boolean) ?: false,
                 pcSyncEnabled = (m["pcSyncEnabled"] as? Boolean) ?: false,
@@ -273,7 +278,7 @@ data class RuntimePolicyConfig(
     val obsidianSync: ObsidianSyncConfig = ObsidianSyncConfig(), val liveDropThresholdSec: Int = 15, val hybridResearchMin: Int = 6,
     val homeWifiSsid: String = "", val nightCurfewEnabled: Boolean = true, val diaryCheckinMinute: Int = 22 * 60,
     val dailyPlanMinute: Int = 9 * 60, val greyRenewCostPts: Int = 5, val greyRenewMin: Int = 5, val bossStrictMode: Boolean = true,
-    val allDayStudyLiveEnforce: Boolean = false, val defaultStrictClassify: Boolean = true, val grayscaleDetoxEnabled: Boolean = true,
+    val allDayStudyLiveEnforce: Boolean = false, val defaultStrictClassify: Boolean = true, val grayscaleDetoxEnabled: Boolean = false,
     val offscreenBrickEnabled: Boolean = true, val brickScreenOnThresholdMin: Int = 45, val brickDurationMin: Int = 12,
     val daytimeRandomQuietEnabled: Boolean = true, val dailyTargetSlots: Int = 6, val breathingGateEnabled: Boolean = true,
     val settingsAntiTamperEnabled: Boolean = true, val githubRepoSlug: String = "",
@@ -362,7 +367,7 @@ data class RuntimePolicyConfig(
                 bossStrictMode = (m["bossStrictMode"] as? Boolean) ?: true,
                 allDayStudyLiveEnforce = (m["allDayStudyLiveEnforce"] as? Boolean) ?: false,
                 defaultStrictClassify = (m["defaultStrictClassify"] as? Boolean) ?: true,
-                grayscaleDetoxEnabled = (m["grayscaleDetoxEnabled"] as? Boolean) ?: true,
+                grayscaleDetoxEnabled = (m["grayscaleDetoxEnabled"] as? Boolean) ?: false,
                 offscreenBrickEnabled = (m["offscreenBrickEnabled"] as? Boolean) ?: true,
                 brickScreenOnThresholdMin = (m["brickScreenOnThresholdMin"] as? Number)?.toInt() ?: 45,
                 brickDurationMin = (m["brickDurationMin"] as? Number)?.toInt() ?: 12,

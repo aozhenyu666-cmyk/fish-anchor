@@ -21,19 +21,17 @@
               <span class="status-dot off" id="liveDot" aria-label="语音状态"></span>
             </div>
             <div class="top-actions compact">
-              <button class="glass-orb-btn sm" id="btnOpenSearch" aria-label="搜索">
-                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><line x1="16.65" y1="16.65" x2="21" y2="21"/></svg>
-              </button>
-              <button class="glass-orb-btn sm" id="btnOpenMeditate" aria-label="静心">
-                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="7" stroke-opacity="0.72"/><circle cx="12" cy="12" r="10" stroke-opacity="0.4"/></svg>
-              </button>
-              <button class="glass-orb-btn sm" id="btnOpenCalendar" aria-label="日历与日记">
+              <button class="glass-orb-btn sm v10-crisp-orb" id="btnOpenCalendar" aria-label="日历与日记">
                 <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="4"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
                 <span class="badge-dot hidden" id="diaryDot"></span>
               </button>
-              <button class="glass-orb-btn sm" id="btnQuickLive" aria-label="语音陪伴">
+              <button class="glass-orb-btn sm v10-crisp-orb" id="btnQuickLive" aria-label="语音陪伴">
                 <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><line x1="5" y1="10" x2="5" y2="14"/><line x1="9" y1="6" x2="9" y2="18"/><line x1="13" y1="9" x2="13" y2="15"/><line x1="17" y1="4" x2="17" y2="20"/><line x1="21" y1="11" x2="21" y2="13"/></svg>
               </button>
+            </div>
+            <div class="hidden" aria-hidden="true">
+              <button id="btnOpenSearch"></button>
+              <button id="btnOpenMeditate"></button>
             </div>
           </div>
           <div class="canopy-sub-row">
@@ -147,54 +145,107 @@
       </div>
     </section>
 
-    <!-- TAB 3: 事务（默认恢复 v27.7.0 事务主线 × 一键切全景脉络 Bento） -->
-    <section id="tabP02" class="tab-pane">
-      <div class="v8-bridge-canopy">
+    <!-- TAB 3: 事务（V10-101/102 编辑感水平视差字轨：主线 ｜ 全景 ｜ 印章） -->
+    <section id="tabP02" class="tab-pane v10-tab-matters">
+      <div class="v8-bridge-canopy v10-parallax-canopy" id="v10MattersCanopy">
         <img class="v8-bridge-art" src="img/canopy_bridge.webp" alt="" />
         <div class="v8-bridge-fade"></div>
       </div>
-      <div class="v8-p02-header">
-        <h1 class="v8-p02-title">事务</h1>
-        <div class="v8-seg-pill" role="tablist" aria-label="视图切换">
-          <button class="v8-seg-btn active" id="btnV8ModeDeep">事务主线</button>
-          <button class="v8-seg-btn" id="btnV8ModeFree">全景脉络</button>
+      <div class="v10-horizon-head">
+        <div class="v10-horizon-rail" id="mattersHorizonRail" role="tablist" aria-label="事务分章">
+          <button class="v10-hr-tab active" data-msub="main" id="btnV8ModeDeep">主线</button>
+          <button class="v10-hr-tab" data-msub="bento" id="btnV8ModeFree">全景</button>
+          <button class="v10-hr-tab" data-msub="stamp" id="btnMattersStampTab">印章</button>
+        </div>
+        <button class="glass-orb-btn sm v10-crisp-orb" id="btnAddMatter" aria-label="新建主线">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        </button>
+        <div class="hidden" aria-hidden="true">
+          <button id="btnOpenSearchP02"></button>
         </div>
       </div>
 
-      <!-- V8 84 Free-form Bento Grid (on-demand secondary view) -->
+      <!-- 境 1 · 主线（V10-101 撕口登机牌 + 翡翠玻璃毛细液管刻度条） -->
+      <div id="v8DeepView" class="v10-matters-pane">
+        <div id="v10TicketBoard" class="v10-ticket-board"></div>
+        <div id="mainlineList"></div>
+
+        <!-- V10-101 Jade Capillary Glass Gauge -->
+        <div class="v10-gauge-card usage-section">
+          <div class="usage-top" id="btnToggleUsageDetail" style="cursor:pointer;">
+            <span class="usage-big" id="usageTotalMin">0m</span>
+            <span class="usage-pct" id="usageAvoidPct">今日稳步推进</span>
+          </div>
+          <div class="v10-capillary-track">
+            <div class="v10-capillary-fill" id="v10CapillaryFill" style="width:20%;"></div>
+          </div>
+          <div class="capsule-bar hidden" id="usageCapsuleBar"></div>
+          <div class="inline-drawer hidden" id="usageDetailDrawer"></div>
+
+          <div class="v10-stitched-pair">
+            <button class="v10-stitched-btn terra" id="btnToggleChores">杂事 · 0</button>
+            <button class="v10-stitched-btn sage" id="btnToggleAchieve">实绩 · 0</button>
+          </div>
+          <div class="v10-matters-aux-row">
+            <button class="v10-bare-action" id="btnOpenPlanFromP02">计划方块</button>
+            <button class="v10-bare-action" id="btnTriggerReconcile">校准排程</button>
+            <button class="v10-bare-action" id="btnOpenOpticalArcFromP02">弧轨速选</button>
+            <button class="v10-bare-action" id="btnOpenAddProcess">+ 进程</button>
+          </div>
+
+          <div class="inline-drawer hidden" id="choreDrawer">
+            <div style="display:flex;gap:8px;margin-bottom:10px;">
+              <input class="field-input" id="inputQuickChore" placeholder="随手扔 1 件杂事" />
+              <button class="btn-pill-soft" id="btnQuickChoreAdd">存入</button>
+            </div>
+            <div id="choreListMini"></div>
+            <button class="btn-pill-full ghost" id="btnOpenP06" style="margin-top:8px;">15m 批处理清淤</button>
+          </div>
+          <div class="inline-drawer hidden" id="achieveDrawer"></div>
+        </div>
+      </div>
+
+      <!-- 境 2 · 全景（V10-102 建筑师手账：齿孔邮票回执 + 罗盘底牌匣 + 缝线泊位签） -->
       <div id="v8BentoView" class="v8-bento-wrap hidden">
-        <div class="v8-bento-hero">
+        <div class="v10-anchor-journal">
+          <div class="v10-bookmark-ribbon" aria-hidden="true"></div>
           <div class="v8-bento-hero-copy">
             <span class="v8-eyebrow">核心锚点</span>
             <div class="v8-bento-hero-title" id="v8BentoAnchor">问清最关键的那 1 件事</div>
-            <button class="v8-bento-sage-pill" id="btnV8BentoReceipt">补录外部进展 ›</button>
+            <button class="v10-bare-link" id="btnV8BentoReceipt">补录进展 ›</button>
           </div>
-          <img class="v8-bento-hero-img" src="img/hero_desk.webp" alt="" />
+          <button class="v10-postage-stamp" id="btnV10StampReceipt">
+            <span class="v10-stamp-label">贴外部回执</span>
+            <img src="img/hero_desk.webp" alt="" />
+          </button>
         </div>
 
         <div class="v8-bento-grid">
-          <div class="v8-bento-tile v8-bento-sage">
-            <div class="v8-tile-head">
-              <span class="v8-eyebrow">后台已查底牌</span>
-              <span class="v8-check-badge" aria-hidden="true">
-                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
-              </span>
+          <button class="v8-bento-tile v10-compass-box" id="btnV10CompassGemini">
+            <svg class="v10-compass-wm" viewBox="0 0 120 120" aria-hidden="true">
+              <circle cx="60" cy="60" r="46" fill="none" stroke="rgba(45,82,62,0.12)" stroke-width="1.2"/>
+              <circle cx="60" cy="60" r="34" fill="none" stroke="rgba(45,82,62,0.09)" stroke-width="1" stroke-dasharray="3 4"/>
+              <polygon points="60,16 66,60 60,104 54,60" fill="rgba(45,82,62,0.08)"/>
+              <polygon points="16,60 60,54 104,60 60,66" fill="rgba(45,82,62,0.06)"/>
+            </svg>
+            <div class="v10-compass-copy">
+              <span class="v10-compass-title">后台底牌匣</span>
+              <div class="v8-tile-body" id="v8BentoFact">交棒 Gemini 深挖 ›</div>
             </div>
-            <div class="v8-tile-body" id="v8BentoFact">暂未拉回新底牌，可随时交棒 Gemini 深挖。</div>
-          </div>
+          </button>
 
           <div class="v8-bento-right-stack">
-            <div class="v8-bento-tile v8-bento-blush">
+            <button class="v8-bento-tile v8-bento-blush v10-tap-tile" id="btnV10TapCase">
               <span class="v8-eyebrow">挂心事</span>
               <div class="v8-tile-row">
                 <span class="v8-tile-strong" id="v8BentoCase">暂无悬案</span>
                 <span class="v8-age-badge" id="v8BentoAge">今日</span>
               </div>
-            </div>
-            <div class="v8-bento-tile v8-bento-mist">
-              <span class="v8-eyebrow">此刻状态</span>
-              <div class="v8-tile-strong" id="v8BentoMood">平稳 · 可轻推</div>
-            </div>
+            </button>
+            <button class="v8-bento-tile v8-bento-mist v10-tap-tile" id="btnV10TapMood">
+              <span class="v8-eyebrow">此刻心境</span>
+              <div class="v8-tile-strong" id="v8BentoMood">有点踏实</div>
+            </button>
           </div>
         </div>
 
@@ -210,48 +261,18 @@
         </div>
       </div>
 
-      <!-- Primary Matter & Plan Workspace (v27.7.0 exact default view!) -->
-      <div id="v8DeepView">
-      <div class="v8-deep-toolbar">
-        <button class="mode-chip-top plan-top-chip" id="btnOpenPlanFromP02" aria-label="计划与方块拆解">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="3"/><line x1="8" y1="9" x2="16" y2="9"/><line x1="8" y1="13" x2="14" y2="13"/></svg>
-          <span>计划方块</span>
-        </button>
-        <div class="v8-deep-actions">
-          <button class="glass-orb-btn sm" id="btnOpenSearchP02" aria-label="搜索">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><line x1="16.65" y1="16.65" x2="21" y2="21"/></svg>
-          </button>
-          <button class="glass-orb-btn sm" id="btnAddMatter" aria-label="新建主线">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-          </button>
-        </div>
-      </div>
-
-      <div id="mainlineList"></div>
-
-      <div class="usage-section">
-        <div class="usage-top" id="btnToggleUsageDetail" style="cursor:pointer;">
-          <span class="usage-big" id="usageTotalMin">0m</span>
-          <span class="usage-pct" id="usageAvoidPct">0%</span>
-        </div>
-        <div class="capsule-bar" id="usageCapsuleBar"></div>
-        <div class="inline-drawer hidden" id="usageDetailDrawer"></div>
-
-        <div class="morph-row">
-          <button class="morph-pill terra" id="btnToggleChores">杂事 · 0</button>
-          <button class="morph-pill sage" id="btnToggleAchieve">实绩 · 0</button>
-        </div>
-
-        <div class="inline-drawer hidden" id="choreDrawer">
-          <div style="display:flex;gap:8px;margin-bottom:10px;">
-            <input class="field-input" id="inputQuickChore" placeholder="随手扔 1 件杂事" />
-            <button class="btn-pill-soft" id="btnQuickChoreAdd">存入</button>
+      <!-- 境 3 · 印章（实绩与核销回执档案簿） -->
+      <div id="v10StampView" class="v10-stamp-pane hidden">
+        <div class="v8-layer-card">
+          <div class="v8-layer-head">
+            <div>
+              <span class="v8-eyebrow">外部回执与实绩印章</span>
+              <div class="v8-layer-title">只有拿得出证据的才盖章</div>
+            </div>
+            <button class="mini-pill dark" id="btnStampOpenReceipt">记回执</button>
           </div>
-          <div id="choreListMini"></div>
-          <button class="btn-pill-full ghost" id="btnOpenP06" style="margin-top:8px;">15m 批处理清淤</button>
+          <div id="v10StampLedger" class="v8-proc-list"></div>
         </div>
-        <div class="inline-drawer hidden" id="achieveDrawer"></div>
-      </div>
       </div>
     </section>
 
@@ -349,32 +370,41 @@
       </div>
     </section>
 
-    <!-- TAB 2: 大脑（AI 活体大脑专属双翼领地：[ 对话 ] ｜ [ 活体中枢 ]，完全不干扰执行主线） -->
+    <!-- TAB 2: 大脑（V10-104 & V9-91 · 水平视差字轨：对话 ｜ 记忆星盘 ｜ 器官仪 ｜ 睡眠志） -->
     <section id="tabP04Chat" class="tab-pane v8-tab-chat">
-      <div class="v8-chat-topbar">
-        <div class="v8-chat-top-row">
-          <div class="v8-seg-pill v8-brain-seg" role="tablist" aria-label="大脑视图切换">
-            <button class="v8-seg-btn active" id="btnBrainSubChat">对话</button>
-            <button class="v8-seg-btn" id="btnBrainSubHub">活体中枢</button>
-          </div>
-          <div class="v8-chat-top-actions">
-            <button class="mini-pill" id="btnChatRoleToggle">快脑 · glm-5.4</button>
-            <button class="mini-pill" id="btnOpenOpticalField">触点场</button>
-            <button class="glass-orb-btn sm" id="btnOpenBioHippo" aria-label="海马体">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9 9h6M9 13h4M9 17h2"/></svg>
-            </button>
-          </div>
+      <div class="v10-brain-head">
+        <div class="v10-horizon-rail compact" id="brainHorizonRail" role="tablist" aria-label="大脑分章">
+          <button class="v10-hr-tab active" data-bsub="chat" id="btnBrainSubChat">对话</button>
+          <button class="v10-hr-tab" data-bsub="star" id="btnBrainSubStar">记忆星盘</button>
+          <button class="v10-hr-tab" data-bsub="organs" id="btnBrainSubHub">器官仪</button>
+          <button class="v10-hr-tab" data-bsub="sleep" id="btnBrainSubSleep">睡眠志</button>
         </div>
+        <button class="glass-orb-btn sm v10-crisp-orb" id="btnBrainTopOrbit" aria-label="全脑星轨与透视">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8l3.2 6.5h-6.4z"/></svg>
+        </button>
       </div>
 
-      <!-- Sub-View A: 统筹对话（默认） -->
+      <!-- Sub-View 1: 对话（默认极净） -->
       <div id="brainChatSubView" class="v8-brain-chat-sub">
-        <div class="v8-modality-row">
-          <div class="v8-modality-pills" id="chatModalityPills">
-            <button class="mini-pill dark" data-modality="SCHEDULE_CMD">统筹排兵</button>
-            <button class="mini-pill" data-modality="VERIFY_COMPASS">航道验收</button>
-            <button class="mini-pill" data-modality="BLACKBOX_SCOUT">拆雾侦察</button>
-            <button class="mini-pill" data-modality="COMPANION_EASE">熟人减压</button>
+        <div class="v10-bare-modality-bar" id="chatModalityPills">
+          <button class="v10-bare-mod active" data-modality="SCHEDULE_CMD">统筹排兵</button>
+          <button class="v10-bare-mod" data-modality="VERIFY_COMPASS">航道验收</button>
+          <button class="v10-bare-mod" data-modality="BLACKBOX_SCOUT">拆雾侦察</button>
+          <button class="v10-bare-mod" data-modality="COMPANION_EASE">熟人减压</button>
+          <button class="v10-role-mini" id="btnChatRoleToggle">快脑</button>
+        </div>
+
+        <!-- P0-3 Inbound Gemini Pending Return Confirmation Banner -->
+        <div class="v10-gemini-pending hidden" id="v10GeminiPendingCard">
+          <div class="v10-gp-head">
+            <span class="v10-gp-badge">Gemini 待确认回执</span>
+            <span id="v10GpTicket" class="v10-gp-id"></span>
+          </div>
+          <div class="v10-gp-body" id="v10GpBody"></div>
+          <div class="v10-gp-actions">
+            <button class="mini-pill dark" id="btnGpApply">确认推进并落库</button>
+            <button class="mini-pill" id="btnGpSaveOnly">仅存记忆</button>
+            <button class="btn-pill-quiet" id="btnGpIgnore">忽略</button>
           </div>
         </div>
 
@@ -387,16 +417,16 @@
 
         <section class="bio-chat-stream v8-chat-page-stream" id="bioChatStream" aria-label="统筹活体对话"></section>
 
-        <!-- Sticky composer strictly above 4-Tab dock (ZERO built-in microphone icon!) -->
+        <!-- Sticky composer strictly above 3-Tab dock (ZERO built-in microphone icon!) -->
         <section class="v8-composer-bar v8-chat-sticky-composer" id="bioComposer">
           <div class="bio-receipt-row hidden" id="bioReceiptRow">
-            <input class="field-input" id="inputBioReceiptPtr" placeholder="填入外部回执凭证（如：HR回信/通话时间/报名截图）" />
+            <input class="field-input" id="inputBioReceiptPtr" placeholder="填入对象 / 渠道 / 结果（如：12333回复不得转嫁）" />
           </div>
           <div class="v8-composer-row">
-            <button class="v8-comp-icon-btn" id="btnBioReceiptToggle" aria-label="附外部回执或贴剪贴板">
+            <button class="v8-comp-icon-btn" id="btnBioReceiptToggle" aria-label="附外部回执">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/></svg>
             </button>
-            <textarea class="v8-comp-input v8-comp-textarea" id="inputBioMsg" rows="1" placeholder="点此直呼输入法，写长自动弹起手稿卡…"></textarea>
+            <textarea class="v8-comp-input v8-comp-textarea" id="inputBioMsg" rows="1" placeholder="直接写，超 45 字自动展开手稿卡…"></textarea>
             <button class="v8-comp-icon-btn sm hidden" id="btnExpandDraft" aria-label="展开手稿卡">⤢</button>
             <button class="v8-comp-orb-btn" id="btnBioSend" aria-label="发送消息">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
@@ -405,126 +435,193 @@
         </section>
       </div>
 
-      <!-- Sub-View B: 活体中枢（V8 活体玻璃圆核 + 3 卫星 + 活战局 + 三层统筹内核） -->
-      <div id="brainHubSubView" class="v8-brain-hub-sub hidden">
+      <!-- Sub-View 2: 记忆星盘（V9-91 圆核 + SVG 同心星盘 + 思维特质 + 核心记忆） -->
+      <div id="brainStarSubView" class="v8-brain-hub-sub hidden">
         <div class="v8-sky-backdrop v8-hub-sky">
           <div class="v8-core-stage">
             <svg class="v8-stage-orbits" viewBox="0 0 320 220" aria-hidden="true">
-              <circle cx="160" cy="110" r="82" fill="none" stroke="rgba(20,23,31,0.065)" stroke-width="1"/>
-              <circle cx="160" cy="110" r="102" fill="none" stroke="rgba(20,23,31,0.045)" stroke-width="1"/>
+              <circle cx="160" cy="110" r="82" fill="none" stroke="rgba(184,154,104,0.22)" stroke-width="1"/>
+              <circle cx="160" cy="110" r="102" fill="none" stroke="rgba(184,154,104,0.14)" stroke-width="1" stroke-dasharray="3 5"/>
             </svg>
             <button class="v8-core-ring" id="btnV8CoreOrb" aria-label="打开全脑星轨中枢">
               <span class="v8-core-ring-inner">
                 <span class="v8-core-state" id="v8CoreStateLabel">在线 · 轻思考</span>
               </span>
             </button>
-
             <button class="v8-sat-pill v8-sat-tl" id="btnV8SatBoard">
-              <span class="v8-sat-dot green"></span><span>活战局</span>
+              <span class="v8-sat-dot green"></span><span>全景</span>
             </button>
             <button class="v8-sat-pill v8-sat-tr" id="btnV8SatGemini">
               <svg class="v8-sat-spark" width="13" height="13" viewBox="0 0 24 24" fill="#3B82F6"><path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8z"/></svg>
               <span>Gemini</span>
             </button>
             <button class="v8-sat-pill v8-sat-br" id="btnV8SatParking">
-              <span class="v8-sat-dot amber"></span><span>灵感 · <b id="bioParkingCount">0</b></span>
+              <span class="v8-sat-dot amber"></span><span>泊位 · <b id="bioParkingCount">0</b></span>
             </button>
           </div>
+          <div class="v10-star-bead-row" id="v10StarBeadRow"></div>
         </div>
-
-        <div class="v8-anchor-card-wrap">
-          <button class="v8-anchor-card" id="v8AnchorCard">
-            <div class="v8-anchor-copy">
-              <span class="v8-eyebrow">此刻唯一推进进程</span>
-              <span class="v8-anchor-title" id="v8AnchorTitle">先理清当前唯一破局点</span>
-              <span class="v8-anchor-sub" id="v8AnchorProof">拿 1 条可验证的外部回执</span>
-            </div>
-            <img class="v8-anchor-thumb" src="img/canopy_bridge.webp" alt="" />
-          </button>
-          <div class="v8-home-quick-row">
-            <button class="mini-pill" id="btnHomeOpenReceipt">回执销账</button>
-            <button class="mini-pill" id="btnHomeSendGemini">交棒 Gemini</button>
-            <button class="mini-pill dark" id="btnHomeGoChat">回对话 ›</button>
-          </div>
-        </div>
-
-        <section class="bio-board-card hidden" id="bioBoardCard">
-          <div class="bio-board-head">
-            <button class="bio-board-toggle" id="btnToggleBioBoard">当前活战局 · ▾</button>
-            <div class="bio-board-actions">
-              <button class="mini-pill" id="btnBioReceiptOpen">回执销账</button>
-              <button class="mini-pill" id="btnBioSleepNow">整理</button>
-            </div>
-          </div>
-          <pre class="bio-board-pre" id="bioBoardPre">正在加载当前活战局…</pre>
-        </section>
 
         <div class="v8-hub-layers-wrap">
-          <!-- Layer 1: Process Board (<=5) + FadeMem Metabolism Strip -->
-          <section class="v8-layer-card" id="v8ProcessLayer">
-            <div class="v8-layer-head">
-              <div>
-                <span class="v8-eyebrow">第一层 · 统筹进程板</span>
-                <div class="v8-layer-title">活跃进程 <span id="v8ProcCount">0/5</span> · <span id="v8EnergyMeta">电量 0/4</span></div>
+          <div class="v10-core-anchor-strip">
+            <button class="v8-anchor-card" id="v8AnchorCard" style="width:100%;">
+              <div class="v8-anchor-copy">
+                <span class="v8-eyebrow">当前唯一推进锚点</span>
+                <span class="v8-anchor-title" id="v8AnchorTitle">先理清当前唯一破局点</span>
+                <span class="v8-anchor-sub" id="v8AnchorProof">拿 1 条可验证的外部回执</span>
               </div>
-              <div style="display:flex;gap:6px;">
-                <button class="mini-pill" id="btnTriggerReconcile">校准排程</button>
-                <button class="mini-pill" id="btnOpenOpticalArcFromP02">弧轨速选</button>
-                <button class="mini-pill dark" id="btnOpenAddProcess">+ 进程</button>
+              <img class="v8-anchor-thumb" src="img/canopy_bridge.webp" alt="" />
+            </button>
+          </div>
+
+          <section class="bio-board-card hidden" id="bioBoardCard">
+            <div class="bio-board-head">
+              <button class="bio-board-toggle" id="btnToggleBioBoard">当前活战局 · ▾</button>
+              <div class="bio-board-actions">
+                <button class="mini-pill" id="btnBioReceiptOpen">回执销账</button>
+                <button class="mini-pill" id="btnBioSleepNow">整理</button>
               </div>
             </div>
-            <div class="v8-fade-strip" id="v8FadeStrip">热印迹 0 · 冷归档 0 · 钉死 0</div>
-            <div id="v8ProcessList" class="v8-proc-list"></div>
+            <pre class="bio-board-pre" id="bioBoardPre">正在加载当前活战局…</pre>
           </section>
 
-          <!-- Layer 2: 5D Evidence-Gated Thinking Traits -->
           <section class="v8-layer-card" id="v8TraitsLayer">
             <div class="v8-layer-head">
               <div>
-                <span class="v8-eyebrow">第二层 · 思维特质画像</span>
+                <span class="v8-eyebrow">思维特质画像</span>
                 <div class="v8-layer-title">满 2 条实证晋升 · 不认进墓碑</div>
               </div>
+              <button class="mini-pill" id="btnOpenBioHippo">印迹库</button>
             </div>
             <div id="v8TraitsList" class="v8-traits-list"></div>
           </section>
 
-          <!-- Layer 3: L0 / L1 / L2 Background Plugin Bus -->
+          <button class="v8-layer-card v10-core-mem-entry" id="btnBrainCoreMemory">
+            <div class="v8-layer-title">核心记忆档案 ›</div>
+            <div class="v8-proc-meta">北极星目标、个人规律与已验证口诀</div>
+          </button>
+        </div>
+      </div>
+
+      <!-- Sub-View 3: 器官仪（V10-104 Braun × TE 精工仪表台） -->
+      <div id="brainHubSubView" class="v8-brain-hub-sub hidden">
+        <div class="v10-organ-canopy">
+          <img src="img/canopy_pine.webp" alt="" />
+          <div class="v10-organ-fade"></div>
+        </div>
+        <div class="v8-hub-layers-wrap">
+          <div class="v10-vernier-wrap">
+            <div class="v10-vernier-label">思考引擎</div>
+            <div class="v10-vernier-track" id="v10EngineSlider">
+              <div class="v10-vernier-thumb" id="v10VernierThumb">
+                <span class="v10-orange-dot"></span>
+              </div>
+              <button class="v10-vernier-opt" data-eng="fast">快脑</button>
+              <button class="v10-vernier-opt active" data-eng="deep">慢思考</button>
+              <button class="v10-vernier-opt" data-eng="gemini">Gemini外脑</button>
+            </div>
+          </div>
+
+          <div class="v10-braun-grid">
+            <div class="v10-braun-card">
+              <div class="v10-braun-head"><span>DMN 主动观察</span><span class="v10-led amber"></span></div>
+              <div class="v10-braun-foot">
+                <span class="v8-proc-meta" id="v10DmnStateLbl">后台静默巡检</span>
+                <button class="switch on" id="toggleBraunDmn" aria-label="DMN主动观察"><div class="switch-knob"></div></button>
+              </div>
+            </div>
+            <button class="v10-braun-card" id="btnBraunGeminiBridge">
+              <div class="v10-braun-head"><span>外脑无损桥</span><span class="v10-led blue"></span></div>
+              <div class="v8-proc-meta">分享直达 · 工单待确认队列</div>
+            </button>
+            <div class="v10-braun-card">
+              <div class="v10-braun-head"><span>感官总线</span><span class="v10-led-triple"><i class="v10-led green"></i><i class="v10-led green"></i><i class="v10-led green"></i></span></div>
+              <div class="v8-proc-meta">L0 · L1 · L2 实时开关</div>
+            </div>
+            <button class="v10-braun-card" id="btnBraunObsidian">
+              <div class="v10-braun-head"><span>Obsidian 库</span><span class="v10-led green"></span></div>
+              <div class="v8-proc-meta" id="v10ObsStatusMini">点击配置或重建索引</div>
+            </button>
+          </div>
+
+          <button class="v10-ext-slot" id="btnOpenAiGatewayFromBrain">扩展槽 · AI 网关与多模型选型 ›</button>
+
+          <!-- Real L0/L1/L2 plugin switches & process summary tucked neatly below -->
           <section class="v8-layer-card" id="v8PluginsLayer">
             <div class="v8-layer-head">
               <div>
-                <span class="v8-eyebrow">第三层 · 后台插件总控</span>
+                <span class="v8-eyebrow">插件运行总线</span>
                 <div class="v8-layer-title">L0 底座 / L1 认知器官 / L2 外脑桥</div>
               </div>
             </div>
             <div id="v8PluginsList" class="v8-plugins-list"></div>
           </section>
+
+          <section class="v8-layer-card hidden" id="v8ProcessLayer">
+            <div class="v8-layer-head">
+              <div>
+                <span class="v8-eyebrow">统筹进程</span>
+                <div class="v8-layer-title">活跃 <span id="v8ProcCount">0/5</span> · <span id="v8EnergyMeta">电量 0/4</span></div>
+              </div>
+            </div>
+            <div id="v8ProcessList" class="v8-proc-list"></div>
+          </section>
+          <div class="hidden" aria-hidden="true">
+            <button id="btnHomeOpenReceipt"></button>
+            <button id="btnHomeSendGemini"></button>
+            <button id="btnHomeGoChat"></button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Sub-View 4: 睡眠志（FadeMem 真实热冷统计 + 自动重排审计回滚） -->
+      <div id="brainSleepSubView" class="v8-brain-hub-sub hidden">
+        <div class="v8-hub-layers-wrap">
+          <section class="v8-layer-card">
+            <div class="v8-layer-head">
+              <div>
+                <span class="v8-eyebrow">FadeMem 记忆代谢</span>
+                <div class="v8-layer-title" id="v8FadeStrip">热印迹 0 · 冷归档 0 · 钉死 0</div>
+              </div>
+              <button class="mini-pill dark" id="btnSleepConsolidateTab">立即巩固</button>
+            </div>
+            <div class="v8-proc-meta" id="v10SleepDmnRate">DMN 静默撤回率：100%</div>
+          </section>
+
+          <section class="v8-layer-card">
+            <div class="v8-layer-head">
+              <div>
+                <span class="v8-eyebrow">自动重排审计轨</span>
+                <div class="v8-layer-title">每次改库均留痕可回滚</div>
+              </div>
+              <button class="mini-pill" id="btnUndoAutoReconcile">撤销上次</button>
+            </div>
+            <div id="v10ReconcileAuditList" class="v8-proc-list"></div>
+          </section>
         </div>
       </div>
     </section>
 
-    <!-- Floating Glass Bottom Dock (4-Tab: 旅途 / 大脑 / 事务 / 守卫) -->
+    <!-- Floating Glass Bottom Dock (V9-92: Strictly 3 Golden Tabs + Right Compass Hub ◎) -->
     <nav class="dock-wrap" id="dockWrap">
-      <div class="dock-pill four-tab">
+      <div class="dock-pill three-golden">
         <button class="dock-tab active" data-tab="p01">
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/></svg>
           <span>旅途</span>
         </button>
         <button class="dock-tab" data-tab="chat">
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
           <span>大脑</span>
         </button>
         <button class="dock-tab" data-tab="p02">
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="8" height="7" rx="2"/><rect x="13" y="4" width="8" height="10" rx="2"/><rect x="3" y="13" width="8" height="7" rx="2"/><rect x="13" y="16" width="8" height="4" rx="1.5"/></svg>
           <span>事务</span>
         </button>
-        <button class="dock-tab" data-tab="p03">
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6l8-3z"/></svg>
-          <span>守卫</span>
-        </button>
       </div>
-      <button class="dock-plus" id="btnOpenWheel" aria-label="快捷轮盘">
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+      <button class="dock-plus v10-hub-btn" id="btnOpenHubDrawer" aria-label="全局总枢纽">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polygon points="10.5 13.5 15.5 8.5 13.5 13.5 8.5 15.5" fill="currentColor" fill-opacity="0.2"/></svg>
       </button>
+      <div class="hidden" aria-hidden="true">
+        <button id="btnOpenWheel"></button>
+        <button id="btnOpenOpticalField"></button>
+      </div>
     </nav>
   </div>
 
@@ -1231,6 +1328,61 @@
     </div>
   </div>
 
+  <!-- V9-92 Global Compass Hub Drawer (Vaul 3D stacked paper: Search + Guard + 4 quick stone buttons) -->
+  <div class="sheet-backdrop v10-hub-backdrop" id="sheetHubDrawer">
+    <div class="sheet-panel v10-hub-sheet">
+      <div class="v10-hub-stack-shadow" aria-hidden="true"></div>
+      <div class="grabber"></div>
+      <button class="v10-hub-search-bar" id="btnHubOpenSearch">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><line x1="16.65" y1="16.65" x2="21" y2="21"/></svg>
+        <span>搜事务、记忆、对话、插件或设置…</span>
+      </button>
+
+      <div class="v10-hub-guard-card">
+        <div class="v10-hub-guard-head">
+          <div>
+            <div class="v10-hub-guard-title">守卫与底盘</div>
+            <div class="v10-hub-guard-status" id="hubGuardStatusText">● 检查运行态…</div>
+          </div>
+          <button class="v10-bare-link" id="btnHubOpenFullGuard">完整设置 ›</button>
+        </div>
+        <div class="v10-hub-lights-row">
+          <div class="light-cell"><span class="light-dot" id="hltA11y"></span><span>无障碍</span></div>
+          <div class="light-cell"><span class="light-dot" id="hltNotif"></span><span>通知</span></div>
+          <div class="light-cell"><span class="light-dot" id="hltUsage"></span><span>用量</span></div>
+          <div class="light-cell"><span class="light-dot" id="hltOverlay"></span><span>悬浮</span></div>
+          <div class="light-cell"><span class="light-dot" id="hltShizuku"></span><span>Shizuku</span></div>
+          <div class="light-cell"><span class="light-dot" id="hltBattery"></span><span>保活</span></div>
+        </div>
+        <div class="v10-hub-rescue-row">
+          <button class="mini-pill" id="btnHubRestoreColor">恢复彩色</button>
+          <button class="mini-pill" id="btnHubBypass30m">豁免 30m</button>
+          <button class="mini-pill" id="btnHubAiConfig">AI 网关</button>
+        </div>
+      </div>
+
+      <div class="v10-hub-stones">
+        <button class="v10-stone-item" id="btnHubQuickGemini">
+          <span class="v10-stone-circle"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8z"/></svg></span>
+          <span>Gemini Live</span>
+        </button>
+        <button class="v10-stone-item" id="btnHubQuickIdea">
+          <span class="v10-stone-circle"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg></span>
+          <span>记灵感/杂事</span>
+        </button>
+        <button class="v10-stone-item" id="btnHubQuickMeditate">
+          <span class="v10-stone-circle"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg></span>
+          <span>静心 2m</span>
+        </button>
+        <button class="v10-stone-item" id="btnHubQuickField">
+          <span class="v10-stone-circle"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="2"/><circle cx="12" cy="5" r="1"/><circle cx="12" cy="19" r="1"/><circle cx="5" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></span>
+          <span>光学触点场</span>
+        </button>
+      </div>
+      <div class="v10-hub-footnote">全局搜索 · 物理守卫 · 低频工具归口于此，释放主屏空间</div>
+    </div>
+  </div>
+
   <!-- v28.3 Optical Touchpoint Tier 1: Horizontal Lens Scrub + Focus Ask (Plates 85 & 88) -->
   <div class="sheet-backdrop" id="sheetOpticalAsk">
     <div class="sheet-panel v8-optical-sheet">
@@ -1238,6 +1390,9 @@
       <div class="v8-opt-origin" id="optAskOrigin">起因 · 顺手一问</div>
       <div class="v8-opt-title" id="optAskTitle">此刻最想先碰哪一步？</div>
       <div class="v8-opt-evidence-row" id="optAskEvidence"></div>
+      <div class="v10-live-sentence" id="optAskSentence">
+        我想 <button class="v10-slot-pill" id="btnOptSlotMove">先看这 3 个坑 ▾</button>，节奏上 <button class="v10-slot-pill" id="btnOptSlotPace">今晚再问 ▾</button>。
+      </div>
       <div class="v8-hlens-wrap" id="optHLensWrap">
         <div class="v8-hlens-glass" aria-hidden="true"><span class="v8-lens-dot"></span></div>
         <div class="v8-hlens-track" id="optHLensTrack"></div>

@@ -22,8 +22,8 @@ class RuntimePolicyUnlockTest {
             nightCurfewEnabled = true,
             agent2Api = Agent2ApiConfig(
                 baseUrl = "http://100.64.0.10:3065/v1/",
-                modelsChain = listOf("gemini-3-flash", "deepseek-v4.1-flash", "glm-5.3-flash"),
-                activeModel = "gemini-3-flash",
+                modelsChain = listOf("GLM-5.4", "glm-5.3", "glm-5.2", "glm-5.3-flash", "gemini-3-flash"),
+                activeModel = "GLM-5.4",
                 connectTimeoutSec = 4,
                 readTimeoutSec = 8,
                 pcHubBaseUrl = "http://100.64.0.10:8765/",
@@ -51,7 +51,9 @@ class RuntimePolicyUnlockTest {
         assertEquals(6, rt.hybridResearchMin)
         assertEquals("Home-5G", rt.homeWifiSsid)
         assertEquals("http://100.64.0.10:3065/v1", rt.agent2Api.baseUrl)
-        assertEquals(3, rt.agent2Api.modelsChain.size)
+        assertEquals(listOf("glm-5.4", "glm-5.3", "glm-5.2"), rt.agent2Api.modelsChain)
+        assertEquals("glm-5.4", rt.agent2Api.activeModel)
+        assertTrue(rt.agent2Api.readTimeoutSec >= 20)
         assertEquals("http://100.64.0.10:8765", rt.agent2Api.pcHubBaseUrl)
         assertTrue(rt.agent2Api.pcVaultBriefEnabled)
         assertTrue(rt.agent2Api.pcSyncEnabled)

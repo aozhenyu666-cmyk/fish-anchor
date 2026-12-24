@@ -104,6 +104,7 @@ class MainActivity : Activity() {
         uiMain.removeCallbacks(bgWebReleaseTask); awaitingActivityResult = false; ensureWebViewAttached()
         AnchorA11yService.ownUiResumed = true
         NextPrefs.setLastUserActivityMs(applicationContext, TestClock.nowMs(applicationContext))
+        runCatching { GrayscaleDetoxController.restoreColorIfDisabled(applicationContext) }
         runCatching { ServiceRevivalCoordinator.reviveAllBackgroundMonitors(this, "resume") }
         runBg("resume_refresh") {
             runCatching { EntertainmentFreezeController.countActuallySuspendedBlacklist(applicationContext) }
@@ -1765,6 +1766,32 @@ class MainActivity : Activity() {
         @JavascriptInterface fun bioTriggerReconcile() = runBg("bio_reconcile") {
             val res = BioCognitiveCoordinator.triggerReconcileNow(applicationContext, driftLevel = 1)
             emitAsync("toast", mapOf("message" to (res["message"]?.toString() ?: "排程已校准")))
+            emitAsync("refresh", buildFullStateMap())
+        }
+
+        @JavascriptInterface fun bioConfirmGeminiReturn(action: String) = runBg("bio_gm_confirm") {
+            val res = BioCognitiveCoordinator.confirmPendingGeminiReturn(applicationContext, action)
+            emitAsync("toast", mapOf("message" to (res["message"]?.toString() ?: "已处理")))
+            emitAsync("refresh", buildFullStateMap())
+        }
+
+        @JavascriptInterface fun bioUndoLastReconcile() = runBg("bio_undo_rec") {
+            val res = BioCognitiveCoordinator.undoLastAutoReconcile(applicationContext)
+            emitAsync("toast", mapOf("message" to (res["message"]?.toString() ?: "已处理")))
+            emitAsync("refresh", buildFullStateMap())
+        }
+
+        @JavascriptInterface fun bioRestoreColorNow() = safe("bio_color") {
+            GrayscaleDetoxController.setGrayscale(applicationContext, false, "手动恢复彩色")
+            emitAsync("toast", mapOf("message" to "已恢复系统彩色显示"))
+            emitAsync("refresh", buildFullStateMap())
+        }
+
+        @JavascriptInterface fun bioGrantCurfewBypass30m() = safe("bio_bypass") {
+            NextPrefs.setCurfewBypassUntilMs(applicationContext, System.currentTimeMillis() + 30 * 60_000L)
+            NextPrefs.clearBrick(applicationContext)
+            GrayscaleDetoxController.setGrayscale(applicationContext, false, "临时豁免30m")
+            emitAsync("toast", mapOf("message" to "已开启 30 分钟豁免并恢复彩色"))
             emitAsync("refresh", buildFullStateMap())
         }
 

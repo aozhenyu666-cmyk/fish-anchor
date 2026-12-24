@@ -32,13 +32,26 @@ object GrayscaleDetoxController {
         isSlipperyGrey: Boolean,
     ): Boolean {
         if (!featureEnabled) return false
+        if (frontPkg.contains("fish.anchor", true) || frontPkg.contains("bard", true) || frontPkg.contains("settings", true) || frontPkg.contains("launcher", true)) return false
         if (ProtectedAppPolicy.isCameraQrOrPermissionPackage(frontPkg)) return false
         if (frontPkg in ProtectedAppPolicy.MEDIA_AND_VERIFY_PACKAGES) return false
         if (frontPkg == "com.eg.android.AlipayGphone" || frontPkg == "com.vivo.wallet" || frontPkg == "com.tencent.mm") return false
         if (frontPkg.contains("gallery", true) || frontPkg.contains("album", true) || frontPkg.contains("photos", true)) return false
         if (brickActive) return true
         if (modality == TimeModality.LEISURE) return false
-        return isSlipperyGrey || isWindDown
+        // v28.4: Never turn the entire phone black-and-white just because clock passed 22:30.
+        return isSlipperyGrey
+    }
+
+    fun isSystemGrayscaleEnabled(context: Context): Boolean = runCatching {
+        Settings.Secure.getInt((context.applicationContext ?: context).contentResolver, KEY_ENABLED, 0) == 1
+    }.getOrDefault(isGrayActive)
+
+    fun restoreColorIfDisabled(context: Context) {
+        val app = context.applicationContext ?: context
+        if (!RuntimePolicyStore.load(app).grayscaleDetoxEnabled && (isGrayActive || isSystemGrayscaleEnabled(app))) {
+            setGrayscale(app, false, "开关已关恢复彩色")
+        }
     }
 
     fun syncForContext(
@@ -54,18 +67,16 @@ object GrayscaleDetoxController {
             ProtectedAppPolicy.isSlipperyGreyPackage(frontPkg) || frontPkg in NextPrefs.bufferHybridPackages(app)
         )
         val wantGray = shouldEnableGrayscale(enabled, frontPkg, modality, brickActive, isWindDown, slippery)
-        if (wantGray == isGrayActive) return
+        val actualGray = isSystemGrayscaleEnabled(app)
+        if (wantGray == actualGray && wantGray == isGrayActive) return
         val why = when {
             !enabled -> "开关关闭"
             brickActive -> "变砖离屏"
-            isSlipperyGrey(wantGray, slippery) -> "滑坡灰区"
-            isWindDown -> "夜间收敛"
+            wantGray && slippery -> "滑坡灰区"
             else -> "彩色恢复"
         }
         setGrayscale(app, wantGray, why)
     }
-
-    private fun isSlipperyGrey(wantGray: Boolean, slippery: Boolean): Boolean = wantGray && slippery
 
     fun setGrayscale(context: Context, enable: Boolean, reason: String) {
         val app = context.applicationContext ?: context

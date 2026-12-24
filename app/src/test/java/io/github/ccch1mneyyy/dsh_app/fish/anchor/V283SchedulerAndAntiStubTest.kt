@@ -32,7 +32,7 @@ class V283SchedulerAndAntiStubTest {
         assertEquals("glm-5.4", cfg.docModel)
         assertTrue(cfg.modelsChain.containsAll(listOf("glm-5.4", "glm-5.3", "glm-5.2")))
         assertFalse("deepseek-v4.1-flash must NOT be in default failover chain", cfg.modelsChain.any { it.contains("deepseek", ignoreCase = true) })
-        assertTrue("readTimeoutSec must accommodate glm-5.3 slow reasoning", cfg.readTimeoutSec >= 15)
+        assertTrue("readTimeoutSec must accommodate glm-5.3 slow reasoning", cfg.readTimeoutSec >= 20)
 
         val roundTrip = Agent2ApiConfig.fromMap(cfg.copy(docModel = "deepseek-v4.1-flash").toMap())
         assertEquals("deepseek-v4.1-flash", roundTrip.docModel)
@@ -151,11 +151,14 @@ class V283SchedulerAndAntiStubTest {
     }
 
     @Test
-    fun gate4_blankOrShortReceiptHardRejectedFromDone() {
+    fun gate4_blankShortOrFillerReceiptHardRejectedFromDone() {
         val node = ProcessNode("p1", "问清外包社保", ProcessState.WAITING_RECEIPT)
         assertFalse(ProcessSchedulerEngine.markProcessDone(node, "").ok)
         assertFalse(ProcessSchedulerEngine.markProcessDone(node, "  ").ok)
         assertFalse(ProcessSchedulerEngine.markProcessDone(node, "好了").ok)
+        assertFalse("Filler '好了嘛' must be hard-rejected", ProcessSchedulerEngine.markProcessDone(node, "好了嘛").ok)
+        assertFalse("Filler '搞定了' must be hard-rejected", ProcessSchedulerEngine.markProcessDone(node, "搞定了").ok)
+        assertFalse("Filler 'ok' must be hard-rejected", ProcessSchedulerEngine.markProcessDone(node, "ok").ok)
         val ok = ProcessSchedulerEngine.markProcessDone(node, "12333工单#8821书面回复")
         assertTrue(ok.ok)
         assertEquals(ProcessState.DONE, ok.updatedNode?.state)
@@ -258,16 +261,29 @@ class V283SchedulerAndAntiStubTest {
     }
 
     @Test
-    fun gate8_fourTabOpticalUiZeroMicKeepaliveAndBridgeComplete() {
+    fun gate8_threeGoldenTabsHubOpticalUiZeroMicKeepaliveAndBridgeComplete() {
         val html = File(appDir(), "src/main/assets/next/index.html").readText(Charsets.UTF_8)
         val css = File(appDir(), "src/main/assets/next/components.css").readText(Charsets.UTF_8)
         val js = File(appDir(), "src/main/assets/next/app.js").readText(Charsets.UTF_8)
         val main = File(srcRoot(), "ui/MainActivity.kt").readText(Charsets.UTF_8)
+        val policySrc = File(srcRoot(), "core/RuntimePolicyModels.kt").readText(Charsets.UTF_8)
+        val prefsSrc = File(srcRoot(), "data/NextPrefs.kt").readText(Charsets.UTF_8)
 
-        // 4-Tab Dock & dedicated Chat page
-        assertEquals("Bottom dock must have strictly 4 tabs", 4, Regex("""class="dock-tab\b""").findAll(html).count())
+        // V9-92 / v28.4: Strictly 3 Golden Tabs + Right Compass Hub ◎ opening #sheetHubDrawer
+        assertEquals("Bottom dock must have strictly 3 golden tabs", 3, Regex("""class="dock-tab\b""").findAll(html).count())
+        assertTrue("Global compass hub button & drawer must exist", html.contains("id=\"btnOpenHubDrawer\"") && html.contains("id=\"sheetHubDrawer\""))
         assertTrue("Dedicated AI chat page tabP04Chat must exist", html.contains("id=\"tabP04Chat\""))
         assertTrue("Settings multi-role model pickers must exist", html.contains("cfgA2Sys2Model") && html.contains("cfgA2DocModel") && html.contains("btnProbeA2"))
+
+        // M6 Editorial Parallax Horizon Rails + V10 Atelier Tickets & Braun Organ Deck + P0-3 Pending Banner
+        assertTrue("Matters horizon rail (主线/全景/印章) must exist", html.contains("id=\"mattersHorizonRail\"") && html.contains("id=\"v10TicketBoard\"") && html.contains("id=\"v10StampView\""))
+        assertTrue("Brain horizon rail (对话/记忆星盘/器官仪/睡眠志) must exist", html.contains("id=\"brainHorizonRail\"") && html.contains("id=\"brainStarSubView\"") && html.contains("id=\"brainSleepSubView\""))
+        assertTrue("Braun organ deck & vernier slider must exist", html.contains("id=\"v10EngineSlider\"") && html.contains("id=\"toggleBraunDmn\""))
+        assertTrue("P0-3 pending Gemini return confirmation banner must exist", html.contains("id=\"v10GeminiPendingCard\"") && html.contains("id=\"btnGpApply\""))
+
+        // P0-2 safety defaults: grayscale off by default & 30m curfew bypass persisted
+        assertTrue("Grayscale detox must default to FALSE", policySrc.contains("grayscaleDetoxEnabled: Boolean = false"))
+        assertTrue("NextPrefs must persist curfewBypassUntilMs", prefsSrc.contains("curfewBypassUntilMs"))
 
         // 3-tier optical touchpoints + draft manuscript + clipboard magnet
         assertTrue(html.contains("sheetOpticalAsk") && html.contains("sheetOpticalArc") && html.contains("sheetOpticalField"))
@@ -292,24 +308,24 @@ class V283SchedulerAndAntiStubTest {
         val missing = called - declared
         assertTrue("JS->KT NextBridge missing methods: $missing", missing.isEmpty())
 
-        // Self-audit polish regressions locked
+        // Self-audit & v28.4 regressions locked
         val apiSrc = File(srcRoot(), "service/Agent2ApiClient.kt").readText(Charsets.UTF_8)
         val coordSrc = File(srcRoot(), "service/BioCognitiveCoordinator.kt").readText(Charsets.UTF_8)
-        assertTrue("Four-tab dock MUST define repeat(4, 1fr) grid", css.contains("grid-template-columns: repeat(4, 1fr)"))
+        assertTrue("Three-golden-tab dock MUST define repeat(3, 1fr) grid", css.contains("grid-template-columns: repeat(3, 1fr)"))
         assertTrue("Chat tab pane MUST clear inherited bottom padding", css.contains("padding-bottom: 0;"))
         assertTrue("docModel MUST be actively wired through summarizeWithDocModel", apiSrc.contains("fun summarizeWithDocModel") && apiSrc.contains("role = \"doc\"") && coordSrc.contains("summarizeWithDocModel"))
-        assertTrue("Reconcile loop MUST be actively callable via triggerReconcileNow & NextBridge", coordSrc.contains("fun triggerReconcileNow") && main.contains("fun bioTriggerReconcile()"))
+        assertTrue("Reconcile loop MUST be actively callable via triggerReconcileNow & undoLastAutoReconcile", coordSrc.contains("fun triggerReconcileNow") && coordSrc.contains("fun undoLastAutoReconcile") && main.contains("fun bioUndoLastReconcile()"))
         assertTrue("Live FadeMem stats MUST compute from SQLite scenes instead of cold-start zeros", coordSrc.contains("val liveCold = allScenes.count"))
         assertTrue("Chat UX polish: thinking row, dynamic draft origin, pointercancel guards", js.contains("bioThinkingRow") && js.contains("activeDraftOrigin = String(bubbles") && js.contains("onpointercancel"))
-        assertTrue("Settings MUST expose explicit role target pills & Plate 85 evidence row", html.contains("cfgA2RoleTargetBar") && html.contains("optAskEvidence") && html.contains("btnTriggerReconcile"))
+        assertTrue("Settings MUST expose explicit role target pills & Plate 85 evidence/slots", html.contains("cfgA2RoleTargetBar") && html.contains("optAskEvidence") && html.contains("optAskSentence") && html.contains("btnTriggerReconcile"))
 
-        // Dual-wing separation: Tab 1 restores v27.7.0 journey-feed; Tab 2 houses AI Brain dual sub-views
+        // Tab 1 restores v27.7.0 journey-feed; Tab 2 houses AI Brain 4-chapter rail
         val tab1Start = html.indexOf("id=\"tabP01\"")
         val tab2Start = html.indexOf("id=\"tabP02\"")
         assertTrue("tabP01 must appear before tabP02", tab1Start > 0 && tab2Start > tab1Start)
         val tab1Html = html.substring(tab1Start, tab2Start)
         assertTrue("Tab 1 MUST restore visible journey-feed & hero-stop-card", tab1Html.contains("class=\"journey-feed\"") && tab1Html.contains("class=\"hero-stop-card\""))
         assertFalse("Tab 1 MUST NOT wrap journey-feed inside legacy hidden container", tab1Html.contains("Legacy compatibility containers kept hidden"))
-        assertTrue("AI Brain tab MUST include dual sub-view switcher (对话 / 活体中枢)", html.contains("id=\"btnBrainSubChat\"") && html.contains("id=\"btnBrainSubHub\"") && html.contains("id=\"brainHubSubView\""))
+        assertTrue("AI Brain tab MUST include 4-chapter rail (对话 / 记忆星盘 / 器官仪 / 睡眠志)", html.contains("id=\"btnBrainSubChat\"") && html.contains("id=\"btnBrainSubHub\"") && html.contains("id=\"brainHubSubView\""))
     }
 }

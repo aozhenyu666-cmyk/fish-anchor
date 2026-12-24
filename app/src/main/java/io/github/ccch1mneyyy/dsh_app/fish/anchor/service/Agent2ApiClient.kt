@@ -19,7 +19,7 @@ import java.util.UUID
  * - Optional PC Hub (:8765) helpers for quiz bank sync, vault brief, and single-wallet reconcile.
  */
 object Agent2ApiClient {
-    const val TOTAL_BUDGET_MS = 22_000L
+    const val TOTAL_BUDGET_MS = 45_000L
     private const val QUIZ_CACHE_FILE = "quiz_cache.json"
     private const val PC_BRIEF_FILE = "pc_vault_brief.txt"
 
@@ -30,6 +30,7 @@ object Agent2ApiClient {
         val reasoningContent: String = "",
         val latencyMs: Long = 0L,
         val httpCode: Int = 0,
+        val errorTrace: String = "",
     )
 
     data class ModelProbeItem(
@@ -715,8 +716,25 @@ object Agent2ApiClient {
     }
 
     /**
-     * v28.3 Dual-System multi-turn message call with role routing (`fast` / `deep` / `doc`),
-     * Two-Surface Prefix Cache, reasoning_content capture, and non-truncating token budgets.
+     * Normalize Two-Surface `[system, ...history, system(tail), user]` into proxy-friendly
+     * `[system(leading), ...history, user(tail + message)]` (faster & avoids mid-history system drops).
+     */
+    fun collapseTrailingSystemIntoUser(messages: List<Map<String, String>>): List<Map<String, String>> {
+        if (messages.size < 2) return messages
+        val last = messages.last()
+        val prev = messages[messages.size - 2]
+        if (last["role"] == "user" && prev["role"] == "system" && messages.size >= 3) {
+            val out = messages.dropLast(2).toMutableList()
+            val mergedUser = "[运行态上下文]\n${prev["content"].orEmpty()}\n\n[用户原话]\n${last["content"].orEmpty()}"
+            out.add(linkedMapOf("role" to "user", "content" to mergedUser))
+            return out
+        }
+        return messages
+    }
+
+    /**
+     * v28.4 Dual-System multi-turn message call with lowercase model normalization,
+     * single-system collapse, generous role timeouts, and full `errorTrace` exposure.
      */
     fun postMessagesWithOutcome(
         context: Context,
@@ -728,11 +746,17 @@ object Agent2ApiClient {
     ): ApiCallOutcome {
         val app = context.applicationContext ?: context
         val policy = RuntimePolicyStore.load(app)
-        val a2 = policy.agent2Api
+        val a2 = policy.agent2Api.normalized()
         val a2Key = NextPrefs.agent2ApiKey(app)
         val startMs = System.currentTimeMillis()
-        val connMs = a2.connectTimeoutSec * 1000
-        val readMs = (a2.readTimeoutSec * 1000).coerceAtMost(budgetMs.toInt().coerceAtLeast(5_000))
+        val connMs = (a2.connectTimeoutSec * 1000).coerceIn(4_000, 12_000)
+        val roleReadMs = when (role.lowercase()) {
+            "deep" -> maxOf(a2.readTimeoutSec * 1000, 32_000)
+            "doc" -> maxOf(a2.readTimeoutSec * 1000, 22_000)
+            else -> maxOf(a2.readTimeoutSec * 1000, 22_000)
+        }.coerceAtMost(budgetMs.toInt().coerceAtLeast(10_000))
+        val safeMsgs = collapseTrailingSystemIntoUser(messages)
+        val errs = mutableListOf<String>()
 
         if (a2.baseUrl.isNotBlank()) {
             val endpoint = ApiProviderPresets.buildChatCompletionsEndpoint(normalizeProxyBaseUrl(a2.baseUrl))
@@ -741,36 +765,46 @@ object Agent2ApiClient {
                 "doc" -> listOf(a2.docModel, a2.activeModel)
                 else -> listOf(a2.activeModel, a2.system2Model)
             }
-            val ordered = (preferred + a2.modelsChain).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+            val ordered = (preferred + a2.modelsChain).map { it.trim().lowercase() }.filter { it.isNotEmpty() }.distinct()
             for (model in ordered) {
-                if (System.currentTimeMillis() - startMs > budgetMs) break
+                if (System.currentTimeMillis() - startMs > budgetMs) {
+                    errs.add("$model:budget_exceeded")
+                    break
+                }
                 val t0 = System.currentTimeMillis()
-                val res = postMessagesDetailed(endpoint, a2Key, model, messages, maxTokens, connMs, readMs)
+                val res = postMessagesDetailed(endpoint, a2Key, model, safeMsgs, maxTokens, connMs, roleReadMs)
                 val dt = (System.currentTimeMillis() - t0).coerceAtLeast(0L)
                 if (res.ok && res.content.isNotBlank()) {
                     NextPrefs.setAgent2ApiHealth(app, "ok", "正常 · $model (${dt}ms)")
-                    return res.copy(modelUsed = model, latencyMs = dt)
+                    return res.copy(modelUsed = model, latencyMs = dt, errorTrace = errs.joinToString("; "))
                 }
+                val tag = if (res.httpCode > 0) "HTTP_${res.httpCode}" else res.content.ifBlank { "empty" }
+                errs.add("$model:$tag(${dt}ms)")
                 if (isWorkBuddyChannelBlocked(res.httpCode, res.content)) {
-                    NextPrefs.setAgent2ApiHealth(app, "blocked_400", "渠道拦截(${res.httpCode})已熔断，切备用或本地")
+                    NextPrefs.setAgent2ApiHealth(app, "blocked_400", "渠道拦截(${res.httpCode})已熔断")
                     break
                 }
                 if (res.httpCode == 401 || res.httpCode == 403) {
-                    NextPrefs.setAgent2ApiHealth(app, "auth_err", "鉴权失败(HTTP ${res.httpCode})，请检查 Gateway Key")
+                    NextPrefs.setAgent2ApiHealth(app, "auth_err", "鉴权失败(HTTP ${res.httpCode})")
                     break
                 }
             }
+        } else {
+            errs.add("baseUrl为空")
         }
         val bk = policy.backupApi
         val bkKey = NextPrefs.backupApiKey(app)
         if (bk.enabled && bk.baseUrl.isNotBlank() && bkKey.isNotBlank()) {
             val ep = ApiProviderPresets.buildChatCompletionsEndpoint(normalizeProxyBaseUrl(bk.baseUrl))
             val t0 = System.currentTimeMillis()
-            val res = postMessagesDetailed(ep, bkKey, bk.model, messages, maxTokens, 5_000, 12_000)
+            val res = postMessagesDetailed(ep, bkKey, bk.model.trim().lowercase(), safeMsgs, maxTokens, 6_000, 20_000)
             val dt = (System.currentTimeMillis() - t0).coerceAtLeast(0L)
-            if (res.ok && res.content.isNotBlank()) return res.copy(modelUsed = bk.model, latencyMs = dt)
+            if (res.ok && res.content.isNotBlank()) return res.copy(modelUsed = bk.model.lowercase(), latencyMs = dt, errorTrace = errs.joinToString("; "))
+            errs.add("backup:${bk.model}:HTTP_${res.httpCode}(${dt}ms)")
         }
-        return ApiCallOutcome(ok = false, latencyMs = (System.currentTimeMillis() - startMs).coerceAtLeast(0L))
+        val trace = errs.joinToString(" | ").ifBlank { "未知网关错误" }
+        NextPrefs.setAgent2ApiHealth(app, "offline", "调用失败：$trace".take(96))
+        return ApiCallOutcome(ok = false, latencyMs = (System.currentTimeMillis() - startMs).coerceAtLeast(0L), errorTrace = trace)
     }
 
     fun postMessagesWithFailover(
@@ -784,27 +818,35 @@ object Agent2ApiClient {
         return if (out.ok && out.content.isNotBlank()) out.content else null
     }
 
-    /** Fast live health probe for up to 8 candidate models from /v1/models. */
+    /** Concurrent live health probe for ALL candidate models from /v1/models (up to 20, lowercase normalized). */
     fun probeModelsHealth(context: Context, models: List<String>): List<ModelProbeItem> {
         val app = context.applicationContext ?: context
         val cfg = RuntimePolicyStore.load(app).agent2Api
         if (cfg.baseUrl.isBlank()) return emptyList()
         val key = NextPrefs.agent2ApiKey(app)
         val endpoint = ApiProviderPresets.buildChatCompletionsEndpoint(normalizeProxyBaseUrl(cfg.baseUrl))
-        val targets = models.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(8)
+        val targets = models.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.distinct().take(20)
         val pingMsgs = listOf(linkedMapOf("role" to "user", "content" to "只回OK"))
-        return targets.map { model ->
-            val t0 = System.currentTimeMillis()
-            val r = postMessagesDetailed(endpoint, key, model, pingMsgs, maxTokens = 16, connectTimeoutMs = 3_500, readTimeoutMs = 7_000)
-            val dt = (System.currentTimeMillis() - t0).coerceAtLeast(0L)
-            when {
-                r.ok && r.content.isNotBlank() -> ModelProbeItem(model, "ALIVE", dt, "可用")
-                r.httpCode == 401 || r.httpCode == 403 -> ModelProbeItem(model, "AUTH", dt, "鉴权失败 ${r.httpCode}")
-                r.httpCode in 500..599 -> ModelProbeItem(model, "HTTP_${r.httpCode}", dt, "网关 ${r.httpCode}")
-                r.httpCode in 200..299 && r.content.isBlank() -> ModelProbeItem(model, "EMPTY", dt, "返回为空")
-                r.httpCode == 0 -> ModelProbeItem(model, "TIMEOUT", dt, r.content.ifBlank { "超时/断连" })
-                else -> ModelProbeItem(model, "ERR", dt, "HTTP ${r.httpCode}")
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(4)
+        return try {
+            val futures = targets.map { model ->
+                pool.submit<ModelProbeItem> {
+                    val t0 = System.currentTimeMillis()
+                    val r = postMessagesDetailed(endpoint, key, model, pingMsgs, maxTokens = 16, connectTimeoutMs = 4_000, readTimeoutMs = 8_000)
+                    val dt = (System.currentTimeMillis() - t0).coerceAtLeast(0L)
+                    when {
+                        r.ok && r.content.isNotBlank() -> ModelProbeItem(model, "ALIVE", dt, "可用")
+                        r.httpCode == 401 || r.httpCode == 403 -> ModelProbeItem(model, "AUTH", dt, "鉴权失败 ${r.httpCode}")
+                        r.httpCode in 500..599 -> ModelProbeItem(model, "HTTP_${r.httpCode}", dt, "网关 ${r.httpCode}")
+                        r.httpCode in 200..299 && r.content.isBlank() -> ModelProbeItem(model, "EMPTY", dt, "返回为空")
+                        r.httpCode == 0 -> ModelProbeItem(model, "TIMEOUT", dt, r.content.ifBlank { "超时/断连" })
+                        else -> ModelProbeItem(model, "ERR", dt, "HTTP ${r.httpCode}")
+                    }
+                }
             }
+            futures.map { f -> runCatching { f.get(14, java.util.concurrent.TimeUnit.SECONDS) }.getOrElse { ModelProbeItem("unknown", "TIMEOUT", 14_000L, "超时") } }
+        } finally {
+            pool.shutdownNow()
         }
     }
 

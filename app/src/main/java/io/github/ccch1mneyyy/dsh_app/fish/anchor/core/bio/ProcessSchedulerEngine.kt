@@ -97,7 +97,19 @@ object ProcessSchedulerEngine {
     const val MAX_ENERGY_BUDGET = 5
     const val RECONCILE_COOLDOWN_MS = 90 * 60_000L
     const val URGENT_DEADLINE_BYPASS_MS = 60 * 60_000L
-    const val MIN_RECEIPT_LEN = 3
+    const val MIN_RECEIPT_LEN = 6
+
+    private val FILLER_BLACKLIST = setOf(
+        "好了", "好了嘛", "行了", "知道了", "搞定", "搞定了", "完成", "完成了",
+        "ok", "okay", "done", "123", "test", "测试", "差不多", "嗯嗯", "可以了",
+        "做完了", "没事了", "弄完了", "推进了", "好啦", "算了", "已处理",
+    )
+
+    private val EVIDENCE_MARKERS = listOf(
+        "截图", "邮件", "回信", "回复", "通话", "电话", "提交", "链接", "单号", "工单",
+        "分数", "题", "页", "元", "点", "hr", "12333", "确认", "拒绝", "通过", "录音",
+        "合同", "报名", "投递", "约面", "文档", "记录", "回执", "通知", "结果", "发了",
+    )
 
     fun activeCount(nodes: List<ProcessNode>): Int = nodes.count { it.state.isActive }
 
@@ -285,13 +297,17 @@ object ProcessSchedulerEngine {
         )
     }
 
-    /** Anti-bullshit patch: DONE is HARD REJECTED unless receiptPtr is non-blank (>= 3 chars). */
+    /** Anti-bullshit patch: DONE is HARD REJECTED unless receiptPtr passes filler-blacklist + substantive >=6 chars + evidence hint. */
     fun markProcessDone(node: ProcessNode, receiptPtr: String, nowMs: Long = System.currentTimeMillis()): ScheduleValidationResult {
         val clean = receiptPtr.trim()
-        if (clean.length < MIN_RECEIPT_LEN) {
+        val low = clean.lowercase()
+        val stripped = low.replace(Regex("[\\s\\p{Punct}，。？！、；：“”‘’（）【】《》—…嘛吧啊呢哦呀啦了的]+"), "")
+        val isFiller = low in FILLER_BLACKLIST || stripped in FILLER_BLACKLIST || stripped.length < MIN_RECEIPT_LEN
+        val hasSubstance = EVIDENCE_MARKERS.any { low.contains(it) } || Regex("""\d+""").containsMatchIn(low) || stripped.length >= 12
+        if (isFiller || !hasSubstance) {
             return ScheduleValidationResult(
                 ok = false,
-                reason = "缺少外部实锤回执（至少 $MIN_RECEIPT_LEN 字凭证），严禁口头销账。",
+                reason = "回执无效（拦截敷衍词/过短）。请写清「对象 / 渠道 / 结果」，例如：12333通话确认不得转嫁。",
                 updatedNode = node,
             )
         }

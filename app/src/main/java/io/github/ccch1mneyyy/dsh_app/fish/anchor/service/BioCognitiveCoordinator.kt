@@ -36,6 +36,8 @@ object BioCognitiveCoordinator {
     @Volatile private var latestDmnOutreach: DmnThoughtRow? = null
     @Volatile private var nonWhitelistChurnWindow = 0
     @Volatile private var lastFadeStats: Map<String, Any?> = mapOf("hotCount" to 0, "coldCount" to 0, "pinnedCount" to 0, "lastFadeMs" to 0L)
+    @Volatile private var lastAutoReconcileSnapshot: List<ProcessNode> = emptyList()
+    @Volatile private var lastAutoReconcileSummary: String = ""
 
     fun recordNonWhitelistChurn() {
         nonWhitelistChurnWindow += 1
@@ -213,8 +215,8 @@ object BioCognitiveCoordinator {
             fourSourceAmmo = ammoPack.rendered,
         )
 
-        // Step 5: Real LLM Full-Brain JSON Call (950 / 1200 tokens, 22s budget, 1 internal retry brake)
-        val useSys2 = forceSystem2 || decoding.thinkingTier == ThinkingTier.SYSTEM_2_SLOW || modality == OrchestratorModality.SCHEDULE_CMD
+        // Step 5: Real LLM Full-Brain JSON Call (aligned strictly with Fast/Deep toggle, zero silent fake reply)
+        val useSys2 = forceSystem2 || (decoding.act == PragmaticAct.CROSS_TURN_CONTRADICTION)
         val maxTokens = if (useSys2) 1200 else 950
         val callStart = System.currentTimeMillis()
         var retryCount = 0
@@ -224,16 +226,16 @@ object BioCognitiveCoordinator {
                 app, prompt.messagesForApi, useSystem2 = useSys2, role = if (useSys2) "deep" else "fast",
                 maxTokens = maxTokens, budgetMs = Agent2ApiClient.TOTAL_BUDGET_MS,
             )
-        }.getOrDefault(Agent2ApiClient.ApiCallOutcome(false))
+        }.getOrElse { e -> Agent2ApiClient.ApiCallOutcome(ok = false, errorTrace = e.javaClass.simpleName + ":" + e.message.orEmpty()) }
 
         var brainJson: FullBrainJsonOutput? = if (rawOutcome.ok && rawOutcome.content.isNotBlank()) {
             modelUsed = rawOutcome.modelUsed
             SocialPragmaticsAndAccEngine.parseFullBrainJson(rawOutcome.content, rawOutcome.reasoningContent)
         } else null
 
-        // Internal self-critique / format retry (strictly <= 1 retry)
+        // Internal format retry (strictly <= 1 retry)
         val needsRetry = (brainJson == null || !brainJson.parsedFromJson || brainJson.innerThought.isBlank()) &&
-            (System.currentTimeMillis() - callStart) < 12_000L
+            (System.currentTimeMillis() - callStart) < 26_000L
         if (needsRetry && retryCount < MAX_INTERNAL_RETRIES) {
             retryCount++
             val retryMsgs = prompt.messagesForApi + listOf(
@@ -242,13 +244,15 @@ object BioCognitiveCoordinator {
             val second = runCatching {
                 Agent2ApiClient.postMessagesWithOutcome(
                     app, retryMsgs, useSystem2 = useSys2, role = if (useSys2) "deep" else "fast",
-                    maxTokens = maxTokens, budgetMs = 10_000L,
+                    maxTokens = maxTokens, budgetMs = 24_000L,
                 )
-            }.getOrDefault(Agent2ApiClient.ApiCallOutcome(false))
+            }.getOrElse { e -> Agent2ApiClient.ApiCallOutcome(ok = false, errorTrace = e.javaClass.simpleName) }
             if (second.ok && second.content.isNotBlank()) {
                 rawOutcome = second
                 modelUsed = second.modelUsed
                 brainJson = SocialPragmaticsAndAccEngine.parseFullBrainJson(second.content, second.reasoningContent)
+            } else if (second.errorTrace.isNotBlank()) {
+                rawOutcome = rawOutcome.copy(errorTrace = (rawOutcome.errorTrace + " | retry:" + second.errorTrace).take(260))
             }
         }
 
@@ -256,21 +260,33 @@ object BioCognitiveCoordinator {
             val thought = brainJson.innerThought.ifBlank { rawOutcome.reasoningContent.take(360) }
             Triple(thought, brainJson.bubbles.joinToString("\n"), false)
         } else {
-            val (localInner, localReply) = SocialPragmaticsAndAccEngine.buildLocalCognitiveFallback(
-                trimmed, decoding, limbicWords, memoryPacket.randomFarMemory, oldTom.agreementStreak,
-            )
-            Triple("（网关离线·本地回退）$localInner", localReply, true)
+            val errDetail = rawOutcome.errorTrace.ifBlank { "未返回可用内容" }
+            val honestMsg = "模型网关本次未联通（${errDetail.take(140)}）。点右下角 ◎ → 完整设置 → AI 网关测活确认，避免用假模板糊弄你。"
+            Triple("网关调用失败：$errDetail（已禁止伪造离线建议）", honestMsg, true)
         }
 
-        // Persist real LLM-extracted bi-temporal edges (replaces old 3 hardcoded regexes)
+        // Persist real LLM-extracted bi-temporal edges + promote directly into MemScene so FadeMem stays alive
         val savedEdges = mutableListOf<String>()
         if (brainJson != null) {
+            val existingScenes = db.listMemScenes(80)
             brainJson.extractedEdges.forEachIndexed { idx, edge ->
                 val rec = db.upsertTemporalEdgeWithInvalidation(
                     "te_${UUID.randomUUID().toString().take(6)}_$idx",
                     edge.subject, edge.predicate, edge.objectVal, cellId, now,
                 )
                 savedEdges.add(if (rec.contradiction != null) "${edge.subject}${edge.predicate}:${edge.objectVal}(推翻旧:${rec.contradiction.oldVal})" else "${edge.subject}${edge.predicate}:${edge.objectVal}")
+                val (sc, _) = HippocampusEngramEngine.mergeOrAppendScene(
+                    existingScenes, "sc_${UUID.randomUUID().toString().take(8)}",
+                    "${edge.subject}·${edge.predicate}", "${edge.subject}${edge.predicate}：${edge.objectVal}", now,
+                )
+                db.upsertMemScene(sc)
+            }
+            if (brainJson.extractedEdges.isEmpty() && trimmed.length >= 16 && !isOfflineFallback) {
+                val (sc, _) = HippocampusEngramEngine.mergeOrAppendScene(
+                    existingScenes, "sc_${UUID.randomUUID().toString().take(8)}",
+                    trimmed.take(14), "${trimmed.take(80)} → ${brainJson.bubbles.firstOrNull().orEmpty().take(60)}", now,
+                )
+                db.upsertMemScene(sc)
             }
         }
 
@@ -349,6 +365,7 @@ object BioCognitiveCoordinator {
             ),
             "pragmaticAct" to decoding.act.labelZh,
             "thinkingTier" to if (useSys2) "SYSTEM_2_DEEP" else "SYSTEM_1_FAST",
+            "errorTrace" to rawOutcome.errorTrace,
             "puzzle" to linkedMapOf(
                 "core" to decoding.puzzleBoard.coreSituation,
                 "known" to decoding.puzzleBoard.knownPieces,
@@ -603,6 +620,12 @@ object BioCognitiveCoordinator {
             if (isPluginEnabled(app, "dmn_wander", true)) {
                 evaluateDmnOnce(app, nowMs, hour, minute, screenOnMin, voidSilentMin)
             }
+            // v28.4 Closed-loop auto-reconcile on real behavioral drift (churn >= 6 or screen-off >= 30m)
+            if ((nonWhitelistChurnWindow >= 6 || voidSilentMin >= 30) &&
+                db.listProcesses(false).any { it.state == ProcessState.RUNNING }
+            ) {
+                triggerReconcileNow(app, driftLevel = 2, nowMs = nowMs)
+            }
         }
     }
 
@@ -740,48 +763,110 @@ object BioCognitiveCoordinator {
         )
     }
 
-    /** Module 1: Explicit Reconcile Loop trigger updating lastReconcileMs when allowed. */
+    /** v28.4 Closed-Loop Auto-Reconcile: actually mutates SQLite energy budget & saves undo snapshot. */
+    fun applyEnergyBudgetToBoard(
+        context: Context,
+        dailyBudget: Int = 4,
+        nowMs: Long = TestClock.nowMs(context),
+    ): List<String> {
+        val app = context.applicationContext ?: context
+        val db = CognitiveCoreDb.get(app)
+        val active = db.listProcesses(includeClosed = false)
+        val plan = ProcessSchedulerEngine.scheduleWithinEnergyBudget(active, dailyBudget, nowMs)
+        val changed = mutableListOf<String>()
+        for (proc in active) {
+            if (proc.id in plan.deferredIds && proc.state == ProcessState.RUNNING) {
+                val updated = proc.copy(state = ProcessState.READY, deferCount = proc.deferCount + 1, updatedMs = nowMs)
+                db.upsertProcess(updated)
+                changed.add("降档「${proc.title}」(超电量预算)")
+            }
+        }
+        return changed
+    }
+
+    /** Module 1: Reconcile Loop that REALLY mutates process_board (with undo snapshot & zero auto-abandon). */
     fun triggerReconcileNow(context: Context, driftLevel: Int = 1, nowMs: Long = TestClock.nowMs(context)): Map<String, Any?> {
         val app = context.applicationContext ?: context
         val db = CognitiveCoreDb.get(app)
         ensureSeededProcesses(app, nowMs)
         val activeProcs = db.listProcesses(includeClosed = false)
         val plan = ProcessSchedulerEngine.evaluateReconcile(activeProcs, lastReconcileMs, nowMs, driftLevel)
+        val mutated = mutableListOf<String>()
         if (plan.triggered) {
+            lastAutoReconcileSnapshot = activeProcs
+            mutated.addAll(applyEnergyBudgetToBoard(app, dailyBudget = 4, nowMs = nowMs))
+            val latest = db.listProcesses(includeClosed = false)
+            if (latest.none { it.state == ProcessState.RUNNING }) {
+                val topEligible = latest.firstOrNull { ProcessSchedulerEngine.canStartRunning(db.listProcesses(true), it.id).ok }
+                if (topEligible != null) {
+                    db.updateProcessState(topEligible.id, ProcessState.RUNNING, nowMs = nowMs)
+                    mutated.add("提升「${topEligible.title}」为推进中")
+                }
+            }
             lastReconcileMs = nowMs
+            val auditText = if (mutated.isEmpty()) "重排校准：当前电量与主次合理" else "自动重排：${mutated.joinToString("；")}"
+            lastAutoReconcileSummary = auditText
+            db.insertMemCell("ar_${UUID.randomUUID().toString().take(8)}", auditText, "auto_reconcile", CorrectionStrength.NONE, "", false, nowMs)
             refreshActiveBoard(app, nowMs)
+        } else if (driftLevel >= 2) {
+            val running = activeProcs.firstOrNull { it.state == ProcessState.RUNNING }
+            if (running != null && !running.exitProofSpec.contains("[缩片5-10m]")) {
+                lastAutoReconcileSnapshot = activeProcs
+                db.upsertProcess(running.copy(exitProofSpec = "[缩片5-10m] ${running.exitProofSpec}".take(140), updatedMs = nowMs))
+                lastAutoReconcileSummary = "冷却期内原地缩片「${running.title}」为 5-10m"
+                mutated.add(lastAutoReconcileSummary)
+                db.insertMemCell("ar_${UUID.randomUUID().toString().take(8)}", lastAutoReconcileSummary, "auto_reconcile", CorrectionStrength.NONE, "", false, nowMs)
+                refreshActiveBoard(app, nowMs)
+            }
         }
-        val msg = plan.actions.firstOrNull()?.summary ?: if (plan.cooldownBlocked) "仍在重排冷却窗口内" else "排程已校准"
+        val msg = if (mutated.isNotEmpty()) mutated.joinToString(" · ")
+            else (plan.actions.firstOrNull()?.summary ?: if (plan.cooldownBlocked) "仍在重排冷却窗口内" else "排程已校准")
         return linkedMapOf(
             "ok" to true,
             "triggered" to plan.triggered,
             "cooldownBlocked" to plan.cooldownBlocked,
             "urgentDeadlineBypass" to plan.urgentDeadlineBypass,
+            "mutated" to mutated,
             "reason" to plan.reason,
             "message" to msg,
             "actions" to plan.actions.map { mapOf("kind" to it.kind.name, "targetId" to it.targetId, "summary" to it.summary) },
         )
     }
 
-    /** External real-world collision receipt clearing unresolved_weight & closing matching process. */
+    /** 1-tap rollback for last auto-reconcile state mutation. */
+    fun undoLastAutoReconcile(context: Context): Map<String, Any?> {
+        val app = context.applicationContext ?: context
+        if (lastAutoReconcileSnapshot.isEmpty()) return mapOf("ok" to false, "message" to "暂无可撤销的自动重排记录")
+        val db = CognitiveCoreDb.get(app)
+        lastAutoReconcileSnapshot.forEach(db::upsertProcess)
+        val restoredCount = lastAutoReconcileSnapshot.size
+        lastAutoReconcileSnapshot = emptyList()
+        lastAutoReconcileSummary = ""
+        refreshActiveBoard(app, TestClock.nowMs(app))
+        return mapOf("ok" to true, "message" to "已撤销上次自动重排（恢复 $restoredCount 个进程状态）")
+    }
+
+    /** External real-world collision receipt clearing unresolved_weight & closing matching process (strict anti-filler). */
     fun submitExternalReceipt(context: Context, matterIdOrTitle: String, receiptSummary: String): Map<String, Any?> {
         val app = context.applicationContext ?: context
         val now = TestClock.nowMs(app)
         val clean = receiptSummary.trim()
-        if (clean.length < ProcessSchedulerEngine.MIN_RECEIPT_LEN) {
-            return mapOf("ok" to false, "reason" to "请填写至少 3 字的真实回执凭证")
-        }
         val db = CognitiveCoreDb.get(app)
-        db.insertMemCell("rc_${UUID.randomUUID().toString().take(8)}", "回执：$matterIdOrTitle — $clean", "external_receipt", CorrectionStrength.NONE, "receipt:$now", false, now)
-
         val matchedProc = db.listProcesses(false).firstOrNull {
             matterIdOrTitle.isBlank() || it.id == matterIdOrTitle || it.title.contains(matterIdOrTitle)
         }
-        if (matchedProc != null) {
-            val doneCheck = ProcessSchedulerEngine.markProcessDone(matchedProc, clean, now)
-            if (doneCheck.ok && doneCheck.updatedNode != null) {
-                db.upsertProcess(doneCheck.updatedNode)
-            }
+        val checkNode = matchedProc ?: ProcessNode("tmp", matterIdOrTitle.ifBlank { "回执" }, ProcessState.WAITING_RECEIPT)
+        val doneCheck = ProcessSchedulerEngine.markProcessDone(checkNode, clean, now)
+        if (!doneCheck.ok) {
+            return mapOf("ok" to false, "reason" to doneCheck.reason)
+        }
+        db.insertMemCell("rc_${UUID.randomUUID().toString().take(8)}", "回执：$matterIdOrTitle — $clean", "external_receipt", CorrectionStrength.NONE, "receipt:$now", false, now)
+        // Pin verified receipt directly into MemScene so FadeMem keeps real high-value memories!
+        val pinnedScene = MemSceneModel("sc_rc_${UUID.randomUUID().toString().take(6)}", matterIdOrTitle.ifBlank { "外部实锤" }.take(24), clean.take(180), hitCount = 1, pinned = true, qValue = 0.9, availability = 1.0, updatedMs = now)
+        db.upsertMemScene(pinnedScene)
+
+        if (matchedProc != null && doneCheck.updatedNode != null) {
+            db.upsertProcess(doneCheck.updatedNode)
         }
         val mainDb = NextDb.get(app)
         val hit = mainDb.listMatters(includeDone = false).firstOrNull { it.id == matterIdOrTitle || it.title.contains(matterIdOrTitle) }
@@ -839,7 +924,7 @@ object BioCognitiveCoordinator {
         return mapOf("ok" to ok, "ticketId" to ticket.ticketId, "message" to "$msg（#${ticket.ticketId}）", "payloadPreview" to ticket.payload.take(280))
     }
 
-    /** Module 4: Inbound share return from Gemini app -> parse ticket -> auto-advance BLOCKED_GEMINI process. */
+    /** Module 4: Inbound Gemini return stages into pending queue first (user confirms before mutating process_board). */
     fun ingestGeminiShare(context: Context, sharedText: String, imageUri: Uri? = null): Map<String, Any?> {
         val app = context.applicationContext ?: context
         val now = TestClock.nowMs(app)
@@ -852,41 +937,71 @@ object BioCognitiveCoordinator {
             }.getOrDefault("")
         } else ""
         val cellId = "gm_${UUID.randomUUID().toString().take(8)}"
+        val headline = parsed.conclusion.ifBlank { docSummary.ifBlank { clean.take(240) } }
         val content = buildString {
-            append(if (clean.isNotBlank()) "Gemini回流：${parsed.conclusion.ifBlank { docSummary.ifBlank { clean.take(600) } }}" else "Gemini回流图片")
+            append(if (clean.isNotBlank()) "Gemini回流：$headline" else "Gemini回流图片")
             if (imageUri != null) append(" [图:$imageUri]")
             if (parsed.ticketId.isNotBlank()) append(" [#${parsed.ticketId}]")
         }
         db.insertMemCell(cellId, content, "gemini_share_return", CorrectionStrength.NONE, imageUri?.toString().orEmpty(), false, now)
 
-        val digestFacts = if (docSummary.isNotBlank()) {
-            docSummary.lines().map { it.trim().trimStart('-', '*', '•', ' ') }.filter { it.length >= 6 }
-        } else parsed.facts
-        digestFacts.take(2).forEachIndexed { idx, line ->
-            db.upsertTemporalEdgeWithInvalidation("gte_${UUID.randomUUID().toString().take(6)}_$idx", "Gemini结论", "核查点${idx + 1}", line.take(80), cellId, now)
-        }
-
-        // Auto-advance matched BLOCKED_GEMINI process
-        var advancedTitle = ""
         val matchedProc = (if (parsed.ticketId.isNotBlank()) db.findProcessByTicketId(parsed.ticketId) else null)
             ?: db.listProcesses(false).firstOrNull { it.state == ProcessState.BLOCKED_GEMINI }
-        if (matchedProc != null) {
-            val nextState = if (parsed.proofNeeded.isNotBlank()) ProcessState.WAITING_RECEIPT else ProcessState.READY
-            val nextProof = parsed.proofNeeded.ifBlank { parsed.nextAction }.ifBlank { matchedProc.exitProofSpec }
-            db.upsertProcess(matchedProc.copy(state = nextState, exitProofSpec = nextProof.take(140), updatedMs = now))
-            advancedTitle = "${matchedProc.title} → ${nextState.labelZh}"
-        }
+
+        val pendingPayload = linkedMapOf<String, Any?>(
+            "id" to cellId,
+            "ticketId" to parsed.ticketId,
+            "matchedProcessId" to matchedProc?.id.orEmpty(),
+            "matchedProcessTitle" to matchedProc?.title.orEmpty(),
+            "conclusion" to headline.take(220),
+            "nextAction" to parsed.nextAction.take(140),
+            "proofNeeded" to parsed.proofNeeded.take(140),
+            "facts" to (if (docSummary.isNotBlank()) docSummary.lines().map { it.trim().trimStart('-', '*', '•', ' ') }.filter { it.length >= 6 } else parsed.facts).take(3),
+            "createdMs" to now,
+        )
+        NextPrefs.setPendingGeminiReturnJson(app, AnchorJson.encode(pendingPayload))
 
         val dayKey = NextDb.todayKey(now)
         val activeSid = NextPrefs.lastActiveSessionId(app).ifBlank { "default" }
-        val replyLine = if (advancedTitle.isNotBlank()) {
-            "已接回 Gemini 工单回流，自动推进「$advancedTitle」并写入海马体（${parsed.facts.size} 条要点）。"
-        } else {
-            "刚接回 Gemini 分享回流，已落入海马体（${parsed.facts.size} 条要点）。"
-        }
+        val replyLine = "已收到 Gemini 分享回流，已暂存「待确认」队列（未擅自改动进程）。请回「大脑 → 对话」顶部一键确认推进或仅存记忆。"
         NextDb.get(app).appendPingPong(PingPongRow(id = "gm_${UUID.randomUUID().toString().take(8)}", dayKey = dayKey, sessionId = activeSid, sessionTitle = "语锚对话", role = "assistant", content = replyLine, actionCardsJson = "{}", createdMs = now))
+        return mapOf("ok" to true, "pending" to true, "ticketId" to parsed.ticketId, "message" to replyLine)
+    }
+
+    /** User explicitly confirms/saves/ignores a staged Gemini return ticket. */
+    fun confirmPendingGeminiReturn(context: Context, action: String): Map<String, Any?> {
+        val app = context.applicationContext ?: context
+        val now = TestClock.nowMs(app)
+        val raw = NextPrefs.pendingGeminiReturnJson(app)
+        if (raw.isBlank()) return mapOf("ok" to false, "message" to "当前无待确认的 Gemini 回执")
+        val m = runCatching { AnchorJson.parse(raw) as? Map<*, *> }.getOrNull()
+        NextPrefs.setPendingGeminiReturnJson(app, "")
+        if (m == null || action.equals("ignore", true)) {
+            return mapOf("ok" to true, "message" to "已忽略该条 Gemini 回流")
+        }
+        val db = CognitiveCoreDb.get(app)
+        val conclusion = m["conclusion"]?.toString().orEmpty()
+        val proofNeeded = m["proofNeeded"]?.toString().orEmpty()
+        val nextAction = m["nextAction"]?.toString().orEmpty()
+        val procId = m["matchedProcessId"]?.toString().orEmpty()
+        val cellId = m["id"]?.toString().orEmpty()
+
+        if (conclusion.isNotBlank()) {
+            db.upsertTemporalEdgeWithInvalidation("gte_${UUID.randomUUID().toString().take(6)}", "Gemini核验", "结论", conclusion.take(90), cellId, now)
+            db.upsertMemScene(MemSceneModel("sc_gm_${UUID.randomUUID().toString().take(6)}", "Gemini核验结论", conclusion.take(200), hitCount = 1, pinned = false, qValue = 0.78, availability = 1.0, updatedMs = now))
+        }
+        if (action.equals("apply", true) && procId.isNotBlank()) {
+            val matched = db.getProcess(procId)
+            if (matched != null) {
+                val nextState = if (proofNeeded.isNotBlank()) ProcessState.WAITING_RECEIPT else ProcessState.READY
+                val nextProof = proofNeeded.ifBlank { nextAction }.ifBlank { matched.exitProofSpec }
+                db.upsertProcess(matched.copy(state = nextState, exitProofSpec = nextProof.take(140), updatedMs = now))
+                refreshActiveBoard(app, now)
+                return mapOf("ok" to true, "message" to "已确认并推进「${matched.title} → ${nextState.labelZh}」")
+            }
+        }
         refreshActiveBoard(app, now)
-        return mapOf("ok" to true, "factCount" to parsed.facts.size, "ticketId" to parsed.ticketId, "advancedProcess" to advancedTitle, "message" to replyLine)
+        return mapOf("ok" to true, "message" to "已仅存入记忆与印迹库，未改动进程状态")
     }
 
     fun refreshActiveBoard(context: Context, nowMs: Long = TestClock.nowMs(context)): String {
@@ -955,8 +1070,17 @@ object BioCognitiveCoordinator {
             linkedMapOf("id" to "gemini_ticket", "layer" to "L2", "name" to "Gemini 工单桥", "enabled" to isPluginEnabled(app, "gemini_ticket", true), "count24h" to activeProcs.count { it.state == ProcessState.BLOCKED_GEMINI }),
         )
 
+        val pendingRet = NextPrefs.pendingGeminiReturnJson(app).takeIf { it.isNotBlank() }?.let {
+            runCatching { AnchorJson.parse(it) as? Map<*, *> }.getOrNull()
+        }
+        val autoAudit = db.listRecentMemCells(12).filter { it.source == "auto_reconcile" }.map { it.content }
+
         return linkedMapOf(
-            "version" to "28.3.0-orchestrator",
+            "version" to "28.4.0-atelier",
+            "pendingGeminiReturn" to pendingRet,
+            "hasUndoReconcile" to lastAutoReconcileSnapshot.isNotEmpty(),
+            "lastAutoReconcileSummary" to lastAutoReconcileSummary,
+            "autoReconcileHistory" to autoAudit,
             "activeBoard" to ensureActiveBoardExists(app, now),
             "parkingLot" to BioContractStore.readParkingLot(app),
             "parkingOpen" to BioContractFormat.isUnboxWindowOpen(now),

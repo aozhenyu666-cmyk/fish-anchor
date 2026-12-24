@@ -280,8 +280,15 @@ class EnforcerGateActivity : Activity() {
                     val top = db.listMatters(lane = "MAINLINE").firstOrNull()
                     if (top != null) db.touchMatterProgress(top.id, nextStepOverride = bm, addSlot = 0)
                     NextPrefs.setOutdoorBookmark(this, bm)
+                    GrayscaleDetoxController.setGrayscale(this@EnforcerGateActivity, false, "护眠收工恢复彩色")
                     Toast.makeText(this, "已存书签，晚安", Toast.LENGTH_SHORT).show()
                     finishAffinity()
+                })
+                card.addView(linkBtn("临时豁免 30 分钟（调试/紧急处理 · 恢复彩色）") {
+                    NextPrefs.setCurfewBypassUntilMs(this@EnforcerGateActivity, System.currentTimeMillis() + 30 * 60_000L)
+                    GrayscaleDetoxController.setGrayscale(this@EnforcerGateActivity, false, "临时豁免30m")
+                    Toast.makeText(this, "已豁免 30 分钟并恢复彩色，不会锁死你", Toast.LENGTH_SHORT).show()
+                    finish()
                 })
             }
             MODE_A11Y_REPAIR -> {
@@ -497,10 +504,10 @@ class EnforcerGateActivity : Activity() {
             )
         }
         root.addView(TextView(this).apply {
-            text = "静默离屏"
+            text = "静默离屏 · 规则：连续亮屏/随机静默"
             setTextColor(Color.parseColor("#8E95A4"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            letterSpacing = 0.12f
+            letterSpacing = 0.08f
         })
         val clock = TextView(this).apply {
             text = OffscreenBrickEngine.formatRemainingClock(ends - now)
@@ -556,6 +563,20 @@ class EnforcerGateActivity : Activity() {
             }
         }
         root.addView(emBtn)
+        root.addView(TextView(this).apply {
+            text = "临时豁免 30m（退出静默并恢复彩色）"
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#9BA3B4"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setPadding(0, dp(14), 0, 0)
+            setOnClickListener {
+                NextPrefs.clearBrick(this@EnforcerGateActivity)
+                NextPrefs.setCurfewBypassUntilMs(this@EnforcerGateActivity, System.currentTimeMillis() + 30 * 60_000L)
+                GrayscaleDetoxController.setGrayscale(this@EnforcerGateActivity, false, "离屏豁免30m")
+                Toast.makeText(this@EnforcerGateActivity, "已解除静默并恢复彩色（豁免 30m）", Toast.LENGTH_SHORT).show()
+                finish()
+            }
+        })
         return root
     }
 
@@ -890,7 +911,7 @@ class EnforcerGateActivity : Activity() {
             val pts = if (DispatchGovernor.isWindDownOrCurfew(dm, now)) 0 else 3
             if (pts > 0) NextPrefs.addBreakBankMin(this, pts)
             io.github.ccch1mneyyy.dsh_app.fish.anchor.core.VitalityAndEnergyEngine.applyEvent(this, "MEDITATION", now)
-            NextDb.get(this).insertFragmentIgnoreDup(FragmentRow("med_${UUID.randomUUID().toString().take(8)}", null, "slot_receipt", summary = "[MEDITATION] 强制静心 ${medTotalDurSec}s", rawContent = "DURATION_MIN:${(medTotalDurSec / 60).coerceAtLeast(1)}\nBANK:+${pts}m", isResolved = true, createdMs = now))
+            NextDb.get(this).insertFragmentIgnoreDup(FragmentRow("med_${UUID.randomUUID().toString().take(8)}", null, "micro_ping", summary = "[MEDITATION] 静心 ${medTotalDurSec}s", rawContent = "DURATION_MIN:${(medTotalDurSec / 60).coerceAtLeast(1)}\nBANK:+${pts}m", isResolved = true, createdMs = now))
             return
         }
         val elapsed = ((now - medStartedWallMs) / 1000L).toInt().coerceAtLeast(0)

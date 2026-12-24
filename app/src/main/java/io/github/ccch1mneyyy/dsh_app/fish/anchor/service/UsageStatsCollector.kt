@@ -132,13 +132,13 @@ object UsageStatsCollector {
         val realStudy = summary.studyMin
         val aiChat = summary.aiMin
         val ent = summary.entertainmentMin
-        val avoidancePct = if (realStudy <= 0 && (metaMin + aiChat) > 0) 100
-        else if (realStudy <= 0) 0
-        else (((metaMin + aiChat) * 100) / realStudy).coerceIn(0, 300)
+        val totalSum = (realStudy + metaMin + aiChat + commMin + hybridMin + ent).coerceAtLeast(1)
+        val focusPct = ((realStudy * 100) / totalSum).coerceIn(0, 100)
+        val avoidancePct = (((metaMin + aiChat + ent) * 100) / totalSum).coerceIn(0, 100)
 
         return linkedMapOf(
             "studyMin" to realStudy, "metaToolMin" to metaMin, "aiChatMin" to aiChat, "commMin" to commMin,
-            "hybridMin" to hybridMin, "entMin" to ent, "avoidancePct" to avoidancePct,
+            "hybridMin" to hybridMin, "entMin" to ent, "avoidancePct" to avoidancePct, "focusPct" to focusPct,
             "totalMin" to (realStudy + metaMin + aiChat + commMin + hybridMin + ent),
             "topApps" to summary.topApps.take(8).map {
                 val tag = when {
