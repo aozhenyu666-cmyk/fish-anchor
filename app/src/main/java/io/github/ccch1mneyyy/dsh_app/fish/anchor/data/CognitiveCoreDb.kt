@@ -125,8 +125,24 @@ class CognitiveCoreDb private constructor(context: Context) :
         )
     }
 
+    override fun onOpen(db: SQLiteDatabase) {
+        super.onOpen(db)
+        ensureProcessBoardV285Columns(db)
+    }
+
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         ALL_DDL.forEach(db::execSQL)
+        ensureProcessBoardV285Columns(db)
+    }
+
+    private fun ensureProcessBoardV285Columns(db: SQLiteDatabase) {
+        listOf(
+            "ALTER TABLE process_board ADD COLUMN window_rule TEXT NOT NULL DEFAULT 'ANYTIME'",
+            "ALTER TABLE process_board ADD COLUMN context_tag TEXT NOT NULL DEFAULT 'ANY'",
+            "ALTER TABLE process_board ADD COLUMN waiting_for TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE process_board ADD COLUMN follow_up_at_ms INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE process_board ADD COLUMN dossier_json TEXT NOT NULL DEFAULT '{}'",
+        ).forEach { sql -> runCatching { db.execSQL(sql) } }
     }
 
     // --- 1. mem_cells ---
@@ -458,7 +474,7 @@ class CognitiveCoreDb private constructor(context: Context) :
         return out
     }
 
-    // --- 10. process_board (universal orchestrator kernel) ---
+    // --- 10. process_board (universal orchestrator kernel + v28.5 dossier & constraints) ---
     fun upsertProcess(node: ProcessNode) {
         val cv = ContentValues().apply {
             put("id", node.id)
@@ -472,13 +488,38 @@ class CognitiveCoreDb private constructor(context: Context) :
             put("defer_count", node.deferCount.coerceAtLeast(0))
             put("gemini_ticket_id", node.geminiTicketId.take(40))
             put("updated_ms", node.updatedMs)
+            put("window_rule", node.windowRule.name)
+            put("context_tag", node.contextTag.name)
+            put("waiting_for", node.waitingFor.take(48))
+            put("follow_up_at_ms", node.followUpAtMs)
+            put("dossier_json", node.dossierJson.ifBlank { "{}" }.take(6000))
         }
         writableDatabase.insertWithOnConflict("process_board", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
+    fun updateProcessDossier(
+        id: String,
+        dossierJson: String,
+        waitingFor: String? = null,
+        followUpAtMs: Long? = null,
+        windowRule: TimeWindowRule? = null,
+        contextTag: ContextTag? = null,
+        nowMs: Long = System.currentTimeMillis(),
+    ): Boolean {
+        val cv = ContentValues().apply {
+            put("dossier_json", dossierJson.ifBlank { "{}" }.take(6000))
+            if (waitingFor != null) put("waiting_for", waitingFor.take(48))
+            if (followUpAtMs != null) put("follow_up_at_ms", followUpAtMs)
+            if (windowRule != null) put("window_rule", windowRule.name)
+            if (contextTag != null) put("context_tag", contextTag.name)
+            put("updated_ms", nowMs)
+        }
+        return writableDatabase.update("process_board", cv, "id = ?", arrayOf(id)) > 0
+    }
+
     fun getProcess(id: String): ProcessNode? {
         readableDatabase.rawQuery(
-            "SELECT id, title, state, depends_on_id, deadline_ms, energy_cost, exit_proof_spec, receipt_ptr, defer_count, gemini_ticket_id, updated_ms FROM process_board WHERE id = ?",
+            "SELECT id, title, state, depends_on_id, deadline_ms, energy_cost, exit_proof_spec, receipt_ptr, defer_count, gemini_ticket_id, updated_ms, window_rule, context_tag, waiting_for, follow_up_at_ms, dossier_json FROM process_board WHERE id = ?",
             arrayOf(id),
         ).use { c ->
             if (c.moveToFirst()) return readProcessRow(c)
@@ -490,7 +531,7 @@ class CognitiveCoreDb private constructor(context: Context) :
         val clean = ticketId.trim()
         if (clean.isEmpty()) return null
         readableDatabase.rawQuery(
-            "SELECT id, title, state, depends_on_id, deadline_ms, energy_cost, exit_proof_spec, receipt_ptr, defer_count, gemini_ticket_id, updated_ms FROM process_board WHERE gemini_ticket_id = ? LIMIT 1",
+            "SELECT id, title, state, depends_on_id, deadline_ms, energy_cost, exit_proof_spec, receipt_ptr, defer_count, gemini_ticket_id, updated_ms, window_rule, context_tag, waiting_for, follow_up_at_ms, dossier_json FROM process_board WHERE gemini_ticket_id = ? LIMIT 1",
             arrayOf(clean),
         ).use { c ->
             if (c.moveToFirst()) return readProcessRow(c)
@@ -502,7 +543,7 @@ class CognitiveCoreDb private constructor(context: Context) :
         val where = if (includeClosed) "" else "WHERE state NOT IN ('DONE', 'ABANDONED')"
         val out = mutableListOf<ProcessNode>()
         readableDatabase.rawQuery(
-            "SELECT id, title, state, depends_on_id, deadline_ms, energy_cost, exit_proof_spec, receipt_ptr, defer_count, gemini_ticket_id, updated_ms FROM process_board $where ORDER BY CASE state WHEN 'RUNNING' THEN 0 WHEN 'WAITING_RECEIPT' THEN 1 WHEN 'BLOCKED_GEMINI' THEN 2 WHEN 'READY' THEN 3 ELSE 4 END, CASE WHEN deadline_ms > 0 THEN 0 ELSE 1 END, deadline_ms ASC, updated_ms DESC LIMIT 40",
+            "SELECT id, title, state, depends_on_id, deadline_ms, energy_cost, exit_proof_spec, receipt_ptr, defer_count, gemini_ticket_id, updated_ms, window_rule, context_tag, waiting_for, follow_up_at_ms, dossier_json FROM process_board $where ORDER BY CASE state WHEN 'RUNNING' THEN 0 WHEN 'WAITING_RECEIPT' THEN 1 WHEN 'BLOCKED_GEMINI' THEN 2 WHEN 'READY' THEN 3 ELSE 4 END, CASE WHEN deadline_ms > 0 THEN 0 ELSE 1 END, deadline_ms ASC, updated_ms DESC LIMIT 40",
             null,
         ).use { c ->
             while (c.moveToNext()) out.add(readProcessRow(c))
@@ -540,6 +581,11 @@ class CognitiveCoreDb private constructor(context: Context) :
         deferCount = c.getInt(8),
         geminiTicketId = c.getString(9),
         updatedMs = c.getLong(10),
+        windowRule = TimeWindowRule.fromCode(if (c.columnCount > 11) c.getString(11) else null),
+        contextTag = ContextTag.fromCode(if (c.columnCount > 12) c.getString(12) else null),
+        waitingFor = if (c.columnCount > 13) c.getString(13).orEmpty() else "",
+        followUpAtMs = if (c.columnCount > 14) c.getLong(14) else 0L,
+        dossierJson = if (c.columnCount > 15) c.getString(15).orEmpty().ifBlank { "{}" } else "{}",
     )
 
     // --- 11. thinking_traits (evidence-gated >=2 quotes) ---
@@ -732,7 +778,12 @@ class CognitiveCoreDb private constructor(context: Context) :
                 receipt_ptr TEXT NOT NULL DEFAULT '',
                 defer_count INTEGER NOT NULL DEFAULT 0,
                 gemini_ticket_id TEXT NOT NULL DEFAULT '',
-                updated_ms INTEGER NOT NULL
+                updated_ms INTEGER NOT NULL,
+                window_rule TEXT NOT NULL DEFAULT 'ANYTIME',
+                context_tag TEXT NOT NULL DEFAULT 'ANY',
+                waiting_for TEXT NOT NULL DEFAULT '',
+                follow_up_at_ms INTEGER NOT NULL DEFAULT 0,
+                dossier_json TEXT NOT NULL DEFAULT '{}'
             )""",
             "CREATE INDEX IF NOT EXISTS idx_process_state ON process_board(state, deadline_ms)",
             """CREATE TABLE IF NOT EXISTS thinking_traits (

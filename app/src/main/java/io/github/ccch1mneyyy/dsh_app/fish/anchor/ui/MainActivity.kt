@@ -728,9 +728,9 @@ class MainActivity : Activity() {
                 val quota = ((m["weeklyQuotaPct"] as? Number)?.toInt() ?: ex?.weeklyQuotaPct ?: 0)
                 val dueH = (m["dueInHours"] as? Number)?.toLong() ?: -1L
                 val dueMs = if (dueH > 0L) now + dueH * 3_600_000L else if (dueH == 0L) 0L else ex?.dueMs ?: 0L
-                NextDb.get(applicationContext).upsertMatter(
-                    MatterRow(id, lane, cat, title, m["stage"]?.toString() ?: ex?.stage.orEmpty(), m["nextStep"]?.toString() ?: ex?.nextStep.orEmpty(), m["boundPkg"]?.toString() ?: ex?.boundPkg.orEmpty(), dueMs, ex?.lastTouchedMs ?: now, ex?.decayScore ?: 0.0, ex?.progressSlots ?: 0, if (cat == "TOOL_MOD") quota.coerceIn(0, 15) else quota.coerceIn(0, 100), ex?.failStreak ?: 0, ex?.dossierJson ?: "{}", ex?.ladderJson ?: "{}", ex?.status ?: "ACTIVE", ex?.createdMs ?: now, now),
-                )
+                val savedRow = MatterRow(id, lane, cat, title, m["stage"]?.toString() ?: ex?.stage.orEmpty(), m["nextStep"]?.toString() ?: ex?.nextStep.orEmpty(), m["boundPkg"]?.toString() ?: ex?.boundPkg.orEmpty(), dueMs, ex?.lastTouchedMs ?: now, ex?.decayScore ?: 0.0, ex?.progressSlots ?: 0, if (cat == "TOOL_MOD") quota.coerceIn(0, 15) else quota.coerceIn(0, 100), ex?.failStreak ?: 0, ex?.dossierJson ?: "{}", ex?.ladderJson ?: "{}", ex?.status ?: "ACTIVE", ex?.createdMs ?: now, now)
+                NextDb.get(applicationContext).upsertMatter(savedRow)
+                runCatching { BioCognitiveCoordinator.syncMatterToProcessBoard(applicationContext, savedRow) }
                 MatterSchedulerEngine.recomputeAllDecay(applicationContext, now)
                 emitAsync("refresh", buildFullStateMap())
                 AnchorJson.encode(mapOf("ok" to true, "id" to id))
@@ -738,7 +738,10 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface fun completeMatter(id: String) = safe("completeMatter") {
-            NextDb.get(applicationContext).setMatterStatus(id, "DONE")
+            val db = NextDb.get(applicationContext)
+            val m = db.getMatter(id)
+            db.setMatterStatus(id, "DONE")
+            if (m != null) runCatching { BioCognitiveCoordinator.syncMatterToProcessBoard(applicationContext, m, markDone = true) }
             MatterSchedulerEngine.recomputeAllDecay(applicationContext)
             emitAsync("refresh", buildFullStateMap())
         }
@@ -1543,7 +1546,9 @@ class MainActivity : Activity() {
             val m = db.getMatter(matterId) ?: return@safe
             val nextSteps = LegoBlockScheduler.advanceCurrentStep(LegoBlockScheduler.parseLadder(m.ladderJson, m.nextStep))
             val ready = LegoBlockScheduler.currentReadyStep(nextSteps)?.title.orEmpty()
-            db.upsertMatter(m.copy(ladderJson = LegoBlockScheduler.encodeLadder(nextSteps), nextStep = ready.ifBlank { m.nextStep }, lastTouchedMs = System.currentTimeMillis(), updatedMs = System.currentTimeMillis()))
+            val updatedRow = m.copy(ladderJson = LegoBlockScheduler.encodeLadder(nextSteps), nextStep = ready.ifBlank { m.nextStep }, lastTouchedMs = System.currentTimeMillis(), updatedMs = System.currentTimeMillis())
+            db.upsertMatter(updatedRow)
+            runCatching { BioCognitiveCoordinator.syncMatterToProcessBoard(applicationContext, updatedRow) }
             emitAsync("refresh", buildFullStateMap())
             emitAsync("toast", mapOf("message" to if (ready.isNotBlank()) "已推进至：$ready" else "全部步骤已完成"))
         }
@@ -1735,8 +1740,36 @@ class MainActivity : Activity() {
                 deadlineMs = (m["deadlineMs"] as? Number)?.toLong() ?: 0L,
                 energyCost = (m["energyCost"] as? Number)?.toInt() ?: 2,
                 exitProofSpec = m["exitProofSpec"]?.toString().orEmpty(),
+                windowRuleCode = m["windowRule"]?.toString().orEmpty(),
+                contextTagCode = m["contextTag"]?.toString().orEmpty(),
+                waitingFor = m["waitingFor"]?.toString().orEmpty(),
+                followUpHours = (m["followUpHours"] as? Number)?.toInt() ?: 0,
             )
             emitAsync("toast", mapOf("message" to (res["message"]?.toString() ?: "已更新进程")))
+            emitAsync("refresh", buildFullStateMap())
+        }
+
+        @JavascriptInterface fun bioIngestClue(rawClue: String, targetProcessId: String) = runBg("bio_clue") {
+            val res = BioCognitiveCoordinator.ingestInboxClue(applicationContext, rawClue, targetProcessId)
+            emitAsync("toast", mapOf("message" to (res["message"]?.toString() ?: "线索已归档")))
+            emitAsync("refresh", buildFullStateMap())
+        }
+
+        @JavascriptInterface fun bioDistillDossier(processId: String) = runBg("bio_distill") {
+            val res = BioCognitiveCoordinator.distillProcessDossier(applicationContext, processId)
+            emitAsync("toast", mapOf("message" to (res["message"]?.toString() ?: "卷宗整理完成")))
+            emitAsync("refresh", buildFullStateMap())
+        }
+
+        @JavascriptInterface fun bioHandoffGeminiWithMode(focusedQuestion: String, processId: String, modeCode: String) = safe("bio_gemini_mode") {
+            val res = BioCognitiveCoordinator.handoffToGemini(applicationContext, focusedQuestion, processId, modeCode)
+            emitAsync("toast", mapOf("message" to (res["message"]?.toString() ?: "已发起工单交接")))
+            emitAsync("refresh", buildFullStateMap())
+        }
+
+        @JavascriptInterface fun bioUpdateProcessConstraints(processId: String, windowRule: String, contextTag: String, waitingFor: String, followUpHours: Int) = runBg("bio_constraints") {
+            val res = BioCognitiveCoordinator.updateProcessConstraints(applicationContext, processId, windowRule, contextTag, waitingFor, followUpHours)
+            emitAsync("toast", mapOf("message" to (res["message"]?.toString() ?: "已更新约束")))
             emitAsync("refresh", buildFullStateMap())
         }
 

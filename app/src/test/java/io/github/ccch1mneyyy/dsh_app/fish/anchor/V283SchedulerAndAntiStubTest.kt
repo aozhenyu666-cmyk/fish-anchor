@@ -232,7 +232,7 @@ class V283SchedulerAndAntiStubTest {
         assertEquals("TK-9A2F", ticket.ticketId)
         assertTrue(ticket.payload.contains("【1. 工单 #TK-9A2F"))
         assertTrue(ticket.payload.contains("【2. 最近对话脉络】"))
-        assertTrue(ticket.payload.contains("【3. 已知 / 待破黑盒 / 退出验收标准】"))
+        assertTrue(ticket.payload.contains("【3. 已知 / 待破黑盒 / 已排除死路 / 退出验收标准】"))
         assertTrue(ticket.payload.contains("【4. 现实佐证"))
         assertTrue(ticket.payload.contains("【5. 本次唯一聚焦问题与回传格式】"))
         assertTrue(ticket.payload.contains("[回传尾标 #TK-9A2F]"))

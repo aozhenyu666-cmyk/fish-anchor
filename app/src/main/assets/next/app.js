@@ -1528,27 +1528,51 @@
       });
     }
 
-    // V10-101 Notched Boarding-Pass Ticket Board (Tab 3: 主线)
+    // V10-101 Notched Boarding-Pass Ticket Board + v28.5 Tactical Briefing & Case Dossier chips
+    const tb = bio.tacticalBriefing || null;
+    if ($("v10BriefingHeadline") && tb) {
+      $("v10BriefingHeadline").textContent = tb.headline || "今日排兵就绪";
+    }
+    if ($("v10BriefingBody") && tb) {
+      const blocks = [];
+      if (tb.dailyCapacityNote) blocks.push(`<div class="v10-briefing-row" style="color:var(--ink-3);font-weight:700;">${esc(tb.dailyCapacityNote)}</div>`);
+      (tb.overdueFollowUps || []).forEach((it) => blocks.push(`<div class="v10-briefing-row" style="color:#9A4F2F;"><strong>催办</strong> · ${esc(it.title)} — ${esc(it.reason)}</div>`));
+      (tb.nowExecutable || []).forEach((it) => blocks.push(`<div class="v10-briefing-row" style="color:#1D5C35;"><strong>主攻</strong> · ${esc(it.title)} — ${esc(it.reason)}</div>`));
+      (tb.deferredWithReasons || []).slice(0, 4).forEach((it) => blocks.push(`<div class="v10-briefing-row" style="color:var(--ink-2);"><strong>顺延</strong> · ${esc(it.title)} — ${esc(it.reason)}</div>`));
+      (tb.missingInfoAlerts || []).slice(0, 2).forEach((it) => blocks.push(`<div class="v10-briefing-row" style="color:#8A5311;"><strong>待补</strong> · ${esc(it.title)} — ${esc(it.reason)}</div>`));
+      $("v10BriefingBody").innerHTML = blocks.join("") || `<div class="v10-briefing-row">暂无活跃事项</div>`;
+    }
+
     if ($("v10TicketBoard")) {
       const procById = new Map(procs.map((p) => [p.id, p]));
       $("v10TicketBoard").innerHTML = procs.length ? procs.map((p, idx) => {
         const depNode = p.dependsOnId ? procById.get(p.dependsOnId) : null;
         const depBlocked = depNode && depNode.state !== "DONE";
         const depHtml = depBlocked ? `<div class="v10-ticket-dep-tag">前置未完 · 需先完成「${esc(depNode.title)}」</div>` : "";
+        const dos = p.dossier || {};
+        const knownN = (dos.knownFacts || []).length;
+        const unkN = (dos.openUnknowns || []).length;
+        const chips = [];
+        if (p.windowRule && p.windowRule !== "ANYTIME") chips.push(`<span class="v10-meta-chip">${esc(p.windowLabel || p.windowRule)}</span>`);
+        if (p.contextTag && p.contextTag !== "ANY") chips.push(`<span class="v10-meta-chip">${esc(p.contextLabel || p.contextTag)}</span>`);
+        if (p.waitingFor) chips.push(`<span class="v10-meta-chip wait">等${esc(p.waitingFor)}</span>`);
+        if (knownN > 0 || unkN > 0) chips.push(`<span class="v10-meta-chip dos">事实${knownN} · 黑盒${unkN}</span>`);
+        const metaRow = chips.length ? `<div class="v10-ticket-meta-chips">${chips.join("")}</div>` : "";
         const noStr = `NO.${String(idx + 1).padStart(2, "0")}`;
         return `
           <div class="v10-ticket-card">
             <div class="v10-ticket-top">
-              <span class="v10-ticket-no">${noStr} · ${esc(p.title)}</span>
+              <span class="v10-ticket-no" data-tk-act="DOSSIER" data-tk-id="${esc(p.id)}" style="cursor:pointer;">${noStr} · ${esc(p.title)}</span>
               <button class="v10-ticket-done-link" data-tk-act="RECEIPT" data-tk-title="${esc(p.title)}">完成当前步 ›</button>
             </div>
-            <div class="v10-ticket-step">${esc(p.exitProofSpec || p.title)}</div>
+            <div class="v10-ticket-step" data-tk-act="DOSSIER" data-tk-id="${esc(p.id)}" style="cursor:pointer;">${esc(p.exitProofSpec || p.title)}</div>
+            ${metaRow}
             ${depHtml}
             <div class="v10-ticket-divider"></div>
             <div class="v10-ticket-actions">
               <button class="v10-btn-run" data-tk-act="RUN" data-tk-id="${esc(p.id)}" data-tk-title="${esc(p.title)}" data-tk-blocked="${depBlocked ? "1" : "0"}"><i></i>${p.state === "RUNNING" ? "推进中 ›" : "开跑 15m ›"}</button>
+              <button class="v10-btn-ghost" data-tk-act="DOSSIER" data-tk-id="${esc(p.id)}">卷宗</button>
               <button class="v10-btn-ghost" data-tk-act="GEMINI" data-tk-id="${esc(p.id)}" data-tk-title="${esc(p.title)}">Gemini</button>
-              <button class="v10-btn-ghost" data-tk-act="CHAT" data-tk-title="${esc(p.title)}">问大脑</button>
             </div>
           </div>`;
       }).join("") : "";
@@ -1559,12 +1583,11 @@
             if (btn.dataset.tkBlocked === "1") { toast("前置依赖尚未核销完成，先完成前置步骤"); return; }
             if (B && B.bioUpdateProcessState) B.bioUpdateProcessState(btn.dataset.tkId, "RUNNING", "");
             haptic("tap");
+          } else if (act === "DOSSIER") {
+            openCaseDossier(btn.dataset.tkId);
           } else if (act === "GEMINI") {
-            if (B && B.bioHandoffGeminiTicket) B.bioHandoffGeminiTicket(`针对「${btn.dataset.tkTitle}」找出最关键的现实盲区与核验原话`, btn.dataset.tkId);
-          } else if (act === "CHAT") {
-            switchTab("chat");
-            if (typeof window.__v10SwitchBrainSub === "function") window.__v10SwitchBrainSub("chat");
-            if ($("inputBioMsg")) { $("inputBioMsg").value = `帮我推演「${btn.dataset.tkTitle}」的唯一物理下一步`; $("inputBioMsg").focus(); }
+            if (B && B.bioHandoffGeminiWithMode) B.bioHandoffGeminiWithMode(`针对「${btn.dataset.tkTitle}」找出最关键的现实盲区与核验原话`, btn.dataset.tkId, "SCOUT_BLACKBOX");
+            else if (B && B.bioHandoffGeminiTicket) B.bioHandoffGeminiTicket(`针对「${btn.dataset.tkTitle}」找出最关键的现实盲区与核验原话`, btn.dataset.tkId);
           } else if (act === "RECEIPT") {
             if ($("inputReceiptMatter")) $("inputReceiptMatter").value = btn.dataset.tkTitle || "";
             openSheet("sheetBioReceipt");
@@ -1572,8 +1595,11 @@
         });
       });
     }
+    if ($("sheetCaseDossier") && $("sheetCaseDossier").classList.contains("open") && activeDossierProcId) {
+      renderCaseDossier(activeDossierProcId);
+    }
 
-    // P0-3 Pending Gemini Return Confirmation Banner
+    // P0-3 / v28.5 Pending Gemini Return Confirmation Banner w/ Reality Audit
     const gpCard = $("v10GeminiPendingCard");
     const gp = bio.pendingGeminiReturn;
     if (gpCard && gp && (gp.conclusion || gp.ticketId)) {
@@ -1581,7 +1607,17 @@
       if ($("v10GpTicket")) $("v10GpTicket").textContent = gp.ticketId ? `#${gp.ticketId}` : "";
       if ($("v10GpBody")) {
         const procPart = gp.matchedProcessTitle ? `（关联：${gp.matchedProcessTitle}）` : "";
-        $("v10GpBody").textContent = `${gp.conclusion || ""}${procPart}${gp.proofNeeded ? `\n需核验：${gp.proofNeeded}` : ""}`;
+        const factsPart = Array.isArray(gp.facts) && gp.facts.length ? `\n新事实：${gp.facts.slice(0, 2).join("；")}` : "";
+        const risksPart = Array.isArray(gp.risks) && gp.risks.length ? `\n风险：${gp.risks.slice(0, 2).join("；")}` : "";
+        $("v10GpBody").textContent = `${gp.conclusion || ""}${procPart}${factsPart}${risksPart}${gp.proofNeeded ? `\n需核验：${gp.proofNeeded}` : ""}`;
+      }
+      if ($("v10GpAuditBox")) {
+        if (gp.critiqueSummary) {
+          $("v10GpAuditBox").textContent = gp.critiqueSummary;
+          $("v10GpAuditBox").classList.remove("hidden");
+        } else {
+          $("v10GpAuditBox").classList.add("hidden");
+        }
       }
     } else if (gpCard) {
       gpCard.classList.add("hidden");
@@ -2093,6 +2129,37 @@
       (tbs.length ? tbs.map((t) => `<div class="bio-hippo-row"><span>✕ ${esc(t.pattern)}</span><span style="color:var(--ink-3);">${esc(t.reason || "")}</span></div>`).join("") : `<div style="font-size:12px;color:var(--ink-3);">暂无墓碑</div>`);
   }
 
+  let activeDossierProcId = "";
+
+  function renderCaseDossier(procId) {
+    const bio = (state.data && state.data.bio) || {};
+    const proc = (bio.processes || []).find((p) => p.id === procId);
+    if (!proc) return;
+    activeDossierProcId = procId;
+    if ($("dossierTitle")) $("dossierTitle").textContent = proc.title || "事务卷宗";
+    const meta = [];
+    meta.push(`<span class="v10-meta-chip">${esc(proc.windowLabel || "随时")}</span>`);
+    meta.push(`<span class="v10-meta-chip">${esc(proc.contextLabel || "任意场景")}</span>`);
+    if (proc.waitingFor) meta.push(`<span class="v10-meta-chip wait">等${esc(proc.waitingFor)}回复</span>`);
+    if ($("dossierMetaRow")) $("dossierMetaRow").innerHTML = meta.join("");
+    const dos = proc.dossier || {};
+    const sec = (title, arr, emptyTxt) =>
+      `<div class="v10-dossier-sec"><div class="v10-dossier-sec-title">${title}</div>${(Array.isArray(arr) && arr.length) ? arr.map((x) => `<div class="v10-dossier-line">· ${esc(x)}</div>`).join("") : `<div class="v10-dossier-line" style="color:var(--ink-3);">${emptyTxt}</div>`}</div>`;
+    if ($("dossierBody")) {
+      $("dossierBody").innerHTML = [
+        sec("已知硬事实", dos.knownFacts, "暂无线索，可在上方补录"),
+        sec("待破黑盒", dos.openUnknowns, "暂无未查明项"),
+        sec("已排除死路（不重复踩坑）", dos.failedPaths, "暂无"),
+        sec("待验关口 / 下一步", dos.nextCheckpoints, proc.exitProofSpec || "拿到 1 条可验证回执"),
+      ].join("");
+    }
+  }
+
+  function openCaseDossier(procId) {
+    renderCaseDossier(procId);
+    openSheet("sheetCaseDossier");
+  }
+
   function renderBioParking(bio) {
     const list = bio.parkingLot || [];
     $("bioParkingHint").textContent = bio.parkingOpen ? "已过 21:30，现在可以开箱审视" : "21:30 前保持静默收容，避免打断主线";
@@ -2225,10 +2292,46 @@
       openOpticalField();
     });
 
-    // P0-3 Inbound Gemini Pending Confirmation Actions
+    // P0-3 / v28.5 Inbound Gemini Pending Confirmation Actions
+    if ($("btnGpApplyTrimmed")) $("btnGpApplyTrimmed").addEventListener("click", () => B && B.bioConfirmGeminiReturn && B.bioConfirmGeminiReturn("apply_trimmed"));
     if ($("btnGpApply")) $("btnGpApply").addEventListener("click", () => B && B.bioConfirmGeminiReturn && B.bioConfirmGeminiReturn("apply"));
     if ($("btnGpSaveOnly")) $("btnGpSaveOnly").addEventListener("click", () => B && B.bioConfirmGeminiReturn && B.bioConfirmGeminiReturn("save_only"));
     if ($("btnGpIgnore")) $("btnGpIgnore").addEventListener("click", () => B && B.bioConfirmGeminiReturn && B.bioConfirmGeminiReturn("ignore"));
+
+    // v28.5 Tactical Briefing collapse toggle & Case Dossier / Inbox bindings
+    if ($("btnToggleBriefing")) $("btnToggleBriefing").addEventListener("click", () => {
+      const card = $("v10BriefingCard");
+      const body = $("v10BriefingBody");
+      if (!card || !body) return;
+      const opening = body.classList.contains("hidden");
+      body.classList.toggle("hidden", !opening);
+      card.classList.toggle("open", opening);
+      haptic("tick");
+    });
+    if ($("btnInboxSubmitClue")) $("btnInboxSubmitClue").addEventListener("click", () => {
+      const val = ($("inputInboxClue") && $("inputInboxClue").value.trim()) || "";
+      if (!val) { toast("先输入 1 条线索或对方回复"); return; }
+      $("inputInboxClue").value = "";
+      if (B && B.bioIngestClue) B.bioIngestClue(val, "");
+    });
+    if ($("btnDossierAddClue")) $("btnDossierAddClue").addEventListener("click", () => {
+      const val = ($("inputDossierClue") && $("inputDossierClue").value.trim()) || "";
+      if (!val) { toast("先写 1 条新事实或未知点"); return; }
+      $("inputDossierClue").value = "";
+      if (B && B.bioIngestClue) B.bioIngestClue(val, activeDossierProcId);
+    });
+    if ($("btnDossierDistill")) $("btnDossierDistill").addEventListener("click", () => {
+      if (!activeDossierProcId) return;
+      toast("正在用文档模型蒸馏卷宗…");
+      if (B && B.bioDistillDossier) B.bioDistillDossier(activeDossierProcId);
+    });
+    document.querySelectorAll("#sheetCaseDossier [data-gm-mode]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const mode = btn.dataset.gmMode || "SCOUT_BLACKBOX";
+        closeSheet("sheetCaseDossier");
+        if (B && B.bioHandoffGeminiWithMode) B.bioHandoffGeminiWithMode("", activeDossierProcId, mode);
+      });
+    });
 
     // Sleep tab & Braun Organ Deck actions
     if ($("btnBrainTopOrbit")) $("btnBrainTopOrbit").addEventListener("click", openV8Orbit);
@@ -2422,10 +2525,14 @@
         dependsOnId: $("selectProcDep").value || "",
         energyCost: Number($("selectProcEnergy").value || 2),
         exitProofSpec: $("inputProcProof").value.trim(),
+        windowRule: ($("selectProcWindow") && $("selectProcWindow").value) || "ANYTIME",
+        contextTag: ($("selectProcContext") && $("selectProcContext").value) || "ANY",
+        waitingFor: ($("inputProcWaiting") && $("inputProcWaiting").value.trim()) || "",
       };
       if (B && B.bioUpsertProcess) B.bioUpsertProcess(JSON.stringify(payload));
       $("inputProcTitle").value = "";
       $("inputProcProof").value = "";
+      if ($("inputProcWaiting")) $("inputProcWaiting").value = "";
       closeSheet("sheetAddProcess");
     });
     if ($("btnBioGeminiShare")) $("btnBioGeminiShare").addEventListener("click", () => {

@@ -27,6 +27,32 @@ enum class ProcessState(val labelZh: String) {
     }
 }
 
+enum class TimeWindowRule(val labelZh: String) {
+    ANYTIME("随时"),
+    WORKDAY_DAY("工作日白天"),
+    EVENING("晚间"),
+    WEEKEND("周末"),
+    ;
+
+    companion object {
+        fun fromCode(raw: String?): TimeWindowRule =
+            entries.firstOrNull { it.name.equals(raw?.trim(), ignoreCase = true) } ?: ANYTIME
+    }
+}
+
+enum class ContextTag(val labelZh: String) {
+    ANY("任意场景"),
+    PHONE_CALL("电话沟通"),
+    DESK_PC("桌前专注"),
+    OUTDOOR("外出办理"),
+    ;
+
+    companion object {
+        fun fromCode(raw: String?): ContextTag =
+            entries.firstOrNull { it.name.equals(raw?.trim(), ignoreCase = true) } ?: ANY
+    }
+}
+
 data class ProcessNode(
     val id: String,
     val title: String,
@@ -39,6 +65,11 @@ data class ProcessNode(
     val deferCount: Int = 0,
     val geminiTicketId: String = "",
     val updatedMs: Long = 0L,
+    val windowRule: TimeWindowRule = TimeWindowRule.ANYTIME,
+    val contextTag: ContextTag = ContextTag.ANY,
+    val waitingFor: String = "",
+    val followUpAtMs: Long = 0L,
+    val dossierJson: String = "{}",
 ) {
     fun toMap(): Map<String, Any?> = linkedMapOf(
         "id" to id,
@@ -53,6 +84,42 @@ data class ProcessNode(
         "deferCount" to deferCount,
         "geminiTicketId" to geminiTicketId,
         "updatedMs" to updatedMs,
+        "windowRule" to windowRule.name,
+        "windowLabel" to windowRule.labelZh,
+        "contextTag" to contextTag.name,
+        "contextLabel" to contextTag.labelZh,
+        "waitingFor" to waitingFor,
+        "followUpAtMs" to followUpAtMs,
+        "dossier" to CaseDossier.fromJson(dossierJson).toMap(),
+    )
+}
+
+data class BriefingItem(
+    val id: String,
+    val title: String,
+    val reason: String,
+    val energyCost: Int,
+) {
+    fun toMap(): Map<String, Any?> = linkedMapOf(
+        "id" to id, "title" to title, "reason" to reason, "energyCost" to energyCost,
+    )
+}
+
+data class TacticalBriefing(
+    val nowExecutable: List<BriefingItem>,
+    val overdueFollowUps: List<BriefingItem>,
+    val deferredWithReasons: List<BriefingItem>,
+    val missingInfoAlerts: List<BriefingItem>,
+    val dailyCapacityNote: String,
+    val headline: String,
+) {
+    fun toMap(): Map<String, Any?> = linkedMapOf(
+        "nowExecutable" to nowExecutable.map { it.toMap() },
+        "overdueFollowUps" to overdueFollowUps.map { it.toMap() },
+        "deferredWithReasons" to deferredWithReasons.map { it.toMap() },
+        "missingInfoAlerts" to missingInfoAlerts.map { it.toMap() },
+        "dailyCapacityNote" to dailyCapacityNote,
+        "headline" to headline,
     )
 }
 
@@ -320,5 +387,123 @@ object ProcessSchedulerEngine {
                 updatedMs = nowMs,
             ),
         )
+    }
+
+    /** Check whether a real-world time window rule allows acting right now. */
+    fun isWindowMatch(rule: TimeWindowRule, hourOfDay: Int, isWeekend: Boolean): Boolean = when (rule) {
+        TimeWindowRule.ANYTIME -> true
+        TimeWindowRule.WORKDAY_DAY -> !isWeekend && hourOfDay in 9..17
+        TimeWindowRule.EVENING -> hourOfDay in 19..23
+        TimeWindowRule.WEEKEND -> isWeekend
+    }
+
+    /** Check whether current context (outdoor vs desk) fits the task's physical requirement. */
+    fun isContextMatch(tag: ContextTag, isOutdoorNow: Boolean): Boolean = when (tag) {
+        ContextTag.ANY, ContextTag.PHONE_CALL -> true
+        ContextTag.DESK_PC -> !isOutdoorNow
+        ContextTag.OUTDOOR -> isOutdoorNow
+    }
+
+    /** Waiting-For items whose follow-up alarm has expired. */
+    fun detectOverdueFollowUps(nodes: List<ProcessNode>, nowMs: Long): List<ProcessNode> =
+        nodes.filter {
+            it.state == ProcessState.WAITING_RECEIPT &&
+                it.followUpAtMs > 0L &&
+                nowMs >= it.followUpAtMs
+        }
+
+    /**
+     * Constraint-aware tactical briefing:
+     * separates executable now (<=3), overdue follow-ups, deferred-with-reason, and missing-info alerts.
+     */
+    fun buildTacticalBriefing(
+        nodes: List<ProcessNode>,
+        dailyBudget: Int,
+        nowMs: Long,
+        hourOfDay: Int,
+        isWeekend: Boolean,
+        isOutdoorNow: Boolean,
+        avgDailyDone7d: Double = 2.0,
+    ): TacticalBriefing {
+        val active = nodes.filter { it.state.isActive }
+        val byId = nodes.associateBy { it.id }
+        val budget = dailyBudget.coerceIn(MIN_ENERGY_BUDGET, MAX_ENERGY_BUDGET)
+
+        val overdueNodes = detectOverdueFollowUps(active, nowMs)
+        val overdueIds = overdueNodes.map { it.id }.toSet()
+        val overdueItems = overdueNodes.map {
+            val who = it.waitingFor.ifBlank { "外部对象" }
+            BriefingItem(it.id, it.title, "等「$who」回复已超时，建议催办", 1)
+        }
+
+        val deferred = mutableListOf<BriefingItem>()
+        val candidates = mutableListOf<ProcessNode>()
+        val missingInfo = mutableListOf<BriefingItem>()
+
+        for (n in active) {
+            val dos = CaseDossier.fromJson(n.dossierJson)
+            if (n.exitProofSpec.isBlank() || (dos.knownFacts.isEmpty() && dos.openUnknowns.isEmpty())) {
+                missingInfo.add(BriefingItem(n.id, n.title, "信息待补全，建议补充线索或发黑盒侦察单", n.energyCost))
+            }
+            if (n.id in overdueIds) continue
+            if (n.state == ProcessState.WAITING_RECEIPT && n.waitingFor.isNotBlank() && (n.followUpAtMs == 0L || nowMs < n.followUpAtMs)) {
+                deferred.add(BriefingItem(n.id, n.title, "等「${n.waitingFor}」回复，暂不占今日槽", n.energyCost))
+                continue
+            }
+            if (n.state == ProcessState.BLOCKED_GEMINI) {
+                deferred.add(BriefingItem(n.id, n.title, "已外包 Gemini 待回传确认", n.energyCost))
+                continue
+            }
+            if (n.dependsOnId.isNotBlank()) {
+                val dep = byId[n.dependsOnId]
+                if (dep != null && dep.state != ProcessState.DONE) {
+                    deferred.add(BriefingItem(n.id, n.title, "前置「${dep.title}」未核销", n.energyCost))
+                    continue
+                }
+            }
+            if (!isWindowMatch(n.windowRule, hourOfDay, isWeekend)) {
+                deferred.add(BriefingItem(n.id, n.title, "仅限${n.windowRule.labelZh}执行", n.energyCost))
+                continue
+            }
+            if (!isContextMatch(n.contextTag, isOutdoorNow)) {
+                deferred.add(BriefingItem(n.id, n.title, "需${n.contextTag.labelZh}场景", n.energyCost))
+                continue
+            }
+            candidates.add(n)
+        }
+
+        val sorted = candidates.sortedWith(
+            compareBy<ProcessNode> { if (it.deadlineMs > 0L) 0 else 1 }
+                .thenBy { if (it.deadlineMs > 0L) it.deadlineMs else Long.MAX_VALUE }
+                .thenBy { if (it.state == ProcessState.RUNNING) 0 else 1 }
+                .thenBy { it.energyCost.coerceIn(1, 3) }
+                .thenBy { if (it.updatedMs > 0L) it.updatedMs else nowMs },
+        )
+
+        val nowExec = mutableListOf<BriefingItem>()
+        var used = 0
+        for (c in sorted) {
+            val cost = c.energyCost.coerceIn(1, 3)
+            if (nowExec.size < 3 && used + cost <= budget) {
+                used += cost
+                val why = when {
+                    c.deadlineMs > 0L -> "临近死线优先"
+                    c.state == ProcessState.RUNNING -> "已在推进中"
+                    else -> "时段与场景匹配"
+                }
+                nowExec.add(BriefingItem(c.id, c.title, why, cost))
+            } else {
+                deferred.add(BriefingItem(c.id, c.title, "超今日电量预算($used/$budget)", cost))
+            }
+        }
+
+        val capNote = "近7天日均核销 %.1f 项 · 今日可用电量 $budget（已排 $used）".format(avgDailyDone7d)
+        val headline = when {
+            overdueItems.isNotEmpty() -> "先催办「${overdueItems.first().title}」，主攻 ${nowExec.size} 项（顺延 ${deferred.size} 项）"
+            nowExec.isNotEmpty() -> "此刻主攻「${nowExec.first().title}」· 可推 ${nowExec.size} 项 / 顺延 ${deferred.size} 项"
+            deferred.isNotEmpty() -> "当前时段暂无匹配项 · ${deferred.size} 项等待时机或回复"
+            else -> "暂无活跃事务，可在右下角 ◎ 或「+ 进程」录入"
+        }
+        return TacticalBriefing(nowExec, overdueItems, deferred, missingInfo, capNote, headline)
     }
 }

@@ -167,6 +167,14 @@
 
       <!-- 境 1 · 主线（V10-101 撕口登机牌 + 翡翠玻璃毛细液管刻度条） -->
       <div id="v8DeepView" class="v10-matters-pane">
+        <div class="v10-briefing-card" id="v10BriefingCard">
+          <button class="v10-briefing-head" id="btnToggleBriefing" type="button">
+            <span class="v10-briefing-dot"></span>
+            <span class="v10-briefing-headline" id="v10BriefingHeadline">正在计算今日排兵…</span>
+            <span class="v10-briefing-chev" id="v10BriefingChev">›</span>
+          </button>
+          <div class="v10-briefing-body hidden" id="v10BriefingBody"></div>
+        </div>
         <div id="v10TicketBoard" class="v10-ticket-board"></div>
         <div id="mainlineList"></div>
 
@@ -394,16 +402,18 @@
           <button class="v10-role-mini" id="btnChatRoleToggle">快脑</button>
         </div>
 
-        <!-- P0-3 Inbound Gemini Pending Return Confirmation Banner -->
+        <!-- P0-3 / v28.5 Inbound Gemini Pending Confirmation Banner w/ Reality Audit -->
         <div class="v10-gemini-pending hidden" id="v10GeminiPendingCard">
           <div class="v10-gp-head">
             <span class="v10-gp-badge">Gemini 待确认回执</span>
             <span id="v10GpTicket" class="v10-gp-id"></span>
           </div>
           <div class="v10-gp-body" id="v10GpBody"></div>
-          <div class="v10-gp-actions">
-            <button class="mini-pill dark" id="btnGpApply">确认推进并落库</button>
-            <button class="mini-pill" id="btnGpSaveOnly">仅存记忆</button>
+          <div class="v10-gp-audit hidden" id="v10GpAuditBox"></div>
+          <div class="v10-gp-actions wrap">
+            <button class="mini-pill dark" id="btnGpApplyTrimmed">采纳瘦身版</button>
+            <button class="mini-pill" id="btnGpApply">全量采纳</button>
+            <button class="mini-pill" id="btnGpSaveOnly">仅存卷宗</button>
             <button class="btn-pill-quiet" id="btnGpIgnore">忽略</button>
           </div>
         </div>
@@ -1317,14 +1327,41 @@
     </div>
   </div>
 
-  <!-- v28.2 Parking Lot Sheet (21:30 unbox) -->
+  <!-- v28.2 Parking Lot & v28.5 Unified Clue Inbox Sheet -->
   <div class="sheet-backdrop" id="sheetBioParking">
     <div class="sheet-panel">
       <div class="grabber"></div>
-      <div class="sheet-head"><div class="sheet-title">停车场 · 21:30 开箱</div><button class="btn-pill-soft" data-close="sheetBioParking">关闭</button></div>
+      <div class="sheet-head"><div class="sheet-title">情报收件箱 · 灵感泊位</div><button class="btn-pill-soft" data-close="sheetBioParking">关闭</button></div>
+      <div style="display:flex;gap:8px;margin-bottom:10px;">
+        <input class="field-input" id="inputInboxClue" placeholder="甩 1 条线索/回复，自动归入对应事务卷宗" style="flex:1;" />
+        <button class="btn-pill-dark" id="btnInboxSubmitClue" style="height:44px;padding:0 16px;font-size:13px;white-space:nowrap;">归档</button>
+      </div>
       <div id="bioParkingHint" style="font-size:12px;color:var(--ink-3);margin-bottom:8px;"></div>
       <div id="bioParkingItems" style="margin-bottom:10px;"></div>
       <button class="btn-pill-soft" id="btnBioParkingClear" style="width:100%;">清空已处理想法</button>
+    </div>
+  </div>
+
+  <!-- v28.5 Living Case Dossier Sheet -->
+  <div class="sheet-backdrop" id="sheetCaseDossier">
+    <div class="sheet-panel">
+      <div class="grabber"></div>
+      <div class="sheet-head">
+        <div class="sheet-title" id="dossierTitle">事务卷宗</div>
+        <button class="btn-pill-soft" data-close="sheetCaseDossier">收起</button>
+      </div>
+      <div id="dossierMetaRow" class="v10-ticket-meta-chips" style="margin-bottom:10px;"></div>
+      <div style="display:flex;gap:8px;margin-bottom:10px;">
+        <input class="field-input" id="inputDossierClue" placeholder="补 1 条新事实、未知点、死路或「等XX回复」" style="flex:1;" />
+        <button class="btn-pill-dark" id="btnDossierAddClue" style="height:44px;padding:0 14px;font-size:13px;white-space:nowrap;">录入</button>
+      </div>
+      <div id="dossierBody"></div>
+      <div style="display:flex;gap:8px;margin-top:10px;">
+        <button class="btn-pill-soft" id="btnDossierDistill" style="flex:1;">重新蒸馏卷宗</button>
+        <button class="mini-pill dark" data-gm-mode="SCOUT_BLACKBOX">黑盒侦察</button>
+        <button class="mini-pill" data-gm-mode="DECOMPOSE_CHAOS">乱麻拆解</button>
+        <button class="mini-pill" data-gm-mode="REHEARSE_NEGOTIATE">实景演练</button>
+      </div>
     </div>
   </div>
 
@@ -1477,7 +1514,7 @@
       <div class="sheet-head"><div class="sheet-title">新增统筹进程（≤5）</div><button class="btn-pill-soft" data-close="sheetAddProcess">关闭</button></div>
       <input class="field-input" id="inputProcTitle" placeholder="进程短名（如：核查社保基数）" style="margin-bottom:8px;" />
       <input class="field-input" id="inputProcProof" placeholder="退出验收标准（拿什么回执算完成）" style="margin-bottom:8px;" />
-      <div style="display:flex;gap:8px;margin-bottom:10px;">
+      <div style="display:flex;gap:8px;margin-bottom:8px;">
         <select class="field-input" id="selectProcEnergy" style="flex:1;">
           <option value="1">⚡ 1 轻耗</option>
           <option value="2" selected>⚡ 2 中耗</option>
@@ -1487,6 +1524,21 @@
           <option value="">无前置依赖</option>
         </select>
       </div>
+      <div style="display:flex;gap:8px;margin-bottom:8px;">
+        <select class="field-input" id="selectProcWindow" style="flex:1;">
+          <option value="ANYTIME">时段：随时</option>
+          <option value="WORKDAY_DAY">工作日白天</option>
+          <option value="EVENING">晚间</option>
+          <option value="WEEKEND">周末</option>
+        </select>
+        <select class="field-input" id="selectProcContext" style="flex:1;">
+          <option value="ANY">场景：任意</option>
+          <option value="DESK_PC">桌前专注</option>
+          <option value="PHONE_CALL">电话沟通</option>
+          <option value="OUTDOOR">外出办理</option>
+        </select>
+      </div>
+      <input class="field-input" id="inputProcWaiting" placeholder="等待谁回复（可选，填写后自动 48h 催办）" style="margin-bottom:10px;" />
       <button class="btn-pill-full" id="btnConfirmAddProcess">加入进程板</button>
     </div>
   </div>

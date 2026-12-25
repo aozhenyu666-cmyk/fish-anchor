@@ -155,10 +155,14 @@ object BioCognitiveCoordinator {
         val reconcileAlerts = reconcilePlan.actions
             .filter { it.kind == ReconcileActionKind.REQUIRE_BINARY_DECISION || reconcilePlan.urgentDeadlineBypass }
             .map { it.summary }
-        val ammoPack = if (reconcileAlerts.isNotEmpty()) {
-            val alertText = "\n[排程警报] ${reconcileAlerts.take(2).joinToString("；")}"
-            ammoBase.copy(rendered = (ammoBase.rendered + alertText).take(1400))
-        } else ammoBase
+        val focusProc = activeProcesses.firstOrNull { it.state == ProcessState.RUNNING } ?: activeProcesses.firstOrNull()
+        val dossierSummary = focusProc?.let { CaseDossier.fromJson(it.dossierJson).toCompactPromptSummary(360) }.orEmpty()
+        val ammoPack = run {
+            var txt = ammoBase.rendered
+            if (dossierSummary.isNotBlank()) txt += "\n[当前卷宗:${focusProc?.title.orEmpty()}]\n$dossierSummary"
+            if (reconcileAlerts.isNotEmpty()) txt += "\n[排程警报] ${reconcileAlerts.take(2).joinToString("；")}"
+            ammoBase.copy(rendered = txt.take(1400))
+        }
 
         val memoryPacket = HippocampusEngramEngine.supplyMemoryContext(trimmed, recentCells, hotScenes, activeEdges, tombstones, now)
         val activeSid = NextPrefs.lastActiveSessionId(app).ifBlank { "default" }
@@ -280,6 +284,11 @@ object BioCognitiveCoordinator {
                     "${edge.subject}·${edge.predicate}", "${edge.subject}${edge.predicate}：${edge.objectVal}", now,
                 )
                 db.upsertMemScene(sc)
+                // v28.5: roll discovered facts straight into matching process CaseDossier
+                val tri = CaseDossierEngine.triageAndMergeLocal("${edge.subject}${edge.predicate}：${edge.objectVal}", activeProcesses, focusProc?.id.orEmpty(), now)
+                if (tri.matchedProcessId.isNotBlank()) {
+                    db.updateProcessDossier(tri.matchedProcessId, tri.updatedDossier.toJson(), nowMs = now)
+                }
             }
             if (brainJson.extractedEdges.isEmpty() && trimmed.length >= 16 && !isOfflineFallback) {
                 val (sc, _) = HippocampusEngramEngine.mergeOrAppendScene(
@@ -474,7 +483,7 @@ object BioCognitiveCoordinator {
         }
     }
 
-    /** Module 1: Create or update a process with hard <=5 cap and DAG cycle checks. */
+    /** Module 1 / v28.5: Create or update a process with hard <=5 cap, DAG checks, constraints & matter sync. */
     fun upsertProcess(
         context: Context,
         id: String,
@@ -485,6 +494,10 @@ object BioCognitiveCoordinator {
         energyCost: Int = 2,
         exitProofSpec: String = "",
         nowMs: Long = TestClock.nowMs(context),
+        windowRuleCode: String = "",
+        contextTagCode: String = "",
+        waitingFor: String = "",
+        followUpHours: Int = 0,
     ): Map<String, Any?> {
         val app = context.applicationContext ?: context
         val db = CognitiveCoreDb.get(app)
@@ -502,10 +515,16 @@ object BioCognitiveCoordinator {
 
         val desiredState = ProcessState.fromCode(stateCode)
         val existingNode = existingList.firstOrNull { it.id == pid }
+        val nextWaiting = waitingFor.trim().ifBlank { existingNode?.waitingFor.orEmpty() }
+        val nextFollowUp = when {
+            followUpHours > 0 -> nowMs + followUpHours * 3_600_000L
+            waitingFor.isNotBlank() && (existingNode?.followUpAtMs ?: 0L) <= 0L -> nowMs + 48 * 3_600_000L
+            else -> existingNode?.followUpAtMs ?: 0L
+        }
         val node = ProcessNode(
             id = pid,
             title = cleanTitle.take(48),
-            state = desiredState,
+            state = if (nextWaiting.isNotBlank() && waitingFor.isNotBlank() && desiredState == ProcessState.READY) ProcessState.WAITING_RECEIPT else desiredState,
             dependsOnId = dependsOnId.trim(),
             deadlineMs = deadlineMs,
             energyCost = energyCost.coerceIn(1, 3),
@@ -514,14 +533,181 @@ object BioCognitiveCoordinator {
             deferCount = existingNode?.deferCount ?: 0,
             geminiTicketId = existingNode?.geminiTicketId.orEmpty(),
             updatedMs = nowMs,
+            windowRule = if (windowRuleCode.isNotBlank()) TimeWindowRule.fromCode(windowRuleCode) else (existingNode?.windowRule ?: TimeWindowRule.ANYTIME),
+            contextTag = if (contextTagCode.isNotBlank()) ContextTag.fromCode(contextTagCode) else (existingNode?.contextTag ?: ContextTag.ANY),
+            waitingFor = nextWaiting.take(48),
+            followUpAtMs = nextFollowUp,
+            dossierJson = existingNode?.dossierJson ?: "{}",
         )
         if (desiredState == ProcessState.RUNNING && node.dependsOnId.isNotEmpty()) {
             val startCheck = ProcessSchedulerEngine.canStartRunning(existingList + node, pid)
             if (!startCheck.ok) return mapOf("ok" to false, "message" to startCheck.reason)
         }
         db.upsertProcess(node)
+        // Reverse-sync matching NextDb.matters so both boards stay aligned
+        runCatching {
+            val mainDb = NextDb.get(app)
+            val hit = mainDb.listMatters(includeDone = false).firstOrNull {
+                "pr_${it.id.take(12)}" == pid || it.title == cleanTitle
+            }
+            if (hit != null && node.exitProofSpec.isNotBlank()) {
+                mainDb.upsertMatter(hit.copy(nextStep = node.exitProofSpec.take(60), lastTouchedMs = nowMs, updatedMs = nowMs))
+            }
+        }
         refreshActiveBoard(app, nowMs)
         return mapOf("ok" to true, "message" to "已保存进程：${node.title}", "process" to node.toMap())
+    }
+
+    /** v28.5: Update real-world constraint fields (time window, context, waiting-for follow-up). */
+    fun updateProcessConstraints(
+        context: Context,
+        processId: String,
+        windowRuleCode: String,
+        contextTagCode: String,
+        waitingFor: String,
+        followUpHours: Int,
+        nowMs: Long = TestClock.nowMs(context),
+    ): Map<String, Any?> {
+        val app = context.applicationContext ?: context
+        val db = CognitiveCoreDb.get(app)
+        val node = db.getProcess(processId) ?: return mapOf("ok" to false, "message" to "未找到进程")
+        val cleanWait = waitingFor.trim()
+        val followUpMs = when {
+            followUpHours > 0 -> nowMs + followUpHours * 3_600_000L
+            cleanWait.isNotBlank() && node.followUpAtMs <= 0L -> nowMs + 48 * 3_600_000L
+            cleanWait.isBlank() -> 0L
+            else -> node.followUpAtMs
+        }
+        val nextState = if (cleanWait.isNotBlank() && node.state == ProcessState.READY) ProcessState.WAITING_RECEIPT else node.state
+        val updated = node.copy(
+            state = nextState,
+            windowRule = TimeWindowRule.fromCode(windowRuleCode),
+            contextTag = ContextTag.fromCode(contextTagCode),
+            waitingFor = cleanWait.take(48),
+            followUpAtMs = followUpMs,
+            updatedMs = nowMs,
+        )
+        db.upsertProcess(updated)
+        refreshActiveBoard(app, nowMs)
+        return mapOf("ok" to true, "message" to "已更新约束：${updated.windowRule.labelZh} · ${updated.contextTag.labelZh}")
+    }
+
+    /** v28.5: Unified inbox clue capture -> auto-triage into matching process CaseDossier (or parking lot). */
+    fun ingestInboxClue(
+        context: Context,
+        rawClue: String,
+        targetProcessId: String = "",
+        nowMs: Long = TestClock.nowMs(context),
+    ): Map<String, Any?> {
+        val app = context.applicationContext ?: context
+        val clean = rawClue.trim()
+        if (clean.isEmpty()) return mapOf("ok" to false, "message" to "线索内容为空")
+        val db = CognitiveCoreDb.get(app)
+        ensureSeededProcesses(app, nowMs)
+        val active = db.listProcesses(false)
+        db.insertMemCell("ic_${UUID.randomUUID().toString().take(8)}", clean, "inbox_clue", CorrectionStrength.NONE, "", false, nowMs)
+        val tri = CaseDossierEngine.triageAndMergeLocal(clean, active, targetProcessId, nowMs)
+        if (tri.matchedProcessId.isBlank()) {
+            BioContractStore.appendParkingLot(app, clean, nowMs)
+            return mapOf("ok" to true, "matched" to false, "message" to "未命中活跃事务，已先收入灵感泊位")
+        }
+        val matched = active.first { it.id == tri.matchedProcessId }
+        val nextWait = if (tri.detectedWaitingFor.isNotBlank()) tri.detectedWaitingFor else matched.waitingFor
+        val nextFollowUp = if (tri.detectedWaitingFor.isNotBlank()) nowMs + 48 * 3_600_000L else matched.followUpAtMs
+        db.updateProcessDossier(
+            id = matched.id,
+            dossierJson = tri.updatedDossier.toJson(),
+            waitingFor = nextWait,
+            followUpAtMs = nextFollowUp,
+            nowMs = nowMs,
+        )
+        if (tri.detectedWaitingFor.isNotBlank() && matched.state == ProcessState.READY) {
+            db.updateProcessState(matched.id, ProcessState.WAITING_RECEIPT, nowMs = nowMs)
+        }
+        // Auto-distill every 2 new clues if doc model reachable (best-effort)
+        if (tri.updatedDossier.rawClueCount > 0 && tri.updatedDossier.rawClueCount % 2 == 0) {
+            runCatching { distillProcessDossier(app, matched.id, nowMs) }
+        }
+        refreshActiveBoard(app, nowMs)
+        val catLabel = when (tri.category) {
+            "UNKNOWN" -> "待破黑盒"
+            "FAILED_PATH" -> "已排死路"
+            "WAITING" -> "等待催办"
+            else -> "已知事实"
+        }
+        return mapOf(
+            "ok" to true,
+            "matched" to true,
+            "processId" to matched.id,
+            "category" to tri.category,
+            "message" to "已归档到「${matched.title} · $catLabel」",
+        )
+    }
+
+    /** v28.5: Distill a process's living CaseDossier using docModel (merges clues & constraints cleanly). */
+    fun distillProcessDossier(
+        context: Context,
+        processId: String,
+        nowMs: Long = TestClock.nowMs(context),
+    ): Map<String, Any?> {
+        val app = context.applicationContext ?: context
+        val db = CognitiveCoreDb.get(app)
+        val proc = db.getProcess(processId) ?: return mapOf("ok" to false, "message" to "未找到对应事务")
+        val current = CaseDossier.fromJson(proc.dossierJson)
+        val recentClues = db.listRecentMemCells(24)
+            .filter { it.source in setOf("inbox_clue", "gemini_share_return", "user_turn") && (it.content.contains(proc.title.take(4)) || current.isEmpty()) }
+            .map { it.content }
+        val edges = db.listActiveTemporalEdges(8).map { "${it.subject}${it.predicate}=${it.objectVal}" }
+        val msgs = CaseDossierEngine.buildDossierDistillPrompt(proc.title, current, recentClues.ifEmpty { listOf(proc.exitProofSpec) }, edges)
+        val outcome = runCatching {
+            Agent2ApiClient.postMessagesWithOutcome(app, msgs, useSystem2 = false, role = "doc", maxTokens = 750, budgetMs = 26_000L)
+        }.getOrElse { e -> Agent2ApiClient.ApiCallOutcome(ok = false, errorTrace = e.javaClass.simpleName) }
+        if (!outcome.ok || outcome.content.isBlank()) {
+            return mapOf("ok" to false, "message" to "卷宗蒸馏暂未联通（${outcome.errorTrace.ifBlank { "网络不可达" }}）")
+        }
+        val parsed = CaseDossierEngine.parseDossierDistillJson(outcome.content, current, nowMs)
+        if (!parsed.ok) return mapOf("ok" to false, "message" to "蒸馏返回格式异常，已保留原卷宗")
+        val nextWin = if (parsed.windowRule.isNotBlank()) TimeWindowRule.fromCode(parsed.windowRule) else proc.windowRule
+        val nextCtx = if (parsed.contextTag.isNotBlank()) ContextTag.fromCode(parsed.contextTag) else proc.contextTag
+        val nextWait = parsed.waitingFor.ifBlank { proc.waitingFor }
+        val nextFollowUp = if (parsed.waitingFor.isNotBlank() && proc.followUpAtMs <= 0L) nowMs + 48 * 3_600_000L else proc.followUpAtMs
+        db.updateProcessDossier(proc.id, parsed.dossier.toJson(), nextWait, nextFollowUp, nextWin, nextCtx, nowMs)
+        refreshActiveBoard(app, nowMs)
+        return mapOf("ok" to true, "message" to "已重新蒸馏「${proc.title}」卷宗（已知${parsed.dossier.knownFacts.size} · 黑盒${parsed.dossier.openUnknowns.size}）")
+    }
+
+    /** Compute real 7-day average completions from NextDb for RealityCheckAuditor & TacticalBriefing. */
+    private fun computeAvgDailyDone7d(app: Context, nowMs: Long): Double {
+        return runCatching {
+            val mainDb = NextDb.get(app)
+            val cache = mutableMapOf<String, Map<String, Int>>()
+            var total = 0
+            for (d in 0 until 7) {
+                val dk = NextDb.todayKey(nowMs - d * 86_400_000L)
+                val ym = dk.take(7)
+                val map = cache.getOrPut(ym) { mainDb.listAchievementCountsByDay(ym) }
+                total += map[dk] ?: 0
+            }
+            (total / 7.0).coerceAtLeast(0.0)
+        }.getOrDefault(1.5)
+    }
+
+    /** Sync NextDb matter add/advance/close into CognitiveCoreDb.process_board so both stay aligned. */
+    fun syncMatterToProcessBoard(context: Context, matter: MatterRow, markDone: Boolean = false) {
+        val app = context.applicationContext ?: context
+        val db = CognitiveCoreDb.get(app)
+        val pid = "pr_${matter.id.take(12)}"
+        val now = System.currentTimeMillis()
+        val existing = db.getProcess(pid)
+        if (markDone) {
+            if (existing != null) db.updateProcessState(pid, ProcessState.DONE, receiptPtr = "matter_done:${matter.title.take(18)}", nowMs = now)
+            return
+        }
+        if (existing != null) {
+            db.upsertProcess(existing.copy(title = matter.title.take(48), exitProofSpec = matter.nextStep.ifBlank { existing.exitProofSpec }.take(140), updatedMs = now))
+        } else if (matter.lane == "MAINLINE" && ProcessSchedulerEngine.canAddActiveProcess(db.listProcesses(false)).ok) {
+            db.upsertProcess(ProcessNode(id = pid, title = matter.title.take(48), state = ProcessState.READY, energyCost = 2, exitProofSpec = matter.nextStep.ifBlank { "获取 1 条可核验外部回执" }.take(140), updatedMs = now))
+        }
     }
 
     /** Module 1: Transition state strictly honoring dependency & non-blank receiptPtr gates. */
@@ -887,13 +1073,20 @@ object BioCognitiveCoordinator {
         return mapOf("ok" to true, "message" to "外部回执已核销，已刷新活战局", "activeBoard" to BioContractStore.readActiveBoard(app))
     }
 
-    /** Module 4: Outbound 5-part Gemini ticket over native Intent.ACTION_SEND (zero A11y scraping). */
-    fun handoffToGemini(context: Context, focusedQuestion: String, processId: String = ""): Map<String, Any?> {
+    /** Module 4 / v28.5: Mode-targeted 5-part dossier-aware Gemini ticket over native Intent.ACTION_SEND. */
+    fun handoffToGemini(
+        context: Context,
+        focusedQuestion: String,
+        processId: String = "",
+        modeCode: String = "SCOUT_BLACKBOX",
+    ): Map<String, Any?> {
         val app = context.applicationContext ?: context
         val now = TestClock.nowMs(app)
         val db = CognitiveCoreDb.get(app)
         ensureSeededProcesses(app, now)
         val targetProc = if (processId.isNotBlank()) db.getProcess(processId) else db.listProcesses(false).firstOrNull()
+        val targetDossier = targetProc?.let { CaseDossier.fromJson(it.dossierJson) }
+        val mode = GeminiTicketMode.fromCode(modeCode)
         val board = ensureActiveBoardExists(app, now)
         val activeSid = NextPrefs.lastActiveSessionId(app).ifBlank { "default" }
         val recentTurns = NextDb.get(app).listSessionMessages(activeSid, 5)
@@ -915,60 +1108,81 @@ object BioCognitiveCoordinator {
             obsidianHits = obsHits,
             focusedQuestion = focusedQuestion,
             targetProcessTitle = targetProc?.title.orEmpty(),
+            mode = mode,
+            dossier = targetDossier,
         )
         if (targetProc != null && targetProc.state.isActive) {
             db.updateProcessState(targetProc.id, ProcessState.BLOCKED_GEMINI, geminiTicketId = ticket.ticketId, nowMs = now)
             refreshActiveBoard(app, now)
         }
         val (ok, msg) = GeminiHandoffBridge.launchShareToGemini(app, ticket.payload)
-        return mapOf("ok" to ok, "ticketId" to ticket.ticketId, "message" to "$msg（#${ticket.ticketId}）", "payloadPreview" to ticket.payload.take(280))
+        return mapOf("ok" to ok, "ticketId" to ticket.ticketId, "mode" to mode.labelZh, "message" to "$msg（${mode.labelZh} #${ticket.ticketId}）", "payloadPreview" to ticket.payload.take(280))
     }
 
-    /** Module 4: Inbound Gemini return stages into pending queue first (user confirms before mutating process_board). */
+    /** Module 4 / v28.5: Full structured distillation + RealityCheckAuditor before user confirms. */
     fun ingestGeminiShare(context: Context, sharedText: String, imageUri: Uri? = null): Map<String, Any?> {
         val app = context.applicationContext ?: context
         val now = TestClock.nowMs(app)
         val clean = sharedText.trim()
         val db = CognitiveCoreDb.get(app)
-        val parsed = GeminiHandoffBridge.parseReturnTicket(clean)
-        val docSummary = if (clean.length > 350 && parsed.conclusion.isBlank()) {
+        val baseParsed = GeminiHandoffBridge.parseReturnTicket(clean)
+        val matchedProc = (if (baseParsed.ticketId.isNotBlank()) db.findProcessByTicketId(baseParsed.ticketId) else null)
+            ?: db.listProcesses(false).firstOrNull { it.state == ProcessState.BLOCKED_GEMINI }
+
+        val distilledRaw = if (clean.length >= 120) {
             runCatching {
-                Agent2ApiClient.summarizeWithDocModel(app, "Gemini长回流摘要", clean, maxTokens = 380).orEmpty()
+                val prompt = GeminiHandoffBridge.buildGeminiDistillPrompt(clean, matchedProc?.title.orEmpty())
+                Agent2ApiClient.postMessagesWithOutcome(app, prompt, useSystem2 = false, role = "doc", maxTokens = 850, budgetMs = 28_000L).content
             }.getOrDefault("")
         } else ""
+        val rich = GeminiHandoffBridge.parseRichReturn(clean, distilledRaw)
+
+        val activeProcs = db.listProcesses(false)
+        val avg7d = computeAvgDailyDone7d(app, now)
+        val energyUsed = activeProcs.filter { it.state == ProcessState.RUNNING }.sumOf { it.energyCost.coerceIn(1, 3) }
+        val audit = RealityCheckAuditor.auditGeminiProposal(
+            candidateSteps = rich.candidateSteps,
+            activeProcessCount = activeProcs.size,
+            remainingEnergyBudget = (4 - energyUsed).coerceAtLeast(1),
+            avgDailyDone7d = avg7d,
+        )
+
         val cellId = "gm_${UUID.randomUUID().toString().take(8)}"
-        val headline = parsed.conclusion.ifBlank { docSummary.ifBlank { clean.take(240) } }
+        val headline = rich.conclusion.ifBlank { clean.take(220) }
         val content = buildString {
             append(if (clean.isNotBlank()) "Gemini回流：$headline" else "Gemini回流图片")
             if (imageUri != null) append(" [图:$imageUri]")
-            if (parsed.ticketId.isNotBlank()) append(" [#${parsed.ticketId}]")
+            if (rich.ticketId.isNotBlank()) append(" [#${rich.ticketId}]")
         }
         db.insertMemCell(cellId, content, "gemini_share_return", CorrectionStrength.NONE, imageUri?.toString().orEmpty(), false, now)
 
-        val matchedProc = (if (parsed.ticketId.isNotBlank()) db.findProcessByTicketId(parsed.ticketId) else null)
-            ?: db.listProcesses(false).firstOrNull { it.state == ProcessState.BLOCKED_GEMINI }
-
         val pendingPayload = linkedMapOf<String, Any?>(
             "id" to cellId,
-            "ticketId" to parsed.ticketId,
+            "ticketId" to rich.ticketId,
             "matchedProcessId" to matchedProc?.id.orEmpty(),
             "matchedProcessTitle" to matchedProc?.title.orEmpty(),
             "conclusion" to headline.take(220),
-            "nextAction" to parsed.nextAction.take(140),
-            "proofNeeded" to parsed.proofNeeded.take(140),
-            "facts" to (if (docSummary.isNotBlank()) docSummary.lines().map { it.trim().trimStart('-', '*', '•', ' ') }.filter { it.length >= 6 } else parsed.facts).take(3),
+            "nextAction" to rich.candidateSteps.firstOrNull()?.title.orEmpty(),
+            "proofNeeded" to rich.proofNeeded.take(140),
+            "facts" to rich.newFacts.take(4),
+            "unknowns" to rich.remainingUnknowns.take(4),
+            "risks" to rich.risks.take(4),
+            "candidateSteps" to rich.candidateSteps.map { it.toMap() },
+            "realityAudit" to audit.toMap(),
+            "critiqueSummary" to audit.critiqueSummary,
+            "overloaded" to audit.overloaded,
             "createdMs" to now,
         )
         NextPrefs.setPendingGeminiReturnJson(app, AnchorJson.encode(pendingPayload))
 
         val dayKey = NextDb.todayKey(now)
         val activeSid = NextPrefs.lastActiveSessionId(app).ifBlank { "default" }
-        val replyLine = "已收到 Gemini 分享回流，已暂存「待确认」队列（未擅自改动进程）。请回「大脑 → 对话」顶部一键确认推进或仅存记忆。"
+        val replyLine = "已结构化蒸馏 Gemini 回流（新事实${rich.newFacts.size} · 候选步${rich.candidateSteps.size}），并完成现实底数反审。请回「大脑 → 对话」顶部确认「采纳瘦身版 / 全量采纳 / 仅存记忆」。"
         NextDb.get(app).appendPingPong(PingPongRow(id = "gm_${UUID.randomUUID().toString().take(8)}", dayKey = dayKey, sessionId = activeSid, sessionTitle = "语锚对话", role = "assistant", content = replyLine, actionCardsJson = "{}", createdMs = now))
-        return mapOf("ok" to true, "pending" to true, "ticketId" to parsed.ticketId, "message" to replyLine)
+        return mapOf("ok" to true, "pending" to true, "ticketId" to rich.ticketId, "overloaded" to audit.overloaded, "message" to replyLine)
     }
 
-    /** User explicitly confirms/saves/ignores a staged Gemini return ticket. */
+    /** User explicitly confirms/saves/ignores a staged Gemini return ticket (supports apply_trimmed). */
     fun confirmPendingGeminiReturn(context: Context, action: String): Map<String, Any?> {
         val app = context.applicationContext ?: context
         val now = TestClock.nowMs(app)
@@ -985,23 +1199,57 @@ object BioCognitiveCoordinator {
         val nextAction = m["nextAction"]?.toString().orEmpty()
         val procId = m["matchedProcessId"]?.toString().orEmpty()
         val cellId = m["id"]?.toString().orEmpty()
+        val newFacts = (m["facts"] as? List<*>)?.mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.isNotEmpty() } }.orEmpty()
+        val unknowns = (m["unknowns"] as? List<*>)?.mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.isNotEmpty() } }.orEmpty()
+        val risks = (m["risks"] as? List<*>)?.mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.isNotEmpty() } }.orEmpty()
 
         if (conclusion.isNotBlank()) {
             db.upsertTemporalEdgeWithInvalidation("gte_${UUID.randomUUID().toString().take(6)}", "Gemini核验", "结论", conclusion.take(90), cellId, now)
             db.upsertMemScene(MemSceneModel("sc_gm_${UUID.randomUUID().toString().take(6)}", "Gemini核验结论", conclusion.take(200), hitCount = 1, pinned = false, qValue = 0.78, availability = 1.0, updatedMs = now))
         }
-        if (action.equals("apply", true) && procId.isNotBlank()) {
-            val matched = db.getProcess(procId)
-            if (matched != null) {
+        val matched = if (procId.isNotBlank()) db.getProcess(procId) else null
+        if (matched != null) {
+            val merged = CaseDossierEngine.mergeDossier(
+                CaseDossier.fromJson(matched.dossierJson),
+                CaseDossier(knownFacts = newFacts, openUnknowns = unknowns, nextCheckpoints = risks.map { "避坑：$it" }),
+                now,
+            )
+            db.updateProcessDossier(matched.id, merged.toJson(), nowMs = now)
+        }
+
+        if (action.equals("apply_trimmed", true) || action.equals("apply", true)) {
+            val auditMap = m["realityAudit"] as? Map<*, *>
+            val stepsSrc = if (action.equals("apply_trimmed", true)) {
+                (auditMap?.get("trimmedSteps") as? List<*>).orEmpty()
+            } else {
+                (m["candidateSteps"] as? List<*>).orEmpty()
+            }
+            var addedCount = 0
+            stepsSrc.forEach { item ->
+                val sm = item as? Map<*, *> ?: return@forEach
+                val stTitle = sm["title"]?.toString()?.trim().orEmpty()
+                if (stTitle.isEmpty()) return@forEach
+                if (addedCount == 0 && matched != null) {
+                    val nextState = if (proofNeeded.isNotBlank()) ProcessState.WAITING_RECEIPT else ProcessState.READY
+                    val nextProof = sm["exitProofSpec"]?.toString().orEmpty().ifBlank { proofNeeded }.ifBlank { stTitle }
+                    db.upsertProcess(db.getProcess(matched.id)!!.copy(state = nextState, exitProofSpec = nextProof.take(140), windowRule = TimeWindowRule.fromCode(sm["windowRule"]?.toString()), energyCost = ((sm["energyCost"] as? Number)?.toInt() ?: 2).coerceIn(1, 3), updatedMs = now))
+                    addedCount++
+                } else if (ProcessSchedulerEngine.canAddActiveProcess(db.listProcesses(false)).ok) {
+                    upsertProcess(app, "", stTitle, "READY", matched?.id.orEmpty(), 0L, ((sm["energyCost"] as? Number)?.toInt() ?: 2).coerceIn(1, 3), sm["exitProofSpec"]?.toString().orEmpty(), now, sm["windowRule"]?.toString().orEmpty())
+                    addedCount++
+                }
+            }
+            if (addedCount == 0 && matched != null) {
                 val nextState = if (proofNeeded.isNotBlank()) ProcessState.WAITING_RECEIPT else ProcessState.READY
                 val nextProof = proofNeeded.ifBlank { nextAction }.ifBlank { matched.exitProofSpec }
-                db.upsertProcess(matched.copy(state = nextState, exitProofSpec = nextProof.take(140), updatedMs = now))
-                refreshActiveBoard(app, now)
-                return mapOf("ok" to true, "message" to "已确认并推进「${matched.title} → ${nextState.labelZh}」")
+                db.upsertProcess(db.getProcess(matched.id)!!.copy(state = nextState, exitProofSpec = nextProof.take(140), updatedMs = now))
             }
+            refreshActiveBoard(app, now)
+            val label = if (action.equals("apply_trimmed", true)) "瘦身版" else "全量"
+            return mapOf("ok" to true, "message" to "已按$label 采纳回流并更新卷宗（落盘 ${addedCount.coerceAtLeast(1)} 项）")
         }
         refreshActiveBoard(app, now)
-        return mapOf("ok" to true, "message" to "已仅存入记忆与印迹库，未改动进程状态")
+        return mapOf("ok" to true, "message" to "已仅存入卷宗与记忆库，未改动进程排程")
     }
 
     fun refreshActiveBoard(context: Context, nowMs: Long = TestClock.nowMs(context)): String {
@@ -1074,9 +1322,24 @@ object BioCognitiveCoordinator {
             runCatching { AnchorJson.parse(it) as? Map<*, *> }.getOrNull()
         }
         val autoAudit = db.listRecentMemCells(12).filter { it.source == "auto_reconcile" }.map { it.content }
+        val cal = Calendar.getInstance().apply { timeInMillis = now }
+        val hour = cal.get(Calendar.HOUR_OF_DAY)
+        val isWeekend = cal.get(Calendar.DAY_OF_WEEK) in setOf(Calendar.SATURDAY, Calendar.SUNDAY)
+        val isOutdoor = NextPrefs.timeModality(app) == TimeModality.FRAGMENT
+        val avg7d = computeAvgDailyDone7d(app, now)
+        val tactical = ProcessSchedulerEngine.buildTacticalBriefing(
+            nodes = activeProcs,
+            dailyBudget = 4,
+            nowMs = now,
+            hourOfDay = hour,
+            isWeekend = isWeekend,
+            isOutdoorNow = isOutdoor,
+            avgDailyDone7d = avg7d,
+        )
 
         return linkedMapOf(
-            "version" to "28.4.0-atelier",
+            "version" to "28.5.0-orchestrator",
+            "tacticalBriefing" to tactical.toMap(),
             "pendingGeminiReturn" to pendingRet,
             "hasUndoReconcile" to lastAutoReconcileSnapshot.isNotEmpty(),
             "lastAutoReconcileSummary" to lastAutoReconcileSummary,
